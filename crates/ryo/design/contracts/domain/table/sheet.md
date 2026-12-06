@@ -269,7 +269,7 @@ Each line against what exists:
 - `cell()` is main's
   `pub fn cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError> {`
   `@f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service.rs:14` **without the `Result`**, because a
-  column number is checked once, by name, at prep (**ADV:** `column_number`, `ryo_table::table::schema::column_number`, section 5e; the
+  column number is checked once, by name, at prep (**ADV:** `column_number`, `ryo_table::table::service::column_number`, section 5e; the
   first draft said "at `write`", which returns no `Result`) and not per cell; and without `Value`, the 16-byte tagged
   cell (`pub enum Value {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:176`, with
   `const _: () = assert!(size_of::<Value>() == 16, "a cell is sixteen bytes");` at
@@ -400,12 +400,12 @@ inside the interpreter's step bodies), which leaves the table with the names: it
 `pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>` (`@new` as a signature),
 and the variant carries the name, `NoSuchColumn { name: ColumnName, shape: Shape }`. the free function is the shape's
 own method,
-`ryo_table::table::schema::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
+`ryo_table::table::service::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
 
 ### 5f. How it is built
 
 Nothing, except **ADV:** `column_number`, one pure function over the logical `Shape` (**DOMAIN:** `Shape::from` and
-`ryo_table::table::schema::column_number`, the value's construction and its checked read, section 5u). No service, no constructor.
+`ryo_table::table::service::column_number`, the value's construction and its checked read, section 5u). No service, no constructor.
 `outbound/store` implements `Tables`; an edge builds the store and hands it in; callers are generic over `S: Tables`,
 never `dyn`. That is the whole reason the crate is in `domain` (the plan: operators, in `domain`, cannot import
 `outbound/store`).
@@ -485,7 +485,7 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
   (`no-bare-tuples`, V10); same order; a caller writes `ShapeColumn { name, kind }` where it wrote `(name, kind)`.
 The table crate has four concepts. `table/interface.rs` defines the store's
 reader and writer contracts. `table/schema.rs` owns the shared `Shape`,
-`table/service.rs` owns the word translations, and `table/types.rs` owns
+`table/service.rs` reads and resolves schema columns and owns the word translations, and `table/types.rs` owns
 logical cell and row types and their conversions. `row_key/types.rs` holds
 `InlineKey`; `row_key/service.rs` selects its inline or heap representation.
 `row_lookup/types.rs` holds `ColumnIndex`, `IndexKey` and the caller-owned
@@ -529,9 +529,11 @@ src/
     └── types_test.rs
 ```
 
-**Benchmark inventory.** For this package the directory paths beneath `benches/` mirror those
-beneath `src/` exactly. Tastemaker derives both sets from files belonging to the checked crate.
-Root `performance.rs` registers the Divan workloads and `report.rs` validates the paired medians.
+**Benchmark inventory.** Source service modules and benchmark workloads correspond
+by concept in both directions. Tastemaker discovers `src/<concept>/service.rs` and
+`benches/<concept>/workload.rs` within the current crate. A directory of measurements
+needs a source service. A concept containing only data, schema or interface declarations
+does not need a workload. Root `performance.rs` registers the Divan workloads and `report.rs` validates the paired medians.
 The three root module files load the measured concepts.
 
 | Benchmark directory | Evidence |
@@ -539,15 +541,15 @@ The three root module files load the measured concepts.
 | `table/` | `workload.rs` and `elapsed.rs` exercise schema construction, access and clone, and word-map construction, update and lookup. |
 | `row_lookup/` | `workload.rs` and `elapsed.rs` exercise posting-index construction and lookup. |
 | `row_key/` | `workload.rs` and `elapsed.rs` exercise constructing and hashing a key. `heap.rs` measures allocations and allocated bytes across the inline capacity boundary. |
-| `store_factory/` | `README.md` identifies where opening a real worker store is measured. This crate defines the factory interface. |
 
-The allocation target in `tests/allocations.rs` continues to use the counting store in `tests/support/`.
+Opening a worker store is a responsibility of the concrete store that implements
+`StoreFactory`. The allocation target in `tests/allocations.rs` continues to use the counting store in `tests/support/`.
 
 ### 5u. Domain pattern (bead ryo-fmx3.1.13.23.4.107)
 
 `idiomatic.arch/domain@0.2.0` places each concept by its role files.
 The crate has no collections. Callers can import the same public names from
-the crate root or their listed concept paths. `ryo_table::table::schema::column_number` performs
+the crate root or their listed concept paths. `ryo_table::table::service::column_number` performs
 the checked lookup. Outbound/store implements `Tables` and `StoreFactory`.
 The writer implements both `TableWrite` and `TableFill`, so an injected store's
 writer can fill a whole column without a second bound. `TableFill` remains the
@@ -580,9 +582,9 @@ has 204 public lines (26 USE CASES, 178 PORTS, 0 FACTORIES). Section 9 gives the
 The crate owns the store contract and its vocabulary. `Tables` and
 `StoreFactory` are PORTS: the store implements them, and operators, execute and project use them, several unrelated
 crates, so they stay here. Everything an implementer builds or reads stays public (owner: "anything that might need to
-be public, so you fulfill the adapters"): the reader, writer, cursor and fill traits, `Shape` and `ryo_table::table::schema::columns` (the
+be public, so you fulfill the adapters"): the reader, writer, cursor and fill traits, `Shape` and `ryo_table::table::service::columns` (the
 store reads the shape it prepares), `CellWord`, `ColumnNumber`, `RowCount`. USE CASES holds only the values other
-crates' use cases name (`ByteSpan`, `NameText`, `Offset`, `Position`, `Half`). `ryo_table::table::schema::column_number` and `TableError`
+crates' use cases name (`ByteSpan`, `NameText`, `Offset`, `Position`, `Half`). `ryo_table::table::service::column_number` and `TableError`
 are public: operators' prep resolves every column name through the one lookup, and `filled`, `pack`, `CarryNumbers` and
 `population` refuse with `TableError`.
 
@@ -643,7 +645,7 @@ One test file, two `#[test]` entries over a 2-row case table:
 ```rust
 /// Main's runner for the row table's cases; its rows are restored as this crate's tests.
 fn succeeds() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:38
-/// Main's runner for the refusal case; restored as a test of `ryo_table::table::schema::column_number`.
+/// Main's runner for the refusal case; restored as a test of `ryo_table::table::service::column_number`.
 fn refuses() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:42
 ```
 
@@ -717,7 +719,7 @@ main's operators crate is the only place a table is tested as a table, and every
 | Proof | Source | Fate |
 |---|---|---|
 | `the_cell_at_a_column_is_the_value_there` | `@f4ae3bd802:.../rows/service_test.rs:18` | **carried**, restated against `StoredRead::cell` (no `Result`: the "refused" twin moves to `write`) |
-| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `ryo_table::table::schema::column_number` refusal (`TableError::NoSuchColumn { name, shape }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
+| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `ryo_table::table::service::column_number` refusal (`TableError::NoSuchColumn { name, shape }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
 | `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same cursor `at` for every row |
 | `reserved_cells_are_not_file_dictionary_offsets` | `@2a207464c:.../finish/fact_view.rs:181` | stays with the store (it is about the word namespace, not the table contract) |
 | `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | Operators carries the original workload. Table separately specifies `write_release_allocations_are_equal_at_n_and_4n` in tests/allocations.rs for warmed write and release. |
@@ -1006,7 +1008,7 @@ available to their callers.
    `run_word`. **Pick:** made.
 
 11. **Whether the name lookup is public.** Example: `Table::col(name)` (finish.rs:276-278) is the one name lookup. Why:
-   a private lookup is dead code, and operators' prep would need a second. What we get: `ryo_table::table::schema::column_number` and
+   a private lookup is dead code, and operators' prep would need a second. What we get: `ryo_table::table::service::column_number` and
    `TableError` public; operators' prep resolves every column name through it. **Pick:** made.
 
 12. **Whether `matching` clears the caller's list.** Example: `matching_rows` clears the list first (population.rs:458),

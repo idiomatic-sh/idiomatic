@@ -179,8 +179,8 @@ pub fn ryo_table::table::service::reserved_words(ryo_table::CellWord) -> ryo_tab
 pub fn ryo_table::table::service::reserve(&mut ryo_table::ReservedWords, ryo_table::CellWord, ryo_table::CellWord)
 pub struct ryo_table::table::schema::Shape  [derives: Clone, Debug, PartialEq, Eq]
 impl From<Vec<ryo_table::ShapeColumn>> for ryo_table::table::schema::Shape
-pub fn ryo_table::table::schema::columns(&ryo_table::Shape) -> &[ryo_table::ShapeColumn]
-pub fn ryo_table::table::schema::column_number(&ryo_table::Shape, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>
+pub fn ryo_table::table::service::columns(&ryo_table::Shape) -> &[ryo_table::ShapeColumn]
+pub fn ryo_table::table::service::column_number(&ryo_table::Shape, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>
 pub enum ryo_table::table::errors::TableError  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_table::table::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName, shape: ryo_table::Shape }
 pub enum ryo_table::table::errors::TableError::WrongColumnCount { filled: ryo_table::Count, shape: ryo_table::Count }
@@ -269,7 +269,7 @@ pub use ryo_table::row_key::types::InlineKey
 # FACTORIES (not a contract)
 # none: an edge builds nothing here
 #
-# `Shape::from`, `ryo_table::table::schema::column_number` (the shape's checked read, the one name lookup operators' prep calls),
+# `Shape::from`, `ryo_table::table::service::column_number` (the shape's checked read, the one name lookup operators' prep calls),
 # `ryo_table::table::service::word_map` and `ryo_table::table::service::reserved_words` are values' calls. The table service owns word translation;
 # an edge builds the store (`outbound/store`), which implements `Tables`, and hands it in. Callers are generic over
 # `S: Tables`, never `dyn` (`TableFill` alone is `&mut dyn`, twice per filled column), so the store's type is fixed at compile

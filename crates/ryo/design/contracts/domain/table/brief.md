@@ -23,7 +23,7 @@ What you build: The table contract: the logical words every crate uses to read a
    layout in any signature (no `cols`, `cells`, `Vec<Vec<..>>`).
 The table crate has four concepts. `table/interface.rs` defines the store's
 reader and writer contracts. `table/schema.rs` owns the shared `Shape`,
-`table/service.rs` owns the word translations, and `table/types.rs` owns
+`table/service.rs` reads and resolves schema columns and owns the word translations, and `table/types.rs` owns
 logical cell and row types and their conversions. `row_key/types.rs` holds
 `InlineKey`; `row_key/service.rs` selects its inline or heap representation.
 `row_lookup/types.rs` holds `ColumnIndex`, `IndexKey` and the caller-owned
@@ -114,10 +114,10 @@ src/
 ```
 
 The allocation target in `tests/allocations.rs` uses the crate's counting store and read checks.
-For the benchmark, the set of directory paths implied by files under `benches/` must equal the
-set under `src/`, relative to their respective roots. The check derives both sets per crate.
-The benchmark root holds registration and reporting files. Within a concept, use only the
-workloads and measurements its implementation supports. See the benchmark inventory in sheet.md §5t.
+Each `src/<concept>/service.rs` has a matching `benches/<concept>/workload.rs` and each
+benchmark subject directory belongs to such a service in the same crate. The check
+derives the subjects from those paths. Registration and reporting are root files. Each
+subject measures only what its implementation supports. See the benchmark inventory in sheet.md §5t.
 
 2. MOVE THE CODE
 
@@ -198,7 +198,7 @@ workloads and measurements its implementation supports. See the benchmark invent
    | Proves | Tests | File |
    |---|---|---|
    | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | tests/support/reads.rs |
-   | main's refusal, restated | `a_column_past_the_row_is_refused` (`TableError::NoSuchColumn { name, shape }`) | src/table/schema_test.rs |
+   | main's refusal, restated | `a_column_past_the_row_is_refused` (`TableError::NoSuchColumn { name, shape }`) | src/table/service_test.rs |
    | the refusal texts | `each_refusal_prints_its_text` (build 139's texts) | src/table/errors_test.rs |
    | the moved index and row key | `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`; `an_inline_key_compares_and_hashes_as_its_cells` | src/row_lookup/service_test.rs; src/row_key/service_test.rs |
    | the shared shape | `a_shape_is_send_and_sync` (const assertion), `a_cloned_shape_shares_its_columns` | src/table/schema_test.rs |

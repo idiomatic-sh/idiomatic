@@ -319,7 +319,7 @@ versioned rule with positive and negative scenarios. A design decision grants no
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
 | domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
-| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. |
+| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. It pairs each `src/<concept>/service.rs` with `benches/<concept>/workload.rs` and requires each benchmark subject directory to have a matching service in the same crate. |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
 | domain/relations | V7 | Corrected listing |

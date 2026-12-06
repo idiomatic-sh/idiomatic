@@ -174,9 +174,10 @@ has a module file and a directory. Put named data and derived comparisons in
 there when their bodies directly wrap, unwrap or borrow the representation.
 Keep manual comparisons, hashing and conversions that call other operations in
 the role that owns that behavior. Put a data
-contract and operations on its structure in `schema.rs`, domain failures
+contract describing structure in `schema.rs`, domain failures
 in `errors.rs`, named constants in `constants.rs`, and consumer-facing traits
-in `interface.rs`. Implement each operation as a module function in the use
+in `interface.rs`. Accessors, validation and lookup belong to the service that uses the schema.
+Implement each operation as a module function in the use
 case or domain responsibility that performs it. For example, row lookup
 builds its posting index and takes the caller's reusable buffers.
 

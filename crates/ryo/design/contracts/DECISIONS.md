@@ -137,7 +137,7 @@ Open: none.
     ids; the map holds these words, the reserved words and the absent word, read by `run_word`**. Why: build 139
     snapshots the map at bind, after the fill added the file's words (packet.rs:93, :104-120) and reads three things
     (fact_view.rs:38-41)
-11. [made] Is the name lookup public? **yes: `Shape::column_number` and `TableError`; operators' prep resolves every
+11. [made] Is the name lookup public? **yes: `ryo_table::table::service::column_number` and `TableError`; operators' prep resolves every
     column name through it**. Why: one lookup (finish.rs:276-278), not a second in operators; a private one is dead code
 12. [made] Does `matching` clear the caller's list? **yes: it replaces what the list holds; it is a population's
     whole-key read, and every other keyed read borrows (`rows_of`) or stops at the first hit (`find`), decision 15**.

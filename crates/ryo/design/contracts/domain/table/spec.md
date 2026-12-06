@@ -418,7 +418,7 @@ impl InlineKey {
 /// Why a table call refuses; every other call never fails. `Display` prints build 139's text, named per variant; the
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
 pub enum TableError {
-    /// The shape has no column of that name (`ryo_table::table::schema::column_number`): `no column {name} in {names:?}`.
+    /// The shape has no column of that name (`ryo_table::table::service::column_number`): `no column {name} in {names:?}`.
     NoSuchColumn {
         /// The name asked.
         name: ColumnName,
@@ -509,7 +509,7 @@ The full listing is `api.txt`.
 | REQ-TABLE-01 | No signature MUST say how cells are stored (no `cols`, `cells`, `Vec<Vec<..>>`, `Vec<Value>`); the store's layout MUST NOT be reachable. | doctest `the_layout_cannot_be_reached`; the listing check |
 | REQ-TABLE-02 | Open/dedup MUST cross per table, cursor opens per column, take and submit each per filled column, probes per key, predicate per candidate, writes per row and cell/at per accessed cell. | tests `set_calls_allocate_per_set_not_per_cell`, `crossings_count_each_call_once`, `a_population_reads_its_pieces_in_file_order` |
 | REQ-TABLE-03 | Readers and cursors MUST be `Copy`, excluding owning Vecs and drop glue; test allocation and sharing separately. | test `a_reader_and_a_cursor_are_copy` |
-| REQ-TABLE-04 | A column name MUST be checked once, at prep, by the public `ryo_table::table::schema::column_number`; reads MUST NOT fail. | tests `the_cell_at_a_column_is_the_value_there`, `a_column_past_the_row_is_refused` |
+| REQ-TABLE-04 | A column name MUST be checked once, at prep, by the public `ryo_table::table::service::column_number`; reads MUST NOT fail. | tests `the_cell_at_a_column_is_the_value_there`, `a_column_past_the_row_is_refused` |
 | REQ-TABLE-05 | Only a `Packed` table, a rule's `Answers` or a `Shape` MUST cross threads; a worker's tables MUST go back to its own pool. | tests `a_packed_table_reads_as_its_table`, `answers_read_as_the_located_table`, `a_shape_is_send_and_sync`, `a_fill_reuses_its_spare`, `set_calls_allocate_per_set_not_per_cell` |
 | REQ-TABLE-06 | The store MUST be injected, never passed: a service is handed a `StoreFactory` at `new` and opens each worker's store in that worker's scratch; no call of another crate takes a store or is generic over one. | test `worker_handles_keep_separate_tables`; `checks/check-di.py` |
 | REQ-TABLE-07 | `Shape::clone` MUST allocate nothing; `Tables::prepare` MUST keep a clone of the `Shape` and copy no column name or kind. | tests `a_cloned_shape_shares_its_columns`, `prepare_allocates_the_same_for_two_and_two_hundred_columns` |
@@ -744,8 +744,9 @@ Places with deliberately no point: `cell`, `ColumnRead::at` (per cell), `matchin
 timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's Divan
 target reports elapsed time from concept-local workloads (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`, `inline_key/of`) at N and 4N; the
-contract's calls are benched by the store's bench through `Stores`. The set of directories implied by
-files under `benches/` must exactly match the set under `src/` in this crate. Registration and reporting
+contract's calls are benched by the store's bench through `Stores`. Each source service
+(`src/<concept>/service.rs`) must have its workload (`benches/<concept>/workload.rs`),
+and benchmark subjects must correspond to source services in the same crate. Registration and reporting
 are files at the benchmark root. Each concept chooses the metrics its implementation supports. For a
 retained key of four or five cells, `row_key_heap` measures both allocation count and allocated bytes.
 
@@ -763,7 +764,7 @@ retained key of four or five cells, `row_key_heap` measures both allocation coun
 | 8 | How is a Shape shared? | Prepared clones share one Arc; transfer interns carried schemas by content and receipt interns local schemas. | Made | finish.rs:142-144 and population.rs:181-193,579-587; S1 measures the contract |
 | 9 | What is `pack` handed? | what build 139's `World::carry` reads: the source file, retained ordinals and CarryNumbers resolving source paths/spellings into the destination transfer world (FileHandover::numbers lends the mapper for the duration of pack); `pack` refuses an unbound cell | Made | the moved loop (frontier.rs:304-405) reads them per cell in one pass; no second pass, no copy |
 | 10 | When does the store get the word map? | `filled` validates dimensions; `raw` lends full words; `bind_words` moves the owned snapshot into the slot; only the first nonempty symbolic bind snapshots the compact base plus own ids; the map holds these words, the reserved words and the absent word, read by `run_word` | Made | build 139 snapshots the map at bind, after the fill added the file's words (packet.rs:93, :104-120) and reads three things (fact_view.rs:38-41) |
-| 11 | Is the name lookup public? | yes: `ryo_table::table::schema::column_number` and `TableError`; operators' prep resolves every column name through it | Made | one lookup (finish.rs:276-278), not a second in operators; a private one is dead code |
+| 11 | Is the name lookup public? | yes: `ryo_table::table::service::column_number` and `TableError`; operators' prep resolves every column name through it | Made | one lookup (finish.rs:276-278), not a second in operators; a private one is dead code |
 | 12 | Does `matching` clear the caller's list? | yes: it replaces what the list holds; it is a population's whole-key read, and every other keyed read borrows (`rows_of`) or stops at the first hit (`find`), decision 15 | Made | build 139's `matching_rows` clears first (population.rs:458), and the select kernel reuses one list across keys on that (select_kernel.rs:966-968) |
 | 13 | Who types a kept row's cells? | execute types each row once; AnswerWrite::answer adopts its boxed words and location | Made | `typed` reads the run's paths and texts (answer.rs:293-340), which the store may not import; one write per kept row, as `typed` builds `Row.words` |
 | 14 | How does a kernel read a population? | by its pieces in hand: `pieces(table, column, key)` and `reach`, each piece probed by `find`; a key that is the absent word reads every piece; a whole read reads the population's `full()` | Made | build 139's `find`, `contains_keys`, `neighbors`, `probe` loop over pieces (population.rs:490-567; keyed.rs:80-87; antijoin_kernel.rs:93-104; finish.rs:3430-3432) and `make_` reads `full()` (finish.rs:1724-1727) |

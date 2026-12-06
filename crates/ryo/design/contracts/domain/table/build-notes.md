@@ -165,3 +165,21 @@ Clippy reports 20 scoped-field visibility findings in table and two in
 measure, alongside the six existing workspace package-metadata findings.
 The generated interface DAG retains 231 construction edges. Two earlier
 profile reachability findings remain open for the later integrated work.
+
+## Service workload coverage
+
+The owner selected service files as the benchmark coverage boundary. Each
+`src/<concept>/service.rs` requires `benches/<concept>/workload.rs`, and
+each benchmark subject directory requires that service in the same crate.
+The rule derives subjects from paths. The three table services own nine
+paired elapsed-time benchmarks. An independent heap test records allocation
+count and bytes for four- and five-cell row keys. The store factory declares
+an interface, and its implementation owns the cost of fulfilling that contract.
+
+`table::schema::Shape` holds shared column data. The public operations
+`table::service::{columns,column_number}` access it through a field visible to
+the table concept. Strict Clippy consequently reports 21 scoped field
+visibility findings in table, up from 20, alongside six workspace package
+metadata findings. The released domain@0.2.0 ownership examples predate
+the clarification that a schema describes data and its operations belong to
+the responsible service. The current pattern and ownership skill record it.

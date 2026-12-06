@@ -68,10 +68,10 @@ fn slot(n: u32) -> usize {
 
 impl StoredRead for ProbeTable {
     fn width(&self) -> Count {
-        Count::from(ryo_table::table::schema::columns(&self.shape).len())
+        Count::from(ryo_table::table::service::columns(&self.shape).len())
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        ryo_table::table::schema::columns(&self.shape)
+        ryo_table::table::service::columns(&self.shape)
             .get(slot(u32::from(column)))
             .map_or(CellKind::Number, |c| c.kind)
     }
