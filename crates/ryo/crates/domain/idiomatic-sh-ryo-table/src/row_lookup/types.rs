@@ -4,8 +4,10 @@ use crate::table::types::{Half, RowNumber};
 use rustc_hash::FxHashMap;
 
 /// One complete posting build over a filled key list.
+#[derive(strum::IntoStaticStr)]
 pub(super) enum TablePoint {
     /// Build ordered postings from one key for each row.
+    #[strum(serialize = "table.row_lookup.build")]
     BuildIndex,
 }
 

@@ -2,11 +2,12 @@
 
 use super::constants::EMPTY_NAME;
 use super::errors::TableError;
-use super::schema::Shape;
+use super::schema::{Shape, stored_columns};
 use super::types::{
-    CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Offset, Position, ReservedWords,
+    CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Position, ReservedWords,
     ShapeColumn, WordMap, WordRenumbering,
 };
+use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
 use std::rc::Rc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -60,7 +61,7 @@ pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
         .prefix
         .get(usize::try_from(raw).unwrap_or(usize::MAX))
         .copied()
-        .unwrap_or_else(|| lookup(&map.reserved, raw));
+        .unwrap_or_else(|| u32::from(lookup(&map.reserved, file_word)));
     CellWord::from(u64::from(number))
 }
 
@@ -98,15 +99,15 @@ pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: Cell
 }
 
 /// Translates a word outside the prefix, including out-of-range input.
-fn lookup(reserved: &ReservedWords, word: u64) -> u32 {
-    match u32::try_from(word) {
+fn lookup(reserved: &ReservedWords, word: CellWord) -> Half {
+    Half::from(match u32::try_from(u64::from(word)) {
         Ok(key) => reserved
             .words
             .get(&Half::from(key))
             .copied()
             .unwrap_or(reserved.absent),
         Err(_) => reserved.absent,
-    }
+    })
 }
 
 /// Constructs a name from a static UTF-8 byte literal.
@@ -115,7 +116,7 @@ fn lookup(reserved: &ReservedWords, word: u64) -> u32 {
 ///
 /// Panics if the bytes are invalid UTF-8.
 #[must_use = "use the decoded name to identify a table column"]
-pub const fn name_literal<const N: usize>(bytes: &[u8; N]) -> NameText<'_> {
+pub const fn name_literal<const N: usize>(bytes: &EncodedColumnName<N>) -> NameText<'_> {
     let (name, valid) = match str::from_utf8(bytes) {
         Ok(name) => (name, true),
         Err(_) => (EMPTY_NAME, false),
@@ -138,32 +139,26 @@ impl From<ColumnName> for String {
 
 /// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded word as the table cell value"]
-pub const fn cell_word_from_le_bytes(bytes: [u8; 8]) -> CellWord {
+pub const fn cell_word_from_le_bytes(bytes: EncodedCellWord) -> CellWord {
     CellWord(u64::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded count when specifying the number of items"]
-pub const fn count_from_le_bytes(bytes: [u8; size_of::<usize>()]) -> Count {
+pub const fn count_from_le_bytes(bytes: EncodedCount) -> Count {
     Count(usize::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
-#[must_use = "use the decoded byte offset when constructing the span"]
-pub(super) const fn offset_from_le_bytes(bytes: [u8; 4]) -> Offset {
-    Offset(u32::from_le_bytes(bytes))
-}
-
-/// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded position to identify a node in the file tree"]
-pub const fn position_from_le_bytes(bytes: [u8; 4]) -> Position {
+pub const fn position_from_le_bytes(bytes: EncodedPosition) -> Position {
     Position(u32::from_le_bytes(bytes))
 }
 
 /// The columns in declaration order.
 #[must_use = "read the returned slice to inspect the columns in declaration order"]
 pub fn columns(shape: &Shape) -> &[ShapeColumn] {
-    &shape.0
+    stored_columns(shape)
 }
 
 /// Finds the ordinal of the first column of this name.

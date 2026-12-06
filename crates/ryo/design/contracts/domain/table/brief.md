@@ -52,7 +52,7 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 6; they are part of this build, not later. |
 
-- Normal dependencies are `ryo_measure`, `zerocopy =0.8.63` for primitive-slice hash compatibility and `rustc-hash =2.1.3` for the
+- Normal dependencies are `ryo_measure`, `zerocopy =0.8.63` for primitive-slice hash compatibility plus `thiserror =2.0.20` for typed refusal diagnostics, `strum =0.27.2` for the emitted profiling-point name, and `rustc-hash =2.1.3` for the
   `ReservedWords` and `ColumnIndex` maps. The shared replay runner, DHAT and Divan are dev tooling.
   Use the package's own fixtures and local collaborators.
 
@@ -61,7 +61,7 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
-| S2 | Public interface equals api.txt | prints nothing (204 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
+| S2 | Public interface equals api.txt | prints nothing against the recorded public listing | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
 | S3 | Every tests.tsv test passes | all 48 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
@@ -86,7 +86,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: idiomatic-sh-ryo-measure, rustc-hash
-   =2.1.3. `[dev-dependencies]`:
+   =2.1.3, zerocopy =0.8.63, thiserror =2.0.20 and strum =0.27.2. `[dev-dependencies]`:
    the shared replay runner, dhat =0.3.3 and divan =0.1.21. The manifest declares no features.
    `[[bench]] name = "performance", harness = false`. As its own workspace root in your worktree: an empty `[workspace]`
    table, build 139's lock beside it.
@@ -248,7 +248,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
       Check the Django index build and lookup results, the nine N/4N growth cases and the four/five-cell heap proof.
    LANDING GATE: balanced `table.row_lookup.build` around the real index build, with input keys and indexed rows.
       Verify the point and row count in the metered workload and isolated replay. Price Off under G1.
-   MAY IMPORT: measure. The normal graph also contains rustc-hash. The runner, Divan and DHAT enter through dev dependencies.
+   MAY IMPORT: measure. Other normal dependencies are rustc-hash, zerocopy, strum and thiserror. The runner, Divan and DHAT enter through dev dependencies.
    DONE WHEN: I10, I11, I12, I13
 
 7. HOLD THE PERFORMANCE
@@ -494,7 +494,7 @@ tail -n +3 $C/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/
 |---|---|---|---|
 | I1 | every tests.tsv test passes against the real crates | `cargo nextest run --manifest-path "$T" -p idiomatic-sh-ryo-table` | exits 0 |
 | I2 | the doc tests pass | `cargo test --manifest-path "$T" --doc -p idiomatic-sh-ryo-table` | passes (the compile_fail doctests included) |
-| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists rustc-hash 2.1.3, zerocopy 0.8.63 and idiomatic-sh-ryo-measure |
+| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists idiomatic-sh-ryo-measure, rustc-hash 2.1.3, zerocopy 0.8.63, strum 0.27.2 and thiserror 2.0.20 |
 | I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table |
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
 | I6 | the command's check holds | see I6 below | prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built, gate-nocopy.md step 1) |

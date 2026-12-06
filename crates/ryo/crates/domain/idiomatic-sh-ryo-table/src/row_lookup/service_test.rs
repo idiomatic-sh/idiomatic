@@ -182,7 +182,7 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     };
     retain_map(&mut held, make_map(4097));
     assert_eq!(
-        take_map(&mut held, 0).capacity(),
+        take_map(&mut held, 0.into()).capacity(),
         0,
         "oversized map discarded"
     );
@@ -191,11 +191,15 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     }
     for _ in 0_u32..64 {
         assert!(
-            take_map(&mut held, 0).capacity() > 0,
+            take_map(&mut held, 0.into()).capacity() > 0,
             "fitting map retained"
         );
     }
-    assert_eq!(take_map(&mut held, 0).capacity(), 0, "excess map discarded");
+    assert_eq!(
+        take_map(&mut held, 0.into()).capacity(),
+        0,
+        "excess map discarded"
+    );
     take_order(&mut held).reserve(65_537);
     row_lookup::give_back(
         row_lookup::build(

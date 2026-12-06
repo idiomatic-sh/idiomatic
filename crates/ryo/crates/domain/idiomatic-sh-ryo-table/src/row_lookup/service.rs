@@ -4,15 +4,13 @@ use super::constants::{
     DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
 };
 use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, PostingRange, TablePoint};
-use crate::table::types::{CellWord, MatchedRows, RowCount, RowNumber};
+use crate::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 use ryo_measure::{Instruments, RowsIn, RowsOut};
 
 impl From<TablePoint> for ryo_measure::PointName {
     fn from(point: TablePoint) -> Self {
-        match point {
-            TablePoint::BuildIndex => Self::from("table.row_lookup.build"),
-        }
+        Self::from(<&'static str>::from(point))
     }
 }
 
@@ -65,7 +63,7 @@ where
         && maximum < dense_limit
         && let Ok(slots) = usize::try_from(maximum + 2)
     {
-        dense(&keys, slots, spare)
+        dense(&keys, Count::from(slots), spare)
     } else {
         sparse(&keys, spare)
     };
@@ -76,9 +74,9 @@ where
 }
 
 /// Prefix-sums counts by key, then scatters source ordinals in input order.
-fn dense(keys: &[IndexKey], slots: usize, spare: &mut IndexSpare) -> ColumnIndex {
+fn dense(keys: &[IndexKey], slots: Count, spare: &mut IndexSpare) -> ColumnIndex {
     let mut offsets = take_buffer(spare);
-    offsets.resize(slots, RowNumber::from(0));
+    offsets.resize(usize::from(slots), RowNumber::from(0));
     for key in keys {
         let index = usize::try_from(u64::from(*key)).unwrap_or_default();
         if let Some(count) = offsets.get_mut(index + 1) {
@@ -93,7 +91,13 @@ fn dense(keys: &[IndexKey], slots: usize, spare: &mut IndexSpare) -> ColumnIndex
     let mut rows = take_buffer(spare);
     rows.resize(keys.len(), RowNumber::from(0));
     let cursors = take_cursors(spare);
-    cursors.extend(offsets.iter().take(slots - 1).copied().map(u32::from));
+    cursors.extend(
+        offsets
+            .iter()
+            .take(usize::from(slots) - 1)
+            .copied()
+            .map(u32::from),
+    );
     for (ordinal, key) in (0_u32..).zip(keys) {
         let index = usize::try_from(u64::from(*key)).unwrap_or_default();
         if let Some(cursor) = cursors.get_mut(index) {
@@ -112,7 +116,7 @@ fn dense(keys: &[IndexKey], slots: usize, spare: &mut IndexSpare) -> ColumnIndex
 
 /// Sorts by key and source ordinal, then records each equal-key run once.
 fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
-    let mut spans = take_map(spare, keys.len());
+    let mut spans = take_map(spare, Count::from(keys.len()));
     let mut rows = take_buffer(spare);
     let order = take_order(spare);
     order.extend((0_u32..).zip(keys).map(|(row, key)| KeyedRow {
@@ -199,11 +203,12 @@ pub fn key_of(mut cells: impl Iterator<Item = CellWord>) -> IndexKey {
     let Some(second) = cells.next() else {
         return IndexKey::from(first);
     };
-    let combine = |hash: u64, cell: CellWord| {
-        (hash.rotate_left(5) ^ u64::from(cell)).wrapping_mul(KEY_MULTIPLIER)
+    let combine = |hash: IndexKey, cell: CellWord| {
+        let hash = u64::from(hash);
+        IndexKey::from((hash.rotate_left(5) ^ u64::from(cell)).wrapping_mul(KEY_MULTIPLIER))
     };
-    let hash = combine(first.wrapping_mul(KEY_MULTIPLIER), second);
-    IndexKey::from(cells.fold(hash, combine))
+    let hash = combine(IndexKey::from(first.wrapping_mul(KEY_MULTIPLIER)), second);
+    cells.fold(hash, combine)
 }
 
 /// Takes the cleared key scratch for a new index build.
@@ -237,9 +242,9 @@ fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
 }
 
 /// Takes a cleared sparse map, reserving up to the build limit for its input.
-pub(super) fn take_map(spare: &mut IndexSpare, count: usize) -> FxHashMap<IndexKey, PostingRange> {
+pub(super) fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, PostingRange> {
     let mut map = spare.maps.pop().unwrap_or_default();
-    map.reserve(count.min(SCRATCH_CAPACITY));
+    map.reserve(usize::from(count).min(SCRATCH_CAPACITY));
     map
 }
 

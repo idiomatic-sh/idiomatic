@@ -57,3 +57,22 @@ fn each_refusal_prints_its_text() {
         assert_eq!(error.to_string(), expected, "text of {error:?}");
     }
 }
+
+#[test]
+fn alternate_provider_diagnostics_indent_schema_items() {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "column".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let error = TableError::ProviderShapesDiffer {
+        existing: shape.clone(),
+        incoming: shape,
+    };
+    let schema = "[\n    \"column\",\n] [\n    Num,\n]";
+    assert_eq!(
+        format!("{error:#}"),
+        format!(
+            "file frontier schema differs between providers: existing {schema}, incoming {schema}"
+        )
+    );
+}
