@@ -591,8 +591,8 @@ pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
     use super::types::ToolRun;
     use asymptote_values::domain::judgement::types::{Inventory, Judgement, Run, Status, Verdict};
     use asymptote_values::domain::violations::types::{
-        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId,
-        Suppression, ToolId, Violation,
+        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RuleId, Suppression,
+        Violation,
     };
     let new = if has_finding {
         vec![Violation {
