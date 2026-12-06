@@ -67,7 +67,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (item 9) (against stubs) |
-| S2 | Public interface equals api.txt | 47 listing lines match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s root_contract | Builder (item 9) (against stubs) |
+| S2 | Public interface equals api.txt | 47 listing lines match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s Cargo `fit` target | Builder (item 9) (against stubs) |
 | S3 | Every tests.tsv test passes | all pass, none ignored | the 25 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the repeat run at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 2, "Same answers") | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
@@ -521,7 +521,7 @@ RUSTFLAGS=-Dwarnings cargo check --manifest-path tmp/Cargo.toml -p idiomatic-sh-
 # B2: the public interface equals api.txt.
 cargo public-api --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --all-features -sss > /tmp/ryo_symbols.api \
   && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
-python3 "$C/domain/symbols/check_fit.py"
+cargo test --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --test fit
 # Three external consumer tests pass against the compiled workspace library. The signed listing diff is empty.
 # B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
 bash -eu -s -- "$C" <<'SYMBOL_CASES'

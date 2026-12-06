@@ -1700,7 +1700,7 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1504
+count = 1503
 description = "The reviewed design contracts, build ledgers, and the checks and capture tools that reproduce the crate evidence. The two archived workspace manifests remain source listings."
 
 [[templates]]
@@ -1908,6 +1908,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/types_test.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fit.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/case.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/words.bin" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs" },
@@ -1923,6 +1924,11 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/builder.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/fake.rs" },
 ]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/fit.rs"
+description = "Cargo integration target exercising the public symbols API from an external caller."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"

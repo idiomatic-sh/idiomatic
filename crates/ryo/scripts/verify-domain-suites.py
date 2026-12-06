@@ -38,7 +38,9 @@ def expected_cases(rows, prefix):
     cases = defaultdict(set)
     for row in rows:
         dest = row["destination_path"].removeprefix(prefix)
-        if dest.startswith("tests/suites/"):
+        if dest == "tests/fit.rs":
+            cases["fit"].add(row["test_name"])
+        elif dest.startswith("tests/suites/"):
             match = re.fullmatch(r"tests/suites/(\w+)/(contract|allocations)\.rs", dest)
             name = row["test_name"]
             if not match or not re.fullmatch(r"\w+(?:::\w+)*", name):

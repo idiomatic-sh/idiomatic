@@ -31,6 +31,7 @@ idiomatic-sh-ryo-symbols/
 └── tests/
     ├── allocations.rs
     ├── contracts.rs
+    ├── fit.rs
     ├── support.rs
     ├── fixtures/
     │   └── intern/

@@ -91,7 +91,6 @@ cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ry
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-table --bench performance
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3
-python3 design/contracts/domain/symbols/check_fit.py
 ''']
 timeout-seconds = 3600
 inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]

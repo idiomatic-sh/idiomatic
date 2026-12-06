@@ -43,7 +43,8 @@ Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
 `--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
-The CI build runs `design/contracts/domain/symbols/check_fit.py` against the locked symbols library.
+Cargo runs the external `fit` integration target during the ordinary symbols package test.
+The design dossier links to that same packaged Rust source for stub validation.
 The external tests exercise the public service calls and reserved IDs. The compact capacity case models
 the two integer-conversion boundaries locally without allocating over four billion entries.
 
