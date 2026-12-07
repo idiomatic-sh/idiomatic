@@ -1,6 +1,6 @@
 from pathlib import Path
 import json,sys,hashlib,subprocess,tempfile
-ruff=Path('/home/vscode/.local/bin/ruff');existing=Path('/workspaces/idiomatic-benchmark-guards/projects/ryo/languages/python/benchmarks/linters/ruff/rules/F621/cases.toml')
+ruff=Path('/home/vscode/.local/bin/ruff');existing=Path('/workspaces/idiomatic-benchmark-guards/crates/ryo/languages/python/benchmarks/linters/ruff/rules/F621/cases.toml')
 def target(n):return ', '.join([*(f'x{i}' for i in range(n)),'*rest'])
 cases=[(x['name'],x['files']['case.py'])for x in json.loads(Path('/tmp/f621-independent-controls-20261102/existing-cases.json').read_text())]
 cases += [('512-after-star','*rest, '+', '.join(f'x{i}' for i in range(512))+' = values\n'),('300-without-star',', '.join(f'x{i}' for i in range(300))+' = values\n'),('load-tuple', 'result = ('+target(256)+')\n'),('list-target','['+target(256)+'] = values\n'),('for-target','for '+target(256)+' in items:\n    pass\n'),('nested-target','outer, ('+target(256)+') = values\n'),('upstream-F622',Path('/tmp/ruff-0165-src/crates/ruff_linter/resources/test/fixtures/pyflakes/F622.py').read_text())]
