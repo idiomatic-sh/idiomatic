@@ -1,32 +1,9 @@
-# The check workflow on GitHub Actions, its thin edge: the pull request gate, and on a push to main the run that seeds the caches a
-# pull request restores and that the release starts on. Asymptote alone decides what runs inside a job; the `changes` job
-# (`ci/changes/command.py`) decides which products a run checks. A pull request checks each product whose directory it touches
-# from merge base to head. A push checks the product directories changed between its before and after commits. Paths outside
-# a product's directory run the repository checks. A hand run checks the one product its
-# input names: the release pull request workflow (release-pr.yml) starts one on its branch, since a pull request a workflow opens
-# starts no workflow. Every run runs the `root` job (the repository's own groups) and the `pull-request` job (the message main
-# keeps). For each checked product: one `check-linux` job (its `lint`, `clippy`, `check`, `release-tests`, `release-coverage` and
-# `memory` groups, each one the product's tools declare, in one asymptote call, so the tests share one build), and the release's
-# rows in the `check` job, the other machines (ARM, macOS, Windows) and groups (`CHECK_ROWS`), so a platform or packaging blocker
-# shows on the pull request that brings it, not at the release; for ryo also `python-release` and the `bench` job. A product that
-# builds against another product's tree waits with its `release-resolution` row while that product's version has no tag yet: the
-# version it needs is published by the release this run gates (ryo-gnv5). The skipping is a job's own condition on the `changes`
-# job's `skips` output, never a workflow `paths` filter, so every job, `gate` among them, reports on every pull request and no
-# required check sits pending. Every cache is saved by a run on main alone (`github.ref == refs/heads/main`) and restored by every
-# run: the Rust cache under one key per machine and product, shared by the groups of a machine (no job id in it), the installed
-# tools under one key per machine and the hash of the files that pin them, and each job's `.asymptote/cache` store under its
-# groups and the hash of those files, this workflow, the toolchains and the helper scripts, so any of them changing opens an
-# empty store. A pull request that edits one of them starts cold, once. A job whose answer stands on state outside the
-# repository keeps no store: release-resolution (crates.io's live index), api (the newest release tag) and the pull-request job
-# (the event). The bench job keeps none either: asymptote reuses a tool's result without the receipts its run wrote, and the
-# upload requires the receipts, so every bench tool runs in full. Each job is a machine, the toolchains (every sample's among
-# them: a sample whose toolchain is missing fails its test), `tools/install.py`, which installs every tool the checks run at the
-# version declared for it, prebuilt, and one `asymptote check` call. The `gate` job waits for every other and fails when one
-# failed or was cancelled, or was skipped but the ones the `changes` job's `skips` names. A draft pull request runs no check:
-# every job but `gate` is skipped until it is ready for review, and `gate` runs and fails, since GitHub counts a skipped required
-# check as passing. `gate` is the one verdict: a pull request merges only after the `gate` of a run on its head commit passed, by
-# process (no repository rule enforces it). The commit gate stays `asymptote check --hook pre-commit`, the git hook `asymptote
-# init` installs, which runs the products' `lint` groups and the root's `repository` group.
+# Pull requests check product directories changed since the merge base. A push to main checks its before-to-after range.
+# The root checks and required PR verdict run independently of product selection. A manual run selects one product.
+# Each product calls check-product.yml for its Linux and platform jobs. Ryo also runs its Python release check and bench.
+# On main, a product releases after its own checks and the common checks succeed. An unpublished Ryo dependency can
+# hold Tastemaker's release until the required version publishes. Other products can release independently.
+# A draft PR receives a failing verdict until it is ready for review.
 name: check
 on:
   # `edited` too: an edited title starts a run, so the pull-request job checks the title the pull request now has. A draft runs
@@ -53,8 +30,7 @@ env:
 concurrency:
   group: check-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ inputs.product }}
   # A newer push to a pull request, or a newer hand run, cancels the one in progress; a merge to main never cancels the run
-  # seeding the stores, and each commit has a group of its own, so no pending run is replaced: the release starts on each run's
-  # green `gate`, and a commit with no run would never release.
+  # seeding the stores. Each main commit has its own group so its eligible product releases can finish.
   cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
   # Determine changed product roots from the event's immutable endpoints with full Git history.

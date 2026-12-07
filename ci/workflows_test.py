@@ -586,6 +586,10 @@ def draft_problems(name: str, workflow: dict) -> list[str]:
                 found.append(f"{name} skips {job_name} on a draft pull request, which GitHub counts as a pass")
             elif job.get("steps", [None])[0] != DRAFT_REFUSAL:
                 found.append(f"{name} runs {job_name} on a draft pull request without failing it first")
+        elif job.get("uses") == "./.github/workflows/release-verified.yml" and (
+            condition == MAIN_PUSH or str(condition or "").startswith(f"{MAIN_PUSH} && ")
+        ):
+            continue  # Exact release caller conditions and dependencies are checked by release_caller_problems.
         elif condition not in skipping and not str(condition or "").startswith(f"({READY}) && "):
             found.append(f"{name} runs {job_name} on a draft pull request")
     return found
@@ -1223,6 +1227,7 @@ RELEASE_ROW_NAMES = [
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("paths,products", [
     (("README.md", ".github/workflows/check.yml", "tools/install.py", "tastemaker.toml"), ()),
+    ((".agents/skills/asymptote/SKILL.md", "tastemaker.toml", "tastemaker.lock"), ()),
     (("crates/ryo/cli/src/main.rs",), ("ryo",)),
     (("crates/asymptote/tastemaker.lock",), ("asymptote",)),
     (("crates/tastemaker/cli/src/main.rs",), ("tastemaker",)),

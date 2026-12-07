@@ -9,9 +9,8 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --base=origin/main --head=HEAD
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the products check.yml's Linux job runs; `rows`,
-the release's check rows, each a product and a row; `skips`, the jobs left with nothing to run, which their own conditions skip
-and the gate lets skip. On GitHub Actions it writes the same lines as the step's outputs.
+The command prints the selected products, their matrix rows, allowed skips, and whether
+Tastemaker must wait for Ryo's release. GitHub Actions reads the same values from the step outputs.
 """
 
 from __future__ import annotations

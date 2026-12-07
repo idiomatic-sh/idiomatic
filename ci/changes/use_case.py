@@ -3,16 +3,11 @@
 Pull requests and pushes run the products under crates/<product>/ that changed in the event.
 Repository-level checks run separately. Manual dispatch selects the named product directly.
 
-A checked product runs its Linux job and every row of `CHECK_ROWS`, its release rows among them, so a platform or packaging
-blocker shows on the pull request that brings it. One row waits: a product that builds against another product's tree
-(`builds`) does not resolve its packages afresh from crates.io (`release-resolution`) while that product's version has no tag
-yet (`pending`, the `tag` job's own answer), since the version it needs is published only by the release this check gates
-(ryo-gnv5: Tastemaker on an unreleased ryo held main red, and so held back the release that would publish ryo). The release
-publishes the products one at a time in `PRODUCTS`' order, so the version a product needs is on crates.io before its own
-publish, and the row runs again in every check after the release tags that version.
+Each checked product gets its Linux and platform jobs. When a dependency's version has no tag,
+the dependent package cannot resolve it from crates.io. Its release-resolution row waits, and
+Tastemaker's release waits for Ryo to publish that version. Other products finish independently.
 
-The job's answer is what check.yml's jobs read: the products the Linux job runs, the rows of the release's check, and the jobs
-the gate lets skip because they have nothing to run (`skips`); each product job's condition is that it is not one of them.
+The required gate accepts skips only for product callers the event did not select.
 """
 
 from __future__ import annotations
@@ -44,6 +39,8 @@ CHECK_ROWS: tuple[dict[str, str | bool], ...] = (
 )
 # The row that resolves a product's packages afresh from crates.io, which waits while a product it builds against is unreleased.
 RESOLUTION = "release-resolution"
+
+
 class Refused(Exception):
     """A request the job cannot run, said before any product is named."""
 
