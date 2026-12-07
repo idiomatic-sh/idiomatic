@@ -15,9 +15,9 @@ Keep logic with the code that needs it. Give a shared concept a small interface 
 
 ## Make each operation complete
 
-- Design parameters, stored fields, dependencies, and return values as required by default. A lookup returning all matches naturally returns an empty collection for a missing key. A measured service requires a recorder at construction, even when the chosen implementation does nothing.
-- Before adding an optional value, name the real state its absence represents and the decision a caller makes differently. If a payment can genuinely be pending or settled, model those outcomes explicitly and put the settlement date on the settled outcome. Avoid sentinel values and mode flags that make callers reconstruct the distinction.
-- Preserve the conventions of protocols you implement, such as Rust’s `Iterator::next` returning `None` at exhaustion.
+- In interfaces and contracts we own, all parameters, fields, dependencies, and return values are required. A lookup returning all matches naturally returns an empty collection for a missing key. A measured service requires a recorder at construction, even when the chosen implementation does nothing.
+- When absence changes a caller’s decision, model it as a named domain outcome. For example, represent a payment as `Pending` or `Settled(date)`. Avoid sentinel values and mode flags that make callers reconstruct the distinction.
+- Keep signatures required by an external protocol, such as Rust’s `Iterator::next` returning `None` at exhaustion.
 
 ## Configure dependencies at construction
 
