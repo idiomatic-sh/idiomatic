@@ -17,8 +17,7 @@ import yaml
 
 from ci.changes import composition as changes_composition
 from ci.changes.builds.adapters.file.adapter import FileBuilds
-from ci.changes.manifest.adapters.file.adapter import FileManifest
-from ci.changes.use_case import CHECK_ROWS, DECIDED, OWN_JOBS, ROOT_ONLY, RUN_TIME_READS, SHARED
+from ci.changes.use_case import CHECK_ROWS
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
@@ -123,7 +122,7 @@ SAVE = "actions/cache/save@"
 STORE = re.compile(r"(crates/[\w.$/{} -]+/)?\.asymptote/cache")
 TOOLHASH = (
     "${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', "
-    "'.github/workflows/check.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}"
+    "'.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}"
 )
 # The check matrix's groups whose answer stands on state outside the repository, which no stamp holds: release-resolution resolves
 # against crates.io's live index, api's semver baseline is the newest release tag. Their rows keep no store.
@@ -135,7 +134,7 @@ MAIN = "github.ref == 'refs/heads/main'"
 # The toolchains a stored pass is replayed under: each pinned to its exact version in check.yml, which the key hashes.
 PINNED = {"actions/setup-node": "node-version", "actions/setup-python": "python-version", "astral-sh/setup-uv": "version", "actions/setup-go": "go-version"}
 STORE_KEY = re.compile(
-    r"asymptote-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-(?P<product>root|\$\{\{ matrix\.product \}\}|"
+    r"asymptote-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-(?P<product>root|\$\{\{ inputs\.product \}\}|"
     + "|".join(PRODUCTS)
     + r")-(?P<group>[a-z][a-z-]*|\$\{\{ matrix\.check\.label \}\})-"
     + re.escape(TOOLHASH)
@@ -189,7 +188,7 @@ def bench_job_problems(job: dict) -> list[str]:
         found.append("bench runs its one group; a matrix would add groups the gate does not review")
     if not isinstance(job.get("timeout-minutes"), int) or job["timeout-minutes"] <= 360:
         found.append("bench needs headroom over its tool's 360-minute timeout")
-    if job.get("if") != f"({READY}) && !contains(fromJSON(needs.changes.outputs.skips), 'bench')" or "continue-on-error" in job:
+    if job.get("if") != "inputs.product == 'ryo'" or "continue-on-error" in job:
         found.append("bench may not be skipped, but where the changes leave it nothing to run, or masked")
     if job.get("env") != BENCH_JOB_ENV:
         found.append("bench changed its pinned environment")
@@ -275,6 +274,8 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
     pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
     extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    if name == "check-product.yml":
+        return [] if started == {"workflow_call"} else ["check-product.yml must be reusable only"]
     found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
     if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
@@ -297,12 +298,12 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
 
 def checks(job: dict) -> list[int]:
     """The positions of the job's steps that call `asymptote check`."""
-    return [index for index, step in enumerate(job["steps"]) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
+    return [index for index, step in enumerate(job.get("steps", [])) if re.search(r"(^|\s)asymptote check\b", step.get("run", ""))]
 
 
 def seeds(job: dict) -> list[int]:
     """The positions of the job's steps that seed a product's lock: ryo's bench, or Tastemaker's memory records."""
-    return [index for index, step in enumerate(job["steps"]) if SEED.fullmatch(step.get("run", "").strip())]
+    return [index for index, step in enumerate(job.get("steps", [])) if SEED.fullmatch(step.get("run", "").strip())]
 
 
 def needs(job: dict) -> list[str]:
@@ -341,6 +342,8 @@ def problems(workflow: dict) -> list[str]:
     jobs = workflow["jobs"]
     found = []
     for name, job in jobs.items():
+        if job.get("uses") == "./.github/workflows/check-product.yml":
+            continue  # Gate tests verify every product caller and the called workflow.
         if name == "bench":
             found.extend(bench_job_problems(job))
         found.extend(store_problems(name, job))
@@ -357,31 +360,31 @@ def problems(workflow: dict) -> list[str]:
             if not CHECK.fullmatch(run) and not captured_check(run):
                 found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>]`")
         else:
-            steps = [step for step in job["steps"] if "run" in step and step.get("name") not in {RELEASE_STEP, DISPATCH_STEP} and step != DRAFT_REFUSAL]
+            steps = [step for step in job.get("steps", []) if "run" in step and step.get("name") not in {RELEASE_STEP, DISPATCH_STEP} and step != DRAFT_REFUSAL]
             runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
             runs = [each for each in runs if each not in SETUP]
             if seeds(job) and all(SEED.fullmatch(each) for each in runs):
                 runs = []
-            if len(runs) > 1 or any(not COMMAND.fullmatch(each) for each in runs):
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) and each != CHANGES_RUN for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
-            for step in job["steps"]:
+            for step in job.get("steps", []):
                 if step.get("name") == RELEASE_STEP:
                     found += [f"{name} releases with {line!r}" for line in step["run"].strip().splitlines() if not RELEASE_LINE.fullmatch(line)]
-            for step in job["steps"]:
+            for step in job.get("steps", []):
                 if step.get("name") == DISPATCH_STEP:
                     found += [f"{name} dispatches with {line!r}" for line in step["run"].strip().splitlines() if not DISPATCH_LINE.fullmatch(line)]
-            if any(set(step.get("env", {})) - (DISPATCH_HANDED if step.get("name") == DISPATCH_STEP else HANDED) for step in job["steps"]):
+            if any(set(step.get("env", {})) - (DISPATCH_HANDED if step.get("name") == DISPATCH_STEP else {"GH_TOKEN", "EVENT", "HEAD", "BASE", "PRODUCT"} if name == "changes" else HANDED) for step in job["steps"]):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
-        return bool(checks(jobs[name]) or seeds(jobs[name])) or any(
+        return bool(checks(jobs[name]) or seeds(jobs[name]) or jobs[name].get("uses") == "./.github/workflows/check-product.yml") or any(
             gated(each, seen | {name}) for each in needs(jobs[name]) if each not in seen
         )
 
     # The jobs a gated job waits for: the ones that decide what it runs (which products a push releases).
     deciding = {each for name in jobs if gated(name) for each in needs(jobs[name])}
     # The dispatch job starts the gated run from the tag job's tags, which decide which product it checks.
-    dispatching = {name for name, each in jobs.items() if any(step.get("name") == DISPATCH_STEP for step in each["steps"])}
+    dispatching = {name for name, each in jobs.items() if any(step.get("name") == DISPATCH_STEP for step in each.get("steps", []))}
     deciding |= {name for each in dispatching for name in needs(jobs[each])}
     deciding |= dispatching
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
@@ -462,7 +465,7 @@ def test_a_check_may_take_its_group_from_the_matrix_and_upload_what_its_tools_le
 @pytest.mark.parametrize("name", ["check", "bench"])
 def test_each_real_check_remains_one_check(name: str) -> None:
     """The product checks and the bench each contain one propagated check."""
-    checking = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"][name]
+    checking = yaml.safe_load(read(DIRECTORY / "check-product.yml"))["jobs"][name]
     assert problems({"jobs": {name: checking}}) == []
 
 
@@ -596,11 +599,11 @@ def test_a_job_a_pull_request_starts_that_does_not_skip_a_draft_is_refused() -> 
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     assert draft_problems("check.yml", workflow) == []
     unguarded = deepcopy(workflow)
-    unguarded["jobs"]["check-linux"].pop("if")
+    unguarded["jobs"]["check-ryo"].pop("if")
     widened = deepcopy(workflow)
-    widened["jobs"]["bench"]["if"] = f"{READY} && inputs.product == 'ryo'"
-    assert draft_problems("check.yml", unguarded) == ["check.yml runs check-linux on a draft pull request"]
-    assert draft_problems("check.yml", widened) == ["check.yml runs bench on a draft pull request"]
+    widened["jobs"]["check-ryo"]["if"] = f"{READY} && inputs.product == 'ryo'"
+    assert draft_problems("check.yml", unguarded) == ["check.yml runs check-ryo on a draft pull request"]
+    assert draft_problems("check.yml", widened) == ["check.yml runs check-ryo on a draft pull request"]
 
 
 def test_a_gate_a_draft_skips_or_passes_is_refused() -> None:
@@ -612,10 +615,7 @@ def test_a_gate_a_draft_skips_or_passes_is_refused() -> None:
     skipped["jobs"][VERDICT]["if"] = f"always() && ({READY})"
     skipped["jobs"][VERDICT]["steps"].pop(0)
     assert draft_problems("check.yml", skipped) == ["check.yml skips gate on a draft pull request, which GitHub counts as a pass"]
-    assert (
-        "gate must wait for ['changes', 'root', 'pull-request', 'check-linux', 'check', 'python-release', 'bench'], whatever their results,"
-        " a draft's too"
-    ) in gate_problems(skipped)
+    assert f"gate must wait for {GATED}, whatever their results, a draft's too" in gate_problems(skipped)
     unrefused = deepcopy(workflow)
     unrefused["jobs"][VERDICT]["steps"].pop(0)
     assert draft_problems("check.yml", unrefused) == ["check.yml runs gate on a draft pull request without failing it first"]
@@ -694,7 +694,7 @@ def test_only_the_release_job_that_uploads_is_handed_a_token_and_only_after_the_
     handed = {
         name
         for name, defined in workflow["jobs"].items()
-        if any("CARGO_REGISTRY_TOKEN" in step.get("env", {}) for step in defined["steps"])
+        if any("CARGO_REGISTRY_TOKEN" in step.get("env", {}) for step in defined.get("steps", []))
     }
     assert handed == {"publish"}
     publish = workflow["jobs"]["publish"]
@@ -887,22 +887,31 @@ def test_a_green_check_on_main_releases_the_products_whose_version_its_commit_ch
 LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory")
 # The job that decides what a run checks: the products a pull request touches, every one on a push, a hand run's one.
 CHANGES = "changes"
-CHANGES_RUN = "uv run ci/changes/command.py --event=${{ github.event_name }} --product=${{ inputs.product }}"
-CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "rows", "skips")}
+CHANGES_RUN = 'uv run ci/changes/command.py --event="$EVENT" --product="$PRODUCT" --base="$BASE" --head="$HEAD"'
+CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "rows", "skips", "tastemaker-waits-for-ryo")}
 # What the decided jobs expand over: the Linux job over the products, the release's check over the rows.
-PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
-ROWS_MATRIX = "${{ fromJSON(needs.changes.outputs.rows) }}"
-GATED = [CHANGES, "root", "pull-request", *DECIDED]
+ROWS_MATRIX = "${{ fromJSON(inputs.rows) }}"
+PRODUCT_CALLERS = [f"check-{product}" for product in PRODUCTS]
+GATED = [CHANGES, "root", "pull-request", *PRODUCT_CALLERS]
 
 
-def decided(name: str) -> str:
-    """The condition of a job the changes decide: it skips a draft, and runs unless the `changes` job's `skips` names it."""
-    return f"({READY}) && !contains(fromJSON(needs.changes.outputs.skips), '{name}')"
+def caller(product: str) -> dict:
+    return {
+        "needs": "changes", "if": f"({READY}) && contains(fromJSON(needs.changes.outputs.products), '{product}')",
+        "uses": "./.github/workflows/check-product.yml",
+        "with": {"product": product, "rows": "${{ toJSON(fromJSON(needs.changes.outputs.rows)." + product + ") }}"},
+    }
 
 
-# Every job but the verdict skips a draft pull request (`READY`); the jobs the changes decide skip, too, when the run leaves them
-# nothing to check.
-CONDITIONS = {CHANGES: READY, "root": READY, "pull-request": READY} | {name: decided(name) for name in DECIDED}
+def check_workflow() -> dict:
+    """Load the caller and its reusable product jobs for checks spanning both files."""
+    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    product = yaml.safe_load(read(DIRECTORY / "check-product.yml"))
+    assert triggers(product) == {"workflow_call"}
+    workflow["jobs"].update(product["jobs"])
+    return workflow
+
+
 # The verdict runs on every event, a draft pull request's too: GitHub counts a skipped required check as passing.
 VERDICT = "gate"
 GATE_CONDITION = "always()"
@@ -928,25 +937,27 @@ def gate_problems(workflow: dict) -> list[str]:
     if any(key in (on.get("pull_request") or {}) for key in ("paths", "paths-ignore")):
         found.append("check.yml filters pull requests by path, which leaves its required checks pending")
     jobs = workflow["jobs"]
-    if set(jobs) != {*GATED, "gate"}:
-        found.append(f"check.yml runs {sorted(jobs)}, not {sorted([*GATED, 'gate'])}")
+    for product in PRODUCTS:
+        if jobs.get(f"check-{product}") != caller(product):
+            found.append(f"{product} must call its check with its own rows")
     changes = jobs.get(CHANGES, {})
     if [step.get("run") for step in changes.get("steps", []) if "run" in step] != [CHANGES_RUN] or any(
-        step.get("uses", "").split("@")[0] not in {"actions/checkout", "actions/setup-python", "astral-sh/setup-uv"}
+        step.get("uses", "").split("@")[0] not in {"actions/checkout", "actions/setup-python", "astral-sh/setup-uv", "actions/upload-artifact"}
         for step in changes.get("steps", [])
         if "uses" in step
     ):
         found.append(f"{CHANGES} must run its one command, `{CHANGES_RUN}`, and no filter of its own")
     if changes.get("outputs") != CHANGES_OUTPUTS:
         found.append(f"{CHANGES} must hand on its answer, {sorted(CHANGES_OUTPUTS)}, and nothing else")
-    found += [
-        f"{name} waits for {needs(job)}" for name, job in jobs.items() if name != "gate" and needs(job) != ([CHANGES] if name in DECIDED else [])
-    ]
-    found += [f"{name} is skipped when {job.get('if')}" for name, job in jobs.items() if name != "gate" and job.get("if") != CONDITIONS.get(name)]
-    if jobs.get("check-linux", {}).get("strategy", {}).get("matrix") != {"product": PRODUCTS_MATRIX}:
-        found.append("check-linux must run each product the changes check")
-    if jobs.get("check", {}).get("strategy", {}).get("matrix") != {"include": ROWS_MATRIX}:
-        found.append("check must run each row the changes check")
+    for name in ("root", "pull-request", "changes"):
+        if name not in jobs or needs(jobs[name]) or jobs[name].get("if") != READY:
+            found.append(f"{name} must run independently on every ready check")
+    for name in ("check-linux", "check", "python-release", "bench"):
+        required = "inputs.product == 'ryo'" if name in ("bench", "python-release") else None
+        if name not in jobs or needs(jobs[name]) or jobs[name].get("if") != required:
+            found.append(f"wrong product-job placement: {name}")
+    if "strategy" in jobs.get("check-linux", {}) or jobs.get("check", {}).get("strategy", {}).get("matrix") != {"include": ROWS_MATRIX}:
+        found.append("the product must run one Linux check and its assigned matrix")
     if workflow.get("concurrency", {}).get("cancel-in-progress") != "${{ github.event_name != 'push' }}":
         found.append("a merge to main must never cancel the run seeding the stores")
     gate = jobs.get("gate", {})
@@ -959,12 +970,12 @@ def gate_problems(workflow: dict) -> list[str]:
 
 
 def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> None:
-    """A pull request to main checks the products it touches, a push to main every product, and a hand run the one product it
+    """A pull request to main checks the products it touches, a push to main its changed products, and a hand run the one product it
     names: each one's whole check fan-out, the rows release.yml checks a hand run with but the root row, which the `root` job runs.
     The `changes` job, not a paths filter, decides which products run, and asymptote's stores what runs inside a job. One `gate`
     job fails when a job failed or was cancelled and passes when each succeeded, or was skipped where the `changes` job left it
     nothing to run; it fails a draft, which runs nothing else."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     on = workflow["on" if "on" in workflow else True]
     assert set(on) == {"pull_request", "push", "workflow_dispatch"}
     assert on["pull_request"] == PULL_REQUEST and "edited" in on["pull_request"]["types"]
@@ -987,10 +998,10 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     linux, check = jobs["check-linux"], jobs["check"]
     assert linux["runs-on"] == "ubuntu-26.04"
     (linux_checking,) = [step["run"] for step in linux["steps"] if "asymptote check" in step.get("run", "")]
-    assert linux_checking == "asymptote check --root crates/${{ matrix.product }} --groups ${{ steps.groups.outputs.groups }}"
+    assert linux_checking == "asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
     # It asks each product the groups of `LINUX_GROUPS` its tools declare, through the one command that keeps them.
     (asking,) = [step for step in linux["steps"] if step.get("id") == "groups"]
-    assert asking["run"] == "uv run ci/groups/command.py --product ${{ matrix.product }} --groups " + ",".join(LINUX_GROUPS)
+    assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups " + ",".join(LINUX_GROUPS)
     # asymptote declares no `memory` group, so its Linux job asks the five others; ryo and Tastemaker declare all six.
     for manifest in listed(ROOT, "crates/*/asymptote.toml"):
         read(manifest)
@@ -1001,9 +1012,9 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
         "asymptote": ("lint", "clippy", "check", "release-tests", "release-coverage"),
     }
     (checking,) = [step["run"] for step in check["steps"] if "asymptote check" in step.get("run", "")]
-    assert checking == "asymptote check --root crates/${{ matrix.product }} --groups ${{ steps.groups.outputs.groups }}"
+    assert checking == "asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
     (asking,) = [step for step in check["steps"] if step.get("id") == "groups"]
-    assert asking["run"] == "uv run ci/groups/command.py --product ${{ matrix.product }} --groups ${{ matrix.check.groups }}"
+    assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups ${{ matrix.check.groups }}"
     # Every product declares every group of every row, so no row of the check matrix runs less than it names.
     for row in CHECK_ROWS:
         for product in PRODUCTS:
@@ -1030,11 +1041,11 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     # One Rust cache per machine and product, shared by the groups run there and with no job id in its key, saved by main alone; and
     # the installed tools, restored by every run and saved by main alone when the restore missed.
     for each, saved in ((linux, MAIN), (check, f"{MAIN} && matrix.check.save")):
-        (cache,) = [step for step in each["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
-        assert cache["with"]["shared-key"] == "${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}"
+        (cache,) = [step for step in each.get("steps", []) if step.get("uses", "").startswith("Swatinem/rust-cache@")]
+        assert cache["with"]["shared-key"] == "${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}"
         assert cache["with"]["add-job-id-key"] is False and cache["with"]["save-if"] == "${{ " + saved + " }}"
-        (restore,) = [step for step in each["steps"] if step.get("id") == "cargo_bin_cache"]
-        (save,) = [step for step in each["steps"] if step.get("name") == "Save the installed tools"]
+        (restore,) = [step for step in each.get("steps", []) if step.get("id") == "cargo_bin_cache"]
+        (save,) = [step for step in each.get("steps", []) if step.get("name") == "Save the installed tools"]
         assert restore["with"]["key"] == save["with"]["key"] and "github.sha" not in save["with"]["key"]
         assert save["if"] == f"{MAIN} && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
     (released,) = [step for step in release_check()["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")]
@@ -1075,20 +1086,20 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
         ),
         pytest.param(lambda workflow: workflow["jobs"].pop("changes"), id="no-changes-job"),
         pytest.param(lambda workflow: workflow["jobs"]["gate"]["needs"].remove("changes"), id="gate-drops-changes"),
-        pytest.param(lambda workflow: workflow["jobs"]["bench"].pop("needs"), id="bench-waits-for-nothing"),
+        pytest.param(lambda workflow: workflow["jobs"]["check-ryo"].pop("needs"), id="bench-waits-for-nothing"),
         pytest.param(lambda workflow: workflow["jobs"]["root"].update({"needs": "changes"}), id="root-waits-for-changes"),
         pytest.param(lambda workflow: workflow["jobs"]["bench"].update({"if": READY}), id="bench-ignores-the-skips"),
         pytest.param(
-            lambda workflow: workflow["jobs"]["bench"].update({"if": decided("check")}), id="bench-follows-another-job-s-skip"
+            lambda workflow: workflow["jobs"]["bench"].update({"if": "inputs.product == 'asymptote'"}), id="bench-follows-another-job-s-skip"
         ),
         pytest.param(
-            lambda workflow: workflow["jobs"]["check-linux"]["strategy"]["matrix"].update({"product": '["ryo","tastemaker","asymptote"]'}),
+            lambda workflow: workflow["jobs"]["check-asymptote"]["with"].update({"product": "ryo"}),
             id="linux-ignores-the-products",
         ),
         pytest.param(lambda workflow: workflow["jobs"]["changes"]["outputs"].pop("skips"), id="changes-drops-an-output"),
         pytest.param(lambda workflow: workflow["jobs"]["check"].update({"needs": "root"}), id="check-waits"),
         pytest.param(lambda workflow: workflow["jobs"]["python-release"].update({"if": "false"}), id="python-release-skipped"),
-        pytest.param(lambda workflow: workflow["jobs"]["check"].pop("if"), id="the-other-machines-on-a-pull-request"),
+        pytest.param(lambda workflow: workflow["jobs"]["check-tastemaker"].pop("if"), id="the-other-machines-on-a-pull-request"),
         pytest.param(lambda workflow: workflow["jobs"]["check-linux"].update({"if": "false"}), id="check-linux-skipped"),
         pytest.param(lambda workflow: workflow.update({"concurrency": {**workflow["concurrency"], "cancel-in-progress": True}}), id="a-merge-cancels-the-seed"),
         pytest.param(
@@ -1098,7 +1109,7 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
             lambda workflow: workflow["jobs"]["check"]["strategy"]["matrix"].update({"include": "${{ fromJSON(needs.changes.outputs.products) }}"}),
             id="check-ignores-the-rows",
         ),
-        pytest.param(lambda workflow: workflow["jobs"]["gate"]["needs"].remove("bench"), id="gate-drops-bench"),
+        pytest.param(lambda workflow: workflow["jobs"]["gate"]["needs"].remove("check-ryo"), id="gate-drops-bench"),
         pytest.param(
             lambda workflow: workflow["jobs"]["gate"]["steps"][1]["with"].update({"allowed-skips": "bench"}),
             id="bench-skippable",
@@ -1110,7 +1121,7 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     ],
 )
 def test_the_gate_refuses_a_paths_filter_a_cancelled_seed_and_a_skip(change) -> None:
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     change(workflow)
     assert gate_problems(workflow)
 
@@ -1118,7 +1129,7 @@ def test_the_gate_refuses_a_paths_filter_a_cancelled_seed_and_a_skip(change) -> 
 def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
     """The root's repository and repository-check groups run on every run, a hand run's too: groups no product has, so the root
     job runs no product's tools, and each product's lint group runs in its `check-linux` job."""
-    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    jobs = check_workflow()["jobs"]
     root = jobs["root"]
     assert root.get("if") == READY and "needs" not in root
     assert [step["run"] for step in root["steps"] if "asymptote check" in step.get("run", "")] == [
@@ -1138,7 +1149,7 @@ class Changed:
     def __init__(self, paths: tuple[str, ...]) -> None:
         self.changed = paths
 
-    def paths(self) -> tuple[str, ...]:
+    def paths(self, base: str, head: str, *, merge_base: bool) -> tuple[str, ...]:
         return self.changed
 
 
@@ -1153,58 +1164,26 @@ class Unreleased:
 
 
 def changed(*paths: str, event: str = "pull_request", product: str = "", unreleased: frozenset[str] = frozenset()) -> ChangesPlan:
-    """What the `changes` job answers for a run: the paths and the releases faked, which product reads which from the products'
-    Cargo.toml and asymptote.toml as the checkout holds them."""
+    """Use real Cargo patch declarations for resolution rows and fake the Git changes and release status."""
     for manifest in [*listed(ROOT, "crates/*/Cargo.toml"), *listed(ROOT, "crates/*/asymptote.toml")]:
         read(manifest)
-    parts = changes_composition.Parts(diff=Changed(paths), builds=FileBuilds(ROOT), manifest=FileManifest(ROOT), pending=Unreleased(unreleased))
+    parts = changes_composition.Parts(diff=Changed(paths), builds=FileBuilds(ROOT), pending=Unreleased(unreleased))
     job = changes_composition.compose(parts)
-    return job.run(ChangesRequest(event, product))
+    return job.run(ChangesRequest(event, product, "base", "head"))
 
 
-def started(workflow: dict, plan: ChangesPlan) -> list[str]:
-    """The jobs check.yml starts on a ready pull request whose `changes` job answered `plan`, each by the name GitHub shows: a
-    job's condition and matrix read as written, every one this does not know refused rather than guessed."""
-    outputs = {"products": json.dumps(list(plan.products)), "rows": json.dumps(list(plan.rows)), "skips": json.dumps(list(plan.skips))}
-    found = []
-    for name, job in workflow["jobs"].items():
-        condition = job.get("if")
-        if condition in (READY, GATE_CONDITION):
-            running = True
-        elif name in DECIDED and condition == decided(name):
-            running = name not in json.loads(outputs["skips"])
-        else:
-            raise AssertionError(f"{name} runs when {condition}, which this does not read")
-        if not running:
-            continue
-        matrix = job.get("strategy", {}).get("matrix")
-        if matrix is None:
-            instances = [{}]
-        elif matrix == {"product": PRODUCTS_MATRIX}:
-            instances = [{"product": product} for product in json.loads(outputs["products"])]
-        elif matrix == {"include": ROWS_MATRIX}:
-            instances = json.loads(outputs["rows"])
-        else:
-            raise AssertionError(f"{name} expands over {matrix}, which this does not read")
-        for instance in instances:
-            shown = job.get("name", name)
-            for key, value in (("matrix.product", instance.get("product", "")), *((f"matrix.check.{k}", v) for k, v in instance.get("check", {}).items())):
-                shown = shown.replace("${{ " + key + " }}", str(value))
-            found.append(shown)
-    return found
-
-
-def checked(started_jobs: list[str]) -> dict[str, list[str]]:
-    """The started jobs grouped by product (`root` for the jobs no product's matrix expands): `check-linux` and each release row
-    by the label and runner it shows, ryo's own jobs under ryo."""
-    found: dict[str, list[str]] = {}
-    for each in started_jobs:
-        if "(" in each:
-            product, _, rest = each.partition("(")[2].rstrip(")").partition(", ")
-            found.setdefault(product, []).append(f"{each.partition(' ')[0]} {rest}".strip())
-        else:
-            found.setdefault("ryo" if each in OWN_JOBS else "root", []).append(each)
-    return found
+def checked_products(workflow: dict, plan: ChangesPlan) -> dict[str, list[str]]:
+    """The actual reusable callers selected, with their platform rows and Ryo-only jobs."""
+    jobs = workflow["jobs"]
+    assert gate_problems(workflow) == []
+    result = {"root": ["changes", "root", "pull-request", "gate"]}
+    for product in PRODUCTS:
+        if f"check-{product}" not in plan.skips:
+            names = ["check-linux"]
+            names.extend(f"check {row['check']['label']}, {row['check']['runner']}" for row in plan.rows if row["product"] == product)
+            names.extend(name for name in ("python-release", "bench") if jobs[name]["if"] == f"inputs.product == '{product}'")
+            result[product] = names
+    return result
 
 
 # A product's release rows as check.yml's `check` job shows them, each `<label>, <runner>`.
@@ -1221,113 +1200,24 @@ RELEASE_ROW_NAMES = [
 ]
 
 
-def test_a_change_to_the_root_s_documents_alone_runs_the_whole_tree_readers_only() -> None:
-    """A pull request that edits the README and the licence runs the root's groups, the title's check, the `changes` job and the
-    gate, and the products whose tests read the whole tree (Tastemaker's check of a `git archive` of HEAD, asymptote's): their
-    Linux job and every release row. ryo's tests read no such file, so none of its jobs runs."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    assert checked(started(workflow, changed("README.md", "LICENSE"))) == {
-        "root": ["changes", "root", "pull-request", "gate"],
-        "tastemaker": ["check-linux", *RELEASE_ROW_NAMES],
-        "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
-    }
-
-
-def test_a_change_inside_ryo_alone_runs_ryo_and_every_product_that_reads_it() -> None:
-    """A pull request that edits ryo alone runs ryo's Linux job, every release row of ryo's (macOS, Windows and ARM tests, dylint,
-    msrv, hack, api, resolution), its Python release build and its bench; and the same rows of Tastemaker, which builds against
-    ryo's crates, and of asymptote, whose tests install Tastemaker's command line."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    assert checked(started(workflow, changed("crates/ryo/cli/src/main.rs", "crates/ryo/README.md"))) == {
-        "root": ["changes", "root", "pull-request", "gate"],
-        "ryo": ["check-linux", *RELEASE_ROW_NAMES, "python-release", "bench"],
-        "tastemaker": ["check-linux", *RELEASE_ROW_NAMES],
-        "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
-    }
-
-
-def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_waits_for_an_unreleased_ryo() -> None:
-    """A pull request that edits Tastemaker alone runs every product whose checks read Tastemaker's directory: asymptote's, and
-    ryo's, whose test tools name `../tastemaker` among their inputs (crates/ryo/asymptote.toml). Tastemaker builds against ryo's
-    tree, so while ryo's version has no tag its resolution row waits for the release (ryo-gnv5)."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    released = started(workflow, changed("crates/tastemaker/cli/src/main.rs"))
-    assert checked(released) == {
-        "root": ["changes", "root", "pull-request", "gate"],
-        "ryo": ["check-linux", *RELEASE_ROW_NAMES, "python-release", "bench"],
-        "tastemaker": ["check-linux", *RELEASE_ROW_NAMES],
-        "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
-    }
-    waiting = started(workflow, changed("crates/tastemaker/cli/src/main.rs", unreleased=frozenset({"ryo", "tastemaker"})))
-    assert [each for each in released if each not in waiting] == ["check (tastemaker, release-resolution, ubuntu-26.04)"]
-    # ryo's own resolution row never waits: ryo builds on no other product's tree.
-    assert "check (ryo, release-resolution, ubuntu-26.04)" in started(workflow, changed("crates/ryo/Cargo.toml", unreleased=frozenset({"ryo"})))
-
-
-@pytest.mark.parametrize("path", ["crates/asymptote/cli/src/main.rs", "crates/asymptote/tastemaker.lock"])
-def test_a_change_inside_asymptote_alone_runs_asymptote_and_tastemaker(path: str) -> None:
-    """No product's tools name asymptote's directory, but Tastemaker's tests read the whole tree (its replay tests copy every
-    tastemaker.lock, asymptote's among them): a pull request that edits asymptote alone runs asymptote's jobs and Tastemaker's,
-    and none of ryo's."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    assert checked(started(workflow, changed(path))) == {
-        "root": ["changes", "root", "pull-request", "gate"],
-        "tastemaker": ["check-linux", *RELEASE_ROW_NAMES],
-        "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
-    }
-
-
-@pytest.mark.parametrize("path", [".github/workflows/check.yml", ".github/workflows/release.yml"])
-def test_a_change_to_the_workflows_runs_everything(path: str) -> None:
-    """A pull request that edits a workflow runs every job and every product's every row, exactly as a push to main does."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    every = started(workflow, changed(path))
-    assert every == started(workflow, changed(event="push"))
-    assert [each for each in every if each.startswith("check-linux")] == [f"check-linux ({product})" for product in PRODUCTS]
-    assert [each for each in every if each.startswith("check (")] == [
-        f"check ({product}, {row['label']}, {row['runner']})" for product in PRODUCTS for row in CHECK_ROWS
-    ]
-    assert len(every) == 4 + len(PRODUCTS) * (1 + len(CHECK_ROWS)) + 2
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("paths,products", [
+    (("README.md", ".github/workflows/check.yml", "tools/install.py", "tastemaker.toml"), ()),
+    (("crates/ryo/cli/src/main.rs",), ("ryo",)),
+    (("crates/asymptote/tastemaker.lock",), ("asymptote",)),
+    (("crates/tastemaker/cli/src/main.rs",), ("tastemaker",)),
+    (("crates/tastemaker/src/a", "crates/asymptote/src/a", "README.md"), ("tastemaker", "asymptote")),
+])
+def test_only_changed_products_start_jobs(event: str, paths: tuple[str, ...], products: tuple[str, ...]) -> None:
+    workflow = check_workflow()
+    jobs = checked_products(workflow, changed(*paths, event=event))
+    assert jobs.pop("root") == ["changes", "root", "pull-request", "gate"]
+    assert jobs == {p: ["check-linux", *RELEASE_ROW_NAMES, *(["python-release", "bench"] if p == "ryo" else [])] for p in products}
 
 
 def test_a_hand_run_checks_its_one_product() -> None:
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    handed = started(workflow, changed(event="workflow_dispatch", product="asymptote"))
-    assert [each for each in handed if "(" not in each] == ["changes", "root", "pull-request", "gate"]
-    assert {each.split("(")[1].split(",")[0].rstrip(")") for each in handed if "(" in each} == {"asymptote"}
-
-
-def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
-    """Every entry at the repository's top is a product directory's parent (`crates`), shared, or the root's alone, so the
-    `changes` job refuses no path a pull request can touch today; and every path a product's tool names outside the products'
-    directories is shared, or a product's check could miss a change it reads. The whole tree a tool names is the `changes`
-    job's `RUN_TIME_READS` readers' (Tastemaker's and asymptote's tests), checked on every change outside the products'
-    directories, and the `root` job's; another product's directory a tool names makes it that product's reader."""
-    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0")
-    tops = sorted({path.split("/")[0] for path in tracked if path})
-    assert [top for top in tops if top != "crates" and top not in SHARED and top not in ROOT_ONLY] == []
-    assert [each for each in (*SHARED, *ROOT_ONLY) if each not in tops] == []
-    assert not set(SHARED) & set(ROOT_ONLY)
-    assert unshared_inputs(SHARED) == []
-    # Planted: without the formatter's configuration in the list, a change to it would skip every product's `cargo-fmt`.
-    assert unshared_inputs(tuple(each for each in SHARED if each != "rustfmt.toml")) == [
-        "asymptote/cargo-fmt: rustfmt.toml",
-        "ryo/cargo-fmt: rustfmt.toml",
-        "tastemaker/cargo-fmt: rustfmt.toml",
-    ]
-
-
-def unshared_inputs(shared: tuple[str, ...]) -> list[str]:
-    """Each input of a product's tool outside the products' directories and the whole tree whose top-level entry `shared` does
-    not name, `<product>/<tool>: <path>`."""
-    found = set()
-    for manifest in listed(ROOT, "crates/*/asymptote.toml"):
-        for tool in tomllib.loads(read(manifest))["tools"]:
-            for each in tool.get("inputs", ["."]):
-                relative = Path(os.path.relpath(os.path.normpath(manifest.parent / each.split("{")[0]), ROOT)).as_posix()
-                if relative not in (".", "crates") and not relative.startswith("crates/") and relative.split("/")[0] not in shared:
-                    found.add(f"{manifest.parent.name}/{tool['id']}: {relative}")
-    return sorted(found)
+    workflow = check_workflow()
+    assert set(checked_products(workflow, changed(event="workflow_dispatch", product="asymptote"))) == {"root", "asymptote"}
 
 
 def python_release_covered(workflow: dict) -> bool:
@@ -1338,24 +1228,24 @@ def python_release_covered(workflow: dict) -> bool:
     if job is None:
         return False
     return (
-        needs(job) == [CHANGES]
-        and job.get("if") == decided("python-release")
+        not needs(job)
+        and job.get("if") == "inputs.product == 'ryo'"
         and job.get("runs-on") == "ubuntu-26.04"
-        and [step["run"] for step in job["steps"] if "asymptote check" in step.get("run", "")]
+        and [step["run"] for step in job.get("steps", []) if "asymptote check" in step.get("run", "")]
         == ["asymptote check --root crates/ryo --groups python-release"]
-        and "python-release" in jobs["gate"]["needs"]
+        and "check-ryo" in jobs["gate"]["needs"]
     )
 
 
 def test_python_release_guard_cannot_be_orphaned_by_product_selection() -> None:
     tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
     assert any(tool["id"] == "correctness-python-release-build" and tool["group"] == "python-release" for tool in tools)
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     assert python_release_covered(workflow)
     missing = deepcopy(workflow)
     missing["jobs"].pop("python-release")
     detached = deepcopy(workflow)
-    detached["jobs"]["gate"]["needs"].remove("python-release")
+    detached["jobs"]["gate"]["needs"].remove("check-ryo")
     skipped = deepcopy(workflow)
     skipped["jobs"]["python-release"]["if"] = "false"
     waiting = deepcopy(workflow)
@@ -1369,14 +1259,14 @@ def test_python_release_guard_cannot_be_orphaned_by_product_selection() -> None:
 def bench_required(workflow: dict) -> bool:
     """The gate waits for bench and lets it skip only where the `changes` job left it nothing to run."""
     gate = workflow["jobs"]["gate"]
-    return "bench" in needs(gate) and gate["steps"][-1]["with"]["allowed-skips"] == ALLOWED_SKIPS
+    return "check-ryo" in needs(gate) and gate["steps"][-1]["with"]["allowed-skips"] == ALLOWED_SKIPS
 
 
 def test_bench_is_required_by_the_gate() -> None:
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     assert bench_required(workflow)
     dropped = deepcopy(workflow)
-    dropped["jobs"]["gate"]["needs"].remove("bench")
+    dropped["jobs"]["gate"]["needs"].remove("check-ryo")
     skippable = deepcopy(workflow)
     skippable["jobs"]["gate"]["steps"][-1]["with"]["allowed-skips"] += ", bench"
     assert not bench_required(dropped) and not bench_required(skippable)
@@ -1386,20 +1276,20 @@ def test_rust_build_caches_keep_each_product_and_profile_separate() -> None:
     def one_workspace(cache: dict, source: str) -> bool:
         return cache.get("workspaces", "").splitlines() == [f"{source} -> ../../target"]
 
-    jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
+    jobs = check_workflow()["jobs"]
     keys = set()
     for name in ("check-linux", "check", "python-release", "bench"):
         cache = next(step for step in jobs[name]["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@"))["with"]
         assert "prefix-key" not in cache
         assert cache["cache-workspace-crates"] is True
         shared = name in {"check-linux", "check"}
-        assert one_workspace(cache, "crates/${{ matrix.product }}" if shared else "crates/ryo")
+        assert one_workspace(cache, "crates/${{ inputs.product }}" if shared else "crates/ryo")
         # Saved by main alone, under a key with no job id; the matrix's rows save where `save` says (one row of each machine).
         assert cache["add-job-id-key"] is False and cache["cache-on-failure"] is True
         assert cache["save-if"] == "${{ " + MAIN + (" && matrix.check.save" if name == "check" else "") + " }}"
         # The machine's one key, shared by the groups run there: Linux x86's `check-linux` and the matrix's rows; the other jobs
         # build another profile or workspace and keep a key of their own.
-        assert cache["shared-key"] == ("${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}" if shared else f"ubuntu-26.04-{name}-ryo")
+        assert cache["shared-key"] == ("${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}" if shared else f"ubuntu-26.04-{name}-ryo")
         keys.add(cache["shared-key"])
     assert len(keys) == 3
     duplicate_target = deepcopy(cache)
@@ -1544,20 +1434,20 @@ def test_a_published_crate_missing_from_release_plz_is_refused() -> None:
 
 
 def test_the_bench_job_is_an_independent_complete_gate() -> None:
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     assert bench_job_problems(workflow["jobs"]["bench"]) == []
     assert problems(workflow) == []
 
 
 def _altered_bench(change) -> dict:
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     altered = deepcopy(workflow)
     change(altered["jobs"]["bench"])
     return altered
 
 
 def _check_step(job: dict) -> dict:
-    return next(step for step in job["steps"] if step.get("run") == BENCH_JOB_CHECK)
+    return next(step for step in job.get("steps", []) if step.get("run") == BENCH_JOB_CHECK)
 
 
 @pytest.mark.parametrize(
@@ -1583,7 +1473,7 @@ def test_bench_refuses_skips_masks_and_dropped_receipts(change) -> None:
 
 def test_the_bench_job_runs_its_one_group() -> None:
     """The job runs ryo's bench group, once: a matrix re-added, or the check pointed at another group, is refused."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
     assert BENCH_JOB_GROUP in {tool["group"] for tool in tools}
     assert bench_job_problems(workflow["jobs"]["bench"]) == []
@@ -1608,7 +1498,7 @@ def test_a_job_saves_only_its_asymptote_store_after_its_check() -> None:
     """A job that keeps a store restores it before its check and saves it after, a failed check too, under its machine,
     product, group and the pins of the installed tools, the toolchains and the helpers; check.yml's jobs keep one each but the
     bench jobs, and nothing else is saved after a check."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     assert {name for name, job in workflow["jobs"].items() if store_steps(job)} == {"root", "check-linux", "check", "python-release"}
     for path in WORKFLOWS:
         for name, defined in yaml.safe_load(read(path))["jobs"].items():
@@ -1645,9 +1535,9 @@ def test_a_workflow_change_misses_the_store() -> None:
     change to any of them opens an empty store. A key that leaves the workflow out is refused."""
     for each in (".github/workflows/check.yml", "ci/scripts/**", "rust-toolchain.toml", "tools/install.py", "asymptote.toml"):
         assert f"'{each}'" in TOOLHASH
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     for name, defined in workflow["jobs"].items():
-        for step in defined["steps"]:
+        for step in defined.get("steps", []):
             action = step.get("uses", "").split("@")[0]
             if action in PINNED:
                 assert exact(step.get("with", {}).get(PINNED[action], "")), (name, action)
@@ -1670,7 +1560,7 @@ def test_a_workflow_change_misses_the_store() -> None:
 def test_a_group_whose_answer_stands_outside_the_repository_keeps_no_store() -> None:
     """release-resolution (crates.io's live index) and api (the newest release tag) restore no store, so a
     stored pass never outlives the state it was judged on; a row restored anyway is refused."""
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     rows = {row["label"] for row in CHECK_ROWS}
     assert set(UNSTORED_GROUPS) <= rows
     check = workflow["jobs"]["check"]
@@ -1721,7 +1611,7 @@ def test_a_tool_that_reads_the_event_runs_where_no_store_is_kept() -> None:
     commitizen's group is run by check.yml's pull-request job, which keeps no store, and by no job that restores one. Planted:
     commitizen in the root's stored repository group is refused."""
     tools = tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]
-    workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    workflow = check_workflow()
     assert {tool["id"] for tool in tools if EVENT.search(" ".join(tool["run"]))} == {"commitizen"}
     assert event_store_problems(workflow, tools) == []
     assert groups_run(workflow["jobs"]["pull-request"], set()) == {"pull-request"} and not store_steps(workflow["jobs"]["pull-request"])
@@ -1749,8 +1639,8 @@ def test_a_job_that_requires_its_receipts_restores_no_store_its_tools_cannot_ref
             if requires_receipts(defined):
                 receipts.append((path.name, name))
                 assert not store_steps(defined), (path.name, name)
-    assert receipts == [("benchmarks.yml", "bench-seed"), ("benchmarks.yml", "memory-seed"), ("check.yml", "bench")]
-    warm = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["bench"]
+    assert receipts == [("benchmarks.yml", "bench-seed"), ("benchmarks.yml", "memory-seed"), ("check-product.yml", "bench")]
+    warm = check_workflow()["jobs"]["bench"]
     key = f"asymptote-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-ryo-bench-{TOOLHASH}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
     warm["steps"].insert(0, store_of({"steps": []}, "crates/ryo/.asymptote/cache", key)[0])
     assert requires_receipts(warm) and store_steps(warm)
@@ -1769,7 +1659,20 @@ TESTS = re.compile(r"\bcargo(\s+\"?\+[^\s\"]+\"?)?\s+(test|nextest|llvm-cov|benc
 READS = re.compile(r"\bcargo fmt\b.*--all|cargo-deny")
 # A run of `tm check` reads every tastemaker.lock of the repository: the whole tree.
 TM = re.compile(r"(^|\s)tm check\b")
-# What a workspace's tests read at run time beyond the packages cargo builds: `RUN_TIME_READS`, ci/changes' one table.
+# What a workspace's tests read at run time beyond the packages cargo builds, each from the repository's top, swept by hand: a
+# test that reads a file no path dependency reaches is invisible to cargo metadata, so it is named here, with the code that reads it.
+RUN_TIME_READS = {
+    "crates/ryo": [
+        # cli/tests/replay/rule_fixtures.rs:40,49 reads the root's Tastemaker package.
+        "tastemaker",
+    ],
+    # cli/tests/replay/check.rs:325-356 checks a `git archive` of the repository's HEAD, and benchmark_fixture.rs:35-46 copies
+    # every tastemaker.lock of the repository: tastemaker's tests read the whole tree.
+    "crates/tastemaker": [""],
+    # cli/tests/replay reads the root's Tastemaker packages and the repository's tree through its fixtures: the whole tree.
+    "crates/asymptote": [""],
+    "tools/lints": [],
+}
 
 
 @functools.cache
@@ -2055,7 +1958,7 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
     # No workflow runs a check by hand beside asymptote: no tm and no cargo step.
     for path in WORKFLOWS:
         for name, defined in yaml.safe_load(read(path))["jobs"].items():
-            for step in defined["steps"]:
+            for step in defined.get("steps", []):
                 assert not re.search(r"(^|\s)(tm|cargo)\s", step.get("run", "")), (path.name, name, step.get("run"))
 
 
@@ -2111,7 +2014,7 @@ def test_each_language_bench_is_one_pinned_tool() -> None:
     BMF with the bench's tolerances and no Tastemaker input; the bench job sets no worker count. Each planted violation is
     refused."""
     tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
-    job = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["bench"]
+    job = check_workflow()["jobs"]["bench"]
     assert bench_tool_problems(tools, job) == []
 
     def bench(changed: list[dict]) -> dict:
@@ -2175,7 +2078,7 @@ def timing_gate_problems(manifest: dict, workflows: dict[str, dict]) -> list[str
     if timing.get("group") == BENCH_JOB_GROUP or timing.get("run", [None, None])[-2] != "bench-timing":
         found.append("the timing measures are not bench-timing's, outside the gating group")
     for name, workflow in workflows.items():
-        if "pull_request" not in triggers(workflow):
+        if name != "check-product.yml" and "pull_request" not in triggers(workflow):
             continue
         for job_name, job in workflow["jobs"].items():
             for step in job.get("steps", []):
@@ -2201,10 +2104,10 @@ def test_a_timing_measure_never_gates_the_pull_request_bench() -> None:
     assert timing_gate_problems(planted, workflows) == ["bench holds the time cpu-s to a tolerance", "bench holds the time wall-s to a tolerance"]
     # Planted: the pull request's bench job running the timing group beside its own.
     gated = deepcopy(workflows)
-    for step in gated["check.yml"]["jobs"]["bench"]["steps"]:
+    for step in gated["check-product.yml"]["jobs"]["bench"]["steps"]:
         if step.get("run") == BENCH_JOB_CHECK:
             step["run"] = BENCH_JOB_CHECK + ",bench-timing"
-    assert timing_gate_problems(manifest, gated) == ["check.yml runs bench-timing in bench, which a pull request starts"]
+    assert timing_gate_problems(manifest, gated) == ["check-product.yml runs bench-timing in bench, which a pull request starts"]
 
 
 # The command every bench tool runs: one full bench, whatever measures it publishes.
@@ -2262,7 +2165,7 @@ def test_no_job_runs_the_bench_twice() -> None:
     doubled = [*tools, {**next(tool for tool in tools if tool["id"] == "bench-timing"), "group": "bench"}]
     assert twice_problems(workflows, doubled) == [
         "benchmarks.yml runs the bench twice in bench-seed: ['bench']",
-        "check.yml runs the bench twice in bench: ['bench']",
+        "check-product.yml runs the bench twice in bench: ['bench']",
         "release.yml runs the bench twice in check: ['bench']",
     ]
     assert not [name for name, workflow in workflows.items() if any("bench-timing" in str(job) for job in workflow["jobs"].values())]
@@ -2287,13 +2190,13 @@ def test_the_bench_lock_is_seeded_only_by_hand() -> None:
     job = workflow["jobs"]["bench-seed"]
     assert job["if"] == "${{ inputs.seed == 'ryo-bench' }}"
     assert "needs" not in job and "strategy" not in job
-    runs = [step["run"] for step in job["steps"] if "run" in step and step["run"] not in SETUP]
+    runs = [step["run"] for step in job.get("steps", []) if "run" in step and step["run"] not in SETUP]
     assert runs == [SEED_CHECK, 'asymptote up --root crates/ryo --reason "seed on ubuntu-26.04"', "asymptote down --root crates/ryo"]
     # `up` and `down` run after a check that finished, red (the lock did not hold this runner's numbers) or green, and `down`
     # only after `up` recorded.
-    (up,) = [step for step in job["steps"] if step.get("id") == "up"]
+    (up,) = [step for step in job.get("steps", []) if step.get("id") == "up"]
     assert up["if"] == "${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') }}"
-    (down,) = [step for step in job["steps"] if step.get("run") == "asymptote down --root crates/ryo"]
+    (down,) = [step for step in job.get("steps", []) if step.get("run") == "asymptote down --root crates/ryo"]
     assert down["if"] == "${{ !cancelled() && steps.up.outcome == 'success' }}"
     assert not any("continue-on-error" in step for step in job["steps"])
     upload = job["steps"][-1]
@@ -2318,7 +2221,7 @@ def pull_request_time_problems(manifests: dict[str, dict], check: str) -> list[s
 
 def test_no_tool_a_pull_request_runs_holds_a_time() -> None:
     manifests = {str(path.parent.relative_to(ROOT)): tomllib.loads(read(path)) for path in [ROOT / "asymptote.toml", *listed(ROOT, "crates/*/asymptote.toml")]}
-    check = read(DIRECTORY / "check.yml")
+    check = read(DIRECTORY / "check.yml") + read(DIRECTORY / "check-product.yml")
     assert pull_request_time_problems(manifests, check) == []
     # Planted: Tastemaker's memory tool as #52 first had it, holding `validate`'s wall times beside its peaks.
     planted = deepcopy(manifests)

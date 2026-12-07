@@ -4,48 +4,41 @@
 from __future__ import annotations
 
 from ci.changes import command, composition
-from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakeManifest, FakePending
+from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakePending
 
 
 def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> composition.UseCase:
     return composition.compose(
-        composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), manifest=FakeManifest(), pending=FakePending(unreleased))
+        composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), pending=FakePending(unreleased))
     )
 
 
 def test_a_pull_request_s_products_rows_and_skips_are_printed(capsys, monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    assert command.run(["--event=pull_request", "--product="], job("README.md")) == 0
+    assert command.run(["--event=pull_request", "--base=x", "--head=y"], job("README.md")) == 0
     printed, said = capsys.readouterr()
-    lines = printed.splitlines()
-    assert said == ""
-    assert lines[0] == 'products=["tastemaker","asymptote"]'
-    assert lines[1].startswith('rows=[{"product":"tastemaker","check":{"runner":"ubuntu-26.04","groups":"release-clippy",')
-    assert lines[1].count('"product":"tastemaker"') == lines[1].count('"product":"asymptote"') == 9
-    assert lines[2:] == ['skips=["python-release","bench"]']
+    assert not said
+    assert printed.splitlines() == [
+        "products=[]", "rows={}", 'skips=["check-ryo","check-tastemaker","check-asymptote"]', "tastemaker-waits-for-ryo=false"
+    ]
 
 
-def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) -> None:
+def test_on_github_actions_the_plan_is_the_step_output(tmp_path, monkeypatch):
+    import json
     output = tmp_path / "output"
-    output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert command.run(["--event=workflow_dispatch", "--product=tastemaker"], job(unreleased=frozenset({"ryo"}))) == 0
-    lines = output.read_text().splitlines()
-    assert lines[0] == "before=1"
-    assert lines[1] == 'products=["tastemaker"]'
-    assert lines[2].startswith(
-        'rows=[{"product":"tastemaker","check":{"runner":"ubuntu-26.04","groups":"release-clippy","label":"release-clippy",'
-    )
-    assert '"release-resolution"' not in lines[2]
-    assert lines[3:] == ['skips=["python-release","bench"]']
+    values = {key: json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text().splitlines())}
+    assert values["products"] == ["tastemaker"]
+    assert values["skips"] == ["check-ryo", "check-asymptote"]
+    assert values["tastemaker-waits-for-ryo"]
+    assert {r["check"]["label"] for r in values["rows"]["tastemaker"]} == {
+        "release-clippy", "api", "check-tests", "release-msrv", "release-dylint", "release-hack",
+    }
 
 
-def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkeypatch) -> None:
+def test_invalid_event_range_writes_nothing(tmp_path, monkeypatch):
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    assert command.run(["--event=pull_request"], job("docs/guide.md")) == 2
-    assert capsys.readouterr() == (
-        "",
-        "changes: docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
-    )
+    assert command.run(["--event=push"], job()) == 2
     assert not output.exists()

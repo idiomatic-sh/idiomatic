@@ -6,7 +6,7 @@
 
 It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
 
-    uv run ci/changes/command.py --event=pull_request --product=
+    uv run ci/changes/command.py --event=pull_request --base=origin/main --head=HEAD
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
 It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the products check.yml's Linux job runs; `rows`,
@@ -36,21 +36,29 @@ def parse(argv: list[str]) -> Request:
     parser = argparse.ArgumentParser(prog="ci/changes/command.py", description=__doc__.splitlines()[0])
     parser.add_argument("--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch")
     parser.add_argument("--product", default="", help="a hand run's product, a directory under crates/")
+    parser.add_argument("--base", default="", help="PR base commit or push before SHA")
+    parser.add_argument("--head", default="", help="PR head commit or push after SHA")
     arguments = parser.parse_args(argv)
-    return Request(arguments.event, arguments.product)
+    return Request(arguments.event, arguments.product, arguments.base, arguments.head)
 
 
 def run(argv: list[str], job: UseCase) -> int:
     """Runs `job` as the command line asks and writes what the run checks: 0 when it runs, 2 when the request is refused."""
     try:
-        plan = job.run(parse(argv))
+        request = parse(argv)
+        plan = job.run(request)
     except Refused as refused:
         print(f"changes: {refused}", file=sys.stderr)
         return 2
-    lines = "".join(
-        f"{name}={json.dumps(list(value), separators=(',', ':'))}\n"
-        for name, value in (("products", plan.products), ("rows", plan.rows), ("skips", plan.skips))
-    )
+    outputs = {
+        "products": plan.products,
+        "rows": {product: [row for row in plan.rows if row["product"] == product] for product in plan.products},
+        "skips": plan.skips,
+        "tastemaker-waits-for-ryo": "tastemaker" in plan.products and not any(
+            row["product"] == "tastemaker" and row["check"]["label"] == "release-resolution" for row in plan.rows
+        ),
+    }
+    lines = "".join(f"{name}={json.dumps(value, separators=(',', ':'))}\n" for name, value in outputs.items())
     print(lines, end="")
     # GitHub Actions reads a step's outputs from the file it names in GITHUB_OUTPUT.
     output = os.environ.get("GITHUB_OUTPUT")

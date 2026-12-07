@@ -1,7 +1,8 @@
-"""The `diff` step done through git."""
+"""Read both sides of path moves from the Git commit range supplied by the event."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,20 +10,17 @@ from ci.changes.diff.interface import Diff
 
 
 class GitDiff(Diff):
-    """`diff` through git: a pull request's checkout is the merge GitHub makes of it into its branch, so the paths it changes are
-    the ones that merge changes against its first parent, the branch's newest commit. Renames count twice, as the path removed
-    and the path added, so a file moved out of a product checks that product too."""
+    """Read a PR from its merge base or a push between its original tips."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def paths(self) -> tuple[str, ...]:
+    def paths(self, base: str, head: str, *, merge_base: bool) -> tuple[str, ...]:
+        options = ["--merge-base"] if merge_base else []
         listed = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", *options, "--end-of-options", base, head, "--"],
             cwd=self.root,
             check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
+            stdout=subprocess.PIPE,
         ).stdout
-        return tuple(path for path in listed.split("\0") if path)
+        return tuple(os.fsdecode(path) for path in listed.split(b"\0") if path)

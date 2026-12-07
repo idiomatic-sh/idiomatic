@@ -6,8 +6,8 @@ import typing
 
 
 class Diff(typing.Protocol):
-    """The `diff` step, done one way per adapter: the paths a pull request changes."""
+    """The `diff` step, done one way per adapter: the paths changed in an event."""
 
-    def paths(self) -> tuple[str, ...]:
-        """Every path the pull request adds, changes or removes against the branch it merges into, from the repository's top."""
+    def paths(self, base: str, head: str, *, merge_base: bool) -> tuple[str, ...]:
+        """Added, changed and removed paths between two commits, optionally comparing head to their merge base."""
         ...
