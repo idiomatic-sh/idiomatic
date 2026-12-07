@@ -322,9 +322,7 @@ fn qualifications_report_each_independent_requirement() {
             );
         }
     }
-    assert!(text.contains(
-        "ratio-only\treference-growth-with-slower-4N\tno confirmed regression"
-    ));
+    assert!(text.contains("ratio-only\treference-growth-with-slower-4N\tno confirmed regression"));
     assert!(text.contains("ratio-only\tabsolute-scaling\ttarget missed"));
     assert!(text.contains("uncertain\tabsolute-scaling\tinconclusive"));
 }
