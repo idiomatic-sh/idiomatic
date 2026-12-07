@@ -3,7 +3,7 @@
 The first consumer of the shared instrumentation library is Ryo. A second project must be able to measure its own
 operations with the same library, choose its own counter names and run every library test without checking out Ryo. Ryo
 still needs two kinds of evidence: a reproducible performance comparison for one crate and a profile of a real program
-that passes the same instrument through the entire call path.
+whose composition root injects the same instrument into its measured workers and services.
 
 ## Choose the owner
 
@@ -56,9 +56,9 @@ thread, innermost first.
 
 Ryo table measures one index build. Table declares `rows_in` and `rows_out` and obtains their values from the rows
 processed. The caller chooses those units. A file scanner could instead pass `files_scanned` and `files_skipped`.
-Nothing in the utility recognizes a predefined list of names. Product code owns point placement and passes the
-instrument supplied by its caller, including across a lazy index build. If concurrent callers race, the initializer
-that wins the `OnceLock` records the single build on its caller’s kit. Warm lookups produce no additional build
+Nothing in the utility recognizes a predefined list of names. Product code owns point placement. Each worker receives its instrument at construction, including the service
+that builds its lazy indexes. If concurrent callers race, the initializer that wins the `OnceLock` records the single
+build on its worker’s instrument. Warm lookups produce no additional build
 observation.
 
 Off is the default, has zero-sized start state, and does no recording, allocation, locking or clock reading. The caller
@@ -87,8 +87,8 @@ with the Ryo replay tool. Ordinary table and symbols workload captures stay with
 selected package and its dependencies, without assembling the CLI. Keep the existing rules for matching source roles,
 replay impls and the `Replay` suffix. [Replay contract](profiling.md)
 
-**Whole program.** The Ryo profiler selects the kit at the composition root, carries it through actual calls, and joins
-native observations with the stable point IDs. Wall and thread CPU can be timed for a single case. Heap, hardware
+**Whole program.** The Ryo profiler selects the kit at the composition root, injects it when constructing measured services and
+workers, and joins their observations with the stable point IDs. Wall and thread CPU can be timed for a single case. Heap, hardware
 counters, syscalls and process resources require their specified collectors and attribution scopes. Mark unavailable or
 process-wide evidence explicitly. The linked engine must independently pass its reference workload and perf budgets. An
 isolated replay and Off microbenchmark each answer a narrower question.

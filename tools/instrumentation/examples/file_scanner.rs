@@ -4,34 +4,44 @@ use instrumentation::{
 };
 use std::{fs, io, path::Path};
 
-fn scan(path: &Path, instrument: &impl Instruments) -> io::Result<u64> {
-    let start = instrument.enter(point_literal(b"scanner.directory"));
-    let mut files = 0;
-    let mut skipped = 0;
-    let result = (|| {
-        for entry in fs::read_dir(path)? {
-            if entry?.file_type()?.is_file() {
-                files += 1;
-            } else {
-                skipped += 1;
+struct FileScanner<I> {
+    instruments: I,
+}
+
+impl<I: Instruments> FileScanner<I> {
+    const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    fn scan(&self, path: &Path) -> io::Result<u64> {
+        let start = self.instruments.enter(point_literal(b"scanner.directory"));
+        let mut files = 0;
+        let mut skipped = 0;
+        let result = (|| {
+            for entry in fs::read_dir(path)? {
+                if entry?.file_type()?.is_file() {
+                    files += 1;
+                } else {
+                    skipped += 1;
+                }
             }
-        }
-        Ok(files)
-    })();
-    instrument.leave(
-        start,
-        &[
-            MeasurementCount {
-                name: count_literal(b"files_scanned"),
-                value: files.into(),
-            },
-            MeasurementCount {
-                name: count_literal(b"files_skipped"),
-                value: skipped.into(),
-            },
-        ],
-    );
-    result
+            Ok(files)
+        })();
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: count_literal(b"files_scanned"),
+                    value: files.into(),
+                },
+                MeasurementCount {
+                    name: count_literal(b"files_skipped"),
+                    value: skipped.into(),
+                },
+            ],
+        );
+        result
+    }
 }
 
 // This application prints its own observations without a recording backend.
@@ -60,9 +70,9 @@ fn main() -> io::Result<()> {
         .nth(2)
         .is_some_and(|arg| arg == "--counts")
     {
-        scan(dir, &PrintCounts)?
+        FileScanner::new(PrintCounts).scan(dir)?
     } else {
-        scan(dir, &Off)?
+        FileScanner::new(Off).scan(dir)?
     };
     println!("{files}");
     Ok(())
