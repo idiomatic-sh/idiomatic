@@ -13,6 +13,12 @@ Keep logic with the code that needs it. Give a shared concept a small interface 
 - The provider owns its representation, invariants, and operations whose meaning holds across callers. In a codebase that uses plain records, a provider function can enforce an invariant while the record carries the data.
 - Call a concrete function directly when it fits. When a caller needs an interface, describe the smallest set of operations it relies on. Callers that need the same contract can share it.
 
+## Make each operation complete
+
+- Design parameters, stored fields, dependencies, and return values as required by default. A lookup returning all matches naturally returns an empty collection for a missing key. A measured service requires a recorder at construction, even when the chosen implementation does nothing.
+- Before adding an optional value, name the real state its absence represents and the decision a caller makes differently. If a payment can genuinely be pending or settled, model those outcomes explicitly and put the settlement date on the settled outcome. Avoid sentinel values and mode flags that make callers reconstruct the distinction.
+- Preserve the conventions of protocols you implement, such as Rust’s `Iterator::next` returning `None` at exhaustion.
+
 ## Configure dependencies at construction
 
 Let the code that assembles the application (the composition root) read configuration, choose implementations, and inject the capability each service or adapter needs at construction. A constructor makes that dependency visible. A global or service locator hides it.
