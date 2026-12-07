@@ -325,10 +325,11 @@ def render_bound(b):
     return b.get("outlives", "")
 
 
-def generic_parts(body):
+def generic_parts(body, bounds_as_predicates=False):
     """Render the generic declaration and WHERE predicates from a rustdoc item."""
     data = body.get("generics", {})
     params = []
+    predicates = []
     for param in data.get("params", []):
         kind, values = next(iter(param["kind"].items()))
         name = param["name"]
@@ -338,11 +339,14 @@ def generic_parts(body):
             continue
         bounds = [render_bound(b) for b in values.get("bounds", [])] + values.get("outlives", [])
         if bounds:
-            name += ": " + " + ".join(bounds)
+            bound = name + ": " + " + ".join(bounds)
+            if bounds_as_predicates:
+                predicates.append(bound)
+            else:
+                name = bound
         if values.get("default") is not None:
             name += " = " + render(values["default"])
         params.append(name)
-    predicates = []
     for pred in data.get("where_predicates", []):
         if "bound_predicate" in pred:
             val = pred["bound_predicate"]
@@ -485,7 +489,7 @@ def built_keys_json(path):
         elif kind == "macro" or kind == "proc_macro":
             keys.add(f"macro {own}")
 
-    def fn_key(prefix, body, owner):
+    def fn_key(prefix, body, owner, inherited=()):
         sig = body.get("sig", body.get("decl", {}))
         params = []
         for pname, pty in sig.get("inputs", []):
@@ -498,7 +502,10 @@ def built_keys_json(path):
                     params.append(render(pty))
             else:
                 params.append(render(pty))
-        return nfn(prefix, params, render(sig.get("output")), (owner if LIB in BENCH_LIBS else owner.rsplit("::", 1)[-1]) if owner else None, *generic_parts(body))
+        gen, where = generic_parts(body)
+        if inherited:
+            where = ", ".join(dict.fromkeys([*inherited, *SW.split_top(where)])) if where else ", ".join(inherited)
+        return nfn(prefix, params, render(sig.get("output")), (owner if LIB in BENCH_LIBS else owner.rsplit("::", 1)[-1]) if owner else None, gen, where)
 
     def impl(i, owner):
         it = item(i)
@@ -511,12 +518,20 @@ def built_keys_json(path):
         if b.get("trait") is None:
             if derived:
                 return
+            # Flatten restrictions added by the inherent impl onto each method's signed WHERE clause.
+            # Bounds already declared on the struct/enum are checked on that declaration.
+            target = item(b.get("for", {}).get("resolved_path", {}).get("id"))
+            target_body = next(iter(target["inner"].values())) if target else {}
+            type_bounds = set(SW.split_top(generic_parts(target_body, bounds_as_predicates=True)[1]))
+            impl_bounds = SW.split_top(generic_parts(b, bounds_as_predicates=True)[1])
+            # The benchmark listing preserves impl blocks directly; product listings use method declarations.
+            inherited = [] if LIB in BENCH_LIBS else [bound for bound in impl_bounds if bound and bound not in type_bounds]
             for x in b.get("items", []):
                 mi = item(x)
                 if mi and mi.get("visibility") == "public":
                     (mk, mb), = mi["inner"].items()
                     if mk == "function":
-                        keys.add(fn_key(f"{owner}::{mi['name']}", mb, owner))
+                        keys.add(fn_key(f"{owner}::{mi['name']}", mb, owner, inherited))
                     elif mk == "assoc_const":
                         keys.add(f"const {owner}::{mi['name']}: {nty(render(mb.get('type')), owner)}")
             return

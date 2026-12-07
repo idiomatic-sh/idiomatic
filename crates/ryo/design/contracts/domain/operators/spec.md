@@ -1139,7 +1139,7 @@ Feature: measuring points
 | row 13: frozen prepared set shared by every worker | `PreparedProgram: Send + Sync` | `PreparedProgram` |
 | Upgrade 2: one lowering and merged graph | prepare once per rule at load and per call/language | Python startup and one-worker CPU; fastapi 544,088,380 Ir, zero-file expansion 272,001 calls |
 | Upgrade 4: share prepared records | matcher-free recipes, static tests and literal patterns | fastapi six shards 412 bindings, six vs one within G1; ten-worker prep 0.351 CPU-s; eight benches wall, CPU and heap |
-| Upgrade 6: retain ryo_table::row_lookup::service::from_keys | reuse worker postings; direct reads build nothing | fastapi one-worker CPU; count calls and price against 548,984,111 Ir / 109,162 calls, target about 391 M Ir |
+| Upgrade 6: retain the dense/sparse algorithm in ryo_table::row_lookup::service::IndexBuilder::build | reuse worker postings; direct reads build nothing | fastapi one-worker CPU; count calls and price against 548,984,111 Ir / 109,162 calls, target about 391 M Ir |
 | row 47 (room only): release after last reader | released at `ended()` as build 139 does | `run::service::ended` |
 
 | Mechanism it must not change | Why |

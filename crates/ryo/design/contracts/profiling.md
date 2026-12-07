@@ -333,7 +333,7 @@ Cargo feature for tests. This includes shared fakes, helpers and generic conform
 <td>REQ-PROF-01</td>
 <td>Every public constructor of a service, adapter or use-case implementation whose interface is CROSSED per file, step,
 worker or request MUST take <code>I: Instruments</code> (generic, or its environment's <code>Instruments</code> type),
-never <code>dyn</code>. A measured domain free function receives the kit by reference from its caller.</td>
+at construction. The service owns measurement; its operation accepts only domain inputs.</td>
 <td><code>profiling.py static</code> N49; Tastemaker <code>service-takes-instruments</code></td>
 </tr>
 <tr>
@@ -1033,7 +1033,7 @@ G3 judges each workload total. The landing requires three matched trace passes p
 <tr>
 <td>M1</td>
 <td>The injected instruments (<code>tools/instrumentation</code>): a measured service receives the kit through <code>new</code>
-and a measured domain free function borrows the caller's kit. Each component owns its points
+and retains it for the service lifetime. Ordinary calls supply domain inputs. Each component owns its points
 and calls <code>enter</code>/<code>leave</code> at its typed points; the edges compose
 <code>instrumentation::Off</code> (product, gate, every default build) or the real tools of ryo_profile (metered
 images, tools/profiler, an SDK user's <code>Linter::instrumented</code>); edge prints the METER rows from lines()</td>
@@ -1132,7 +1132,7 @@ engine points use their own crate prefix. No point names a rule; every public it
 <td>per point: calls, thread CPU, wall, self CPU, off-CPU, latency histogram (clock); allocations and bytes
 (allocations); rows in and out (counts); spans (trace); Callgrind collection, perf markers, heap snapshots, hardware
 counters (the other four)</td>
-<td>the caller's kit in the service constructor or domain free function, one <code>&lt;Crate&gt;Point</code> enum;
+<td>the root-selected kit in the measured service constructor, one <code>&lt;Crate&gt;Point</code> enum;
 <code>enter</code>/<code>leave</code> at each point</td>
 <td>the product and gate compose <code>Off</code>: zero-sized service, inline enter returns Unmeasured,
 inline leave/outcome return unit</td>

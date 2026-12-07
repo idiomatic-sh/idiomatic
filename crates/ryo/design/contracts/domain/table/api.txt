@@ -150,17 +150,14 @@ pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_tabl
 pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_table::row_lookup::types::ColumnIndex
 impl core::fmt::Debug for ryo_table::row_lookup::types::ColumnIndex  [hand-written]
-pub fn ryo_table::row_lookup::service::build<I: instrumentation::Instruments>(ryo_table::RowCount, impl Fn(ryo_table::RowNumber) -> ryo_table::IndexKey, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
-# Upgrade 6 moves the existing dense/sparse builder (finish.rs:3854); price its calls after upgrades 1 and 2.
-pub fn ryo_table::row_lookup::service::from_keys<I: instrumentation::Instruments>(ryo_table::RowCount, Vec<ryo_table::IndexKey>, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
+# One key per source row, in order. The iterator supplies the count; upgrade 6 retains the dense/sparse postings and reuse caps.
+pub struct ryo_table::row_lookup::service::IndexBuilder<I>  [derives: Clone, Copy, Debug]
+pub fn ryo_table::row_lookup::service::IndexBuilder::build(&self, impl ExactSizeIterator<Item = ryo_table::IndexKey>, &mut ryo_table::IndexSpare) -> ryo_table::ColumnIndex where I: instrumentation::Instruments
 pub fn ryo_table::row_lookup::service::get(&ryo_table::ColumnIndex, ryo_table::IndexKey) -> ryo_table::MatchedRows<'_>
 pub fn ryo_table::row_lookup::service::give_back(ryo_table::ColumnIndex, &mut ryo_table::IndexSpare)
 pub fn ryo_table::row_lookup::service::key_of(impl Iterator<Item = ryo_table::CellWord>) -> ryo_table::IndexKey
 pub struct ryo_table::row_lookup::types::IndexSpare  [derives: Default]
 impl core::fmt::Debug for ryo_table::row_lookup::types::IndexSpare  [hand-written]
-# `keys`: the spare's key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
-# 139's `IX_SCRATCH.with(take)`, finish.rs:3848), so a fitting warm build reuses retained capacity within the pool caps.
-pub fn ryo_table::row_lookup::service::take_keys(&mut ryo_table::IndexSpare) -> Vec<ryo_table::IndexKey>
 pub struct ryo_table::row_lookup::types::IndexKey  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u64> for ryo_table::row_lookup::types::IndexKey
 impl core::convert::From<ryo_table::row_lookup::types::IndexKey> for u64
@@ -268,13 +265,15 @@ pub use ryo_table::table::types::RowNumber
 pub use ryo_table::table::types::ShapeColumn
 pub use ryo_table::store_factory::interface::StoreFactory
 pub use ryo_table::store_factory::types::WorkerShare
+pub use ryo_table::row_lookup::service::IndexBuilder
 pub use ryo_table::row_lookup::types::ColumnIndex
 pub use ryo_table::row_lookup::types::IndexSpare
 pub use ryo_table::row_lookup::types::IndexKey
 pub use ryo_table::row_key::types::InlineKey
 
 # FACTORIES (not a contract)
-# none: an edge builds nothing here
+# The worker or replay constructs its row lookup service with the root-selected kit.
+pub const fn ryo_table::row_lookup::service::IndexBuilder::new(I) -> Self where I: instrumentation::Instruments
 #
 # `Shape::from`, `ryo_table::table::service::column_number` (the shape's checked read, the one name lookup operators' prep calls),
 # `ryo_table::table::service::word_map` and `ryo_table::table::service::reserved_words` are values' calls. The table service owns word translation;
@@ -331,7 +330,7 @@ pub struct ryo_executor::finish::PoolBudget(usize)  -- the per-worker share of t
 pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes the public `ryo_table::table::service::column_number` on the step's shape
 pub fn ryo_executor::finish::distinct(Table) -> Table  -- Tables::distinct uses the retained seen set or sorted row indices of table_store.rs:151-187; finish.rs:3735-3743 is a separate wide-key algorithm.
 pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows }  -- becomes `ColumnIndex`, fields private (L34)
-pub fn ryo_executor::finish::Index::build_column(usize, fact_view::Column<'_>) -> Index  -- not carried: it reads the store's lent column; the store fills the keys and calls `from_keys` (L34)
+pub fn ryo_executor::finish::Index::build_column(usize, fact_view::Column<'_>) -> Index  -- not carried: it reads the store's lent column; the store iterates the column in source order and calls `build` (L34)
 pub const ryo_executor::finish::IX_CELLS / pub fn ix_u32 / thread_local IX_SCRATCH, IX_KEPT  -- the kept buffers live in `IndexSpare`, held per worker by the index's holder; a private constant (L34)
 pub enum ryo_executor::finish::inline_key::Key / pub const INLINE  -- becomes `InlineKey`, variants and `cells` private; `List` stays operators' (L35)
 pub fn ryo_operators::domain::distinct_rows::service::kept_once(&mut Table)  -- main's same concept; becomes `Tables::distinct` (decision 6)

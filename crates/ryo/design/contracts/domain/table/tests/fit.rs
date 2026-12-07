@@ -1,5 +1,6 @@
 // Compile probes of domain/table: its listed interface used the way the moved code uses it.
 use instrumentation::{Instruments, Off};
+use ryo_table::IndexBuilder;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -26,7 +27,7 @@ struct ProbeTable {
     rows: RowCount,
     indexes: Arc<Vec<OnceLock<ColumnIndex>>>,
     spare: Arc<Mutex<IndexSpare>>,
-    instruments: Off,
+    index_builder: IndexBuilder<Off>,
 }
 
 impl ProbeTable {
@@ -39,7 +40,7 @@ impl ProbeTable {
             rows,
             indexes,
             spare: Arc::default(),
-            instruments: Off,
+            index_builder: IndexBuilder::new(Off),
         }
     }
 }
@@ -110,11 +111,9 @@ impl TableRead for ProbeTable {
                 .spare
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ryo_table::row_lookup::service::build(
-                self.rows,
-                |row| IndexKey::from(u64::from(cursor.at(row))),
+            self.index_builder.build(
+                ordinals(self.rows).map(|row| IndexKey::from(u64::from(cursor.at(row)))),
                 &mut spare,
-                &self.instruments,
             )
         });
         ryo_table::row_lookup::service::get(index, IndexKey::from(u64::from(key)))
@@ -390,22 +389,18 @@ fn index_of<R: TableRead>(
     table: &R,
     columns: &[ColumnNumber],
     spare: &mut IndexSpare,
-    kit: &impl Instruments,
+    indexes: &IndexBuilder<impl Instruments>,
 ) -> ColumnIndex {
     if let [column] = columns {
         let cursor = table.column(*column);
-        return ryo_table::row_lookup::service::build(
-            table.rows(),
-            |row| IndexKey::from(u64::from(cursor.at(row))),
+        return indexes.build(
+            ordinals(table.rows()).map(|row| IndexKey::from(u64::from(cursor.at(row)))),
             spare,
-            kit,
         );
     }
-    ryo_table::row_lookup::service::build(
-        table.rows(),
-        |row| ryo_table::row_lookup::service::key_of(columns.iter().map(|column| table.cell(row, *column))),
+    indexes.build(
+        ordinals(table.rows()).map(|row| ryo_table::row_lookup::service::key_of(columns.iter().map(|column| table.cell(row, *column)))),
         spare,
-        kit,
     )
 }
 
@@ -417,15 +412,15 @@ fn zero_key_postings(i: &ColumnIndex) -> usize {
 /// Ledger L34: an index built from keys a caller filled, read, then its buffers given back
 /// (mirrors `pub fn from_keys(n: usize, keys: Vec<u64>, mut fill: Vec<u32>, mut order: Vec<(u64, u32)>) -> Index {`
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3854).
-fn recycled(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare, kit: &impl Instruments) -> usize {
-    let index = ryo_table::row_lookup::service::from_keys(rows, keys, spare, kit);
+fn recycled(keys: Vec<IndexKey>, spare: &mut IndexSpare, indexes: &IndexBuilder<impl Instruments>) -> usize {
+    let index = indexes.build(keys.into_iter(), spare);
     let found = ryo_table::row_lookup::service::get(&index, IndexKey::from(1)).0.len();
     ryo_table::row_lookup::service::give_back(index, spare);
     found
 }
 
 /// Convert each indexed ordinal, preserving the last row of a full u32 address space (finish.rs:3854).
-fn ordinals(count: RowCount) -> impl DoubleEndedIterator<Item = RowNumber> {
+fn ordinals(count: RowCount) -> impl DoubleEndedIterator<Item = RowNumber> + ExactSizeIterator {
     (0..usize::from(count))
         .map(|i| RowNumber::from(u32::try_from(i).expect("indexed row exceeds u32")))
 }
@@ -500,19 +495,17 @@ fn worker_round<F: StoreFactory>(
     Ok(found + posting_count(&reader, ColumnNumber::from(0), key))
 }
 
-/// Ledger L71: the store's one-pass index over a lent column fills the spare's key list and hands it to `from_keys`, so
-/// a fitting warm request reuses its retained key list (mirrors `let (mut keys, fill, order) = IX_SCRATCH.with(|b| std::mem::take(&mut *b.borrow_mut()));`
+/// Ledger L71: the store reads its lent cursor in source order. The index builder owns reuse of the worker’s key scratch (mirrors `let (mut keys, fill, order) = IX_SCRATCH.with(|b| std::mem::take(&mut *b.borrow_mut()));`
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3848).
 fn build_column<R: TableRead>(
     table: &R,
     column: ColumnNumber,
     spare: &mut IndexSpare,
-    kit: &impl Instruments,
+    indexes: &IndexBuilder<impl Instruments>,
 ) -> ColumnIndex {
-    let mut keys = ryo_table::row_lookup::service::take_keys(spare);
     let cursor = table.column(column);
-    keys.extend(ordinals(table.rows()).map(|row| IndexKey::from(u64::from(cursor.at(row)))));
-    ryo_table::row_lookup::service::from_keys(table.rows(), keys, spare, kit)
+    let keys = ordinals(table.rows()).map(|row| IndexKey::from(u64::from(cursor.at(row))));
+    indexes.build(keys, spare)
 }
 
 /// Findings 1 and 14: exercise one-to-three append and read all cells (finish.rs:2072-2089).

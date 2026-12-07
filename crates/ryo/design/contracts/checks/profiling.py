@@ -909,7 +909,7 @@ def plant(root):
     with tempfile.TemporaryDirectory() as tmp:
         frame = Path(tmp) / "perf.script"
         for symbol, valid in (("instrumentation::recording::Recorder::snapshot", True),
-                              ("ryo_table::row_lookup::service::from_keys", False),
+                              ("ryo_table::row_lookup::service::IndexBuilder::build", False),
                               ("ryo_measure::instruments::service::enter", False)):
             frame.write_text(f"    800ab {symbol} (vec_metered)\\n")
             try:

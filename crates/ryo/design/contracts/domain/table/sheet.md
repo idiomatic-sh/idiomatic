@@ -68,8 +68,8 @@ The computed table is a column table, and it is in the proof-of-concept crate.
 
 ## 5. The drafted public interface
 
-The listing is `domain/table/api.txt` beside this sheet (204 public lines above `# NO LONGER PUBLIC`: USE CASES 26,
-PORTS 178, FACTORIES 0). This part explains every line of it that is changed or
+The listing is `domain/table/api.txt` beside this sheet (212 public lines above `# NO LONGER PUBLIC`: USE CASES 26,
+PORTS 185, FACTORIES 1). This part explains every line of it that is changed or
 new. Nothing here is agreed, and nothing here is proved: the whole part is UNPROVEN until the table spike
 (gate-outcome.md section 8.9, S1) records a pass (see decision 3 and Not checked).
 
@@ -407,8 +407,7 @@ own method,
 
 ### 5f. How it is built
 
-Nothing, except **ADV:** `column_number`, one pure function over the logical `Shape` (**DOMAIN:** `Shape::from` and
-`Shape::column_number`, the value's construction and its checked read, section 5u). No service, no constructor.
+The worker constructs its row-index service once with the root-selected instruments. Shape lookup is pure.
 `outbound/store` implements `Tables`; an edge builds the store and hands it in; callers are generic over `S: Tables`,
 never `dyn`. That is the whole reason the crate is in `domain` (the plan: operators, in `domain`, cannot import
 `outbound/store`).
@@ -420,7 +419,7 @@ never `dyn`. That is the whole reason the crate is in `domain` (the plan: operat
 | main `f4ae3bd802`, `values::domain::rows` (`types.rs`, `service.rs`, `errors.rs`) | **10** (3 types, 6 functions, 1 error) | 7 |
 | main `f4ae3bd802`, the layout types in `relations` the plan moves down | 3 (`FactColumn`, `ColumnsView`, `Value`) | 3 |
 | perf tip `2a207464c`, the table concept in `executor/src/finish.rs:90-300` | **26** (counted by `^pub (struct\|enum\|fn\|trait\|type\|const)` and `^    pub fn` in that range) | 17 |
-| drafted | **204** public lines in api.txt above `# NO LONGER PUBLIC` (26 USE CASES, 178 PORTS, 0 FACTORIES) | — |
+| drafted | **212** public lines in api.txt above `# NO LONGER PUBLIC` (26 USE CASES, 185 PORTS, 1 FACTORY) | — |
 
 Named, with why, in api.txt's `# NO LONGER PUBLIC` section. The three that matter most:
 `pub cols: Vec<Vec<u64>>,` `@2a207464c:crates/ryo/crates/executor/src/finish.rs:151` (the layout word the
@@ -616,7 +615,7 @@ its old text.
   fixture is a recording factory; second backend: a columnar or packed store; words: no `Option`, no bare primitive.
 
 **Surface (bead ryo-fmx3.1.13.23.4.115).** Owner: "the ONLY contracts that we should see are the use cases". api.txt now
-has 204 public lines (26 USE CASES, 178 PORTS, 0 FACTORIES). Section 9 gives the consumer audit.
+has 212 public lines (26 USE CASES, 185 PORTS, 1 FACTORY). Section 9 gives the consumer audit.
 The crate owns the store contract and its vocabulary. `Tables` and
 `StoreFactory` are PORTS: the store implements them, and operators, execute and project use them, several unrelated
 crates, so they stay here. Everything an implementer builds or reads stays public (owner: "anything that might need to
@@ -631,13 +630,12 @@ are public: operators' prep resolves every column name through the one lookup, a
 Three values that every keyed kernel shares move here whole, so the store and operators use one definition.
 
 - `ColumnIndex` is build 139's `pub struct Index {` `@2a207464c:crates/ryo/crates/executor/src/finish.rs:3787`, with
-  `build`, `from_keys` and `get` as they are; `get` answers `MatchedRows` (an absent key the empty slice, as every
+  a single ordered-key `build` entry and the original `get` semantics; `get` answers `MatchedRows` (an absent key the empty slice, as every
   caller's `None => &[]`). Its kept buffers were thread-locals, `thread_local! {`
   `@2a207464c:crates/ryo/crates/executor/src/finish.rs:3794`; a static is not allowed, so they are `IndexSpare`'s
   private fields, held per worker by the index's holder (the store's pool, operators' `FileBuffers`), and the `Drop`
   that recycled them is `give_back(self, &mut IndexSpare)`, with the same caps. `build_column` reads a store's lent
-  column, so the store fills the spare's key list (`IndexSpare::keys`, build 139's `IX_SCRATCH.with(take)`) and calls
-  `from_keys`. `ColumnIndex::key_of` (finish.rs:3914-3927) is the multi-column key; `IndexSpare` is its own value
+  column, so the store passes the column’s ordered key iterator to `build`. The builder owns the spare’s reusable key scratch. `ryo_table::row_lookup::service::key_of` (finish.rs:3914-3927) is the multi-column key; `IndexSpare` is its own value
   (ledger L71: PATTERN.md 6.2, one struct per `value.rs`, no `pub fn` outside an impl).
 - `InlineKey` is build 139's `pub enum Key {` `@2a207464c:crates/ryo/crates/executor/src/finish/inline_key.rs:13`:
   cells inline up to four, else a `Vec`; it compares and hashes as its cells as a `[u64]` slice, so a set keyed by it
@@ -652,7 +650,7 @@ half, name_text, offset, position, cell_word, column_name, column_number, count,
 The index_key type belongs to column_index. Reciprocal From conversions preserve each representation and const
 constructors preserve static use.
 
-For upgrades.md section 6, move ColumnIndex::from_keys from finish.rs:3854 with its existing dense/sparse builder.
+For upgrades.md section 6, retain the dense/sparse postings algorithm from finish.rs:3854 in `IndexBuilder::build`.
 After sections 1 and 2, count fastapi one-worker calls and instructions using upgrades.md §6.3 (positive calls and
   full function attribution).
 The reference is 109,162 calls and 548,984,111 instructions; the control costs about 391 M instructions. Gate Python
@@ -946,7 +944,7 @@ a quiet window; the spike needs its own quiet window.
 
 ## 9. Checks
 
-IMPORTS: none
+IMPORTS: instrumentation
 CROSSED: per cell
 A worker prepares once per step. Open, finish, release and deduplicate once per table. Append and gather cross
 per batch; column writes and cursor opens cross per column. TableFill takes and submits once each per written column.
@@ -1093,7 +1091,7 @@ available to their callers.
     result to the prepared step only after collecting; return ShapesDiffer on mismatch. Zero pieces use the prepared
     shape (population.rs:398-405; session.rs:77-80). **Pick:** made.
 
-20. **Index construction at first build.** Move from_keys with the dense/sparse body and reuse caps. Price its calls
+20. **Index construction at first build.** Keep the dense/sparse algorithm and reuse caps behind `build`. Price its calls
     after the filter and step-buffer upgrades. Owner D7: “i thought we were aligning on moving the speed upgrades
     in right off the bat”. **Pick:** accepted.
 
@@ -1198,7 +1196,7 @@ Added by this pass:
   `check-types.py` and `check-graph.py` exist under `contracts/checks/` and were run over the folder for this revision.
   `check-quotes.py` checks only quotes written `text  @rev:path:line` on one line; the older quotes in this sheet that
   put the code and its `@rev` on two lines (sections 5 and 6) were verified by hand with `git show`, not by the script.
-  `check-graph.py` passes the `IMPORTS: none` line; `check-types.py` finds no type of this listing defined twice.
+  `check-graph.py` passes the `IMPORTS: instrumentation` line; `check-types.py` finds no type of this listing defined twice.
 - The pool items in api.txt's `# NO LONGER PUBLIC` (`POOL_CELLS`, `CLASSES`, `take_col`, `PoolBudget`) are the
   store's to retire (store sheet section 11); they stay listed here only as what the tip's table concept exposed.
 - Store decision 4 asks this listing for further lines ((b) a prepared shape with the row hint, (c) opening and closing
@@ -1235,10 +1233,7 @@ Applied to this crate from the other crates' "Needs other crates" lists:
 
 **Measuring** (spec.md section 9; PATTERN.md section 9).
 
-Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** The value methods execute inside measured caller
-boundaries. Every point of the table contract is placed by its implementer, inside
-`ryo_store`'s code, named by `StorePoint` (bead .13). This file classifies each contract call so the store's points and
-the callers' "no point here" lines agree.
+Each qualified worker owns an `IndexBuilder<I>` constructed with the root-selected kit. It records one `table.row_lookup.build` span around postings construction. Get probes borrow results and open no new span.
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 
@@ -1262,5 +1257,5 @@ Swappable parts injected through `new`: swap the store as a whole (columnar, pac
 Bench and allocation counter (N35, N36, N53): `benches/performance.rs` times the crate's own code, `shape/from`,
 `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`,
 `column_index/get`, `inline_key/of`, at N and 4N; the contract's calls are timed by the store's bench through `Stores`.
-`ColumnIndex::build` and `from_keys` run once per table and column set and are timed at their caller's point. The
-allocation binary counts through `dhat` (ledger L2), a dev-dependency; `[dependencies]` holds rustc-hash only.
+The index service records one aggregate span at build time and reports input keys and output postings.
+The allocation binary counts through the development dependency `dhat` (ledger L2).

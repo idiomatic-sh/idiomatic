@@ -54,8 +54,8 @@ What you build: The table contract: the logical words every crate uses to read a
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
-| S2 | Public interface equals api.txt | prints nothing (204 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
-| S3 | Every tests.tsv test passes | all 44 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
+| S2 | Public interface equals api.txt | prints nothing (212 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
+| S3 | Every tests.tsv test passes | all 56 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no non-std crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:87) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
@@ -69,7 +69,7 @@ What you build: The table contract: the logical words every crate uses to read a
 | S14 | Row 18 (answers) | peak no more than 1,510.0 MiB; retained answer rows no more than 58,324,039 bytes (perf-gains.tsv row 18; sheet.md section 7) | peak and retained answer rows | Integrator (gate) |
 | S15 | Expected improvement: variant C table contract | −0.294% observed dagster Ir against build 139 (fastapi's -0.068% is INVALID by its noise rule until S1); inside the CPU floors, so it shows in G1 only (gate-outcome.md §8.7, variant C; domain/table/spec.md section 8) | G1 instructions | Integrator (gate) |
 | S16 | Expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md §8.7, no column copies) | dagster CPU cell and G3 | Integrator (gate) |
-| S17 | Per-step seams | - | n/a: no point in this crate, so no landing-gate line | - |
+| S17 | Per-step seams | - | one balanced span per completed index with Off instruction pricing at integration | - |
 
 Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 19.89, Django 8.89, pandas 10.93, tm one
    worker
@@ -238,10 +238,10 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    (`file`, `word`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `WordMap` (`new`, `own`, `run_word`);
    `ReservedWords` (`new`, `reserve`); `Shape` (derived `Clone`, `From<Vec<ShapeColumn>>`, `columns`,
    `column_number`); `TableError` (ten variants, `Display`, `Error`); `CellKind` (six variants); `CellWord`,
-   `ColumnName`, `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; `ColumnIndex` (`build`,
-   `from_keys`, `get`, `give_back`, `key_of`), `IndexSpare` (`keys`), `IndexKey`; `InlineKey` (`of`, `PartialEq`,
+   `ColumnName`, `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; `IndexBuilder::build`, `ColumnIndex`,
+   `get`, `give_back`, `key_of`, `IndexSpare`, `IndexKey`; `InlineKey` (`of`, `PartialEq`,
    `Eq`, `Hash`); the root re-exports.
-   FACTORIES: none. The library exports production code only.
+   FACTORIES: `IndexBuilder::new(instruments)` binds one measurement capability per worker.
    Must NOT be public: `Tables::lend` and `TableRead::column_into` (removed); no `From<Position>` or
    `From<ColumnNumber>`
    for usize; no `RowIndex`, `FactColumn`, `ColumnsView`.
@@ -251,7 +251,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | none in this crate | - | the store is built by an edge (`ryo_store`'s `Stores::new`, which takes pool and kit) and handed to callers as `F: StoreFactory` at their `new` |
+   | `IndexBuilder::new(instruments)` | the worker’s selected instrumentation | the store is built by an edge (`ryo_store`'s `Stores::new`, which takes pool and kit) and handed to callers as `F: StoreFactory` at their `new` |
    | `StoreFactory::worker(&self, WorkerShare)` (contract) | the job's active workers | execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<E: CrossFileEnv>`), operators (`FileBuffers::open`), once per job per worker |
    | `ReservedWords::new(CellWord)` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run (build 139's `public_words`) |
    | `WordMap::new(WordRenumbering, ReservedWords)` (value) | the base words' run numbers and the reserved words | execute, first nonempty symbolic bind per slot; intern the new suffix and snapshot compact ids; moved into the slot by `bind_words` |
@@ -270,15 +270,10 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    c) NO CONFIG FLAGS: no Cargo features, environment reads or mode arguments. Unit tests use cfg(test).
       Swappable part instead: the whole store, injected as `StoreFactory` at `new`; a second store is a second
       `StoreFactory` at the edge.
-   d) Measuring: executable values run within measured caller boundaries. Every contract call is measured by its
-   implementer
-         at the
-      store's `StorePoint`s. Deliberately no point at the per-cell, per-row and per-token calls listed under NOT
-         MEASURED AT A
-      POINT below; they are measured out of process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
+   d) Workers construct one index builder with the inherited instruments. The builder records a single aggregate span per completed postings build. Borrowed lookups and per-row operations remain outside that span.
 
-5. WRITE THE TESTS (tests.tsv, 44 rows)
-   All 44 rows belong to table: 4 restated tests and 40 new tests.
+5. WRITE THE TESTS (tests.tsv, 56 rows)
+   All 56 rows belong to table: 4 restated tests and 52 new tests.
 
    | Proves | Tests | File |
    |---|---|---|
@@ -300,10 +295,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | the layout is unreachable | `the_layout_cannot_be_reached` (compile_fail doctest) | src/tables/interface.rs |
 
 6. PROFILE
-   TAKES INSTRUMENTS: none: value methods execute inside the caller’s measured boundary; every point of the table
-      contract
-         is placed by its implementer inside `ryo_store`, named by `StorePoint`.
-   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   TAKES INSTRUMENTS: `IndexBuilder::new(instruments)` binds the worker's measurement capability.
+   POINTS: `table.row_lookup.build`, once around postings construction after key preparation.
    NOT MEASURED AT A POINT: each place below is per cell, per row or per token; measured out of process by crate
       `Tables::read` (a reader is a pointer copy): per-table
       `StoredRead::cell`: per-cell
@@ -331,9 +324,9 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
          ns-per-element, ns-per-element-4n,
          growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench
             through `Stores`
-   LANDING GATE: none (no per-step point)
-   MAY IMPORT: no Ryo crate in [dependencies] (the crate takes no kit; rustc-hash only); dev only: dhat (the
-      allocation binary's counter), divan
+   LANDING GATE: balanced `table.row_lookup.build` around the real index build, with input keys and indexed rows.
+      Verify the point and row count in the metered workload and isolated replay. Price Off under G1.
+   MAY IMPORT: instrumentation. Other normal dependencies are rustc-hash, zerocopy, strum and thiserror. The runner, Divan and DHAT enter through dev dependencies.
    DONE WHEN: I10, I11, I12, I13
 
 7. HOLD THE PERFORMANCE
@@ -431,7 +424,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | D2 | files are concept dir + primitive | `python3 checks/check-files.py` prints nothing for table; tree equals item 1 | Builder |
    | D3 | one trait per concept, no I/O | contract concepts declare their ports in interface.rs | Builder |
    | D4 | no long file, no catch-all name | sheet.md 5t tree | Builder |
-   | D5 | imports only what directions allow | sheet IMPORTS none equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
+   | D5 | imports only what directions allow | sheet IMPORTS instrumentation equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
    | E1 | no open tm-entries.md section 5.15 row | every table row FIXED | Integrator |
    | E2 | `crate-table`, `domain-table` exist | tm-entries.md:25-26 | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old table path | - |
@@ -448,7 +441,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | H4 | every export serves a caller | Check sheet section 9 and the B2 listing comparison. | Builder |
    | I1 | no open choice; DONE WHEN commands | `python3 checks/check-workorders.py` prints nothing for table | Builder |
    | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
-   | I3 | tests carried or explained | 4 restated source tests and 40 new local tests | Builder |
+   | I3 | tests carried or explained | 4 restated source tests and 52 new local tests | Builder |
    | I4 | DONE WHEN commands run as written | item 9 | Builder |
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |
    | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
@@ -473,7 +466,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N4 | start-up | n/a: not a start-up owner | - |
    | N5 | warm and one edit | n/a: the table contract owns no session cache or edit request | - |
    | N6 | CPU samples | positive finite `P6-samples` for ryo_table in each exercising image (I11/I12) | Integrator |
-   | N7 | off-CPU per point | n/a: takes no kit; timed at the store's `StorePoint`s (profiling.md:242) | - |
+   | N7 | off-CPU per point | off_cpu_ns from the table index-build point | Integrator |
    | N8 | call time per point | n/a: as N7 (profiling.md:243) | - |
    | N9 | latency per point | n/a: as N7 (profiling.md:244) | - |
    | N10 | thread utilisation | n/a: runs no workers | - |
@@ -502,26 +495,26 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N33 | rows in and out | n/a: makes no rows at a point | - |
    | N34 | outcomes | n/a: no outcome point; each `TableError` is counted at the caller's point that receives it (profiling.md:269) | - |
    | N35 | growth N and 4N | nine benches print the three growth measures | Integrator |
-   | N36 | micro-bench covers public code | `Shape`, `WordMap`, `ColumnIndex`, `InlineKey` benched here (`ReservedWords` through `word_map/new`, `ColumnIndex::key_of` through `column_index/build`, `IndexSpare::keys` through `column_index/build`); the contract's calls by the store's bench | Builder writes, Integrator runs |
+   | N36 | micro-bench covers public code | `Shape`, `WordMap`, `ColumnIndex`, `InlineKey` benched here (`ReservedWords` through `word_map/new`, `ColumnIndex::key_of` through `column_index/build`, private scratch reuse through `column_index/build`); the contract's calls by the store's bench | Builder writes, Integrator runs |
    | N37 | rule compile times | n/a: compiles no rules | - |
    | N38 | binary size by crate | build-profile P39 per linked image, verified against symbol sizes | Integrator |
    | N39 | compile time by crate | build-profile P40 for the table compilation unit, verified against Cargo timing | Integrator |
-   | N40-N47 | each tool drives the crate's points | n/a: POINTS none (clock, allocations, counts, trace, instructions, samples, heap, hardware: eight lines) | - |
+   | N40-N47 | each tool drives the crate's points | applicable clock, allocation, counts, trace, instructions, samples, heap and hardware evidence for the exercised build as specified in profiling.md | Integrator |
    | N48 | run counters | n/a: OWNS none, reads no run counter | - |
-   | N49 | the kit in every service | n/a: no constructor | - |
-   | N50 | typed points | n/a: POINTS none; no `PointName(` on the listing | - |
+   | N49 | the kit in every service | each worker or replay receives a configured builder; only its constructor receives a kit | Builder |
+   | N50 | typed points | private TablePoint::BuildIndex converts to the stable point name | Builder |
    | N51 | no point per cell/row/element/token | item 6 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
    | N52 | swappable parts injected | the store as `StoreFactory` (spec.md section 9) | Builder |
    | N53 | only edges pick tools | no allocator counter of its own; the allocation binary uses `dhat` (ledger L2) | Builder |
    | N54 | zero cost off | composes nothing; G1 and G4–G6 in gate-nocopy.md §§8.1–8.6; I14 checks the receipts | Integrator |
-   | N55 | per-step landing-gate line | n/a: no per-step point | - |
+   | N55 | per-step landing-gate line | record balanced index builds on the metered workload and price the Off path | Integrator |
    | N56 | PROFILE item complete | `python3 checks/profiling.py static domain/table` prints nothing | Builder |
-   | N57 | IMPORTS names measure | n/a: takes no kit; no measure dependency | - |
+   | N57 | IMPORTS names instrumentation | sheet and normal dependency graph both name instrumentation | Builder |
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | I11/I12 join build, bench, workload and zero-file receipts for ryo_table; reconcile raw evidence per §7 of REVIEW-CHECKLIST.md | Integrator |
 
 The shape/columns benchmark resolves a name with column_number and borrows the resulting spelling. Word-map/new
-seeds reserved identities. Column-index/build exercises keys, key_of and from_keys; get returns its index through
+seeds reserved identities. Column-index/build exercises key_of and the single ordered-key builder; get returns its index through
 give_back. Inline-key/of probes a repeated borrowed key and reads it back. The store target opens
 Stores::new with its own test pool and a bench-local no-op Instruments implementation, then runs
 store_factory/worker and tables/* through
@@ -661,7 +654,7 @@ half, name_text, offset, position, cell_word, column_name, column_number, count,
 The index_key type belongs to column_index. Reciprocal From conversions preserve each representation and const
 constructors serve static use on Count, Position, CellWord and NameText. Offset constructs NO_SPAN inside table.
 
-For upgrades.md section 6, move ColumnIndex::from_keys from finish.rs:3854 with its existing dense/sparse builder.
+For upgrades.md section 6, preserve the postings algorithm from finish.rs:3854 in `IndexBuilder::build`.
 After sections 1 and 2, count fastapi one-worker calls and instructions with the two commands in upgrades.md §6.3,
 including positive call totals and the splitter’s full function attribution.
 The reference is 109,162 calls and 548,984,111 instructions; the control costs about 391 M instructions. Gate Python

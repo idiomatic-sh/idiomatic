@@ -682,7 +682,7 @@ row 39 is the store's by M13
 | 39 | text cells to symbol ids through a word cache: django 16.29 -> 13.93 CPU-s, `native_get` 229.2 M -> 12.5 M calls | the lent column's threshold-triggered translation through the word cache (mechanisms.md M13, decision 5) | `WorkerColumn::at` over the translated column, the cache in the filled table's inner (`fact_view.rs`); the file's word map comes in with `Tables::bind_words` (decision 8) |
 
 Upgrades §4.3 keeps constant tables on their worker, created at first ask. The six-shard fastapi gate expects 412
-bindings. Under §6 the store calls the same ryo_table::row_lookup::service::from_keys; count its calls and Ir on fastapi at one worker.
+bindings. Under §6 the store calls ryo_table::row_lookup::service::IndexBuilder::build with ordered keys; count its calls and Ir on fastapi at one worker.
 
 **Which past changes would have landed inside this crate alone under the draft.** `712f78c3bd` and `7ba74b8bb1`
 (size classes; the pool's room): pool policy only, inside the store. `e0d0dbb81b` (lists, answers, indexes reused):

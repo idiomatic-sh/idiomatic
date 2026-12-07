@@ -300,7 +300,7 @@ Ryo consumers compose the utility and own their test doubles. See [tool ownershi
 
 Classify constructors by the measured crossings listed in the sheets and their TAKES INSTRUMENTS inventory.
 The service rule receives the classified source files, including environment constructors taking E::Instruments.
-Check that measured children receive the inherited kit. A domain free function takes it for a bulk operation.
+Check that composition injects the kit into the measured service constructor. Its public operations take domain inputs.
 Pure per-element services have no measurement constructor. Source and type-bound review covers the injected factories.
 No engine role reads a local clock. No-local-timing includes adapters, tests, fixtures and edge compositions.
 

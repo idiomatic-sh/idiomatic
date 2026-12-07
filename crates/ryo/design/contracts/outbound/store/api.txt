@@ -46,7 +46,7 @@
 # Uses domain/table's one `ColumnIndex` (kept per column of a table, its buffers in the store's `IndexSpare`) for worker postings.
 # Distinct reuses seen or sorted row-index scratch. WorkerShare is store decision 6.
 # Constant tables stay worker-local, made at first ask (upgrades §4.3). Index construction uses table's
-# ryo_table::row_lookup::service::from_keys unchanged (§6). Neither upgrade adds a store signature.
+# the existing postings algorithm through ryo_table::row_lookup::service::IndexBuilder::build (§6). Neither upgrade adds a store signature.
 # USE CASES
 # none: this crate offers no use case of its own
 # StorePoint converts through instrumentation::point_literal. Counts and cell words use From in both directions.
@@ -243,7 +243,7 @@ pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), us
 pub struct ryo_executor::finish::PoolBudget(usize) / PoolBudget::for_workers  -- becomes `ColumnPool::share` (`ColumnPoolService`'s `PoolShare` guard), called by `Stores::worker(WorkerShare)` with each job's active workers
 pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct` on the store; ksel_one's sort stays operators' select kernel, not a second `distinct`
 pub fn ryo_executor::finish::give_tables<K>(&mut FxHashMap<K, Rc<Table>>)  -- a caller's map of tables is released through `Tables::release` (or drop)
-pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows } / Index::{build, build_column, from_keys, get} / IX_CELLS / ix_u32 / key_of  -- domain/table's `ColumnIndex`, `IndexSpare`, `ColumnIndex::key_of` (ledger L34, L71); the store keeps one per column of a table behind `rows_of`, `matching` and `find`, a lent column's built through `IndexSpare::keys` and `from_keys`
+pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows } / Index::{build, build_column, from_keys, get} / IX_CELLS / ix_u32 / key_of  -- domain/table's `ColumnIndex`, `IndexSpare`, `ColumnIndex::key_of` (ledger L34, L71); the store keeps one per column of a table behind `rows_of`, `matching` and `find`, a lent column is indexed by passing its ordered keys to `row_lookup::service::IndexBuilder::build`
 pub fn ryo_executor::finish::{index_rc, recycle_index} / thread_local IX_RCS  -- the store's private index keeping: the kept allocations sit in the worker store's room, not a thread-local
 pub fn ryo_executor::finish::{table_index, index_of}  -- domain/operators' (a join over one or several columns, over `ryo_table::ColumnIndex`)
 pub const ryo_executor::finish::recycle::{KEEP, ROW_CELLS} / fn {take_cols, give_cols, rc, recycle}  -- the list and answer pools, private

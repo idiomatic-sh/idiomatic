@@ -168,7 +168,7 @@ of 6.1.
 
 ### 6.2 Domain roles and operation ownership
 
-New and migrated domain crates use `idiomatic.arch/domain@0.2.2`. A concept
+The table implementation work order places its constructor-injected service under the domain policy when the package joins the workspace. A concept
 has a module file and a directory. Put named data and derived comparisons in
 `types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
 there when their bodies directly wrap, unwrap or borrow the representation.
@@ -179,9 +179,10 @@ the role that owns that behavior. Put a data
 contract describing structure in `schema.rs`, domain failures
 in `errors.rs`, named constants in `constants.rs`, and consumer-facing traits
 in `interface.rs`. Accessors, validation and lookup belong to the service that uses the schema.
-Implement each operation as a module function in the use
-case or domain responsibility that performs it. For example, row lookup
-builds its posting index and takes the caller's reusable buffers.
+Keep operations with the use case or domain concept that owns them. A pure operation can be a module
+function. When a measured service needs a collaborator across calls, put its private dependency and its
+constructor in `service.rs`. For example, construct `IndexBuilder::new(kit)` once, then call
+`indexes.build(keys, spare)`. The index and reusable buffers remain plain data.
 
 Keep an operation private when its callers share a module. Give it the
 smallest visibility its callers require. Data shared by several use cases
@@ -645,7 +646,7 @@ instruments and report (profiling.md section 5.3).
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| REQ-PAT-19 | Measurable services MUST take the generic kit through new. A measured domain free function borrows the caller's kit. | service-takes-instruments |
+| REQ-PAT-19 | Composition MUST choose the kit and inject it when constructing the measured service. Its ordinary operations take only their domain inputs. | service-takes-instruments; the selected domain service placement and signed API |
 | REQ-PAT-20 | Map each approved point enum variant to a stable PointName. | Source review and local test recorder |
 | REQ-PAT-21 | Place points only outside cell, row, element and token loops. | Review, profiling declarations and gate |
 | REQ-PAT-22 | Product and gate mains, including Linter::new, MUST compose Off, run clocks off. | G4–G6 |
@@ -655,7 +656,7 @@ instruments and report (profiling.md section 5.3).
 | REQ-PAT-26 | Product and gate images MUST meet the applicable G1–G6 lines in section 8. | gate-nocopy.md |
 
 Services and use cases crossed per file, step, worker or request keep I: Instruments or the environment's associated
-kit. Each caller forwards the root-selected kit to its measured children, including domain free functions.
+kit. Compose the measured service once at its owner’s lifetime. Its methods record the declared spans; the private algorithm uses its domain inputs. A default run, profiler, or package replay selects its implementation at composition.
 A unit service crossed per element takes none. For crates
 with approved points, define one `<Crate>Point` enum in types.rs. Use the typed conversion at each site, with no
 string literal. Pair enter and leave, including early returns. Record each inner-loop exclusion on the sheet.
@@ -673,8 +674,8 @@ Run clocks come from the adapter at the owning points. List each injected kernel
 pool, parse or fill strategy in spec section 9. Only per-cell, row, element or token parts stay private. The sheet
 names each such place.
 
-For a whole-program profile the metered root passes its kit through the real collaborators. For a package
-replay the shared dev runner supplies the kit and captured inputs to the same production operation. The
+For a whole-program profile the metered root injects its instrument when constructing each measured collaborator.
+For a package replay the runner supplies the instrument during preparation, then the composed service runs on captured inputs. The
 runner verifies the recorded result after measurement. Apply the three file and type checks to the Ryo
 domain and nu-hex placements. The [replay contract](profiling.md#replaycase-and-the-shared-runner)
 defines the trait, case selection, collector passes and acceptance evidence.

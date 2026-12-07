@@ -161,7 +161,7 @@ Open: none.
     columns once, then `out.cols.push(col)` (finish.rs:2072-2089, :2253-2303)
 17. [made] Where do the column index and the row key live? **one `ColumnIndex` (with `ColumnIndex::key_of`, `IndexKey`)
     and one `InlineKey`, in this crate, moved whole; the kept buffers in an `IndexSpare` (its own value) the index's
-    holder keeps per worker, lent to `build`, `from_keys` and `give_back`, its key list handed out by `keys`**. Why:
+    holder keeps per worker, lent to `build` and `give_back`, with key scratch kept private**. Why:
     structure (ledger L34, L35, L71): one definition per concept, called by the store and operators; build 139's
     thread-locals cannot move (no static), so the holder keeps them; the same caps
 18. [made] What does the slot snapshot share? **Only ReservedWords shares its Rc<FxHashMap<u32, u32>>; each slot owns
@@ -170,7 +170,7 @@ Open: none.
 19. [made] What does population check? **Compare providers including empty pieces to the first, adding nonempty counts
     with checked usize addition. Then compare accumulated shape to prepared. With no providers return the step’s empty
     table**. Why: population.rs:398-405; session.rs:77-80
-20. [accepted] Which index builder lands? **Move from_keys and its reuse caps with upgrades 1 and 2 in the first
+20. [accepted] Which index builder lands? **Move build 139’s dense/sparse algorithm and its reuse caps with upgrades 1 and 2 in the first
     build**. Why: Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md
     §6.
 21. [accepted] Where do tests live? **All table checks and mocks are local. The crate has no Cargo features and exports

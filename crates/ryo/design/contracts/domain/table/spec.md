@@ -62,6 +62,8 @@ idiomatic-sh-ryo-table/
     │   │   ├── allocations.rs
     │   │   └── allocations_suite.rs
     │   ├── row_lookup/
+    │   │   ├── allocations.rs
+    │   │   ├── allocations_suite.rs
     │   │   ├── contract.rs
     │   │   └── contracts_suite.rs
     │   ├── store_factory/
@@ -488,27 +490,25 @@ impl WordMap {
 /// One or several columns' rows by key, built once per table and column set, borrowed by key (build 139's `Index`,
 /// finish.rs:3787-3912): dense offsets when the keys are small, else a flat hash of each key's run of rows.
 pub struct ColumnIndex { /* private: as build 139's `Index`, its rows as `RowNumber` */ }
-impl ColumnIndex {
-    /// Builds the index over `rows` rows, reading each row's key, with buffers from the spare.
-    pub fn build(rows: RowCount, key: impl Fn(RowNumber) -> IndexKey, spare: &mut IndexSpare) -> Self;
-    /// Builds the index over keys the caller filled (one per row); the key list goes to the spare after.
-    pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) -> Self;
-    /// The key's rows in row order; an absent key answers the empty slice.
-    pub fn get(&self, key: IndexKey) -> MatchedRows<'_>;
-    /// Gives the index's buffers back to the spare, within build 139's caps (its `Drop`, finish.rs:3816-3837).
-    pub fn give_back(self, spare: &mut IndexSpare);
-    /// The multi-column key of a row's cells (finish.rs:3914-3927); one cell is its own key.
-    pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
+/// The concrete row lookup service holds the kit selected when its owner is constructed.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexBuilder<I> { instruments: I }
+impl<I: Instruments> IndexBuilder<I> {
+    pub const fn new(instruments: I) -> Self;
+    /// One key per source row. The iterator length must fit the 32-bit posting offsets.
+    pub fn build(&self, keys: impl ExactSizeIterator<Item = IndexKey>, spare: &mut IndexSpare) -> ColumnIndex;
 }
+// Pure row lookup operations remain module functions.
+/// Borrows the key's matching rows in source order.
+pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_>;
+/// Returns retained buffers within the existing caps.
+pub fn give_back(index: ColumnIndex, spare: &mut IndexSpare);
+/// Computes the key of a row's cells.
+pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
 /// The buffers of given-back indexes and the build scratch, held per worker by the index's holder (build 139's
-/// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); its own value (`column_index/index_spare/`).
+/// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); defined in `row_lookup/types.rs`.
 pub struct IndexSpare { /* private */ }
-impl IndexSpare {
-    /// The scratch key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
-    /// 139's `IX_SCRATCH.with(take)`, finish.rs:3848), reused if retained capacity fits (keys/order <= 1 << 16).
-    pub fn keys(&mut self) -> Vec<IndexKey>;
-}
-/// The key an index hashes: one column's cell word, or `ColumnIndex::key_of` several.
+/// The key an index hashes: one column's cell word, or `ryo_table::row_lookup::service::key_of` several.
 pub struct IndexKey(u64);
 
 /// A row's cells as a set or map key, inline up to four cells (build 139's `inline_key::Key`); it compares and hashes
@@ -620,7 +620,7 @@ The full listing is `api.txt`.
 | REQ-TABLE-08 | A filled Symbol cell MUST read as its run word through the map installed by `bind_words`, and a fill of the wrong shape MUST be refused. | tests `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused`, `a_word_map_answers_base_own_reserved_and_absent_words`, `a_filled_node_or_symbol_column_is_translated_once` |
 | REQ-TABLE-09 | A keyed read MUST copy no row list: `rows_of` borrows the table's index and `find` stops at the first hit; only `matching` fills the caller's list. | tests `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit`, `matching_lists_the_rows_of_one_key`; tests/fit.rs `select_by_key`, `contains_keys` |
 | REQ-TABLE-10 | `population` MUST take the step's prepared shape and refuse a piece of another shape; `pieces` MUST read every piece for the absent key. | tests `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces` |
-| REQ-TABLE-11 | Upgrade 6 MUST preserve the from_keys body and caps; price fastapi calls and instructions after upgrades 1 and 2. `ColumnIndex` and `InlineKey` MUST be the one index and the one row key the store and operators use, answering as build 139's; each `TableError` MUST print build 139's text. | tests `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`, `an_inline_key_compares_and_hashes_as_its_cells`, `each_refusal_prints_its_text` |
+| REQ-TABLE-11 | The builder MUST take one key per source row, derive its count from the iterator, preserve source order within each key and reuse fitting private scratch. Upgrade 6 MUST preserve build 139’s dense/sparse postings and reuse caps; price fastapi calls and instructions after upgrades 1 and 2. `ColumnIndex` and `InlineKey` MUST be the one index and the one row key the store and operators use, answering as build 139's; each `TableError` MUST print build 139's text. | tests `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`, `a_warm_index_build_allocates_nothing`, `an_inline_key_compares_and_hashes_as_its_cells`, `each_refusal_prints_its_text` |
 
 ## 7. Behaviour
 
@@ -791,7 +791,7 @@ Feature: One store per worker
 
 | Mechanism it must not change | Why |
 |---|---|
-| Upgrade 6: move ColumnIndex::from_keys unchanged (finish.rs:3854) | fastapi one worker: 109,162 calls, 548,984,111 Ir against about 391 M Ir; price after sections 1 and 2, Python CPU improves beyond NF |
+| Upgrade 6: retain build 139’s postings algorithm and reuse caps in `row_lookup::service::IndexBuilder::build` (finish.rs:3854) | fastapi one worker: 109,162 calls, 548,984,111 Ir against about 391 M Ir; price after sections 1 and 2, Python CPU improves beyond NF |
 | M1: answers packed per rule per file | row 18 |
 | M3: `pack` as build 139's `World::carry`, once per file per crossing, handed the file, the read columns and the hand-over's numbers | the sendable form; row 7's columns with no payload |
 | M4: `renumber` as `CarriedBlock::receive`; a packed table is never re-owned as a worker's table | the coordinator's one re-numbering per block |
@@ -818,17 +818,17 @@ Feature: One store per worker
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| none in this crate | the store is built by outbound/store (`Stores`, implementing `StoreFactory` as `Stores::worker(WorkerShare)`; `impl ryo_table::Tables for Store`) | the edge constructs Stores::new(pool, kit) for ScanEnv::Stores and CrossFileEnv::Stores; each service passes its injected factory and share to FileBuffers::open on the worker |
+| `IndexBuilder::new(kit)` | the root-selected implementation of `Instruments` | a worker retains this service across builds; replay constructs it in `prepare` |
 | `Shape::from(Vec<ShapeColumn>)` (value) | the step's columns | plan, at prep |
 | `ReservedWords::new` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run |
 | `WordMap::new` (value) | the base words' run numbers and the run's `ReservedWords` | execute, first nonempty Symbol bind per slot: refresh base on identity change, intern only unseen own suffix; clear own prefix per file |
-| `ColumnIndex::build`, `ColumnIndex::from_keys` (value) | the rows, each row's key (or the filled keys), the holder's `IndexSpare` | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
+| `ryo_table::row_lookup::service::IndexBuilder::build` | an exact-size iterator over keys in source-row order and the holder’s `IndexSpare` | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
 | `InlineKey::of` (value) | a row's cells | operators' grouping kernels on insertion, once per new key |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
 | a store, a pool, a clock, a measuring tool, a global | the store through `StoreFactory::worker`, opened in the worker's scratch |
-| a thread-local for an index's buffers (build 139's `IX_SCRATCH`, `IX_KEPT`) | the holder's `IndexSpare`, handed to `build`, `from_keys` and `give_back` |
+| a thread-local for an index's buffers (build 139's `IX_SCRATCH`, `IX_KEPT`) | the holder's `IndexSpare`, handed to `build` and `give_back` |
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
@@ -837,15 +837,14 @@ Feature: One store per worker
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| none | value methods run inside measured caller boundaries; every point of the contract is placed by its implementer in `ryo_store` (`StorePoint`: `store.tables.*`, `store.writer.*`, `store.fill.*`) | no |
+| `TablePoint::BuildIndex` (`table.row_lookup.build`) | `row_lookup::service::IndexBuilder::build`, once around postings construction after collecting the ordered keys. | input keys / indexed rows |
 
 AnswerWrite::answer runs per kept row under answer publication. CarryNumbers::file runs per home and retained File
 cell; CarryNumbers::word runs per mapped Symbol cell under pack.
 
 Places with deliberately no point: `cell`, `ColumnRead::at` (per cell), `matching`, `rows_of`, `find`,
 `ColumnIndex::get` (per key), `InlineKey::of` and `TableWrite::row` (per row), `WordMap::own`, `WordMap::run_word` and
-`ReservedWords::reserve` (per token). `ColumnIndex::build` and `from_keys` run once per table and column set and are
-timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's own bench,
+`ReservedWords::reserve` (per token). The worker’s injected index builder records one span per completed build. The crate’s
 `benches/performance.rs`, times its values (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`, `inline_key/of`) at N and 4N; the
 contract's calls are benched by the store's bench through `Stores`.
@@ -873,7 +872,7 @@ contract's calls are benched by the store's bench through `Stores`.
 | 17 | Where do the column index and the row key live? | one `ColumnIndex` (with `ColumnIndex::key_of`, `IndexKey`) and one `InlineKey`, in this crate, moved whole; the kept buffers in an `IndexSpare` (its own value) the index's holder keeps per worker, lent to `build`, `from_keys` and `give_back`, its key list handed out by `keys` | Made | structure (ledger L34, L35, L71): one definition per concept, called by the store and operators; build 139's thread-locals cannot move (no static), so the holder keeps them; the same caps |
 | 18 | What does the slot snapshot share? | Only ReservedWords shares its Rc<FxHashMap<u32, u32>>; each slot owns compact base-plus-own ids | Made | the code's way: built per worker at bind (check_session.rs:888-889, reader.rs:44-48); nothing crosses threads |
 | 19 | What does population check? | Compare providers including empty pieces to the first, adding nonempty counts with checked usize addition. Then compare accumulated shape to prepared. With no providers return the step’s empty table. | Made | population.rs:398-405; session.rs:77-80 |
-| 20 | Which index builder lands? | Move from_keys and its reuse caps with upgrades 1 and 2 in the first build. | Accepted | Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md §6. |
+| 20 | Which index builder lands? | Move build 139’s dense/sparse algorithm and its reuse caps with upgrades 1 and 2 in the first build. | Accepted | Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md §6. |
 | 21 | Where do tests live? | All table checks and mocks are local. The crate has no Cargo features and exports no test code. | Accepted | Owner D8: “we should just assume that contract is correct and we're just running that crate”. |
 
 ## 11. Open items and not checked
@@ -885,4 +884,4 @@ contract's calls are benched by the store's bench through `Stores`.
 | every listing line that names a `ryo_table` type is UNPROVEN until S1 passes (gate-outcome.md §8.9, S1) | bead .121 | the narrowed spike re-measures the contract |
 | the shared `Shape` fix of spike C2 was never rebuilt and measured | bead .121 | measured with S1 |
 | the store's one-enum reader (sheet.md:940-942) | outbound/store build | not measured |
-| Excess index calls after upgrades 1 and 2 | integrator | Count from_keys calls and Ir; split any remaining excess before changing the builder (upgrades.md §6.6). |
+| Excess index calls after upgrades 1 and 2 | integrator | Count index builds and their Ir; split any remaining excess before changing the builder (upgrades.md §6.6). |

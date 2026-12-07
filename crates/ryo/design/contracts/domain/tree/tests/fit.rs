@@ -4,7 +4,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use instrumentation::{Instruments, OutcomeName, PointName, MeasurementCount};
 use ryo_table::{
-    ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, NO_SPAN, NameText, Offset, Position, RowCount, RowNumber,
+    ByteSpan, ColumnIndex, Count, IndexBuilder, IndexKey, IndexSpare, NO_SPAN, NameText, Offset, Position,
 };
 use ryo_tree::{
     AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticMetadata, ElementForm, ElementSets, EmbeddedSpan,
@@ -24,9 +24,8 @@ fn index(at: Position) -> usize {
 /// columns, the start and end probes in `OnceLock<ColumnIndex>`, the attached children and roots in
 /// `OnceLock<Vec<..>>`, the probes' spare buffers in a `Mutex<IndexSpare>`; mirrors `pub by_start:
 /// RefCell<Option<Index>>,` @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:20.
-#[derive(Default)]
 struct MovedTree {
-    instruments: PointLog,
+    indexes: IndexBuilder<PointLog>,
     kind: Vec<KindBits>,
     parent: Vec<Position>,
     subtree_end: Vec<Position>,
@@ -69,14 +68,8 @@ impl MovedTree {
     /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1064.
     fn probe(&self, column: &[Offset]) -> ColumnIndex {
         let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = |row: RowNumber| {
-            IndexKey::from(
-                column
-                    .get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
-                    .map_or(u64::MAX, |at| u64::from(u32::from(*at))),
-            )
-        };
-        ryo_table::row_lookup::service::build(RowCount::from(column.len()), key, &mut spare, &self.instruments)
+        let keys = column.iter().map(|at| IndexKey::from(u64::from(u32::from(*at))));
+        self.indexes.build(keys, &mut spare)
     }
 
     /// Finding 2, L10: `writer` takes the probes and the lazies back for the next file and hands the probes' buffers to
@@ -735,9 +728,34 @@ fn placed(bytes: PlaceBytes<'_>, starts: &[u32], at: Offset) -> Place {
 fn lazy_tree_index_reports_its_actual_table_counters() {
     let instruments = PointLog::default();
     let tree = MovedTree {
-        instruments: instruments.clone(),
+        indexes: IndexBuilder::new(instruments.clone()),
         start: vec![Offset::from(9), Offset::from(8), Offset::from(9)],
-        ..MovedTree::default()
+        kind: Default::default(),
+        parent: Default::default(),
+        subtree_end: Default::default(),
+        end: Default::default(),
+        field: Default::default(),
+        ordinal: Default::default(),
+        child_range: Default::default(),
+        children: Default::default(),
+        by_kind: Default::default(),
+        by_field: Default::default(),
+        present: Default::default(),
+        nodes: Default::default(),
+        implied: Default::default(),
+        texts: Default::default(),
+        decoded: Default::default(),
+        visible: Default::default(),
+        properties: Default::default(),
+        diagnostic_text: Default::default(),
+        diagnostics: Default::default(),
+        acceptance: Default::default(),
+        embedded: Default::default(),
+        by_start: Default::default(),
+        by_end: Default::default(),
+        attached: Default::default(),
+        roots: Default::default(),
+        spare: Default::default(),
     };
     for _ in 0..2 {
         assert_eq!(tree.starting_at(Offset::from(9)).map(u32::from).collect::<Vec<_>>(), [0, 2]);
