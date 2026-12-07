@@ -8,9 +8,11 @@ Enable the `recording` feature to use `instrumentation::recording::Recorder`. Cl
 
 ## QA checklist
 
-- [ ] Compile the packaged library and independent client offline with default and recorder features.
-- [ ] Compare the public APIs and verify worker attribution, named counts, missing counts and malformed spans.
-- [ ] Compare bare and Off release instructions and allocations. Run recording and allocating controls.
+- [ ] Can an independent client build the packaged crate offline? [Isolation check](checks/isolated.py)
+- [ ] Does the default build match its [signed API](checks/api.txt)?
+- [ ] Does the recorder match its [signed API](checks/api-recording.txt)?
+- [ ] Do recorder tests attribute counts to the right worker and reject invalid spans? [Recorder tests](tests/recording.rs)
+- [ ] Does Off still cost the same as the bare operation? [Instruction and allocation checks](checks/off.py)
+- [ ] Which test would catch the last accepted review finding?
 
-Keep the reference APIs with the package and attach the commands, revision and measured results to its PR.
-See the [packaged-client check](checks/isolated.py) and [Off cost check](checks/off.py).
+Attach the revision, commands and results to the package PR.

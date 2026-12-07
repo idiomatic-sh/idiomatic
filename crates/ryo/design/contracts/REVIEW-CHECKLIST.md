@@ -1,5 +1,21 @@
 # Review checklist: Technical Requirements
 
+## Accepted feedback review
+
+Review the changed code with these questions. In the crate’s `qa.md`, link the evidence for this revision.
+For a check due at a later stage, name its owner and work order.
+
+- [ ] Which caller needs each public operation? [Domain ownership](../../../../.agents/skills/ryo-domain-ownership/SKILL.md)
+- [ ] Where does the caller choose the recorder? [Dependency injection](PATTERN.md#67-injection)
+- [ ] Can the caller tell a valid empty result from missing input? [Required inputs](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
+- [ ] Do the files match the layout in the spec? [Tastemaker placements](tm-entries.md#55-package-placements)
+- [ ] Can I replay a real fixture with just this package? [Replay contract](profiling.md#replaycase-and-the-shared-runner)
+- [ ] Did the performance checks meet their budgets? [Performance targets](BUILD.md#2-success-criteria)
+- [ ] Did this package and its callers pass their checks? [Package checks](BUILD.md#22-landing-a-crate-pr) · [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f865102d12333b5dae9835bf41ad51942f064624/.agents/skills/asymptote/SKILL.md)
+- [ ] What test would catch the last accepted review finding? [Review evidence](QA-DOCS.md#current-review-evidence)
+
+For each accepted finding, update the permanent check, show that it catches the original defect, and link its passing rerun before closing the review.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -806,34 +822,25 @@ its IMPORTS line and MAY IMPORT set are both exactly `language` (D5 import compa
 Fail on missing input, wrong kind, unit, target or library, missing component or key, empty required artifact,
 duplicate tool row, NONZERO or any other diagnostic. Check raw receipts even when the matrix precheck exits 0.
 
-### Accepted feedback review
+### Evidence behind earlier QA records
 
-Apply QA1–QA8 alongside the existing A–N checks. At design review, cite the actual caller, reference input,
-expected result, planned command and owner for each build or join proof. At implementation review, attach results
-from the reviewed revision. Keep a future join proof open with its responsible work order until that join runs.
+The identifiers below are used in earlier review rounds.
 
-| ID | Accepted decision and what to check | Evidence to attach |
-| --- | --- | --- |
-| QA1 | **Ownership and scope.** Records carry data. Keep caller-specific policy at the caller, and shared traits limited to operations real consumers need. Compare required capabilities and dependency direction for product, project tools and independent tools. | Cite the real caller and implementation. Compile the external fit on the signed API and show an excluded capability is unavailable where that restriction matters. |
-| QA2 | **Construction and lifetime.** Composition interprets configuration and binds required collaborators at construction for their actual lifetime (worker, job or sample). Pure operations take their algorithm inputs. Avoid per-call kits, switches and global lookups. | Trace construction through a real call. Test the same operation with Off and a recorder, and check cache reuse, worker identity or independent samples where applicable. |
-| QA3 | **Requiredness and information.** Make required data mandatory. Model distinct domain states and failures explicitly. An optional external value is appropriate when absence has a specific meaning. Preserve meaningful zero, empty and missing results across decoding. | Name the caller that distinguishes the states. Exercise valid empty/zero, absent, invalid and present inputs as applicable; show any existing sentinel has a proven contract. |
-| QA4 | **Layout, signatures and docs.** Use the closed roles in the applicable domain or nu-hex spec. Put domain concepts in directories and design primitives in files. Add a new role to the spec first. Keep public signatures, fits, module order, work orders and caller-facing docs synchronized. | Verify the prescribed first tree, destinations, signed API and positive Tastemaker controls. Each `#[must_use]` message explains the consequence of discarding the result; each ignored test has a specific nonblank reason. |
-| QA5 | **Package-local proof.** Test through native Cargo targets. Follow the spec’s source-role to suite mapping, ReplayCase implementation and naming rules. Exercise the real code in isolation with immutable, versioned corpus inputs and independent expected answers. | Reconcile declared and actually executed tests, including skips. Record corpus provenance/digests, the exact single-case invocation, output and an oracle mismatch that fails. For externally shared tools use an independent client and product-neutral inputs. |
-| QA6 | **Cost and observation.** Inject the chosen instrument throughout the program by constructing the observing services with it. Attribute points and named units at the operation that owns them. Test Off cost, hot-path allocations and scaling at realistic sizes against the approved budgets. | Prove ordering with representative inputs and allocation promises with a counting control. Record the measured configuration, baseline, units, thresholds, sample scope and noise. Attach the real package replay and the linked program’s observations at its join. Use the [approved target table](BUILD.md#2-success-criteria); distinguish CPU, heap and other tool scopes. |
-| QA7 | **Landing order and gates.** Run the package’s all-target build, strict lint, tests, signed API and real replays, then check already migrated consumers. Use the approved project Asymptote declarations and direct Cargo commands. Run the declared local group on each commit and full applicable gates before stacking. Inventory local scripts in the existing tracker and obtain explicit owner approval for every new Asymptote registration. | Cite revision, commands, exit statuses, changed consumers and the current linked-program join. Record stateless command failures directly. Tightening a verified ratchet is allowed; accepting findings or loosening a baseline requires explicit owner authorization. |
-| QA8 | **Review and closure.** Obtain independent review on the actual diff. Every finding needs a disposition, including valid observations confined to a later build or join. Preserve historical decisions and their evidence. | Link the comment, decision and affected check ID. For a correction, link the fix, failing control and passing rerun. For rejected or superseded proposals, cite the deciding rationale or replacement; for deferred work, record owner, gate and open bead. |
+**QA1.** **Ownership and scope.** Records carry data. Keep caller-specific policy at the caller, and shared traits limited to operations real consumers need. Compare required capabilities and dependency direction for product, project tools and independent tools. Cite the real caller and implementation. Compile the external fit on the signed API and show an excluded capability is unavailable where that restriction matters.
 
-For each accepted review comment, revise the affected contract and add or sharpen the corresponding permanent check.
-Run a control that would fail with the original defect, then verify the fixed revision. Record both in the dossier’s QA
-history before resolving the comment. From the contracts directory run `python3 checks/templates.py --qa` to verify
-coverage and evidence links. This structural check does not certify compliance. Keep unchecked, deferred and
-failed items visible. Historical PASS entries apply
-only to their recorded round. For example, a table transfer review must trace identifier translation to the
-cross-file caller, representation packing
-to its store, and source-order or allocation promises to concrete controls. A lookup review must test whether a valid
-empty result is distinguishable from a missing one when its caller requires that distinction. The
-[review procedure](SPEC-REVIEW.md) describes independent review and the
-[decision record](DECISIONS.md) identifies the accepted outcome when older proposals differ.
+**QA2.** **Construction and lifetime.** Composition interprets configuration and binds required collaborators at construction for their actual lifetime (worker, job or sample). Pure operations take their algorithm inputs. Avoid per-call kits, switches and global lookups. Trace construction through a real call. Test the same operation with Off and a recorder, and check cache reuse, worker identity or independent samples where applicable.
+
+**QA3.** **Requiredness and information.** Make required data mandatory. Model distinct domain states and failures explicitly. An optional external value is appropriate when absence has a specific meaning. Preserve meaningful zero, empty and missing results across decoding. Name the caller that distinguishes the states. Exercise valid empty/zero, absent, invalid and present inputs as applicable; show any existing sentinel has a proven contract.
+
+**QA4.** **Layout, signatures and docs.** Use the closed roles in the applicable domain or nu-hex spec. Put domain concepts in directories and design primitives in files. Add a new role to the spec first. Keep public signatures, fits, module order, work orders and caller-facing docs synchronized. Verify the prescribed first tree, destinations, signed API and positive Tastemaker controls. Each `#[must_use]` message explains the consequence of discarding the result; each ignored test has a specific nonblank reason.
+
+**QA5.** **Package-local proof.** Test through native Cargo targets. Follow the spec’s source-role to suite mapping, ReplayCase implementation and naming rules. Exercise the real code in isolation with immutable, versioned corpus inputs and independent expected answers. Reconcile declared and actually executed tests, including skips. Record corpus provenance/digests, the exact single-case invocation, output and an oracle mismatch that fails. For externally shared tools use an independent client and product-neutral inputs.
+
+**QA6.** **Cost and observation.** Inject the chosen instrument throughout the program by constructing the observing services with it. Attribute points and named units at the operation that owns them. Test Off cost, hot-path allocations and scaling at realistic sizes against the approved budgets. Prove ordering with representative inputs and allocation promises with a counting control. Record the measured configuration, baseline, units, thresholds, sample scope and noise. Attach the real package replay and the linked program’s observations at its join. Use the [approved target table](BUILD.md#2-success-criteria); distinguish CPU, heap and other tool scopes.
+
+**QA7.** **Landing order and gates.** Run the package’s all-target build, strict lint, tests, signed API and real replays, then check already migrated consumers. Use the approved project Asymptote declarations and direct Cargo commands. Run the declared local group on each commit and full applicable gates before stacking. Inventory local scripts in the existing tracker and obtain explicit owner approval for every new Asymptote registration. Cite revision, commands, exit statuses, changed consumers and the current linked-program join. Record stateless command failures directly. Tightening a verified ratchet is allowed; accepting findings or loosening a baseline requires explicit owner authorization.
+
+**QA8.** **Review and closure.** Obtain independent review on the actual diff. Every finding needs a disposition, including valid observations confined to a later build or join. Preserve historical decisions and their evidence. Link the comment, decision and affected check ID. For a correction, link the fix, failing control and passing rerun. For rejected or superseded proposals, cite the deciding rationale or replacement; for deferred work, record owner, gate and open bead.
 
 ## 7. Behaviour
 

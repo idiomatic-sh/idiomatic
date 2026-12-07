@@ -835,10 +835,13 @@ in the front checks (`OperatorCatalog::find`; per call written). Both are measur
 
 ## QA checklist
 
-- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
-- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
-- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
-- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+- [ ] Which caller needs each public operation? [Domain ownership](../../../../../../.agents/skills/ryo-domain-ownership/SKILL.md)
+- [ ] Where does the caller choose the recorder? [Dependency injection](../../PATTERN.md#67-injection)
+- [ ] Can the caller tell a valid empty result from missing input? [Required inputs](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
+- [ ] Do the files match the layout in the spec? [Domain roles](../../PATTERN.md#closed-domain-package-inventory) · [Tastemaker rules](../../tm-entries.md#58-domain-and-injection)
+- [ ] Can I replay a real fixture with just this package? [Replay contract](../../profiling.md#replaycase-and-the-shared-runner)
+- [ ] Did the performance checks meet their budgets? [Performance targets](../../BUILD.md#2-success-criteria)
+- [ ] Did this package and its callers pass their checks? [Package checks](../../BUILD.md#22-landing-a-crate-pr) · [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f865102d12333b5dae9835bf41ad51942f064624/.agents/skills/asymptote/SKILL.md)
+- [ ] What test would catch the last accepted review finding? [Review evidence](qa.md)
 
-Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
-Record this revision’s evidence and outstanding items in the [QA record](qa.md).
+[How to record this review](../../REVIEW-CHECKLIST.md#accepted-feedback-review).

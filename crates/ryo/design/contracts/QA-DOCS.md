@@ -207,7 +207,7 @@ Current verdict: **PASS**.
 ## Current review evidence
 
 Append one dated round per reviewed shared document or successor tool. Preserve the rounds above. Record the scope,
-revision and reviewer, then give each applicable QA1–QA8 item its command or deciding source and result. Link review
+revision and reviewer. Answer the [review questions](REVIEW-CHECKLIST.md#accepted-feedback-review) with the command or source that decided each answer. Link review
 comments, fixes, failing controls and verified reruns. Identify obligations due at a later join with their owner and
 bead. A result from an older revision does not certify the current one.
 

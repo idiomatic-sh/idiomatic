@@ -170,9 +170,31 @@ def plant(spec_form, brief_form):
 
 
 CHECKLIST = "## QA checklist"
-REVIEW_GROUPS = ("QA1–QA2", "QA3–QA4", "QA5–QA6", "QA7–QA8")
+RUBRIC_HEADING = "## Accepted feedback review"
 SHARED_SPECS = ("BUILD.md", "PATTERN.md", "tooling-ownership.md", "profiling.md", "mechanisms.md",
                 "levers.md", "tm-entries.md", "dataflow.md", "gate-nocopy.md", "gate-outcome.md", "upgrades.md")
+
+
+def review_questions(lines):
+    return [match[1] for line in lines if (match := re.match(r"^- \[ \] ([^?]+\?) \[", line))]
+
+
+def review_links(page, lines):
+    """Resolve local review resources and heading anchors from the page a reviewer opens."""
+    errors = []
+    for href in re.findall(r"\]\(([^)]+)\)", "\n".join(lines)):
+        if href.startswith("https://"):
+            continue
+        relative, _, anchor = href.partition("#")
+        target = page.parent / relative
+        if not target.is_file():
+            errors.append(f"{page}: missing review resource {href}")
+        elif anchor:
+            titles = [re.sub(r"[^\w -]", "", title.lstrip("# ").lower()).replace(" ", "-")
+                      for _, title in headings(target.read_text(encoding="utf-8"))]
+            if anchor not in titles:
+                errors.append(f"{page}: missing review heading {href}")
+    return errors
 
 
 def review_coverage(root):
@@ -180,6 +202,11 @@ def review_coverage(root):
     rubric = root / "REVIEW-CHECKLIST.md"
     shared_qa = root / "QA-DOCS.md"
     errors = []
+    rubric_lines = section(rubric.read_text(), RUBRIC_HEADING) if rubric.is_file() else []
+    questions = review_questions(rubric_lines)
+    if len(questions) != 8 or len(set(questions)) != len(questions):
+        errors.append(f"{rubric}: expected eight distinct review questions")
+    errors.extend(review_links(rubric, rubric_lines))
     expected = {root / name / "spec.md" for name in (*FOLDERS, "domain/measure", "templates")}
     discovered = set(root.rglob("spec.md"))
     pages = expected | discovered | {root / name for name in SHARED_SPECS}
@@ -192,9 +219,9 @@ def review_coverage(root):
         lines = section(text, CHECKLIST)
         if sum(title == CHECKLIST for _, title in headings(text)) != 1:
             errors.append(f"{page}: expected one visible QA checklist")
-        ids = [match[1] for line in lines if (match := re.match(r"^- \[ \] (QA\d+–QA\d+) ", line))]
-        if ids != list(REVIEW_GROUPS):
+        if review_questions(lines) != questions:
             errors.append(f"{page}: missing, reordered or pre-checked review obligations")
+        errors.extend(review_links(page, lines))
         dossier = str(page.parent.relative_to(root)) if page.is_relative_to(root) else ""
         evidence = (page.with_name("qa.md") if page.name == "spec.md" and dossier not in ("templates", "domain/measure")
                     else shared_qa)
@@ -203,16 +230,13 @@ def review_coverage(root):
             href = os.path.relpath(target, page.parent) + ("#" + anchor if anchor else "")
             if not any(f"]({href})" in line for line in lines) or not target.is_file():
                 errors.append(f"{page}: missing QA reference {href}")
-    if rubric.is_file():
-        ids = re.findall(r"^\| (QA\d+) \|", "\n".join(line for _, line in visible(rubric.read_text())), re.M)
-        if ids != [f"QA{n}" for n in range(1, 9)]:
-            errors.append(f"{rubric}: missing or repeated review IDs")
-    for page, heading in ((rubric, "### Accepted feedback review"), (shared_qa, "## Current review evidence")):
+    for page, heading in ((rubric, RUBRIC_HEADING), (shared_qa, "## Current review evidence")):
         if not page.is_file() or heading not in (title for _, title in headings(page.read_text())):
             errors.append(f"{page}: missing QA anchor {heading}")
     # The standalone package must be independently usable without a Ryo checkout or Ryo evidence links.
     utility = root.parents[3] / "tools/instrumentation/README.md"
     local = section(utility.read_text(), CHECKLIST) if utility.is_file() else []
+    errors.extend(review_links(utility, local))
     for proof in ("checks/isolated.py", "checks/off.py"):
         if not any(f"]({proof})" in line for line in local) or not (utility.parent / proof).is_file():
             errors.append(f"{utility}: missing package-local proof {proof}")

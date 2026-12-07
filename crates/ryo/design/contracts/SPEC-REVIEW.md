@@ -13,7 +13,7 @@ The full findings are in each bead's notes. Bead numbers are under `ryo-fmx3.1.1
 
 For every new review, use the [accepted feedback rubric](REVIEW-CHECKLIST.md#accepted-feedback-review).
 Open an evidence round in the crate’s `qa.md`, or in the [shared QA record](QA-DOCS.md#current-review-evidence)
-for a shared contract or successor tool. Link each comment to its check ID, record its disposition and prove any
+for a shared contract or successor tool. Link each comment to the question or detailed check it affects, record its disposition and prove any
 accepted fix before resolving it. The table below retains the verdicts of the original review rounds.
 
 | Order | Spec | Why it matters | First review | Re-review bead | Re-review | Why |
