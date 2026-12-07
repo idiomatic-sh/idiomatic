@@ -29,6 +29,38 @@ Our convention is to keep an `asymptote.toml` at three levels.
 
 Run Asymptote from the directory whose checks you want. A workspace can pin one CLI version for all its members.
 
+## The asymptote.toml contract
+
+Declare one `[[tools]]` entry per check. This crate-local entry runs the package’s tests.
+
+```toml
+[[tools]]
+id = "test"
+groups = ["local", "test", "ci"]
+target = "**"
+run = ["cargo", "test", "--locked"]
+```
+
+### Required tool keys
+
+- `id` is a nonempty name unique within the manifest.
+- `groups` contains one or more labels. A check runs once if any selected group matches, even when several match.
+- `run` is a literal argument list, with the executable first. The command runs from the manifest’s directory.
+
+### Optional tool keys
+
+- `target` is one Git glob relative to the manifest. An untargeted check participates in full and revision checks. Explicit paths, `--diff working-tree`, and `--diff staged` select only checks with a matching target.
+- `output` accepts `"sarif"` for findings or `"bmf"` for measurements. Omit it for pass/fail commands.
+- `fix` is a literal command that `check --fix` runs before `run`.
+- `timeout-seconds` limits execution time and defaults to 600 seconds.
+- `tolerance-percent` maps each BMF measure name to a whole percentage over its recorded best. An unspecified measure has zero tolerance.
+
+### Workspace settings
+
+- `asymptote` pins the CLI version shared across workspace members.
+- `members` lists the member directory patterns the workspace includes.
+- `[hooks]` maps Git hook names to groups, for example `pre-commit = ["local", "test"]`.
+
 ## When to run checks
 
 Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
