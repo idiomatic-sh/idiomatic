@@ -137,6 +137,17 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
             assert!(String::from_utf8_lossy(&result).contains(metric));
         }
     }
+    let faster_n = table("scan", 128, 1024);
+    result.clear();
+    crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(baseline.clone()),
+        |_| Ok(faster_n.clone()),
+        &mut result,
+    )
+    .expect("faster at N and unchanged at 4N");
+    assert!(String::from_utf8_lossy(&result).contains("inconclusive scan growth-percent"));
     let extra = format!("{baseline}\n{}", table("other", 256, 1024));
     let unexpected = crate::report::compare(
         &["scan"],
