@@ -266,7 +266,10 @@ reference expectation. One named check may compare an entire sequence of capture
 duplicate oracle names and an empty verification fail. A normal run prints one `CHECK` row per
 requirement with its status, operation, requirement name and sample details. After a failed case,
 the suite attempts the remaining selected cases and samples. `finish()` returns their aggregate
-verdict. `--list` prints only matching operation IDs.
+verdict. Only fully verified samples emit `REPLAY`, `POINT`, `OUTCOME` and `OPERATIONS`
+measurement rows. A writer error ends the command immediately. The runner can report an unwinding
+case panic; process termination or an abort ends the invocation. `--list` prints only matching
+operation IDs.
 
 Product package benches import the typed `ryo_replay` facade. Its `RecordingKit` implements
 `instrumentation::Instruments`, and registration requires the case to accept that concrete kit.

@@ -2,10 +2,11 @@
 use crate::{
     arguments::{self, CaseSelection, OutputMode, ReplayOptions},
     capture::Capture,
-    case::{OracleChecks, Preparation, ReplayCase},
+    case::{Preparation, ReplayCase},
     collector,
     error::{ReplayError, ReplayProblem},
-    recording::RecordingKit,
+    recording::{Observations, RecordingKit},
+    report::checks::{OracleChecks, SampleNumber, Stage, Transcript},
 };
 use std::{
     io::{self, Write},
@@ -25,13 +26,11 @@ enum Selection {
 #[derive(Debug)]
 pub struct ReplaySuite<W = io::Stdout> {
     /// Destination of list entries and completed samples.
-    output: W,
+    report: Transcript<W>,
     /// Decoded command-line selection and sampling options.
     options: ReplayOptions,
     /// Records whether the command matched a registered workload.
     selection: Selection,
-    /// Unmet requirements across all selected operations and samples.
-    failures: Vec<String>,
 }
 
 impl<W: Write> ReplaySuite<W> {
@@ -54,10 +53,9 @@ impl<W: Write> ReplaySuite<W> {
         output: W,
     ) -> Result<Self, ReplayError> {
         Ok(Self {
-            output,
+            report: Transcript::new(output),
             options: arguments::parse_os(args)?,
             selection: Selection::Unmatched,
-            failures: Vec::new(),
         })
     }
     /// Restore, run and check every selected sample.
@@ -86,51 +84,31 @@ impl<W: Write> ReplaySuite<W> {
         }
         self.selection = Selection::Matched;
         if matches!(self.options.mode, OutputMode::List) {
-            writeln!(self.output, "{operation}")?;
+            writeln!(self.report.writer(), "{operation}")?;
             return Ok(());
         }
-        let capture = match Capture::load(manifest.as_ref()) {
-            Ok(capture) => capture,
-            Err(error) => {
-                self.decision(operation, "capture", Err(error), "case")?;
-                self.decision(
-                    operation,
-                    "verification",
-                    Err(ReplayError::new("blocked by invalid capture")),
-                    "case",
-                )?;
-                return Ok(());
+        let capture = Capture::load(manifest.as_ref());
+        self.report
+            .capture(C::OPERATION, &capture, self.options.samples)?;
+        if let Ok(capture) = capture {
+            for sample in 1..=self.options.samples.get() {
+                self.sample::<C>(&capture, SampleNumber(sample))?;
             }
-        };
-        self.decision(
-            operation,
-            "capture",
-            Ok(format!("digest={}", capture.reference().digest)),
-            "case",
-        )?;
-        for sample in 1..=self.options.samples.get() {
-            self.sample::<C>(&capture, &format!("sample={sample}"), sample)?;
         }
         Ok(())
     }
 
-    fn sample<C: ReplayCase<RecordingKit>>(
-        &mut self,
-        capture: &Capture,
-        context: &str,
-        sample: usize,
-    ) -> Result<(), ReplayError> {
-        let operation: &str = C::OPERATION.into();
+    /// Restore and measure one fresh sample, then report all available independent judgments.
+    fn sample<C>(&mut self, capture: &Capture, sample: SampleNumber) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let mut report = self.report.sample(C::OPERATION, sample);
         let kit = RecordingKit::for_replay();
         let restored =
             guarded(|| C::prepare(capture, kit.clone())).and_then(std::convert::identity);
-        for (reference, checks) in kit.take_audits() {
-            self.decisions(
-                operation,
-                &format!("prepare.{}.", <&str>::from(reference)),
-                checks,
-                context,
-            )?;
+        for audit in kit.take_audits() {
+            report.witness(audit.operation, audit.checks)?;
         }
         let Preparation {
             mut prepared,
@@ -138,47 +116,74 @@ impl<W: Write> ReplaySuite<W> {
         } = match restored {
             Ok(preparation) => preparation,
             Err(error) => {
-                self.decision(operation, "prepare", Err(error), context)?;
-                return self.blocked::<C>(capture, context, "prepare");
+                report.failed(
+                    Stage::Prepare,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
             }
         };
-        self.decision(operation, "prepare", Ok("restored".into()), context)?;
+        report.completed(Stage::Prepare)?;
         kit.begin_sample();
         let state = &mut prepared;
         let completed = guarded(move || collector::sample(|| std::hint::black_box(C::run(state))));
         let observed_run = match completed {
             Ok(completed) => completed,
             Err(error) => {
-                self.decision(operation, "run", Err(error), context)?;
-                return self.blocked::<C>(capture, context, "run");
+                report.failed(
+                    Stage::Run,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
             }
         };
-        self.decision(operation, "run", Ok("completed".into()), context)?;
+        report.completed(Stage::Run)?;
         let elapsed = observed_run.elapsed;
         let mut checks = OracleChecks::default();
         let verified = guarded(|| C::verify(&expected, observed_run.output, &mut checks));
         if let Err(error) = verified {
-            checks.check("execution", Err(error));
+            checks.verifier_error(error);
         }
-        self.decisions(operation, "oracle.", checks, context)?;
+        report.oracle(checks)?;
         let observed = match kit.observations() {
             Ok(observed) => observed,
             Err(error) => {
-                self.decision(operation, "recording", Err(error), context)?;
-                return self.blocked_points::<C>(capture, context, "recording");
+                report.failed(
+                    Stage::Recording,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
             }
         };
-        self.decisions(
-            operation,
-            "",
-            observed.checks(capture, C::OPERATION),
-            context,
-        )?;
-        if let Some(count) = capture.reference().declared_count(C::OPERATION) {
-            writeln!(self.output, "OPERATIONS\t{operation}\tcount={count}")?;
+        report.points(observed.checks(capture, C::OPERATION))?;
+        if !report.verified() {
+            return Ok(());
+        }
+        self.measurements(C::OPERATION, sample, capture, elapsed, &observed)
+    }
+
+    /// Publish the legacy pricing rows only after each requirement in this sample passes.
+    fn measurements(
+        &mut self,
+        id: crate::operation::OperationId,
+        sample: SampleNumber,
+        capture: &Capture,
+        elapsed: collector::Elapsed,
+        observed: &Observations,
+    ) -> Result<(), ReplayError> {
+        let operation = <&str>::from(id);
+        let sample = sample.0;
+        if let Some(count) = capture.reference().declared_count(id) {
+            writeln!(
+                self.report.writer(),
+                "OPERATIONS\t{operation}\tcount={count}"
+            )?;
         }
         writeln!(
-            self.output,
+            self.report.writer(),
             "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
             capture.reference().digest,
             elapsed.wall.as_nanos(),
@@ -189,12 +194,16 @@ impl<W: Write> ReplaySuite<W> {
             .iter()
             .filter(|(_, totals)| totals.counts.calls.0 != 0)
         {
-            write!(self.output, "POINT\t{point}\tcalls={}", totals.counts.calls)?;
+            write!(
+                self.report.writer(),
+                "POINT\t{point}\tcalls={}",
+                totals.counts.calls
+            )?;
             for (name, value) in &totals.counts.named {
-                write!(self.output, "\t{name}={value}")?;
+                write!(self.report.writer(), "\t{name}={value}")?;
             }
             writeln!(
-                self.output,
+                self.report.writer(),
                 "\twall_ns={}\tthread_cpu_ns={}",
                 totals.wall.as_nanos(),
                 totals.cpu.as_nanos()
@@ -202,93 +211,12 @@ impl<W: Write> ReplaySuite<W> {
         }
         for (point, observation) in &observed.points {
             for (outcome, count) in &observation.counts.outcomes {
-                writeln!(self.output, "OUTCOME\t{point}\t{outcome}\tcount={count}")?;
+                writeln!(
+                    self.report.writer(),
+                    "OUTCOME\t{point}\t{outcome}\tcount={count}"
+                )?;
             }
         }
-        Ok(())
-    }
-
-    fn blocked<C: ReplayCase<RecordingKit>>(
-        &mut self,
-        capture: &Capture,
-        context: &str,
-        stage: &str,
-    ) -> Result<(), ReplayError> {
-        self.decision(
-            C::OPERATION.into(),
-            "oracle",
-            Err(ReplayError::new(format!("blocked by {stage}"))),
-            context,
-        )?;
-        self.blocked_points::<C>(capture, context, stage)
-    }
-
-    fn blocked_points<C: ReplayCase<RecordingKit>>(
-        &mut self,
-        capture: &Capture,
-        context: &str,
-        stage: &str,
-    ) -> Result<(), ReplayError> {
-        let declared = capture
-            .reference()
-            .point_checks(C::OPERATION, &std::collections::BTreeMap::new());
-        for row in declared.rows {
-            self.decision(
-                C::OPERATION.into(),
-                &row.name,
-                Err(ReplayError::new(format!("blocked by {stage}"))),
-                context,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn decisions(
-        &mut self,
-        operation: &str,
-        prefix: &str,
-        checks: OracleChecks,
-        context: &str,
-    ) -> Result<(), ReplayError> {
-        if checks.rows.is_empty() {
-            return self.decision(
-                operation,
-                prefix.trim_end_matches('.'),
-                Err(ReplayError::new("no oracle expectations were recorded")),
-                context,
-            );
-        }
-        for row in checks.rows {
-            self.decision(
-                operation,
-                &format!("{prefix}{}", row.name),
-                row.result,
-                context,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn decision(
-        &mut self,
-        operation: &str,
-        requirement: &str,
-        result: Result<String, ReplayError>,
-        context: &str,
-    ) -> Result<(), ReplayError> {
-        let passed = result.is_ok();
-        let detail = result.unwrap_or_else(|error| error.to_string());
-        if !passed {
-            self.failures
-                .push(format!("{operation} {requirement} {context}: {detail}"));
-        }
-        write_check(
-            &mut self.output,
-            passed,
-            operation,
-            requirement,
-            &format!("{context} {detail}"),
-        )?;
         Ok(())
     }
 
@@ -300,39 +228,12 @@ impl<W: Write> ReplaySuite<W> {
     pub fn finish(self) -> Result<(), ReplayError> {
         if matches!(self.selection, Selection::Unmatched) {
             Err(ReplayProblem::NoCases.into())
-        } else if let Some(first) = self.failures.first() {
-            Err(ReplayError::new(format!(
-                "{} replay checks failed; first: {first}",
-                self.failures.len()
-            )))
-        } else {
+        } else if matches!(self.options.mode, OutputMode::List) {
             Ok(())
+        } else {
+            self.report.finish()
         }
     }
-}
-
-/// Emit one five-column requirement row, keeping details on their own record.
-pub(crate) fn write_check(
-    output: &mut impl Write,
-    passed: bool,
-    operation: &str,
-    requirement: &str,
-    details: &str,
-) -> io::Result<()> {
-    let field = |text: &str| {
-        text.replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\r', "\\r")
-            .replace('\n', "\\n")
-    };
-    let status = if passed { "PASS" } else { "FAIL" };
-    writeln!(
-        output,
-        "CHECK\t{status}\t{}\t{}\t{}",
-        field(operation),
-        field(requirement),
-        field(details)
-    )
 }
 
 /// Convert a case's unwinding panic into a failed stage without swallowing report I/O.
@@ -342,7 +243,7 @@ fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, ReplayError> {
             .downcast_ref::<String>()
             .map(String::as_str)
             .or_else(|| payload.downcast_ref::<&str>().copied())
-            .unwrap_or("non-text panic");
+            .unwrap_or_else(|| ReplayProblem::NonTextPanic.description());
         ReplayError::new(format!("panic: {message}"))
     })
 }

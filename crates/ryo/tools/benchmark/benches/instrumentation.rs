@@ -40,11 +40,11 @@ impl ReplayCase<RecordingKit> for SpanReplay {
     fn run(state: &mut OffSample) {
         state.workload.dispatch(std::hint::black_box(&state.input));
     }
-    fn verify<'a>(witness: &RecordingKit, (): (), checks: &mut ryo_replay::OracleChecks)
+    fn verify<'a>(expected: &RecordingKit, (): (), checks: &mut ryo_replay::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        checks.check("off-emitted-no-observations", witness.verify_quiet());
+        checks.check("off-emitted-no-observations", expected.verify_quiet());
     }
 }
 

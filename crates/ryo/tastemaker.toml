@@ -747,6 +747,9 @@ allowed-paths = [
   "tools/benchmark/src/index_span.rs",
   "tools/benchmark/src/outbound/capture/adapters/toml/schemas.rs",
   "tools/benchmark/src/report.rs",
+  # Stable terminal protocol for individual replay and performance requirement verdicts.
+  "tools/benchmark/src/report/checks.rs",
+  "tools/benchmark/src/report/reference.rs",
   "tools/benchmark/src/error.rs",
 
   "**/*_test.rs",

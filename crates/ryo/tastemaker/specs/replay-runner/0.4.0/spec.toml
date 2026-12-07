@@ -24,6 +24,8 @@ templates = [
   { alias = "recording", file = "src/recording.rs", template = "role", description = "Collect the shared recorder plus Ryo sample timings.", params = { declaration = "impl Instruments for RecordingKit {}" } },
   { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {}" } },
   { alias = "report", template = "role", file = "src/report.rs", description = "Validate and format paired Divan observations.", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" } },
+  { alias = "checks", template = "role", file = "src/report/checks.rs", description = "Encode each independently evaluated replay and performance requirement.", params = { declaration = "pub struct OracleChecks {}" } },
+  { alias = "reference-checks", template = "role", file = "src/report/reference.rs", description = "Render the independent captured point, count and outcome comparisons.", params = { declaration = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}" } },
   { alias = "report-proof", template = "role", file = "src/report_test.rs", description = "Paired workload output and its invalid-observation controls.", params = { declaration = "#[test] fn paired_measure_probes_and_invalid_measurements() {}" } },
   { alias = "suite", file = "src/suite.rs", template = "role", description = "Select, sample and verify each case.", params = { declaration = "enum Selection { Unmatched, Matched }" } },
   { alias = "suite-proof", template = "role", file = "src/suite_test.rs", description = "Exercise preparation, sampling and independent capture verification.", params = { declaration = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}" } },
@@ -60,6 +62,8 @@ given.files."runner/src/outbound/capture/adapters/toml/schemas.rs" = "pub(super)
 given.files."runner/src/recording.rs" = "impl Instruments for RecordingKit {}"
 given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {}"
 given.files."runner/src/report.rs" = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
+given.files."runner/src/report/checks.rs" = "pub struct OracleChecks {}"
+given.files."runner/src/report/reference.rs" = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}"
 given.files."runner/src/report_test.rs" = "#[test] fn paired_measure_probes_and_invalid_measurements() {}"
 given.files."runner/src/suite.rs" = "enum Selection { Unmatched, Matched }"
 given.files."runner/src/suite_test.rs" = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}"

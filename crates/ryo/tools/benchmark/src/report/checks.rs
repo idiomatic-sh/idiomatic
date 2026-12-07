@@ -1,0 +1,327 @@
+//! Encode independent replay and performance requirements for the public CHECK output.
+use crate::{capture::Capture, error::ReplayError, operation::OperationId};
+use std::{
+    fmt,
+    io::{self, Write},
+};
+/// Independent correctness decisions for one replay sample.
+#[derive(Debug, Default)]
+pub struct OracleChecks {
+    /// Keep every decision, including a failure following an earlier failure.
+    rows: Vec<CheckResult>,
+}
+
+/// A named comparison with its observed verdict and explanation.
+#[derive(Debug)]
+struct CheckResult {
+    /// Stable requirement within the operation.
+    name: String,
+    /// A success description or the reason for failure.
+    result: Result<String, ReplayError>,
+}
+
+impl OracleChecks {
+    /// Record one logical expectation. Each name must be nonempty and unique in this sample.
+    pub fn check(&mut self, name: &str, result: Result<(), ReplayError>) {
+        self.record(name.to_owned(), result.map(|()| String::from("matched")));
+    }
+
+    /// Keep structured reference comparisons, including expected and actual quantities.
+    pub(crate) fn record(&mut self, name: String, result: Result<String, ReplayError>) {
+        let result = if name.trim().is_empty() {
+            Err(ReplayError::new("empty requirement name"))
+        } else if self.rows.iter().any(|row| row.name == name) {
+            Err(ReplayError::new(format!("duplicate requirement {name}")))
+        } else {
+            result
+        };
+        self.rows.push(CheckResult { name, result });
+    }
+
+    /// Verify that the case declared at least one requirement and all recorded checks passed.
+    ///
+    /// # Errors
+    ///
+    /// Includes the names and reasons of all unmet expectations.
+    pub fn finish(&self) -> Result<(), ReplayError> {
+        if self.rows.is_empty() {
+            return Err(ReplayError::new("no oracle expectations were recorded"));
+        }
+        let errors: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|row| {
+                row.result
+                    .as_ref()
+                    .err()
+                    .map(|error| format!("{}: {error}", row.name))
+            })
+            .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ReplayError::new(errors.join("; ")))
+        }
+    }
+    /// Preserve a recorder validation failure before addressing logical observations.
+    pub(crate) fn recording_error(&mut self, error: ReplayError) {
+        self.check("recording", Err(error));
+    }
+    /// Preserve independent oracle decisions made before a verifier unwound.
+    pub(crate) fn verifier_error(&mut self, error: ReplayError) {
+        self.check("execution", Err(error));
+    }
+}
+/// Emit one five-column requirement row, keeping details on their own record.
+pub(crate) fn write_check(
+    output: &mut impl Write,
+    passed: bool,
+    operation: &str,
+    requirement: &str,
+    details: &str,
+) -> io::Result<()> {
+    let field = |text: &str| {
+        text.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\r', "\\r")
+            .replace('\n', "\\n")
+    };
+    let status = if passed { "PASS" } else { "FAIL" };
+    writeln!(
+        output,
+        "CHECK\t{status}\t{}\t{}\t{}",
+        field(operation),
+        field(requirement),
+        field(details)
+    )
+}
+
+/// Work stage that could prevent subsequent verification.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Stage {
+    /// Restore the sample from the immutable capture.
+    Prepare,
+    /// Execute the measured production path.
+    Run,
+    /// Read the final instrumentation state.
+    Recording,
+}
+impl fmt::Display for Stage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Prepare => "prepare",
+            Self::Run => "run",
+            Self::Recording => "recording",
+        })
+    }
+}
+
+/// Sequential number of one fresh execution.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SampleNumber(pub usize);
+
+/// Output writer and verdict across all selected cases.
+#[derive(Debug)]
+pub(crate) struct Transcript<W> {
+    /// Shared destination for checks, IDs and measurements.
+    output: W,
+    /// Count every unmet requirement while retaining just its first diagnostic for the exit error.
+    failed: usize,
+    /// Successful decisions across the invocation.
+    passed: usize,
+    /// First failed requirement, including case and sample.
+    first: Option<String>,
+}
+
+impl<W: Write> Transcript<W> {
+    /// Destination of list entries and validated historical measurement records.
+    pub(crate) fn writer(&mut self) -> &mut W {
+        &mut self.output
+    }
+    /// Open a fresh report without writing anything in list mode.
+    pub(crate) const fn new(output: W) -> Self {
+        Self {
+            output,
+            failed: 0,
+            passed: 0,
+            first: None,
+        }
+    }
+    /// Write a verdict about the capture before restoring any samples.
+    pub(crate) fn capture(
+        &mut self,
+        operation: OperationId,
+        capture: &Result<Capture, ReplayError>,
+        samples: std::num::NonZeroUsize,
+    ) -> io::Result<()> {
+        match capture {
+            Ok(value) => self.row(
+                operation,
+                "capture",
+                "case",
+                Ok(format!("digest={}", value.reference().digest)),
+            ),
+            Err(error) => {
+                self.row(
+                    operation,
+                    "capture",
+                    "case",
+                    Err(ReplayError::new(error.to_string())),
+                )?;
+                for sample in 1..=samples.get() {
+                    self.row(
+                        operation,
+                        "verification",
+                        &format!("sample={sample}"),
+                        Err(ReplayError::new("blocked by invalid capture")),
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+    /// Bind the operation and sample context once for all checks of this execution.
+    pub(crate) fn sample(
+        &mut self,
+        operation: OperationId,
+        number: SampleNumber,
+    ) -> SampleChecks<'_, W> {
+        let initial_failures = self.failed;
+        SampleChecks {
+            report: self,
+            initial_failures,
+            operation,
+            context: format!("sample={}", number.0),
+        }
+    }
+    /// Emit each diagnostic before returning an aggregate exit verdict.
+    pub(crate) fn finish(mut self) -> Result<(), ReplayError> {
+        writeln!(
+            self.output,
+            "CHECK-SUMMARY\tpassed={}\tfailed={}",
+            self.passed, self.failed
+        )?;
+        match self.first {
+            Some(first) => Err(ReplayError::new(format!(
+                "{} replay checks failed; first: {first}",
+                self.failed
+            ))),
+            None => Ok(()),
+        }
+    }
+    /// Keep the total and write the structured row immediately, propagating output failures.
+    fn row(
+        &mut self,
+        operation: OperationId,
+        name: &str,
+        context: &str,
+        result: Result<String, ReplayError>,
+    ) -> io::Result<()> {
+        let operation = <&str>::from(operation);
+        let passed = result.is_ok();
+        let detail = result.unwrap_or_else(|error| error.to_string());
+        if passed {
+            self.passed += 1;
+        } else {
+            self.failed += 1;
+            if self.first.is_none() {
+                self.first = Some(format!("{operation} {name} {context}: {detail}"));
+            }
+        }
+        write_check(
+            &mut self.output,
+            passed,
+            operation,
+            name,
+            &format!("{context} {detail}"),
+        )
+    }
+}
+
+/// Reports one execution’s requirements under a stable operation and sample ID.
+pub(crate) struct SampleChecks<'a, W> {
+    /// Combined invocation report and output.
+    report: &'a mut Transcript<W>,
+    /// Name registered by the owning case.
+    operation: OperationId,
+    /// Number of failed requirements when this particular sample began.
+    initial_failures: usize,
+    /// Formatted sample number.
+    context: String,
+}
+
+impl<W: Write> SampleChecks<'_, W> {
+    /// Only a fully verified sample may contribute to the historical performance protocol.
+    pub(crate) const fn verified(&self) -> bool {
+        self.report.failed == self.initial_failures
+    }
+    /// Report a stage after it returns normally.
+    pub(crate) fn completed(&mut self, stage: Stage) -> io::Result<()> {
+        self.report.row(
+            self.operation,
+            &stage.to_string(),
+            &self.context,
+            Ok("completed".into()),
+        )
+    }
+    /// Report each explicit preparation witness before the measured recorder resets.
+    pub(crate) fn witness(
+        &mut self,
+        operation: OperationId,
+        checks: OracleChecks,
+    ) -> io::Result<()> {
+        self.decisions(&format!("prepare.{}.", <&str>::from(operation)), checks)
+    }
+    /// Report every independent check of the operation's application output.
+    pub(crate) fn oracle(&mut self, checks: OracleChecks) -> io::Result<()> {
+        self.decisions("oracle.", checks)
+    }
+    /// Report the complete observed point, counter and outcome inventory.
+    pub(crate) fn points(&mut self, checks: OracleChecks) -> io::Result<()> {
+        self.decisions("", checks)
+    }
+    /// Explain why the parser, workload or recorder prevented dependent checks.
+    pub(crate) fn failed(
+        &mut self,
+        stage: Stage,
+        error: ReplayError,
+        declared: OracleChecks,
+    ) -> io::Result<()> {
+        self.report.row(
+            self.operation,
+            &stage.to_string(),
+            &self.context,
+            Err(error),
+        )?;
+        let blocked = || Err(ReplayError::new(format!("blocked by {stage}")));
+        if !matches!(stage, Stage::Recording) {
+            self.report
+                .row(self.operation, "oracle", &self.context, blocked())?;
+        }
+        for row in declared.rows {
+            self.report
+                .row(self.operation, &row.name, &self.context, blocked())?;
+        }
+        Ok(())
+    }
+    /// Apply the role prefix to each decision and reject an accidentally empty verifier.
+    fn decisions(&mut self, prefix: &str, checks: OracleChecks) -> io::Result<()> {
+        if checks.rows.is_empty() {
+            return self.report.row(
+                self.operation,
+                prefix.trim_end_matches('.'),
+                &self.context,
+                Err(ReplayError::new("no oracle expectations were recorded")),
+            );
+        }
+        for row in checks.rows {
+            self.report.row(
+                self.operation,
+                &format!("{prefix}{}", row.name),
+                &self.context,
+                row.result,
+            )?;
+        }
+        Ok(())
+    }
+}

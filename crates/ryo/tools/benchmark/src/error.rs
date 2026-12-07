@@ -44,13 +44,24 @@ pub(crate) enum ReplayProblem {
     InvalidCountSet,
     /// The historic index-build record disagrees with its declared call.
     InvalidIndexSpan,
+    /// Observations appeared in a workload using the silent adapter.
+    UnexpectedObservations,
+    /// An unwinding payload did not contain readable text.
+    NonTextPanic,
     /// No registered workload matched the requested selection.
     NoCases,
 }
 
 impl std::fmt::Display for ReplayProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+        f.write_str(self.description())
+    }
+}
+
+impl ReplayProblem {
+    /// Human-readable description of this structural failure.
+    pub(crate) const fn description(self) -> &'static str {
+        match self {
             Self::UnsupportedFormat => "unsupported capture format",
             Self::MissingRevision => "missing pinned revision",
             Self::MissingDirectory => "missing capture directory",
@@ -60,8 +71,10 @@ impl std::fmt::Display for ReplayProblem {
             Self::AmbiguousInput => "expected a single input artifact",
             Self::InvalidCountSet => "duplicate, missing or overflowing named count at a point",
             Self::InvalidIndexSpan => "expected one completed Ryo table index-build call",
+            Self::UnexpectedObservations => "unexpected observations in a quiet workload",
+            Self::NonTextPanic => "non-text panic",
             Self::NoCases => "no replay cases matched",
-        })
+        }
     }
 }
 

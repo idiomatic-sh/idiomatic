@@ -2,10 +2,10 @@
 use crate::{
     artifacts::{ObservationAmount, PointCounts, RecordedName},
     capture::Capture,
-    case::OracleChecks,
     collector,
     error::{ReplayError, ReplayProblem},
     operation::OperationId,
+    report::{checks::OracleChecks, reference::point_checks},
 };
 use instrumentation::{
     Instruments, MeasurementCount, OutcomeName, PointName,
@@ -39,7 +39,16 @@ enum ReferenceAudit {
     #[default]
     Disabled,
     /// Retain each verification requested by the case for the preparation report.
-    Collect(Vec<(OperationId, OracleChecks)>),
+    Collect(Vec<AuditRecord>),
+}
+
+/// Checks collected by the case against a separately named reference operation.
+#[derive(Debug)]
+pub(crate) struct AuditRecord {
+    /// Captured operation used by this witness.
+    pub operation: OperationId,
+    /// Each independently judged reference requirement.
+    pub checks: OracleChecks,
 }
 
 /// Time spent across completed calls to a single point.
@@ -171,7 +180,8 @@ impl Observations {
 
     /// Compare point names, count names and quantities with the independent case oracle.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
-        capture.reference().point_checks(
+        point_checks(
+            capture.reference(),
             operation,
             &self
                 .points
@@ -199,9 +209,7 @@ impl RecordingKit {
         if self.observations()?.points.is_empty() {
             Ok(())
         } else {
-            Err(ReplayError::new(
-                "unexpected observations in a quiet workload",
-            ))
+            Err(ReplayProblem::UnexpectedObservations.into())
         }
     }
 
@@ -226,7 +234,7 @@ impl RecordingKit {
             Ok(observed) => observed.checks(capture, operation),
             Err(error) => {
                 let mut checks = OracleChecks::default();
-                checks.check("recording", Err(error));
+                checks.recording_error(error);
                 checks
             }
         };
@@ -236,12 +244,12 @@ impl RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let ReferenceAudit::Collect(records) = &mut state.audits {
-            records.push((operation, checks));
+            records.push(AuditRecord { operation, checks });
         }
         result
     }
     /// Drain reference comparisons before the sample recorder is reset.
-    pub(crate) fn take_audits(&self) -> Vec<(OperationId, OracleChecks)> {
+    pub(crate) fn take_audits(&self) -> Vec<AuditRecord> {
         let mut state = self
             .0
             .lock()

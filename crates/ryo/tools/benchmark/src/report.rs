@@ -1,4 +1,6 @@
 //! Validate the paired Divan medians before reporting per-element costs.
+pub(crate) mod checks;
+pub(crate) mod reference;
 
 use crate::suite::write_check;
 use std::collections::BTreeMap;

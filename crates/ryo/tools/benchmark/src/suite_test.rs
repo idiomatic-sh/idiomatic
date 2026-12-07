@@ -143,20 +143,26 @@ fn non_utf8_native_arguments_return_a_diagnostic() {
     assert!(error.to_string().contains("valid UTF-8"));
 }
 
-/// Small case variants run through exactly the same registration and failure paths as package benches.
-trait Scenario {
-    const NAME: &'static str;
-    fn prepare() -> Result<(), ReplayError> {
-        Ok(())
-    }
-    fn produce(_kit: &RecordingKit) {}
-    fn verify(checks: &mut crate::OracleChecks) {
-        checks.check("completion", Ok(()));
-    }
-}
-
-impl<C: Scenario> ReplayCase<RecordingKit> for C {
-    const OPERATION: OperationId = OperationId::new(C::NAME);
+/// Five registered operation identities exercise independent typed cases in a single invocation.
+struct Scenario<const ID: usize>;
+const MIXED: usize = 0;
+const ZERO: usize = 1;
+const LATER: usize = 2;
+const UNPREPARED: usize = 3;
+const PANICS: usize = 4;
+const INTERMITTENT: usize = 5;
+static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+impl<const ID: usize> ReplayCase<RecordingKit> for Scenario<ID> {
+    const OPERATION: OperationId = OperationId::new(
+        [
+            "sample",
+            "sample.outcomes",
+            "later",
+            "unprepared",
+            "panics",
+            "intermittent",
+        ][ID],
+    );
     type Prepared = RecordingKit;
     type Expected = ();
     type Output<'a> = ();
@@ -164,75 +170,58 @@ impl<C: Scenario> ReplayCase<RecordingKit> for C {
         _: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<RecordingKit, ()>, ReplayError> {
-        C::prepare()?;
+        if ID == UNPREPARED {
+            return Err(ReplayError::new("wrong input"));
+        }
         Ok(Preparation {
             prepared: kit,
             expected: (),
         })
     }
-    fn run(kit: &mut RecordingKit) {
-        Self::produce(kit);
+    fn run(state: &mut RecordingKit) {
+        if ID == MIXED {
+            emit_mixed(state);
+        } else {
+            assert_ne!(ID, PANICS, "cannot execute this case");
+        }
     }
     fn verify<'a>((): &(), (): (), checks: &mut crate::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <Self as Scenario>::verify(checks);
+        if ID == MIXED {
+            check_mixed(checks);
+        } else if ID == INTERMITTENT
+            && ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0
+        {
+            checks.check("completion", Err(ReplayError::new("first sample changed")));
+        } else {
+            checks.check("completion", Ok(()));
+        }
     }
 }
-
-struct Mixed;
-impl Scenario for Mixed {
-    const NAME: &'static str = "sample";
-    fn produce(kit: &RecordingKit) {
-        let point = PointName::from("sample.point");
-        let start = kit.enter(point);
-        kit.leave(
-            start,
-            &[
-                MeasurementCount {
-                    name: "files_scanned".into(),
-                    value: 17.into(),
-                },
-                MeasurementCount {
-                    name: "extra".into(),
-                    value: 0.into(),
-                },
-            ],
-        );
-        kit.outcome(point, "unexpected".into());
-    }
-    fn verify(checks: &mut crate::OracleChecks) {
-        checks.check("ids", Err(ReplayError::new("different ID\tand\nspelling")));
-        checks.check("spelling", Ok(()));
-        checks.check("ordering", Err(ReplayError::new("reversed")));
-    }
+fn emit_mixed(kit: &RecordingKit) {
+    let point = PointName::from("sample.point");
+    let start = kit.enter(point);
+    kit.leave(
+        start,
+        &[
+            MeasurementCount {
+                name: "files_scanned".into(),
+                value: 17.into(),
+            },
+            MeasurementCount {
+                name: "extra".into(),
+                value: 0.into(),
+            },
+        ],
+    );
+    kit.outcome(point, "unexpected".into());
 }
-
-struct Zero;
-impl Scenario for Zero {
-    const NAME: &'static str = "sample.outcomes";
-}
-
-struct Later;
-impl Scenario for Later {
-    const NAME: &'static str = "later";
-}
-
-struct Unprepared;
-impl Scenario for Unprepared {
-    const NAME: &'static str = "unprepared";
-    fn prepare() -> Result<(), ReplayError> {
-        Err(ReplayError::new("wrong input"))
-    }
-}
-
-struct Panics;
-impl Scenario for Panics {
-    const NAME: &'static str = "panics";
-    fn produce(_: &RecordingKit) {
-        panic!("operation cannot run");
-    }
+fn check_mixed(checks: &mut crate::OracleChecks) {
+    checks.check("ids", Err(ReplayError::new("different ID\tand\nspelling")));
+    checks.check("spelling", Ok(()));
+    checks.check("ordering", Err(ReplayError::new("reversed")));
 }
 
 #[test]
@@ -243,12 +232,13 @@ fn every_selected_case_and_sample_reports_independent_results() {
     let mut output = Vec::new();
     let mut execute = || -> Result<(), ReplayError> {
         let mut suite = ReplaySuite::from_args(["--samples", "2"], &mut output)?;
-        suite.run::<Mixed>(&manifest)?;
-        suite.run::<Zero>(&manifest)?;
-        suite.run::<Later>(fixture.join("missing"))?;
-        suite.run::<Unprepared>(&manifest)?;
-        suite.run::<Panics>(&manifest)?;
-        suite.run::<Later>(&manifest)?;
+        suite.run::<Scenario<MIXED>>(&manifest)?;
+        suite.run::<Scenario<ZERO>>(&manifest)?;
+        suite.run::<Scenario<LATER>>(fixture.join("missing"))?;
+        suite.run::<Scenario<UNPREPARED>>(&manifest)?;
+        suite.run::<Scenario<PANICS>>(&manifest)?;
+        suite.run::<Scenario<INTERMITTENT>>(&manifest)?;
+        suite.run::<Scenario<LATER>>(&manifest)?;
         suite.finish()
     };
     let error = execute().expect_err("unmet requirements must fail the default caller");
@@ -285,8 +275,15 @@ fn every_selected_case_and_sample_reports_independent_results() {
             );
         }
     }
+    assert!(!report.contains("REPLAY\tsample\t"));
+    assert!(!report.contains("POINT\tsample.point\t"));
+    assert!(report.contains("REPLAY\tlater\tsample=2"));
+    assert!(!report.contains("REPLAY\tintermittent\tsample=1"));
+    assert!(report.contains("REPLAY\tintermittent\tsample=2"));
+    assert!(report.contains("CHECK-SUMMARY\tpassed="));
     assert!(report.contains("different ID\\tand\\nspelling"));
     assert!(report.contains("FAIL\tlater\tcapture\tcase"));
+    assert!(report.contains("FAIL\tlater\tverification\tsample=2 blocked by invalid capture"));
     assert!(report.contains("expected=0 observed=absent"));
     assert!(report.contains("expected=absent observed=0"));
 }
@@ -313,11 +310,11 @@ fn empty_duplicate_and_unnamed_requirements_cannot_pass() {
 fn selecting_and_listing_remain_exact_and_write_errors_are_hard() {
     let mut output = Vec::new();
     let mut suite = ReplaySuite::from_args(["--list", "--case", "later"], &mut output).unwrap();
-    suite.run::<Mixed>("missing").unwrap();
-    suite.run::<Later>("missing").unwrap();
+    suite.run::<Scenario<MIXED>>("missing").unwrap();
+    suite.run::<Scenario<LATER>>("missing").unwrap();
     suite.finish().unwrap();
     assert_eq!(output, b"later\n");
     let mut full: &mut [u8] = &mut [];
-    let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut full).unwrap();
-    assert!(suite.run::<Later>("missing").is_err());
+    let mut broken_writer = ReplaySuite::from_args(["--samples", "1"], &mut full).unwrap();
+    assert!(broken_writer.run::<Scenario<LATER>>("missing").is_err());
 }

@@ -22,9 +22,10 @@ mod suite;
 mod suite_test;
 
 pub use capture::Capture;
-pub use case::{OracleChecks, Preparation, ReplayCase};
+pub use case::{Preparation, ReplayCase};
 pub use collector::{Elapsed, Timed, sample};
 pub use error::ReplayError;
 pub use operation::OperationId;
 pub use recording::{RecordingKit, RecordingStart, verify_snapshot};
+pub use report::checks::OracleChecks;
 pub use suite::ReplaySuite as Suite;

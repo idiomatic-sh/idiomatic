@@ -1,5 +1,5 @@
 //! Verified artifacts and point counts read from one capture.
-use crate::{case::OracleChecks, error::ReplayError, operation::OperationId};
+use crate::operation::OperationId;
 use std::{borrow::Borrow, collections::BTreeMap, fmt, path::PathBuf};
 
 #[derive(Debug)]
@@ -110,113 +110,6 @@ impl Artifacts {
     pub(crate) fn declared_count(&self, operation: OperationId) -> Option<Calls> {
         self.operations.get(<&str>::from(operation)).copied()
     }
-
-    /// Compare the complete observed point inventory with the reference.
-    pub(crate) fn point_checks(
-        &self,
-        operation: OperationId,
-        actual: &BTreeMap<&RecordedName, &PointCounts>,
-    ) -> OracleChecks {
-        let operation: &str = operation.into();
-        let mut checks = OracleChecks::default();
-        let mut expected = BTreeMap::new();
-        for record in self
-            .points
-            .iter()
-            .filter(|point| point.operation.0 == operation)
-        {
-            if expected.insert(&record.name, &record.counts).is_some() {
-                checks.check(
-                    &format!("point.{}.declaration", record.name),
-                    Err(ReplayError::new("duplicate expected point")),
-                );
-            }
-        }
-        for (name, reference) in &expected {
-            let observed = actual.get(name).copied();
-            let point = format!("point.{name}");
-            compare(
-                &mut checks,
-                format!("{point}.present"),
-                Some(true),
-                observed.map(|_| true),
-            );
-            compare(
-                &mut checks,
-                format!("{point}.calls"),
-                Some(reference.calls),
-                observed.map(|value| value.calls),
-            );
-            compare_names(
-                &mut checks,
-                &format!("{point}.count"),
-                &reference.named,
-                observed.map(|value| &value.named),
-            );
-            compare_names(
-                &mut checks,
-                &format!("{point}.outcome"),
-                &reference.outcomes,
-                observed.map(|value| &value.outcomes),
-            );
-        }
-        for name in actual.keys().filter(|name| !expected.contains_key(**name)) {
-            compare(
-                &mut checks,
-                format!("point.{name}.present"),
-                None,
-                Some(true),
-            );
-        }
-        if expected.is_empty() && actual.is_empty() {
-            checks.record("points".into(), Ok("no points expected or observed".into()));
-        }
-        checks
-    }
-}
-
-fn compare_names<T: Copy + fmt::Display + PartialEq>(
-    checks: &mut OracleChecks,
-    prefix: &str,
-    expected: &BTreeMap<RecordedName, T>,
-    actual: Option<&BTreeMap<RecordedName, T>>,
-) {
-    for (name, quantity) in expected {
-        compare(
-            checks,
-            format!("{prefix}.{name}"),
-            Some(*quantity),
-            actual.and_then(|map| map.get(name)).copied(),
-        );
-    }
-    for (name, quantity) in actual
-        .into_iter()
-        .flatten()
-        .filter(|(name, _)| !expected.contains_key(*name))
-    {
-        compare(checks, format!("{prefix}.{name}"), None, Some(*quantity));
-    }
-}
-
-fn compare<T: fmt::Display + PartialEq>(
-    checks: &mut OracleChecks,
-    name: String,
-    expected: Option<T>,
-    actual: Option<T>,
-) {
-    let passed = expected == actual;
-    let show = |value: Option<T>| {
-        value.map_or_else(|| "absent".to_owned(), |quantity| quantity.to_string())
-    };
-    let details = format!("expected={} observed={}", show(expected), show(actual));
-    checks.record(
-        name,
-        if passed {
-            Ok(details)
-        } else {
-            Err(ReplayError::new(details))
-        },
-    );
 }
 
 /// Input values retained from the reference's single index-build event.
