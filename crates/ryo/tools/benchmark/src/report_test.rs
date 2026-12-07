@@ -88,3 +88,62 @@ fn paired_measure_probes_and_invalid_measurements() {
         assert!(partial.is_empty(), "partial output after {error}");
     }
 }
+
+#[test]
+fn compares_every_subject_and_size_under_both_arm_orders() {
+    use std::cell::RefCell;
+
+    let table = |name: &str, small: u64, large: u64| {
+        format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
+    };
+    let baseline = table("scan", 256, 1024);
+    let arms = RefCell::new(String::new());
+    let mut result = Vec::new();
+    crate::report::compare(
+        &["scan"],
+        256,
+        |samples| {
+            assert_eq!(samples, 31);
+            arms.borrow_mut().push('R');
+            Ok(baseline.clone())
+        },
+        |samples| {
+            assert_eq!(samples, 31);
+            arms.borrow_mut().push('C');
+            Ok(baseline.clone())
+        },
+        &mut result,
+    )
+    .expect("matched reference");
+    assert_eq!(*arms.borrow(), "RCCRRCCRRCCRRC");
+
+    for (candidate, metric) in [
+        (table("scan", 512, 2048), "regression scan ns-per-element:"),
+        (table("scan", 256, 4096), "regression scan growth-percent:"),
+        (table("other", 256, 1024), ""),
+        (baseline.replace("256 ns", "inf ns"), ""),
+    ] {
+        result.clear();
+        let error = crate::report::compare(
+            &["scan"],
+            256,
+            |_| Ok(baseline.clone()),
+            |_| Ok(candidate.clone()),
+            &mut result,
+        )
+        .expect_err("unusable or regressed candidate must fail");
+        assert_ne!(error.to_string(), "");
+        if !metric.is_empty() {
+            assert!(String::from_utf8_lossy(&result).contains(metric));
+        }
+    }
+    let error = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Err(std::io::Error::other("broken reference")),
+        |_| Ok(baseline.clone()),
+        &mut result,
+    )
+    .expect_err("reference failure propagates");
+    assert_eq!(error.to_string(), "broken reference");
+}
