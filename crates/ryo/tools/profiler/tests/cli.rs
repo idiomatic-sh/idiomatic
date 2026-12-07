@@ -51,7 +51,10 @@ fn rejects_a_wrong_observation_and_changed_payload_before_displaying_metrics() {
     let corrupt = run();
     fs::remove_dir_all(directory).expect("remove test capture");
     assert!(!mismatch.status.success());
-    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected points"));
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("point.table.row_lookup.build.count.rows_out: expected=1044 observed=1043")
+    );
     assert_eq!(mismatch.stdout, b"");
     assert!(!corrupt.status.success());
     assert!(String::from_utf8_lossy(&corrupt.stderr).contains("digest mismatch"));
