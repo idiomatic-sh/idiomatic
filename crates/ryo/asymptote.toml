@@ -86,8 +86,10 @@ id = "joined-build"
 group = "check"
 run = ["bash", "-c", '''set -euo pipefail
 RUSTFLAGS=-Dwarnings cargo check --manifest-path tmp/Cargo.toml --workspace --all-targets --all-features --locked --offline
-cargo test --manifest-path tmp/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline
-cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3
+result=0
+cargo test --manifest-path tmp/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline || result=1
+cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3 || result=1
+exit "$result"
 ''']
 timeout-seconds = 3600
 inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]

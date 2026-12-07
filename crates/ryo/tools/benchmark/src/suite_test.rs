@@ -44,15 +44,18 @@ impl ReplayCase<RecordingKit> for VerifyCapture {
         1
     }
 
-    fn verify<'a>(expected: &u64, actual: u64) -> Result<(), ReplayError>
+    fn verify<'a>(expected: &u64, actual: u64, checks: &mut crate::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        if *expected == actual {
-            Ok(())
-        } else {
-            Err(ReplayError::new("capture count differs"))
-        }
+        checks.check(
+            "decoded-count",
+            if *expected == actual {
+                Ok(())
+            } else {
+                Err(ReplayError::new("capture count differs"))
+            },
+        );
     }
 }
 
@@ -138,4 +141,183 @@ fn non_utf8_native_arguments_return_a_diagnostic() {
     let error = ReplaySuite::from_args([OsString::from_vec(vec![0xff])], std::io::sink())
         .expect_err("invalid native argument text");
     assert!(error.to_string().contains("valid UTF-8"));
+}
+
+/// Small case variants run through exactly the same registration and failure paths as package benches.
+trait Scenario {
+    const NAME: &'static str;
+    fn prepare() -> Result<(), ReplayError> {
+        Ok(())
+    }
+    fn produce(_kit: &RecordingKit) {}
+    fn verify(checks: &mut crate::OracleChecks) {
+        checks.check("completion", Ok(()));
+    }
+}
+
+impl<C: Scenario> ReplayCase<RecordingKit> for C {
+    const OPERATION: OperationId = OperationId::new(C::NAME);
+    type Prepared = RecordingKit;
+    type Expected = ();
+    type Output<'a> = ();
+    fn prepare(
+        _: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<RecordingKit, ()>, ReplayError> {
+        C::prepare()?;
+        Ok(Preparation {
+            prepared: kit,
+            expected: (),
+        })
+    }
+    fn run(kit: &mut RecordingKit) {
+        Self::produce(kit);
+    }
+    fn verify<'a>((): &(), (): (), checks: &mut crate::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <Self as Scenario>::verify(checks);
+    }
+}
+
+struct Mixed;
+impl Scenario for Mixed {
+    const NAME: &'static str = "sample";
+    fn produce(kit: &RecordingKit) {
+        let point = PointName::from("sample.point");
+        let start = kit.enter(point);
+        kit.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: "files_scanned".into(),
+                    value: 17.into(),
+                },
+                MeasurementCount {
+                    name: "extra".into(),
+                    value: 0.into(),
+                },
+            ],
+        );
+        kit.outcome(point, "unexpected".into());
+    }
+    fn verify(checks: &mut crate::OracleChecks) {
+        checks.check("ids", Err(ReplayError::new("different ID\tand\nspelling")));
+        checks.check("spelling", Ok(()));
+        checks.check("ordering", Err(ReplayError::new("reversed")));
+    }
+}
+
+struct Zero;
+impl Scenario for Zero {
+    const NAME: &'static str = "sample.outcomes";
+}
+
+struct Later;
+impl Scenario for Later {
+    const NAME: &'static str = "later";
+}
+
+struct Unprepared;
+impl Scenario for Unprepared {
+    const NAME: &'static str = "unprepared";
+    fn prepare() -> Result<(), ReplayError> {
+        Err(ReplayError::new("wrong input"))
+    }
+}
+
+struct Panics;
+impl Scenario for Panics {
+    const NAME: &'static str = "panics";
+    fn produce(_: &RecordingKit) {
+        panic!("operation cannot run");
+    }
+}
+
+#[test]
+fn every_selected_case_and_sample_reports_independent_results() {
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let manifest = Capture::manifest(&fixture);
+    let mut output = Vec::new();
+    let mut execute = || -> Result<(), ReplayError> {
+        let mut suite = ReplaySuite::from_args(["--samples", "2"], &mut output)?;
+        suite.run::<Mixed>(&manifest)?;
+        suite.run::<Zero>(&manifest)?;
+        suite.run::<Later>(fixture.join("missing"))?;
+        suite.run::<Unprepared>(&manifest)?;
+        suite.run::<Panics>(&manifest)?;
+        suite.run::<Later>(&manifest)?;
+        suite.finish()
+    };
+    let error = execute().expect_err("unmet requirements must fail the default caller");
+    assert!(error.to_string().contains("replay checks failed"));
+    let report = str::from_utf8(&output).expect("UTF-8");
+    let rows: Vec<_> = report
+        .lines()
+        .filter(|line| line.starts_with("CHECK\t"))
+        .collect();
+    assert!(rows.iter().all(|row| row.split('\t').count() == 5));
+    for sample in ["sample=1", "sample=2"] {
+        for check in [
+            "FAIL\tsample\toracle.ids",
+            "PASS\tsample\toracle.spelling",
+            "FAIL\tsample\toracle.ordering",
+            "PASS\tsample\tpoint.sample.point.calls",
+            "PASS\tsample\tpoint.sample.point.count.files_scanned",
+            "FAIL\tsample\tpoint.sample.point.count.files_skipped",
+            "FAIL\tsample\tpoint.sample.point.count.extra",
+            "FAIL\tsample\tpoint.sample.point.outcome.unexpected",
+            "FAIL\tsample.outcomes\tpoint.sample.point.present",
+            "FAIL\tsample.outcomes\tpoint.sample.point.calls",
+            "FAIL\tsample.outcomes\tpoint.sample.point.outcome.complete",
+            "FAIL\tunprepared\tprepare",
+            "FAIL\tunprepared\toracle",
+            "FAIL\tpanics\trun",
+            "FAIL\tpanics\toracle",
+            "PASS\tlater\toracle.completion",
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains(&format!("CHECK\t{check}\t{sample} "))),
+                "{check} {sample}"
+            );
+        }
+    }
+    assert!(report.contains("different ID\\tand\\nspelling"));
+    assert!(report.contains("FAIL\tlater\tcapture\tcase"));
+    assert!(report.contains("expected=0 observed=absent"));
+    assert!(report.contains("expected=absent observed=0"));
+}
+
+#[test]
+fn empty_duplicate_and_unnamed_requirements_cannot_pass() {
+    let mut checks = crate::OracleChecks::default();
+    assert!(
+        checks
+            .finish()
+            .expect_err("empty verifier")
+            .to_string()
+            .contains("no oracle")
+    );
+    checks.check("ids", Ok(()));
+    checks.check("ids", Ok(()));
+    checks.check(" ", Ok(()));
+    let errors = checks.finish().expect_err("ambiguous oracle").to_string();
+    assert!(errors.contains("duplicate requirement ids"));
+    assert!(errors.contains("empty requirement name"));
+}
+
+#[test]
+fn selecting_and_listing_remain_exact_and_write_errors_are_hard() {
+    let mut output = Vec::new();
+    let mut suite = ReplaySuite::from_args(["--list", "--case", "later"], &mut output).unwrap();
+    suite.run::<Mixed>("missing").unwrap();
+    suite.run::<Later>("missing").unwrap();
+    suite.finish().unwrap();
+    assert_eq!(output, b"later\n");
+    let mut full: &mut [u8] = &mut [];
+    let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut full).unwrap();
+    assert!(suite.run::<Later>("missing").is_err());
 }

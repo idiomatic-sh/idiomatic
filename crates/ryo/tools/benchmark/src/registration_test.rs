@@ -17,11 +17,11 @@ impl ReplayCase<RecordingKit> for Read {
         })
     }
     fn run((): &mut ()) {}
-    fn verify<'a>((): &(), (): ()) -> Result<(), ReplayError>
+    fn verify<'a>((): &(), (): (), checks: &mut crate::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        Ok(())
+        checks.check("unit-output", Ok(()));
     }
 }
 

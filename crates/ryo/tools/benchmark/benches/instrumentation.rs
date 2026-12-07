@@ -19,13 +19,13 @@ struct OffSample {
 impl ReplayCase<RecordingKit> for SpanReplay {
     const OPERATION: OperationId = index_span::OFF_REPLAY;
     type Prepared = OffSample;
-    type Expected = ();
+    type Expected = RecordingKit;
     type Output<'a> = ();
 
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
-    ) -> Result<Preparation<OffSample, ()>, ReplayError> {
+    ) -> Result<Preparation<OffSample, RecordingKit>, ReplayError> {
         let span = index_span::restore(capture)?;
         IndexSpan::new(kit.clone()).dispatch(&span);
         kit.verify_points(capture, index_span::REFERENCE)?;
@@ -34,17 +34,17 @@ impl ReplayCase<RecordingKit> for SpanReplay {
                 workload: IndexSpan::new(Off),
                 input: span,
             },
-            expected: (),
+            expected: kit,
         })
     }
     fn run(state: &mut OffSample) {
         state.workload.dispatch(std::hint::black_box(&state.input));
     }
-    fn verify<'a>((): &(), (): ()) -> Result<(), ReplayError>
+    fn verify<'a>(witness: &RecordingKit, (): (), checks: &mut ryo_replay::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        Ok(())
+        checks.check("off-emitted-no-observations", witness.verify_quiet());
     }
 }
 

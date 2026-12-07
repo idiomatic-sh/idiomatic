@@ -2,6 +2,7 @@
 use crate::{
     artifacts::{ObservationAmount, PointCounts, RecordedName},
     capture::Capture,
+    case::OracleChecks,
     collector,
     error::{ReplayError, ReplayProblem},
     operation::OperationId,
@@ -25,8 +26,20 @@ pub struct RecordingKit(Arc<Mutex<SampleRecording>>);
 struct SampleRecording {
     /// Record count names, units and outcomes through the shared implementation.
     recorder: Recorder,
+    /// Reference checks explicitly requested by the case before the sample starts.
+    audits: ReferenceAudit,
     /// Durations for each stable Ryo point, inclusive of nested observations.
     duration: BTreeMap<RecordedName, PointDuration>,
+}
+
+/// Preserve reference comparisons only while the suite is preparing a case.
+#[derive(Debug, Default)]
+enum ReferenceAudit {
+    /// Standalone validation and measured operations keep no diagnostic history.
+    #[default]
+    Disabled,
+    /// Retain each verification requested by the case for the preparation report.
+    Collect(Vec<(OperationId, OracleChecks)>),
 }
 
 /// Time spent across completed calls to a single point.
@@ -157,12 +170,8 @@ impl Observations {
     }
 
     /// Compare point names, count names and quantities with the independent case oracle.
-    pub(crate) fn verify(
-        &self,
-        capture: &Capture,
-        operation: OperationId,
-    ) -> Result<(), ReplayError> {
-        capture.reference().check_points(
+    pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
+        capture.reference().point_checks(
             operation,
             &self
                 .points
@@ -174,6 +183,28 @@ impl Observations {
 }
 
 impl RecordingKit {
+    /// Capture preparation checks for this suite invocation only.
+    pub(crate) fn for_replay() -> Self {
+        Self(Arc::new(Mutex::new(SampleRecording {
+            audits: ReferenceAudit::Collect(Vec::new()),
+            ..SampleRecording::default()
+        })))
+    }
+    /// Verify that the active sample produced no instrumented calls or outcomes.
+    ///
+    /// # Errors
+    ///
+    /// Reports unexpected or unfinished observations left by a workload that should be quiet.
+    pub fn verify_quiet(&self) -> Result<(), ReplayError> {
+        if self.observations()?.points.is_empty() {
+            Ok(())
+        } else {
+            Err(ReplayError::new(
+                "unexpected observations in a quiet workload",
+            ))
+        }
+    }
+
     /// Begin a fresh sample after case preparation, retaining the handle used by the prepared state.
     pub(crate) fn begin_sample(&self) {
         *self
@@ -191,7 +222,34 @@ impl RecordingKit {
         capture: &Capture,
         operation: OperationId,
     ) -> Result<(), ReplayError> {
-        self.observations()?.verify(capture, operation)
+        let checks = match self.observations() {
+            Ok(observed) => observed.checks(capture, operation),
+            Err(error) => {
+                let mut checks = OracleChecks::default();
+                checks.check("recording", Err(error));
+                checks
+            }
+        };
+        let result = checks.finish();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let ReferenceAudit::Collect(records) = &mut state.audits {
+            records.push((operation, checks));
+        }
+        result
+    }
+    /// Drain reference comparisons before the sample recorder is reset.
+    pub(crate) fn take_audits(&self) -> Vec<(OperationId, OracleChecks)> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match std::mem::take(&mut state.audits) {
+            ReferenceAudit::Disabled => Vec::new(),
+            ReferenceAudit::Collect(records) => records,
+        }
     }
     /// Translate the shared recorder's validated per-thread snapshot for the existing Ryo report.
     pub(crate) fn observations(&self) -> Result<Observations, ReplayError> {
@@ -223,5 +281,7 @@ pub fn verify_snapshot(
     operation: OperationId,
     snapshot: &Snapshot,
 ) -> Result<(), ReplayError> {
-    Observations::from_snapshot(snapshot)?.verify(capture, operation)
+    Observations::from_snapshot(snapshot)?
+        .checks(capture, operation)
+        .finish()
 }

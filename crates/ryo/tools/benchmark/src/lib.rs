@@ -22,7 +22,7 @@ mod suite;
 mod suite_test;
 
 pub use capture::Capture;
-pub use case::{Preparation, ReplayCase};
+pub use case::{OracleChecks, Preparation, ReplayCase};
 pub use collector::{Elapsed, Timed, sample};
 pub use error::ReplayError;
 pub use operation::OperationId;
