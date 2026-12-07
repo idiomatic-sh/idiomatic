@@ -1,4 +1,4 @@
-//! Translate each expected and observed point quantity into an independent requirement verdict.
+//! Report comparisons of benchmark timings and recorded point quantities against a reference.
 use super::checks::OracleChecks;
 use crate::{
     artifacts::{Artifacts, PointCounts, RecordedName},
@@ -6,7 +6,7 @@ use crate::{
     error::ReplayError,
     operation::OperationId,
 };
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, io};
 
 /// Enumerate reference requirements for a sample that failed before its recording was available.
 pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {
@@ -119,4 +119,63 @@ where
             Err(ReplayError::new(details))
         },
     );
+}
+
+/// Metrics emitted per subject, in the order produced by the Divan parser.
+pub(super) const MEASURES: [&str; 3] = ["ns-per-element", "ns-per-element-4n", "growth-percent"];
+
+/// Emit the reference checks, including the growth-ratio gate conditional on slower 4N.
+pub(super) fn performance(
+    name: &str,
+    initial: [(f64, f64); 3],
+    confirmation: [(f64, f64); 3],
+    output: &mut impl io::Write,
+) -> io::Result<usize> {
+    let mut regressions = 0;
+    let mut slower_at_4n = false;
+    let requirements = [
+        "reference-at-N",
+        "reference-at-4N",
+        "reference-growth-with-slower-4N",
+    ];
+    for ((metric, requirement), ((before, current), (repeated, after))) in MEASURES
+        .into_iter()
+        .zip(requirements)
+        .zip(initial.into_iter().zip(confirmation))
+    {
+        let (verdict, reason) = if current > before && after > repeated {
+            if metric == "growth-percent" && !slower_at_4n {
+                writeln!(
+                    output,
+                    "inconclusive {name} growth-percent: higher ratio without a confirmed slower 4N cost"
+                )?;
+                (
+                    true,
+                    "no confirmed regression: higher ratio without adverse 4N separation",
+                )
+            } else {
+                writeln!(
+                    output,
+                    "regression {name} {metric}: both blocks separate adversely from reference"
+                )?;
+                regressions += 1;
+                if metric == "ns-per-element-4n" {
+                    slower_at_4n = true;
+                }
+                (false, "both blocks confirm a regression")
+            }
+        } else {
+            (true, "no confirmed regression across both blocks")
+        };
+        super::checks::write_check(
+            output,
+            verdict,
+            name,
+            requirement,
+            &format!(
+                "{reason}; reference-max/candidate-min={before:.6}/{current:.6}, confirmation={repeated:.6}/{after:.6}"
+            ),
+        )?;
+    }
+    Ok(regressions)
 }

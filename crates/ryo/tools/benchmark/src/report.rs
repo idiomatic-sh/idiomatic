@@ -197,16 +197,16 @@ struct GrowthWindow {
     costs: [(f64, f64); 3],
     /// Observed range of the candidate's own 4N growth.
     growth: (f64, f64),
+    /// Candidate observations within the selected per-operation scaling limit.
+    within_limit: u8,
 }
-
-/// Metrics emitted per subject, in the order produced by the Divan parser.
-const MEASURES: [&str; 3] = ["ns-per-element", "ns-per-element-4n", "growth-percent"];
 
 /// Record an independent block, reversing the starting arm on the second block.
 fn window(
     required: &[&str],
     size: u32,
     block: u8,
+    margin_percent: u8,
     reference: &mut impl FnMut(u32) -> io::Result<String>,
     candidate: &mut impl FnMut(u32) -> io::Result<String>,
     output: &mut impl io::Write,
@@ -216,6 +216,7 @@ fn window(
         .map(|_| GrowthWindow {
             costs: [(f64::NEG_INFINITY, f64::INFINITY); 3],
             growth: (f64::INFINITY, f64::NEG_INFINITY),
+            within_limit: 0,
         })
         .collect();
     for pair in 1_u8..=7 {
@@ -242,15 +243,19 @@ fn window(
             .zip(baseline)
             .zip(measured)
         {
-            let [_, _, growth] = after;
+            let [small, large, growth] = after;
+            let limit = small.mul_add(f64::from(margin_percent) / 100.0, small);
+            observations.within_limit += u8::from(large <= limit);
             observations.growth.0 = observations.growth.0.min(growth);
             observations.growth.1 = observations.growth.1.max(growth);
-            for (metric, ((highest, lowest), (previous, value))) in MEASURES.into_iter().zip(
-                observations
-                    .costs
-                    .iter_mut()
-                    .zip(before.into_iter().zip(after)),
-            ) {
+            for (metric, ((highest, lowest), (previous, value))) in
+                reference::MEASURES.into_iter().zip(
+                    observations
+                        .costs
+                        .iter_mut()
+                        .zip(before.into_iter().zip(after)),
+                )
+            {
                 writeln!(
                     output,
                     "block={block} pair={pair} subject={name} metric={metric} reference={previous} candidate={value}"
@@ -263,68 +268,40 @@ fn window(
     Ok(windows)
 }
 
-/// Emit the reference checks, including the growth-ratio gate conditional on slower 4N.
-fn reference_verdicts(
-    name: &str,
-    initial: &GrowthWindow,
-    confirmation: &GrowthWindow,
-    output: &mut impl io::Write,
-) -> io::Result<usize> {
-    let mut regressions = 0;
-    let mut slower_at_4n = false;
-    let requirements = [
-        "reference-at-N",
-        "reference-at-4N",
-        "reference-growth-with-slower-4N",
-    ];
-    for ((metric, requirement), ((before, current), (repeated, after))) in MEASURES
-        .into_iter()
-        .zip(requirements)
-        .zip(initial.costs.into_iter().zip(confirmation.costs))
-    {
-        let (verdict, reason) = if current > before && after > repeated {
-            if metric == "growth-percent" && !slower_at_4n {
-                writeln!(
-                    output,
-                    "inconclusive {name} growth-percent: higher ratio without a confirmed slower 4N cost"
-                )?;
-                (
-                    true,
-                    "no confirmed regression: higher ratio without adverse 4N separation",
-                )
-            } else {
-                writeln!(
-                    output,
-                    "regression {name} {metric}: both blocks separate adversely from reference"
-                )?;
-                regressions += 1;
-                if metric == "ns-per-element-4n" {
-                    slower_at_4n = true;
-                }
-                (false, "both blocks confirm a regression")
-            }
-        } else {
-            (true, "no confirmed regression across both blocks")
-        };
-        checks::write_check(
-            output,
-            verdict,
-            name,
-            requirement,
-            &format!(
-                "{reason}; reference-max/candidate-min={before:.6}/{current:.6}, confirmation={repeated:.6}/{after:.6}"
-            ),
-        )?;
-    }
-    Ok(regressions)
-}
-
 /// Compare N and 4N against a measured reference, then check the candidate's own cost per element.
 ///
 /// # Errors
 ///
 /// Rejects malformed or failed arms, a confirmed reference regression, or an unqualified candidate scaling target.
 pub fn compare(
+    required: &[&str],
+    size: u32,
+    reference: impl FnMut(u32) -> io::Result<String>,
+    candidate: impl FnMut(u32) -> io::Result<String>,
+    output: &mut impl io::Write,
+) -> io::Result<()> {
+    qualify(0, required, size, reference, candidate, output)
+}
+
+/// Compare to the reference unchanged and allow up to 2% inclusive N-to-4N cost growth.
+///
+/// # Errors
+///
+/// Returns an error on an incomplete run, a reference regression, or any operation
+/// without fourteen qualifying scaling observations.
+pub fn compare_with_two_percent_scaling(
+    required: &[&str],
+    size: u32,
+    reference: impl FnMut(u32) -> io::Result<String>,
+    candidate: impl FnMut(u32) -> io::Result<String>,
+    output: &mut impl io::Write,
+) -> io::Result<()> {
+    qualify(2, required, size, reference, candidate, output)
+}
+
+/// Apply the package scaling policy independently of all reference comparisons.
+fn qualify(
+    margin_percent: u8,
     required: &[&str],
     size: u32,
     mut reference: impl FnMut(u32) -> io::Result<String>,
@@ -338,38 +315,55 @@ pub fn compare(
     )?;
     writeln!(
         output,
-        "Flat but noisy timings may be inconclusive; no package equivalence margin is assumed."
+        "Absolute N-to-4N cost growth limit: {margin_percent}% inclusive per operation, all 14 observations required. Reference comparisons use no margin."
     )?;
-    let first = window(required, size, 1, &mut reference, &mut candidate, output)?;
-    let second = window(required, size, 2, &mut reference, &mut candidate, output)?;
+    let first = window(
+        required,
+        size,
+        1,
+        margin_percent,
+        &mut reference,
+        &mut candidate,
+        output,
+    )?;
+    let second = window(
+        required,
+        size,
+        2,
+        margin_percent,
+        &mut reference,
+        &mut candidate,
+        output,
+    )?;
     let mut regressions = 0_usize;
     let mut misses = 0_usize;
     let mut inconclusive = 0_usize;
     for ((name, initial), confirmation) in required.iter().zip(first).zip(second) {
-        regressions += reference_verdicts(name, &initial, &confirmation, output)?;
+        regressions += reference::performance(name, initial.costs, confirmation.costs, output)?;
         let (low, high) = initial.growth;
         let (repeat_low, repeat_high) = confirmation.growth;
-        let (status, verdict, reason) = if high <= 0.0_f64 && repeat_high <= 0.0_f64 {
-            (
-                "observed",
-                true,
-                "all candidate growth observations were nonpositive",
-            )
-        } else if low > 0.0_f64 && repeat_low > 0.0_f64 {
-            misses += 1;
-            (
-                "miss",
-                false,
-                "target missed; all candidate growth observations were positive",
-            )
-        } else {
-            inconclusive += 1;
-            (
-                "inconclusive",
-                false,
-                "inconclusive; the two blocks did not establish nonpositive growth",
-            )
-        };
+        let (status, verdict, reason) =
+            if initial.within_limit == 7 && confirmation.within_limit == 7 {
+                (
+                    "observed",
+                    true,
+                    "all candidate growth observations meet the limit",
+                )
+            } else if initial.within_limit == 0 && confirmation.within_limit == 0 {
+                misses += 1;
+                (
+                    "miss",
+                    false,
+                    "target missed; all candidate growth observations exceed the limit",
+                )
+            } else {
+                inconclusive += 1;
+                (
+                    "inconclusive",
+                    false,
+                    "inconclusive; candidate growth observations fall on both sides of the limit",
+                )
+            };
         writeln!(
             output,
             "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
@@ -380,7 +374,8 @@ pub fn compare(
             name,
             "absolute-scaling",
             &format!(
-                "{reason}; growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
+                "{reason}; limit={margin_percent}% inclusive, observations-within={}/14; growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]",
+                initial.within_limit + confirmation.within_limit
             ),
         )?;
     }
