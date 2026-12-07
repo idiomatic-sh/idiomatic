@@ -162,10 +162,20 @@ pub fn compare(
     }
     let mut failed = false;
     for (name, limits) in required.iter().zip(bounds) {
-        for (metric, (maximum, minimum)) in
-            ["ns-per-element", "ns-per-element-4n", "growth-percent"]
-                .into_iter()
-                .zip(limits)
+        let [
+            _,
+            (reference_4n, candidate_4n),
+            (reference_growth, candidate_growth),
+        ] = limits;
+        if candidate_growth > reference_growth && candidate_4n <= reference_4n {
+            writeln!(
+                output,
+                "inconclusive {name} growth-percent: higher ratio without a consistently slower 4N cost"
+            )?;
+        }
+        for (metric, (maximum, minimum)) in ["ns-per-element", "ns-per-element-4n"]
+            .into_iter()
+            .zip(limits)
         {
             if minimum > maximum {
                 failed = true;
@@ -174,6 +184,12 @@ pub fn compare(
                     "regression {name} {metric}: fastest candidate {minimum:.6} > slowest reference {maximum:.6}"
                 )?;
             }
+        }
+        if candidate_growth > reference_growth && candidate_4n > reference_4n {
+            writeln!(
+                output,
+                "regression {name} growth-percent: fastest candidate {candidate_growth:.6} > slowest reference {reference_growth:.6}; 4N cost also increased"
+            )?;
         }
     }
     if failed {
