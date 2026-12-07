@@ -122,6 +122,7 @@ struct GrowthWindow {
     growth: (f64, f64),
 }
 
+/// Metrics emitted per subject, in the order produced by the Divan parser.
 const MEASURES: [&str; 3] = ["ns-per-element", "ns-per-element-4n", "growth-percent"];
 
 /// Record an independent block, reversing the starting arm on the second block.

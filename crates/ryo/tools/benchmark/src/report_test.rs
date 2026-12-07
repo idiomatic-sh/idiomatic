@@ -89,13 +89,15 @@ fn paired_measure_probes_and_invalid_measurements() {
     }
 }
 
+/// Build a two-size Divan table with independently controlled medians.
+fn table(name: &str, small: u64, large: u64) -> String {
+    format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
+}
+
 #[test]
 fn compares_every_subject_and_size_under_both_arm_orders() {
     use std::cell::RefCell;
 
-    let table = |name: &str, small: u64, large: u64| {
-        format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
-    };
     let baseline = table("scan", 256, 1024);
     let arms = RefCell::new(String::new());
     let mut result = Vec::new();
@@ -167,6 +169,12 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         "package growth targets did not qualify"
     );
     assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=inconclusive"));
+}
+
+#[test]
+fn invalid_reference_never_qualifies() {
+    let baseline = table("scan", 256, 1024);
+    let mut result = Vec::new();
     let extra = format!("{baseline}\n{}", table("other", 256, 1024));
     let unexpected = crate::report::compare(
         &["scan"],
