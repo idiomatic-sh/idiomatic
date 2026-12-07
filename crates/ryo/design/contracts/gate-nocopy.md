@@ -485,7 +485,7 @@ lock</td>
 ## QA checklist
 
 - [ ] Which caller needs each public operation? [Interface ownership](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
-- [ ] Where does the caller choose the recorder? [Dependency injection](PATTERN.md#67-injection)
+- [ ] Does the service get its dependencies when it’s built? [Dependency injection](PATTERN.md#67-injection)
 - [ ] Can the caller tell a valid empty result from missing input? [Required inputs](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
 - [ ] Do the files match the layout in the spec? [Tastemaker placements](tm-entries.md#55-package-placements)
 - [ ] Can I replay a real fixture with just this package? [Replay contract](profiling.md#replaycase-and-the-shared-runner)
