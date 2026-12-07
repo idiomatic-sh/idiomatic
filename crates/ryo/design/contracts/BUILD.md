@@ -203,7 +203,9 @@ each wave. In wave 3 stage outbound/language (PR 14), outbound/corpus (PR 15), t
 (PR 16). Integrate outbound/language and all nine providers together at the wave gate after PR 16. Before rebasing, review the branch scope against its moves, applicable workspace rows
 and upgrade rows.
 A future brief’s `performance/<crate>` entry describes a proposed measurement. Check the actual Asymptote
-manifest and lock before calling it a gate. A new registration or initial baseline still needs owner approval.
+manifest and lock before calling it a gate. New tool registrations require approval. For table and symbols, the owner
+approved the reviewed reference code as a comparison arm. Record an initial baseline only for a verified target.
+A prior revision alone cannot establish that the target was met.
 
 At each wave join, repeat the [crate PR gates](#22-landing-a-crate-pr) for affected packages and compiled consumers
 on the joined revision. Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
