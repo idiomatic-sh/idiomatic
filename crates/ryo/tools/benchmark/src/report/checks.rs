@@ -325,3 +325,70 @@ impl<W: Write> SampleChecks<'_, W> {
         Ok(())
     }
 }
+
+/// Return the decimal order and significant digits of a scaled positive Divan median.
+/// The input has already passed the finite-duration parser. Compare decimal orders
+/// first, then digits, so different written units and exponents need no padding.
+fn scaled_duration(cell: &str, factor: u128) -> io::Result<(i64, String)> {
+    let mut parts = cell.split_whitespace();
+    let number = parts
+        .next()
+        .ok_or_else(|| io::Error::other("missing Divan median"))?;
+    let (_, unit) = duration_unit(parts.next())?;
+    let (decimal, exponent) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let power = exponent.parse::<i32>().map_err(io::Error::other)?;
+    let digits = decimal.trim_start_matches('+').replace('.', "");
+    let stripped = digits.trim_end_matches('0');
+    let significant = stripped
+        .trim_start_matches('0')
+        .parse::<u128>()
+        .map_err(|error| {
+            io::Error::other(format!("unsupported Divan median precision: {error}"))
+        })?;
+    let scaled = significant
+        .checked_mul(factor)
+        .ok_or_else(|| io::Error::other("Divan median exceeds exact scaling precision"))?
+        .to_string();
+    let fraction = decimal
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len());
+    let places = i32::try_from(fraction).map_err(io::Error::other)?;
+    let zeroes = i32::try_from(digits.len() - stripped.len()).map_err(io::Error::other)?;
+    let length = i32::try_from(scaled.len()).map_err(io::Error::other)?;
+    let order = unit + i64::from(power) - i64::from(places) + i64::from(zeroes) + i64::from(length);
+    Ok((order, scaled.trim_end_matches('0').to_owned()))
+}
+
+/// 4N cost per element is within 2% exactly when 25 × elapsed(4N) ≤ 102 × elapsed(N).
+pub(super) fn within_two_percent(small: &str, large: &str) -> io::Result<bool> {
+    Ok(scaled_duration(large, 25)? <= scaled_duration(small, 102)?)
+}
+
+/// Return both the existing nanosecond conversion and the exact base-ten exponent.
+fn duration_unit(unit: Option<&str>) -> io::Result<(f64, i64)> {
+    match unit {
+        Some("ps") => Ok((0.001, -3)),
+        Some("ns") => Ok((1.0, 0)),
+        Some("µs") => Ok((1000.0, 3)),
+        Some("ms") => Ok((1_000_000.0, 6)),
+        Some("s") => Ok((1_000_000_000.0, 9)),
+        _ => Err(io::Error::other("unknown Divan time unit")),
+    }
+}
+
+/// Converts a finite positive Divan duration to nanoseconds.
+pub(super) fn nanoseconds(cell: &str) -> io::Result<f64> {
+    let mut parts = cell.split_whitespace();
+    let value = parts
+        .next()
+        .ok_or_else(|| io::Error::other("missing Divan median"))?
+        .parse::<f64>()
+        .map_err(io::Error::other)?;
+    let (scale, _) = duration_unit(parts.next())?;
+    let cost = value * scale;
+    if cost.is_finite() && cost > 0.0_f64 && parts.next().is_none() {
+        Ok(cost)
+    } else {
+        Err(io::Error::other("invalid Divan median"))
+    }
+}

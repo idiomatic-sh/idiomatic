@@ -5,37 +5,14 @@ pub(crate) mod reference;
 use std::collections::BTreeMap;
 use std::io;
 
-/// Converts a finite positive Divan duration to nanoseconds.
-fn nanoseconds(cell: &str) -> io::Result<f64> {
-    let mut parts = cell.split_whitespace();
-    let value = parts
-        .next()
-        .ok_or_else(|| io::Error::other("missing Divan median"))?
-        .parse::<f64>()
-        .map_err(io::Error::other)?;
-    let scale = match parts.next() {
-        Some("ps") => 0.001_f64,
-        Some("ns") => 1.0_f64,
-        Some("µs") => 1000.0_f64,
-        Some("ms") => 1_000_000.0_f64,
-        Some("s") => 1_000_000_000.0_f64,
-        _ => return Err(io::Error::other("unknown Divan time unit")),
-    };
-    let cost = value * scale;
-    if cost.is_finite() && cost > 0.0_f64 && parts.next().is_none() {
-        Ok(cost)
-    } else {
-        Err(io::Error::other("invalid Divan median"))
-    }
-}
-
 /// Parse the same finite N, 4N and relative growth values for printed and comparative reports.
 fn measurements(
     required: &[&str],
     table: &str,
     size: u32,
     sample_count: Option<u32>,
-) -> io::Result<Vec<[f64; 3]>> {
+    margin_percent: u8,
+) -> io::Result<Vec<([f64; 3], bool)>> {
     let large_size = size
         .checked_mul(4)
         .filter(|_| size != 0)
@@ -102,10 +79,10 @@ fn measurements(
                 )));
             }
         }
-        let cost = nanoseconds(median)
+        let cost = checks::nanoseconds(median)
             .map_err(|error| io::Error::other(format!("{name} at {count}: {error}")))?
             / f64::from(count);
-        if sample.replace(cost).is_some() {
+        if sample.replace((cost, median)).is_some() {
             return Err(io::Error::other(format!(
                 "duplicate Divan sample for {name} at {count}"
             )));
@@ -113,7 +90,9 @@ fn measurements(
     }
     let mut results = Vec::with_capacity(required.len());
     for &name in required {
-        let Some([Some(small), Some(large)]) = operations.remove(name) else {
+        let Some([Some((small, short_duration)), Some((large, long_duration))]) =
+            operations.remove(name)
+        else {
             return Err(io::Error::other(format!(
                 "missing Divan measures for {name}: need sizes {size} and {large_size}"
             )));
@@ -122,7 +101,13 @@ fn measurements(
         if small <= 0.0_f64 || large <= 0.0_f64 || !growth.is_finite() {
             return Err(io::Error::other(format!("{name}: non-finite growth")));
         }
-        results.push([small, large, growth]);
+        let within = if margin_percent == 2 {
+            checks::within_two_percent(short_duration, long_duration)
+                .map_err(|error| io::Error::other(format!("{name}: {error}")))?
+        } else {
+            growth <= 0.0_f64
+        };
+        results.push(([small, large, growth], within));
     }
     Ok(results)
 }
@@ -160,7 +145,7 @@ pub fn write(
     output: &mut impl io::Write,
 ) -> io::Result<()> {
     let results = protocol(
-        measurements(required, table, size, None),
+        measurements(required, table, size, None, 0),
         "collection",
         output,
     )?;
@@ -168,7 +153,7 @@ pub fn write(
         output,
         "Collection only. Run --compare-growth to check the reference and absolute scaling requirements."
     )?;
-    for (name, [small, large, growth]) in required.iter().zip(results) {
+    for (name, ([small, large, growth], _)) in required.iter().zip(results) {
         writeln!(
             output,
             "{name} ns-per-element={small:.6} ns-per-element-4n={large:.6} growth-percent={growth:.6}"
@@ -220,8 +205,9 @@ fn window(
         })
         .collect();
     for pair in 1_u8..=7 {
-        let mut arm = |name: &str, result: io::Result<String>| {
-            let samples = result.and_then(|table| measurements(required, &table, size, Some(31)));
+        let mut arm = |name: &str, result: io::Result<String>, margin| {
+            let samples =
+                result.and_then(|table| measurements(required, &table, size, Some(31), margin));
             protocol(
                 samples,
                 format_args!("{name} block {block} pair {pair}"),
@@ -230,22 +216,21 @@ fn window(
         };
         let (baseline, measured) = if (block + pair).is_multiple_of(2) {
             (
-                arm("reference", reference(31))?,
-                arm("candidate", candidate(31))?,
+                arm("reference", reference(31), 0)?,
+                arm("candidate", candidate(31), margin_percent)?,
             )
         } else {
-            let measured = arm("candidate", candidate(31))?;
-            (arm("reference", reference(31))?, measured)
+            let measured = arm("candidate", candidate(31), margin_percent)?;
+            (arm("reference", reference(31), 0)?, measured)
         };
-        for (((name, observations), before), after) in required
+        for (((name, observations), (before, _)), (after, within)) in required
             .iter()
             .zip(&mut windows)
             .zip(baseline)
             .zip(measured)
         {
-            let [small, large, growth] = after;
-            let limit = small.mul_add(f64::from(margin_percent) / 100.0, small);
-            observations.within_limit += u8::from(large <= limit);
+            let [_, _, growth] = after;
+            observations.within_limit += u8::from(within);
             observations.growth.0 = observations.growth.0.min(growth);
             observations.growth.1 = observations.growth.1.max(growth);
             for (metric, ((highest, lowest), (previous, value))) in

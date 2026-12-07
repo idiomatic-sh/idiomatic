@@ -13,6 +13,13 @@ const TABLE_OPERATIONS: [&str; 9] = [
     "inline_key/of",
 ];
 
+/// Machine-readable requirement records from the combined human and protocol output.
+fn check_rows(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.starts_with("CHECK\t"))
+        .collect()
+}
+
 /// Preserve the original numeric records and distinguish collection from qualification.
 fn assert_collection(output: &[u8], expected: &str, subjects: &[&str]) {
     let text = std::str::from_utf8(output).expect("UTF-8 report");
@@ -24,10 +31,7 @@ fn assert_collection(output: &[u8], expected: &str, subjects: &[&str]) {
         "original numeric records must match"
     );
     assert!(text.contains("Collection only."));
-    let rows: Vec<_> = text
-        .lines()
-        .filter(|line| line.starts_with("CHECK\t"))
-        .collect();
+    let rows: Vec<_> = check_rows(text);
     assert_eq!(rows.len(), subjects.len() * 2);
     for subject in subjects {
         for requirement in ["measurement-at-N", "measurement-at-4N"] {
@@ -41,10 +45,7 @@ fn assert_collection(output: &[u8], expected: &str, subjects: &[&str]) {
 /// Malformed observations can report the protocol failure but can never pass a requirement.
 fn assert_protocol_failure(output: &[u8]) {
     let text = std::str::from_utf8(output).expect("UTF-8 failure report");
-    let checks: Vec<_> = text
-        .lines()
-        .filter(|line| line.starts_with("CHECK\t"))
-        .collect();
+    let checks: Vec<_> = check_rows(text);
     assert!(
         matches!(checks.as_slice(), [row] if row.starts_with("CHECK\tFAIL\tperformance\tmeasurement-protocol\t"))
     );
@@ -177,7 +178,7 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
             assert!(String::from_utf8_lossy(&result).contains(metric));
         }
     }
-    let faster_n = table("scan", 128, 1024);
+    let faster_n = table("scan", 251, 1024); // A 1.99% rise still misses this caller's zero-growth target.
     result.clear();
     let target = crate::report::compare(
         &["scan"],
@@ -242,7 +243,7 @@ fn invalid_reference_never_qualifies() {
         "scan at 256: expected 31 Divan samples, saw 3"
     );
     let invalid = baseline.replace("256 ns", "inf ns");
-    let nonfinite = crate::report::compare(
+    let nonfinite = crate::report::compare_with_two_percent_scaling(
         &["scan"],
         256,
         |_| Ok(invalid.clone()),
@@ -292,10 +293,7 @@ fn qualifications_report_each_independent_requirement() {
             .contains("3 reference regressions, 2 target misses, 1 inconclusive targets")
     );
     let text = String::from_utf8(output).expect("UTF-8 verdicts");
-    let checks: Vec<_> = text
-        .lines()
-        .filter(|line| line.starts_with("CHECK\t"))
-        .collect();
+    let checks = check_rows(&text);
     assert_eq!(checks.len(), 4 * subjects.len());
     let expected = [
         ["PASS", "PASS", "PASS", "PASS"],
@@ -356,4 +354,47 @@ fn interrupted_confirmation_emits_no_success_verdicts() {
     );
     assert!(text.contains("candidate block 2 pair 1: pricing failed\\nsecond line"));
     assert!(!text.contains("qualification reference-regressions="));
+}
+
+#[test]
+fn two_percent_requires_all_fourteen_and_keeps_reference_checks() {
+    for (first, last, split, original, target, reference_regression) in [
+        ("4.691999 ns", "4.691999 ns", 14, 8, "observed", false),
+        ("4.692 ns", "4692 ps", 14, 8, "observed", false),
+        ("4.692001 ns", "4.692001 ns", 14, 8, "miss", false),
+        ("6 ns", "6 ns", 14, 8, "miss", false),
+        ("4.692 ns", "0.004692001 µs", 1, 8, "inconclusive", false),
+        ("6 ns", "4.692 ns", 7, 8, "inconclusive", false),
+        ("4.692 ns", "4.6920e-3 µs", 14, 4, "observed", true),
+    ] {
+        let mut calls = 0_u8;
+        let mut output = Vec::new();
+        let result = crate::report::compare_with_two_percent_scaling(
+            &["scan"],
+            256,
+            |_| Ok(table("scan", 1, original).replace("1 ns", "1.15 ns")),
+            |_| {
+                calls += 1;
+                Ok(table("scan", 1, 4)
+                    .replace("1 ns", "1.15 ns")
+                    .replace("4 ns", if calls <= split { first } else { last }))
+            },
+            &mut output,
+        );
+        assert_eq!(calls, 14);
+        assert_eq!(
+            result.is_ok(),
+            target == "observed" && !reference_regression
+        );
+        let report = String::from_utf8(output).expect("UTF-8 scaling result");
+        assert!(
+            report.contains(&format!("cost-per-element-N-to-4N={target} ")),
+            "{report}"
+        );
+        assert!(report.contains("limit=2% inclusive"));
+        assert_eq!(
+            report.contains("regression scan ns-per-element-4n:"),
+            reference_regression
+        );
+    }
 }
