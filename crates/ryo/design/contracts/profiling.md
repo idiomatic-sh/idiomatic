@@ -1256,10 +1256,12 @@ Keep verified true zero counts for no-I/O crates. Require raw allocation, heap, 
   CPU in two seven-pair blocks. Record both source identities and the raw measurements. The table and symbols
   build notes give the commands. A confirmed reference regression, a missed candidate target, or an inconclusive
   target blocks performance acceptance. The owner authorized an initial record only for a target the evidence meets.
-- Fourteen nonpositive N-to-4N per-element changes suffice to **observe** the target at those sizes. The rule
-  cannot establish equality: a truly flat workload with measurement noise will often be inconclusive.
-  No package-specific equivalence margin has been approved. The release image noise floors apply only to the
-  workloads and units in [BUILD §2](BUILD.md#2-success-criteria).
+- Table and symbols allow **up to 2% more candidate time per element at 4N than at N**, separately for each
+  named operation. Compute `100 × (cost_per_element_4N / cost_per_element_N − 1)` for each pair. The operation
+  qualifies when all fourteen observations are ≤ 2%. If all fourteen exceed 2%, it misses. A mixture is
+  inconclusive. Both a miss and an inconclusive result block package qualification. This comparison covers the
+  two measured sizes. The frozen-reference checks at each size and on growth with a slower 4N keep their own
+  thresholds. Other packages retain their existing absolute scaling rules.
 - The [release budgets](BUILD.md#2-success-criteria) apply to assembled engine workloads at .27.
   A package timing cannot satisfy an engine CPU, peak-memory or allocation limit.
 

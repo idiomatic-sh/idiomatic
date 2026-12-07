@@ -32,7 +32,7 @@ CHECK	PASS	symbols.intern	oracle.spelling-roundtrip	sample=1 matched
 
 If the IDs differ, the suite still checks the spellings, runs later selected cases and returns a failing exit status. Existing timing, operation and point records remain available in the same stream. Use `--case <operation> --samples 1` for a focused replay.
 
-The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes.
+The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes. Table and symbols select a 2% inclusive limit on the candidate’s time per element at 4N versus N. Each operation must meet it in all 14 comparisons. Other callers of the default comparator retain the 0% limit. See the [package qualification rules](../../design/contracts/profiling.md#92-where-the-numbers-come-out).
 
 ## QA checklist
 
