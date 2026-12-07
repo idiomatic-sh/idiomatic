@@ -89,13 +89,15 @@ fn paired_measure_probes_and_invalid_measurements() {
     }
 }
 
+/// Build a two-size Divan table with independently controlled medians.
+fn table(name: &str, small: u64, large: u64) -> String {
+    format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
+}
+
 #[test]
 fn compares_every_subject_and_size_under_both_arm_orders() {
     use std::cell::RefCell;
 
-    let table = |name: &str, small: u64, large: u64| {
-        format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
-    };
     let baseline = table("scan", 256, 1024);
     let arms = RefCell::new(String::new());
     let mut result = Vec::new();
@@ -115,7 +117,7 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect("matched reference");
-    assert_eq!(*arms.borrow(), "RCCRRCCRRCCRRC");
+    assert_eq!(*arms.borrow(), "RCCRRCCRRCCRRCCRRCCRRCCRRCCR");
 
     for (candidate, metric) in [
         (table("scan", 512, 2048), "regression scan ns-per-element:"),
@@ -139,15 +141,45 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
     }
     let faster_n = table("scan", 128, 1024);
     result.clear();
-    crate::report::compare(
+    let target = crate::report::compare(
         &["scan"],
         256,
         |_| Ok(baseline.clone()),
         |_| Ok(faster_n.clone()),
         &mut result,
     )
-    .expect("faster at N and unchanged at 4N");
+    .expect_err("relative to its own faster N, 4N misses the candidate target");
+    assert!(
+        target
+            .to_string()
+            .contains("1 target misses, 0 inconclusive targets")
+    );
     assert!(String::from_utf8_lossy(&result).contains("inconclusive scan growth-percent"));
+    assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=miss"));
+    let mut calls = 0_u8;
+    let uncertain = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(baseline.clone()),
+        |_| {
+            calls += 1;
+            Ok(table("scan", 256, if calls < 8 { 1120 } else { 1000 }))
+        },
+        &mut result,
+    )
+    .expect_err("a one-block target miss cannot qualify");
+    assert!(
+        uncertain
+            .to_string()
+            .contains("0 target misses, 1 inconclusive targets")
+    );
+    assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=inconclusive"));
+}
+
+#[test]
+fn invalid_reference_never_qualifies() {
+    let baseline = table("scan", 256, 1024);
+    let mut result = Vec::new();
     let extra = format!("{baseline}\n{}", table("other", 256, 1024));
     let unexpected = crate::report::compare(
         &["scan"],
