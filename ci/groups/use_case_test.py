@@ -42,7 +42,7 @@ def test_a_product_left_with_no_group_is_refused() -> None:
 
 
 def test_a_product_without_its_manifest_is_refused() -> None:
-    with pytest.raises(Refused, match="^tastemaker has no crates/tastemaker/asymptote.toml$"):
+    with pytest.raises(Refused, match="^tastemaker has no projects/tastemaker/asymptote.toml$"):
         kept("tastemaker", "lint", declared={"ryo": {"lint"}, "asymptote": {"lint"}})
 
 

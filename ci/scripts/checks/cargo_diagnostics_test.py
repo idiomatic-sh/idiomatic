@@ -16,8 +16,8 @@ SPEC = importlib.util.spec_from_file_location("cargo_diagnostics", Path(__file__
 diagnostics = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diagnostics)
 
-VALUES = "path+file:///w/crates/ryo/crates/values#idiomatic-sh-ryo-values@0.1.0"
-CORE = "path+file:///w/crates/ryo/crates/core#idiomatic-sh-ryo-core@0.1.0"
+VALUES = "path+file:///w/projects/ryo/crates/values#idiomatic-sh-ryo-values@0.1.0"
+CORE = "path+file:///w/projects/ryo/crates/core#idiomatic-sh-ryo-core@0.1.0"
 
 
 def lint(code: str, path: str, note: str | None = None, *, package: str = VALUES, level: str = "warning",

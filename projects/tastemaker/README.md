@@ -46,7 +46,7 @@ In order to have your team follow this structure reliably, you may want:
 | Duplicate code | No two functions spell the same body | rule |
 | Idiomatic code | `__all__` lists only public names, and lists every public top-level name | rule |
 
-The whole example, with one planted violation per row, is in [examples/python/api](https://github.com/idiomatic-sh/idiomatic/tree/main/crates/tastemaker/examples/python/api).
+The whole example, with one planted violation per row, is in [examples/python/api](https://github.com/idiomatic-sh/idiomatic/tree/main/projects/tastemaker/examples/python/api).
 
 Tastemaker codifies these decisions by allowing you to articulate rules like these. It also provides a scaffold engine so directories and files are reliably created as defined.
 
@@ -134,7 +134,7 @@ A scenario names the files it starts from and the findings expected; a scenario 
 
 A rule's `query` is written in RyoQL. Ryo reads your code into relations: tables of facts such as `defines` (every name a file declares), `static-import`, `function`, `comment` and `filesystem.file`. A relation has the same name and columns in every language. `tm list relations` lists them, and `tm explain relation/<name>` shows its columns and which languages read it.
 
-A query is a few lines: `param` takes a value from the entry in `tastemaker.toml`, each `let` builds a step from a relation or an earlier step (a `select`, or an operator such as `join`, `antijoin`, `capture` or `group-count`), and exactly one `emit` turns each row of a step into a finding. `tm explain ryoql` walks through writing one, and the [RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/crates/ryo/docs/ryoql.md) tables every relation, statement, filter, text function and operator, with worked examples.
+A query is a few lines: `param` takes a value from the entry in `tastemaker.toml`, each `let` builds a step from a relation or an earlier step (a `select`, or an operator such as `join`, `antijoin`, `capture` or `group-count`), and exactly one `emit` turns each row of a step into a finding. `tm explain ryoql` walks through writing one, and the [RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/projects/ryo/docs/ryoql.md) tables every relation, statement, filter, text function and operator, with worked examples.
 
 For example, every route in `routes.py` must be `async def`. The Python reader records each function's `refinement`, `function` or `async-function`:
 
@@ -217,4 +217,4 @@ local: 2 error(s), 0 suppressed
 
 `tm check --format json` prints `workspace`, `findings`, `suppressed` and `rules`: `rules` says what to do once for each rule (`"rules": { "p/r": "fix it" }`), and a finding carries its own `help` only when it says something other than its rule's; a rule whose findings say different things (a help that names what was found) has no entry, and each finding says its own.
 
-`tm check --format sarif` prints the findings for [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/main/crates/asymptote/README.md) to ratchet.
+`tm check --format sarif` prints the findings for [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/main/projects/asymptote/README.md) to ratchet.

@@ -176,7 +176,7 @@ languages/<lang>/
 
 ## The spec
 
-`tastemaker/specs/language` (the package `crates/ryo/tastemaker`) places a language's two tests and, with the rules of the product's `tastemaker.toml` over `languages/*` (a rule of a spec cannot see the files that `nu-hex` nests inside a language: its use cases, ports and concepts), holds it, beside its `crate` and `nu-hex` entries, by one entry over
+`tastemaker/specs/language` (the package `projects/ryo/tastemaker`) places a language's two tests and, with the rules of the product's `tastemaker.toml` over `languages/*` (a rule of a spec cannot see the files that `nu-hex` nests inside a language: its use cases, ports and concepts), holds it, beside its `crate` and `nu-hex` entries, by one entry over
 `languages/{lang}`. Each concept a language fulfils is held first by the compiler, then by the conformance, then by Tastemaker,
 and each rule branch has a failing fixture in its rule:
 

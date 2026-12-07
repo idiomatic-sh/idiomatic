@@ -106,6 +106,6 @@ def test_a_product_new_in_the_commit_is_released() -> None:
 def test_a_product_without_a_version_at_the_commit_is_refused_before_any_tag() -> None:
     journal = Journal()
     manifest = FakeManifest(journal, {"HEAD^": dict(UNCHANGED), "HEAD": {"ryo": "0.2.0", "tastemaker": "0.1.0"}})
-    with pytest.raises(Refused, match="crates/asymptote/Cargo.toml declares no workspace version at HEAD"):
+    with pytest.raises(Refused, match="projects/asymptote/Cargo.toml declares no workspace version at HEAD"):
         UseCase(manifest, FakeTags(journal)).run(Request("HEAD", push=True))
     assert created(journal) == []

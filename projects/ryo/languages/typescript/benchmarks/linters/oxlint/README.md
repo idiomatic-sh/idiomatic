@@ -35,7 +35,7 @@ adapter writes `{}` to `oxlint.json` in the run's state before each run, and dis
 --debug=files --disable-nested-config .`) reads the same, so a project's own configuration is never read: vite's `oxlint.config.ts`
 needs a JavaScript runtime this standalone executable does not have.
 
-From `crates/ryo`, with the pinned executable on the path:
+From `projects/ryo`, with the pinned executable on the path:
 
 ```sh
 cargo bench -p idiomatic-sh-ryo-typescript-oxlint-benchmark --bench oxlint -- verify-reference-cases "$(command -v oxlint)"

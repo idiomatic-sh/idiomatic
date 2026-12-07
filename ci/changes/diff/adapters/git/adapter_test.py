@@ -20,10 +20,10 @@ def test_the_paths_are_the_merge_s_against_its_first_parent_a_rename_as_both_pat
 
     def run(argv, **kwargs):
         calls.append((argv, kwargs["cwd"]))
-        return subprocess.CompletedProcess(argv, 0, "crates/ryo/README.md\0README.md\0docs/a b.md\0")
+        return subprocess.CompletedProcess(argv, 0, "projects/ryo/README.md\0README.md\0docs/a b.md\0")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert GitDiff(Path("/repo")).paths() == ("crates/ryo/README.md", "README.md", "docs/a b.md")
+    assert GitDiff(Path("/repo")).paths() == ("projects/ryo/README.md", "README.md", "docs/a b.md")
     assert calls == [(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"], Path("/repo"))]
 
 

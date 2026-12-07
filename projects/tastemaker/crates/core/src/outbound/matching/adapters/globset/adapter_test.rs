@@ -237,7 +237,7 @@ fn expected(question: Question) -> &'static str {
         Question::Covers("crates/core/src/lib.txt") => "Covered",
         Question::Covers(_) => "Uncovered",
         Question::Leading => "folder",
-        Question::Group(..) => "crates/ryo",
+        Question::Group(..) => "projects/ryo",
         Question::Variable => "",
     }
 }

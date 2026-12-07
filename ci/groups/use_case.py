@@ -70,7 +70,7 @@ class UseCase:
             raise Refused(f"{request.product} is not a product: {', '.join(PRODUCTS)}")
         own = declared[request.product]
         if own is None:
-            raise Refused(f"{request.product} has no crates/{request.product}/asymptote.toml")
+            raise Refused(f"{request.product} has no projects/{request.product}/asymptote.toml")
         anyone = set().union(*(each for each in declared.values() if each is not None))
         unknown = [group for group in request.asked if group not in anyone]
         if unknown:

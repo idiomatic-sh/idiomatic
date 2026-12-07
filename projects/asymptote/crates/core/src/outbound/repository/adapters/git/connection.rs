@@ -4,12 +4,18 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use asymptote_values::domain::git::constants::{GIT, HOOK_VARIABLES, TOP_LEVEL};
-use asymptote_values::domain::manifest::types::ProductRoot;
+use asymptote_values::domain::manifest::constants::MANIFEST;
+use asymptote_values::domain::manifest::types::{Pathspec, ProductRoot};
+use asymptote_values::domain::operations::types::Revision;
+use asymptote_values::domain::violations::types::RepoPath;
 
 use crate::outbound::repository::errors::RepositoryError;
 
-use super::constants::{INDEX, INDEX_FILE, NEGATIVE_ANSWER};
-use crate::outbound::repository::types::{GitArguments, GitQuery};
+use super::constants::{
+    HEAD, INDEX, INDEX_FILE, LS_TREE, MANIFEST_GLOB, MANIFEST_RENAMES, NEGATIVE_ANSWER, PATHS,
+    SEPARATOR,
+};
+use crate::outbound::repository::types::{GitArguments, GitQuery, Printed};
 use asymptote_values::domain::git::constants::NOT_A_REPOSITORY;
 
 /// Owns a temporary checkout until the last selected tool exits.
@@ -35,7 +41,7 @@ impl StagedConnection {
     ) -> Result<Self, RepositoryError> {
         let here = dunce::canonicalize(&*start.0).map_err(failed)?;
         let source = dunce::canonicalize(super::schemas::index_path(
-            &run(git(&here).args(TOP_LEVEL))?.stdout,
+            &run(command(&here).args(TOP_LEVEL))?.stdout,
         )?)
         .map_err(failed)?;
         let relative = here.strip_prefix(&source).map_err(failed)?;
@@ -48,7 +54,7 @@ impl StagedConnection {
             std::fs::remove_dir_all(interrupted.path()).unwrap_or_default();
         }));
         let snapshot = checkout.path();
-        drop(run(git(&source)
+        drop(run(command(&source)
             .args(super::constants::SHARED_CLONE)
             .arg(&source)
             .arg(snapshot))?);
@@ -60,7 +66,7 @@ impl StagedConnection {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(failed(error)),
         }
-        let tree = run(git(&source)
+        let tree = run(command(&source)
             .arg(super::constants::WRITE_TREE)
             .env(INDEX_FILE, &private_index)
             .env(
@@ -70,13 +76,13 @@ impl StagedConnection {
         let tree = std::str::from_utf8(&tree.stdout)
             .map_err(failed)?
             .trim_end();
-        drop(run(git(snapshot)
+        drop(run(command(snapshot)
             .args(super::constants::CHECKOUT_TREE)
             .arg(tree))?);
         // The private repository has its own native index and HEAD. Tools cannot accidentally push to the
         // developer checkout as origin. Git objects are shared read-only through the clone's alternates.
         drop(run(
-            git(snapshot).args(super::constants::REMOVE_SOURCE_REMOTE)
+            command(snapshot).args(super::constants::REMOVE_SOURCE_REMOTE)
         )?);
         let staged_start = ProductRoot(snapshot.join(relative).to_string_lossy().into());
         Ok(Self {
@@ -116,7 +122,7 @@ impl StagedConnection {
 }
 
 /// A repository-local Git command that cannot inherit an index from the enclosing commit hook.
-fn git(directory: &Path) -> Command {
+fn command(directory: &Path) -> Command {
     let mut cmd = Command::new(GIT);
     let _: &mut Command = cmd.current_dir(directory).stdin(Stdio::null());
     for variable in HOOK_VARIABLES {
@@ -209,4 +215,64 @@ pub(super) fn completed_with_input(
     Err(RepositoryError::Failed {
         reason: stderr.trim().to_owned(),
     })
+}
+
+/// What `git <arguments>` printed in the product's directory, or why it failed.
+pub(super) fn git(
+    root: &ProductRoot,
+    arguments: &GitArguments<'_>,
+) -> Result<Printed, RepositoryError> {
+    git_over(root, arguments, None)
+}
+
+/// What `git <arguments>` printed over the index file `index`, the repository's own when none.
+pub(super) fn git_over(
+    root: &ProductRoot,
+    arguments: &GitArguments<'_>,
+    index: Option<&Path>,
+) -> Result<Printed, RepositoryError> {
+    let output = completed(root, arguments, index, GitQuery::Command)?;
+    Ok(Printed(String::from_utf8_lossy(&output.stdout).into()))
+}
+
+/// The product's directory at an older revision, when Git recognizes its workspace manifest as renamed.
+pub(super) fn previous_prefix(
+    top: &ProductRoot,
+    revision: &Revision,
+    relative: &RepoPath,
+    prefix: &Pathspec,
+) -> Result<Option<Pathspec>, RepositoryError> {
+    let manifest = format!("{}{SEPARATOR}{MANIFEST}", relative.0);
+    let args = GitArguments(
+        MANIFEST_RENAMES
+            .iter()
+            .copied()
+            .chain([&*revision.0, HEAD, PATHS, MANIFEST_GLOB])
+            .collect(),
+    );
+    Ok(super::schemas::renames(&git(top, &args)?.0)
+        .into_iter()
+        .find(|rename| *rename.to.0 == manifest)
+        .map(|rename| {
+            rename.from.0.rsplit_once(SEPARATOR).map_or_else(
+                || prefix.clone(),
+                |(parent, _)| Pathspec(format!("{parent}{SEPARATOR}{}", prefix.0).into()),
+            )
+        }))
+}
+
+/// The historical files in a directory, in the path namespace of Git's current directory.
+pub(super) fn tree(
+    root: &ProductRoot,
+    revision: &Revision,
+    prefix: &Pathspec,
+) -> Result<Vec<RepoPath>, RepositoryError> {
+    let arguments = GitArguments(
+        LS_TREE
+            .iter()
+            .copied()
+            .chain([&*revision.0, PATHS, &*prefix.0])
+            .collect(),
+    );
+    Ok(super::schemas::paths(&git(root, &arguments)?.0))
 }

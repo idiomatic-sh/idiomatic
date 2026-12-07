@@ -9,5 +9,5 @@ class Manifest(typing.Protocol):
     """The `manifest` step, done one way per adapter: the groups a product's tools declare."""
 
     def groups(self, product: str) -> frozenset[str] | None:
-        """The groups the tools of `crates/<product>/asymptote.toml` declare, or None when the product has no such file."""
+        """The groups the tools of `projects/<product>/asymptote.toml` declare, or None when the product has no such file."""
         ...

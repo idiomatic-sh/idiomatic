@@ -24,7 +24,7 @@ def test_the_version_is_the_workspace_s_at_the_commit(monkeypatch) -> None:
 
     monkeypatch.setattr(subprocess, "run", run)
     assert GitManifest(Path("/repo")).version("ryo", "HEAD^") == "0.2.0"
-    assert calls == [(["git", "show", "HEAD^:crates/ryo/Cargo.toml"], Path("/repo"))]
+    assert calls == [(["git", "show", "HEAD^:projects/ryo/Cargo.toml"], Path("/repo"))]
 
 
 def test_a_commit_without_the_manifest_or_its_version_has_none(monkeypatch) -> None:

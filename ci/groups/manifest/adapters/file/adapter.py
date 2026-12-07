@@ -15,7 +15,7 @@ class FileManifest(Manifest):
         self.root = root
 
     def groups(self, product: str) -> frozenset[str] | None:
-        manifest = self.root / "crates" / product / "asymptote.toml"
+        manifest = self.root / "projects" / product / "asymptote.toml"
         if not manifest.is_file():
             return None
         return frozenset(tool["group"] for tool in tomllib.loads(manifest.read_text(encoding="utf-8")).get("tools", []))

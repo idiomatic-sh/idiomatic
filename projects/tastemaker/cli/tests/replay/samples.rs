@@ -1,7 +1,7 @@
-//! The samples under `crates/tastemaker/examples/<language>/api` as standing acceptance. Each sample is a program with one violation planted
+//! The samples under `projects/tastemaker/examples/<language>/api` as standing acceptance. Each sample is a program with one violation planted
 //! per row of the README's table and a `fixes.toml` beside its `tastemaker.toml`: the findings `tm check` reports, by rule,
 //! path and line, each row's fix as edits, and the commands that build the fixed program and run its tests. Every
-//! `crates/tastemaker/examples/<language>/api` is a sample, found by listing `crates/tastemaker/examples/`, so a language is added by adding its sample and
+//! `projects/tastemaker/examples/<language>/api` is a sample, found by listing `projects/tastemaker/examples/`, so a language is added by adding its sample and
 //! nothing here; one without its `fixes.toml` fails. Each sample is run as a copy, never where it is: a copy at the same place
 //! in a repository of its own, and a copy that is a repository of its own, each pinned to the built `tm`: its paths are read
 //! from the project's directory, wherever the repository starts.

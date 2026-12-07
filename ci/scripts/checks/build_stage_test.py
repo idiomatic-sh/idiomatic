@@ -10,7 +10,7 @@ PRODUCTS = ("ryo", "tastemaker", "asymptote")
 
 
 def tool(product, identity):
-    data = tomllib.loads((ROOT / "crates" / product / "asymptote.toml").read_text())
+    data = tomllib.loads((ROOT / "projects" / product / "asymptote.toml").read_text())
     return next(item for item in data["tools"] if item["id"] == identity)
 
 
@@ -50,7 +50,7 @@ def test_ci_tests_runs_the_workspace_templates_pytest_line():
 
 @pytest.mark.parametrize("status", [0, 101])
 def test_failed_tool_stdout_is_retained_without_changing_the_command(tmp_path, status):
-    data = tomllib.loads((ROOT / "crates/ryo/asymptote.toml").read_text())
+    data = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())
     expected = ["cargo", "test", "--workspace", "--locked", "--all-features", "--test", "bdd"]
     output = tmp_path / "target/checks/bdd"
     command = next(item for item in data["tools"] if item["id"] == "test-bdd")["run"]

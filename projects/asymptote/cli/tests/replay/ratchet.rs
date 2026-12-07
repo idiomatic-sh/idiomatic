@@ -281,3 +281,39 @@ fn narrowed_performance_comparisons_report_improvements_without_rewriting_the_lo
     assert!(full.status.success(), "{}", said(&full));
     assert!(count() > previous);
 }
+
+#[test]
+fn a_moved_products_comparison_uses_its_historical_lock() {
+    let repository = tempfile::tempdir().expect("the repository");
+    let repo = repository.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.email", "t@example.com"]);
+    git(repo, &["config", "user.name", "t"]);
+    let product = repo.join("before/nested");
+    std::fs::create_dir_all(&product).expect("nested project");
+    std::fs::write(product.join("asymptote.toml"), MANIFEST).expect("manifest");
+    std::fs::write(product.join("a.py"), "import os\n").expect("source file");
+    std::fs::write(product.join("one.sarif"), FOUND).expect("known finding");
+    std::fs::write(product.join("two.sarif"), CLEAN).expect("clean tool");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "project"]);
+    assert!(!asymptote(&product, &["check"]).status.success());
+    assert!(
+        asymptote(&product, &["up", "--reason", "backlog"])
+            .status
+            .success()
+    );
+    git(repo, &["add", "before/nested/.asymptote/operations"]);
+    git(repo, &["commit", "-qm", "accepted"]);
+    git(repo, &["mv", "before", "after"]);
+    git(repo, &["commit", "-qm", "relocate"]);
+    let moved = repo.join("after/nested");
+    let check = || asymptote(&moved, &["check", "--diff", "HEAD~1"]);
+    let known = check();
+    assert!(known.status.success(), "{}", said(&known));
+    assert!(said(&known).contains("0 introduced"));
+    std::fs::write(moved.join("two.sarif"), FOUND).expect("new finding");
+    let new = check();
+    assert!(!new.status.success());
+    assert!(said(&new).contains("1 introduced"), "{}", said(&new));
+}

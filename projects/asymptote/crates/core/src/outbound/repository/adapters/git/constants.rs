@@ -176,3 +176,9 @@ pub(super) const RESTORED_PATHS: [&str; 5] = [
 ];
 /// Private Cargo outputs shared by all tools in one staged checkout.
 pub(super) const STAGED_ARTIFACTS: &str = ".git/asymptote-artifacts";
+
+/// Restrict history discovery to Git-detected manifest renames, in repository-relative paths.
+pub(super) const MANIFEST_RENAMES: [&str; 5] =
+    ["diff", "--no-relative", "--name-status", "-M", "-z"];
+/// Manifest paths in the entire Git repository, including its top level.
+pub(super) const MANIFEST_GLOB: &str = ":(top,glob)**/asymptote.toml";

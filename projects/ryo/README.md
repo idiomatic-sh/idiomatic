@@ -62,4 +62,4 @@ defines: A name a file declares or brings in, under its shared kind, with the la
 
 ```
 
-RyoQL itself is described in [the RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/crates/ryo/docs/ryoql.md).
+RyoQL itself is described in [the RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/projects/ryo/docs/ryoql.md).

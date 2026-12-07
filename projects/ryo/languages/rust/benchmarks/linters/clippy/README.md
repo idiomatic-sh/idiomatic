@@ -60,7 +60,7 @@ Each measured run marks the requested sources modified before the timer starts, 
 dependencies warm instead of replaying cached messages. Besides linting, the timed run compiles the workspace's build scripts and
 proc-macro crates (clap's `clap_derive`), because a check of a crate needs them run: that is what a clippy user waits for too.
 
-From `crates/ryo`:
+From `projects/ryo`:
 
 ```sh
 cargo bench -p idiomatic-sh-ryo-rust-clippy-benchmark --bench clippy -- verify-reference-cases "$(rustup which clippy-driver)"

@@ -34,7 +34,7 @@ from ci.groups.use_case import Refused, Request, UseCase  # noqa: E402
 def parse(argv: list[str]) -> Request | str:
     """The request the command line asks for: the groups of a list, or, for `--rows`, the product whose release rows it asks."""
     parser = argparse.ArgumentParser(prog="ci/groups/command.py", description=__doc__.splitlines()[0])
-    parser.add_argument("--product", required=True, help="the product, a directory under crates/")
+    parser.add_argument("--product", required=True, help="the product, a directory under projects/")
     asked = parser.add_mutually_exclusive_group(required=True)
     asked.add_argument("--groups", help="the groups the job asks of every product, comma separated")
     asked.add_argument("--rows", action="store_true", help="the rows of a hand release's check the product runs")

@@ -19,7 +19,7 @@ process captures its cases declare, kept under `results/up031-*`), the frozen-ma
 the evidence no case declares were deleted when the bench moved onto the shared harness; commit `981eb0d869` is the last that holds
 them, and `a6e880e1d7` keeps the earlier full-run receipts.
 
-From `crates/ryo`, the shared collector registers every default from `benchmark.toml`, `profiles/<id>/benchmark.toml` and
+From `projects/ryo`, the shared collector registers every default from `benchmark.toml`, `profiles/<id>/benchmark.toml` and
 `rules/<id>/`, builds and seals the worker, verifies every default, then measures ryo against the pinned Ruff over each project
 of `../../benchmark.toml`, writing under `target/benchmark/python/ruff/bench/` and printing the bench's one BMF document:
 

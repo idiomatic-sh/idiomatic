@@ -3,7 +3,7 @@ why = "Makes the root the one place the repository's own checks are declared: th
 content = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -47,7 +47,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -104,7 +104,7 @@ scenario = 'The rendered template passes.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -148,7 +148,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -252,7 +252,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -310,7 +310,7 @@ scenario = 'The root does not run tastemaker.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -344,7 +344,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -406,7 +406,7 @@ scenario = 'The root does not run taplo.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -442,7 +442,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -504,7 +504,7 @@ scenario = 'The root does not run yamllint.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -541,7 +541,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -600,7 +600,7 @@ scenario = 'The root does not run editorconfig.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -637,7 +637,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -695,7 +695,7 @@ scenario = 'The root does not run merge-conflict.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -789,7 +789,7 @@ scenario = 'The root does not run typos.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -833,7 +833,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -885,7 +885,7 @@ scenario = 'The root does not run actionlint.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -929,7 +929,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -980,7 +980,7 @@ scenario = 'The root does not run shellcheck.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -1024,7 +1024,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -1074,7 +1074,7 @@ scenario = 'The root does not run commitizen.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -1118,7 +1118,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -1168,7 +1168,7 @@ scenario = 'The root does not run ci-tests.'
 given.files.'asymptote.toml' = '''
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
-members = ["crates/*"]
+members = ["projects/*"]
 
 # The git hooks `asymptote init` installs, each running the groups named: the commit gate is the products' lint groups and the
 # root's `repository` group; CI runs `repository` and `repository-check`, which no product has, in a job of their own.
@@ -1212,7 +1212,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]

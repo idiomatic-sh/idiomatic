@@ -3,7 +3,7 @@
 # scripts under ci/ (the `ci` spec) are checked; asymptote.toml is the tools no product owns. A directory whose contents are
 # their owner's is placed as it is (`unchecked`), its files not read. A symbolic link is a path like any other, placed
 # or `#closed`, and never followed. Each
-# product under crates/ is a workspace of its own, with its own tastemaker.toml (and so is each of Tastemaker's samples), and
+# product under projects/ is a workspace of its own, with its own tastemaker.toml (and so is each of Tastemaker's samples), and
 # tastemaker/ is the packages this workspace depends on; neither is the root's to place. It depends on idiomatic.benchmarks, the rules kept only for benchmarks and placed on
 # no product, so validating here proves them.
 tastemaker = "0.1.4"

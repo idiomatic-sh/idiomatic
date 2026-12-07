@@ -1,4 +1,4 @@
-//! What a sample under `crates/tastemaker/examples/<language>/api` says in its `fixes.toml`, read strictly, and the scene the samples' replay
+//! What a sample under `projects/tastemaker/examples/<language>/api` says in its `fixes.toml`, read strictly, and the scene the samples' replay
 //! cases run it in: a copy placed in a repository of its own, `tm` run over it, a row's edits applied and put back.
 
 use std::path::{Path, PathBuf};
@@ -106,13 +106,13 @@ pub(crate) fn root() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Every sample under `crates/tastemaker/examples/`, in order of name, or why one cannot be read: each `crates/tastemaker/examples/<language>/api` is one.
+/// Every sample under `projects/tastemaker/examples/`, in order of name, or why one cannot be read: each `projects/tastemaker/examples/<language>/api` is one.
 #[expect(
     clippy::expect_used,
     reason = "test support: an examples directory that cannot be listed is a broken test"
 )]
 pub(crate) fn samples() -> Vec<Result<Sample, String>> {
-    let examples = root().join("crates/tastemaker/examples");
+    let examples = root().join("projects/tastemaker/examples");
     let mut directories: Vec<PathBuf> = std::fs::read_dir(&examples)
         .expect("the examples directory")
         .map(|entry| entry.expect("an entry of examples/").path().join("api"))

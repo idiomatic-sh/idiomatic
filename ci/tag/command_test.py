@@ -40,7 +40,7 @@ def test_a_product_without_a_version_is_refused_with_status_2(capsys, monkeypatc
     journal = Journal()
     manifest = FakeManifest(journal, {"HEAD": {"ryo": "0.2.0"}})
     assert command.run(["--push"], lambda: composition.compose(composition.Parts(manifest=manifest, tags=FakeTags(journal)))) == 2
-    assert "tag: crates/tastemaker/Cargo.toml declares no workspace version at HEAD" in capsys.readouterr().err
+    assert "tag: projects/tastemaker/Cargo.toml declares no workspace version at HEAD" in capsys.readouterr().err
     assert created(journal) == [], "a refused run writes no output and creates no tag"
 
 

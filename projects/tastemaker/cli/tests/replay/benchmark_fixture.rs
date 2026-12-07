@@ -34,7 +34,7 @@ fn rewritten(source: &str, version: &str) -> Result<(String, String), String> {
     Ok((original.to_owned(), effective))
 }
 
-/// Normalize only an already copied scratch fixture at `<scratch>/crates/ryo`, give the scratch repository every lock of
+/// Normalize only an already copied scratch fixture at `<scratch>/projects/ryo`, give the scratch repository every lock of
 /// the source repository, and record exactly what changed on stderr.
 pub(crate) fn normalize(root: &Path) -> io::Result<()> {
     let path = root.join("tastemaker.toml");
@@ -47,7 +47,7 @@ pub(crate) fn normalize(root: &Path) -> io::Result<()> {
     let scratch = root
         .parent()
         .and_then(Path::parent)
-        .ok_or_else(|| io::Error::other("the fixture is not at <scratch>/crates/ryo"))?;
+        .ok_or_else(|| io::Error::other("the fixture is not at <scratch>/projects/ryo"))?;
     let repository = crate::fixes::root();
     crate::locks::copy_locks(&repository, &repository, scratch)?;
     writeln!(
@@ -92,7 +92,7 @@ fn invalid_or_unfamiliar_manifest_is_not_guessed() {
 fn normalization_operates_only_on_the_copied_fixture() -> io::Result<()> {
     let original = tempfile::tempdir()?;
     let scratch = tempfile::tempdir()?;
-    let copy = scratch.path().join("crates/ryo");
+    let copy = scratch.path().join("projects/ryo");
     std::fs::create_dir_all(&copy)?;
     let source = "tastemaker = \"0.0.0\"\nworkspace = { name = \"fixture\" }\n";
     std::fs::write(original.path().join("tastemaker.toml"), source)?;
@@ -113,8 +113,8 @@ fn normalization_operates_only_on_the_copied_fixture() -> io::Result<()> {
     );
     for lock in [
         "tastemaker.lock",
-        "crates/tastemaker/tastemaker.lock",
-        "crates/asymptote/tastemaker.lock",
+        "projects/tastemaker/tastemaker.lock",
+        "projects/asymptote/tastemaker.lock",
     ] {
         assert!(
             scratch.path().join(lock).is_file(),

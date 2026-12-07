@@ -1,7 +1,7 @@
-//! What every command that reads or writes a project's files is run with, over each sample under `crates/tastemaker/examples/<language>/api`:
+//! What every command that reads or writes a project's files is run with, over each sample under `projects/tastemaker/examples/<language>/api`:
 //! the commands hold in any language a project is written in, not only in the Rust of this repository. Each command's cases
 //! are in its own module of the suite. A sample is found by listing
-//! `crates/tastemaker/examples/`, so a language is added by adding its sample and nothing here. Each case starts from a copy of the sample's
+//! `projects/tastemaker/examples/`, so a language is added by adding its sample and nothing here. Each case starts from a copy of the sample's
 //! own files (its sources, tests and manifests, without its Tastemaker files) in a repository of its own, the way a project
 //! that adopts Tastemaker starts, and asks only what holds in every language: the source extension is the one most of the
 //! project's files have, its Tastemaker setup left out, as `tm create` counts them.
@@ -79,13 +79,13 @@ fn most_common_extension(directory: &Path) -> std::io::Result<String> {
         .unwrap_or_default())
 }
 
-/// Every sample under `crates/tastemaker/examples/`: each `crates/tastemaker/examples/<language>/api` that holds a `tastemaker.toml`, in order of name.
+/// Every sample under `projects/tastemaker/examples/`: each `projects/tastemaker/examples/<language>/api` that holds a `tastemaker.toml`, in order of name.
 #[expect(
     clippy::expect_used,
     reason = "test support: a sample that cannot be listed is a broken test, and the message names which"
 )]
 pub(crate) fn samples() -> Vec<Sample> {
-    let examples = root().join("crates/tastemaker/examples");
+    let examples = root().join("projects/tastemaker/examples");
     let mut found = Vec::new();
     for language in std::fs::read_dir(&examples).expect("the examples directory") {
         let directory = language.expect("an entry of examples/").path().join("api");
