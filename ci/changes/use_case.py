@@ -6,7 +6,8 @@ and its definitions), or outside every product beside those (`ROOT_ONLY`: the ro
 checks). A change to a product's directory checks it and every product that reads it, closed over who reads whom: a product
 reads another whose tree it builds against (`builds`, its `[patch.crates-io]`), whose directory an input of its tools names
 (`manifest`, its asymptote.toml), or whose directory its tests read at run time (`RUN_TIME_READS`). A shared path checks every
-product. Every change checks the products whose tests read the whole tree (`RUN_TIME_READS`' `""`), wherever its paths lie: a
+product. Contributor skill documents under `.agents/skills/<name>/SKILL.md` use the repository gate alone. Other changes check
+the products whose tests read the whole tree (`RUN_TIME_READS`' `""`), wherever their paths lie: a
 product's directory (asymptote's tastemaker.lock, which Tastemaker's replay tests copy) or outside every product's, which the
 `root` job, run by every pull request, reads too. A path no list names is refused, not guessed, so a new top-level file is
 classified before any pull request skips a product for it. A push to main checks every product, and a hand run the one it names.
@@ -26,6 +27,7 @@ the gate lets skip because they have nothing to run (`skips`); each product job'
 from __future__ import annotations
 
 import dataclasses
+import re
 import typing
 
 from ci.tag.use_case import PRODUCTS
@@ -75,10 +77,11 @@ SHARED = (
     ".gitattributes",
     ".gitignore",
 )
-# What no product's tools name, each a top-level file: the root's documents and the configuration of its repository checks
+# What no product's tools name: the root's skill directory, documents and the configuration of its repository checks
 # (typos, taplo, yamllint, editorconfig, gitleaks) and of the pull request title's (commitizen). Every pull request runs the
 # `root` and `pull-request` jobs, which read them; a change to one also checks the products whose tests read the whole tree.
 ROOT_ONLY = (
+    ".agents",
     "README.md",
     "LICENSE",
     "_typos.toml",
@@ -172,7 +175,8 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         if request.event == "pull_request":
-            paths = self.diff.paths()
+            # The root Tastemaker checks contributor skills. Other paths keep their existing product readers.
+            paths = tuple(path for path in self.diff.paths() if not re.fullmatch(r"\.agents/skills/[^/]+/SKILL\.md", path))
             places = [place(path) for path in paths]
             if any(shared(path) for path in paths):
                 touched = set(PRODUCTS)

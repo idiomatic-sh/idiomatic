@@ -81,6 +81,17 @@ def test_a_change_inside_a_product_checks_it_and_every_product_that_reads_it_wit
     assert plan.skips == ()
 
 
+def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alone() -> None:
+    skill = ".agents/skills/asymptote/SKILL.md"
+    plan = pull_request(skill)
+    assert plan.products == () and plan.rows == ()
+    assert plan.skips == ("check-linux", "check", "python-release", "bench")
+    assert pull_request(skill, "README.md") == pull_request("README.md")
+    assert pull_request(skill, "ci/changes/use_case.py") == pull_request("ci/changes/use_case.py")
+    with pytest.raises(Refused):
+        pull_request(".agents/skills/asymptote/unregistered.md")
+
+
 def test_the_readers_are_closed_over_who_reads_whom() -> None:
     """asymptote reads Tastemaker, which builds on ryo: a change to ryo checks asymptote though no input of asymptote names ryo.
     Tastemaker and asymptote read the whole tree, so every change checks both."""
