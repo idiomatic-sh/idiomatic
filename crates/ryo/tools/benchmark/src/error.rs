@@ -40,8 +40,6 @@ pub(crate) enum ReplayProblem {
     MissingRoles,
     /// The single-input accessor requires exactly one declared input.
     AmbiguousInput,
-    /// The input mixed encodings or contained an incomplete historic pair.
-    InvalidCountEncoding,
     /// An observed counter was omitted, duplicated or overflowed its representation.
     InvalidCountSet,
     /// The historic index-build record disagrees with its declared call.
@@ -60,9 +58,6 @@ impl std::fmt::Display for ReplayProblem {
             Self::DuplicateArtifact => "duplicate artifact",
             Self::MissingRoles => "capture requires input and expected artifacts",
             Self::AmbiguousInput => "expected a single input artifact",
-            Self::InvalidCountEncoding => {
-                "a point requires named counts or a complete legacy Ryo count pair"
-            }
             Self::InvalidCountSet => "duplicate, missing or overflowing named count at a point",
             Self::InvalidIndexSpan => "expected one completed Ryo table index-build call",
             Self::NoCases => "no replay cases matched",

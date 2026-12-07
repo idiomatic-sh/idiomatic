@@ -6,7 +6,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 /// Serialized capture identity, file inventory and reference observations.
 pub(super) struct Manifest {
     /// Omitted in the earliest captures. Explicit formats must be supported.
-    pub format: Option<u32>,
+    #[serde(default)]
+    pub format: CaptureFormat,
     /// Source revision of the real project.
     pub corpus_revision: String,
     /// Engine revision that recorded the observations.
@@ -21,6 +22,26 @@ pub(super) struct Manifest {
     pub operations: BTreeMap<String, u64>,
 }
 
+/// Wire format declared by the capture producer.
+#[derive(Default, Deserialize)]
+#[serde(from = "u32")]
+pub(super) enum CaptureFormat {
+    /// The original encoding, also used by early captures with no explicit format.
+    #[default]
+    Original,
+    /// The current decoder cannot verify this capture.
+    Unsupported,
+}
+
+impl From<u32> for CaptureFormat {
+    fn from(version: u32) -> Self {
+        match version {
+            1 => Self::Original,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 /// One manifest entry for a captured file.
 pub(super) struct Artifact {
@@ -33,7 +54,6 @@ pub(super) struct Artifact {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 /// Point totals recorded before running the candidate.
 pub(super) struct Expectation {
     /// Replay case that should emit this point.
@@ -42,15 +62,34 @@ pub(super) struct Expectation {
     pub point: String,
     /// Number of completed calls.
     pub calls: u64,
-    /// Caller-defined count names and their reference totals.
-    pub counts: Option<BTreeMap<String, u64>>,
+    /// Exactly one wire representation for point counters.
+    #[serde(flatten)]
+    pub totals: ReferenceCounts,
     /// Independent outcome totals. The empty default means the case produced none.
     #[serde(default)]
     pub outcomes: BTreeMap<String, u64>,
-    /// Historic Ryo capture field, kept at the wire adapter.
-    pub rows_in: Option<u64>,
-    /// Historic Ryo capture field, kept at the wire adapter.
-    pub rows_out: Option<u64>,
+}
+
+/// Named counters and historic row pairs are mutually exclusive on the wire.
+#[derive(Debug, Deserialize)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "named counts or a complete legacy Ryo count pair"
+)]
+pub(super) enum ReferenceCounts {
+    /// Caller-defined count names and their reference totals.
+    Named {
+        /// Totals keyed by the producer’s counter names.
+        counts: BTreeMap<String, u64>,
+    },
+    /// Counts in the original Ryo capture format.
+    Legacy {
+        /// Rows consumed by the historical call.
+        rows_in: u64,
+        /// Rows produced by the historical call.
+        rows_out: u64,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]

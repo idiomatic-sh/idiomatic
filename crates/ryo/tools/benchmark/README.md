@@ -6,7 +6,8 @@ its independent answer and point counts. Its report contains monotonic wall time
 Production packages use this tool through a development dependency.
 
 The tool owns the Django span used to verify the Ryo adapter. Table and symbols own their own production workload
-fixtures. Run the span verification from the repository root:
+fixtures. During preparation, the case binds the suite’s recorder to an `IndexSpan` and verifies the audit against the captured point. The timed workload binds `Off` at construction. Each dispatch takes only the captured input.
+Run the span verification from the repository root:
 
 ```sh
 cargo bench --locked --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-replay \
