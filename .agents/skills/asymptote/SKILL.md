@@ -3,7 +3,7 @@ name: asymptote
 description: Use Asymptote to select crate checks and interpret their results against the project's baseline.
 ---
 
-From the crate directory, start with `asymptote --help` and `asymptote check --help` using the repository’s pinned 0.2.0 executable. Group names below are project-defined.
+From the crate directory, start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Group names below are project-defined.
 
 | When | Command | What runs |
 | --- | --- | --- |
