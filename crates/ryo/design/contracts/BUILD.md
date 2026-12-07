@@ -202,6 +202,9 @@ One integrator runs builds/26-integrate.txt. Start the integration branch at pre
 each wave. In wave 3 stage outbound/language (PR 14), outbound/corpus (PR 15), then the nine language providers
 (PR 16). Integrate outbound/language and all nine providers together at the wave gate after PR 16. Before rebasing, review the branch scope against its moves, applicable workspace rows
 and upgrade rows.
+A future brief’s `performance/<crate>` entry describes a proposed measurement. Check the actual Asymptote
+manifest and lock before calling it a gate. A new registration or initial baseline still needs owner approval.
+
 At each wave join, repeat the [crate PR gates](#22-landing-a-crate-pr) for affected packages and compiled consumers
 on the joined revision. Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
 source available until every staged move is reconciled. Run available real-dependency tests, listing, BENCH and
