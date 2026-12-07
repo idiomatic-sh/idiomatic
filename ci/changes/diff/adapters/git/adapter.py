@@ -18,11 +18,19 @@ class GitDiff(Diff):
 
     def paths(self) -> tuple[str, ...]:
         listed = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"],
+            ["git", "diff", "--no-renames", "--name-status", "-z", "HEAD^1", "HEAD"],
             cwd=self.root,
             check=True,
             capture_output=True,
             text=True,
             encoding="utf-8",
         ).stdout
-        return tuple(path for path in listed.split("\0") if path)
+        fields = iter(listed.rstrip("\0").split("\0")) if listed else iter(())
+        changes = list(zip(fields, fields, strict=True))
+        added = {path for status, path in changes if status == "A"}
+        # Git reports the product-root migration as a deletion and an addition. Classify that product under its
+        # new path once. Unpaired deletions and other moves still go through the normal path ownership checks.
+        return tuple(
+            path for status, path in changes
+            if not (status == "D" and path.startswith("crates/") and "projects/" + path.removeprefix("crates/") in added)
+        )
