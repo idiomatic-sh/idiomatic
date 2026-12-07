@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from ci.changes import command, composition
 from ci.changes.use_case_test import FakeBuilds, FakeDiff, FakePending
+from ci.groups.use_case_test import DECLARED, FakeManifest
 
 
 def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> composition.UseCase:
     return composition.compose(
-        composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), pending=FakePending(unreleased))
+        composition.Parts(diff=FakeDiff(paths), builds=FakeBuilds(), pending=FakePending(unreleased), manifest=FakeManifest(DECLARED))
     )
 
 
@@ -33,7 +34,7 @@ def test_on_github_actions_the_plan_is_the_step_output(tmp_path, monkeypatch):
     assert values["skips"] == ["check-ryo", "check-asymptote"]
     assert values["tastemaker-waits-for-ryo"]
     assert {r["check"]["label"] for r in values["rows"]["tastemaker"]} == {
-        "release-clippy", "api", "check-tests", "release-msrv", "release-dylint", "release-hack",
+        "release-clippy", "api", "check-tests", "release-msrv", "release-dylint", "release-hack", "tests", "memory",
     }
 
 

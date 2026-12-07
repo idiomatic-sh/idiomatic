@@ -14,11 +14,9 @@ permissions:
 env:
   NEXTEST_PROFILE: ci
 jobs:
-  # The tests on Linux x86 of each product the run checks: the product's `lint`, `clippy`, `check`, `release-tests`,
-  # `release-coverage` and `memory` groups in one asymptote call, so the tests share one build and the coverage run adds its
-  # instrumented one. A run on main seeds the Rust cache and the stores a pull request restores.
+  # Quality checks run independently of tests, coverage and the isolated memory and benchmark jobs.
   check-linux:
-    name: check-linux (${{ inputs.product }})
+    name: quality (${{ inputs.product }})
     runs-on: ubuntu-26.04
     defaults:
       run:
@@ -87,9 +85,8 @@ jobs:
           key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
-      # The job's groups the product's tools declare: asymptote refuses a group none of them does (asymptote has no `memory`).
       - id: groups
-        run: uv run ci/groups/command.py --product ${{ inputs.product }} --groups lint,clippy,check,release-tests,release-coverage,memory
+        run: uv run ci/groups/command.py --product ${{ inputs.product }} --groups lint,clippy
       - run: asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}
       - name: Save the asymptote store
         if: always() && github.ref == 'refs/heads/main'

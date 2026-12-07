@@ -21,6 +21,7 @@ from ci.changes.use_case import CHECK_ROWS
 from ci.changes.use_case import Plan as ChangesPlan
 from ci.changes.use_case import Request as ChangesRequest
 from ci.groups import composition as groups_composition
+from ci.groups.manifest.adapters.file.adapter import FileManifest
 from ci.groups.use_case import RELEASE_ROWS
 from ci.groups.use_case import Request as GroupsRequest
 from ci.tag.use_case import PRODUCTS
@@ -127,7 +128,7 @@ TOOLHASH = (
 )
 # The check matrix's groups whose answer stands on state outside the repository, which no stamp holds: release-resolution resolves
 # against crates.io's live index, api's semver baseline is the newest release tag. Their rows keep no store.
-UNSTORED_GROUPS = ("release-resolution", "api")
+UNSTORED_GROUPS = ("release-resolution", "api", "memory")
 # A row of the check matrix says whether it keeps a store (`store`), and the groups above are the rows that say no.
 UNSTORED = "matrix.check.store"
 # Every cache is saved by a run on main alone and restored by every run, so a pull request reads what main saved.
@@ -908,8 +909,8 @@ def test_only_a_verified_project_can_tag_and_dispatch_its_own_revision() -> None
 
 
 # The groups a run checks for each product on Linux x86, in one asymptote call so that its tools share one build.
-LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory")
-# The job that decides what a run checks: the products a pull request touches, every one on a push, a hand run's one.
+LINUX_GROUPS = ("lint", "clippy")
+# The job that decides what a run checks: the product inputs touched by an event, or a hand run's one choice.
 CHANGES = "changes"
 CHANGES_RUN = 'uv run ci/changes/command.py --event="$EVENT" --product="$PRODUCT" --base="$BASE" --head="$HEAD"'
 CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "rows", "skips", "tastemaker-waits-for-ryo")}
@@ -1026,22 +1027,19 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     # It asks each product the groups of `LINUX_GROUPS` its tools declare, through the one command that keeps them.
     (asking,) = [step for step in linux["steps"] if step.get("id") == "groups"]
     assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups " + ",".join(LINUX_GROUPS)
-    # asymptote declares no `memory` group, so its Linux job asks the five others; ryo and Tastemaker declare all six.
     for manifest in listed(ROOT, "projects/*/asymptote.toml"):
         read(manifest)
     asked = groups_composition.build()
-    assert {product: asked.run(GroupsRequest(product, LINUX_GROUPS)) for product in PRODUCTS} == {
-        "ryo": LINUX_GROUPS,
-        "tastemaker": LINUX_GROUPS,
-        "asymptote": ("lint", "clippy", "check", "release-tests", "release-coverage"),
-    }
+    assert all(asked.run(GroupsRequest(product, LINUX_GROUPS)) == LINUX_GROUPS for product in PRODUCTS)
     (checking,) = [step["run"] for step in check["steps"] if "asymptote check" in step.get("run", "")]
     assert checking == "asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
     (asking,) = [step for step in check["steps"] if step.get("id") == "groups"]
     assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups ${{ matrix.check.groups }}"
     # Every product declares every group of every row, so no row of the check matrix runs less than it names.
-    for row in CHECK_ROWS:
-        for product in PRODUCTS:
+    for product in PRODUCTS:
+        planned = changed(event="workflow_dispatch", product=product)
+        for item in planned.rows:
+            row = item["check"]
             assert asked.run(GroupsRequest(product, tuple(row["groups"].split(",")))) == tuple(row["groups"].split(",")), (product, row)
     # The same machines and groups as the release's check, split in two: the Linux job and the rows of `CHECK_ROWS`, a row's
     # groups sharing one asymptote call and so one build.
@@ -1191,7 +1189,7 @@ def changed(*paths: str, event: str = "pull_request", product: str = "", unrelea
     """Use real Cargo patch declarations for resolution rows and fake the Git changes and release status."""
     for manifest in [*listed(ROOT, "projects/*/Cargo.toml"), *listed(ROOT, "projects/*/asymptote.toml")]:
         read(manifest)
-    parts = changes_composition.Parts(diff=Changed(paths), builds=FileBuilds(ROOT), pending=Unreleased(unreleased))
+    parts = changes_composition.Parts(diff=Changed(paths), builds=FileBuilds(ROOT), pending=Unreleased(unreleased), manifest=FileManifest(ROOT))
     job = changes_composition.compose(parts)
     return job.run(ChangesRequest(event, product, "base", "head"))
 
@@ -1212,6 +1210,7 @@ def checked_products(workflow: dict, plan: ChangesPlan) -> dict[str, list[str]]:
 
 # A product's release rows as check.yml's `check` job shows them, each `<label>, <runner>`.
 RELEASE_ROW_NAMES = [
+    "check tests, ubuntu-26.04",
     "check release-clippy, ubuntu-26.04",
     "check api, macos-26",
     "check check-tests, ubuntu-26.04-arm",
@@ -1229,6 +1228,8 @@ RELEASE_ROW_NAMES = [
     (("README.md", ".github/workflows/check.yml", "tools/install.py", "tastemaker.toml"), ()),
     ((".agents/skills/asymptote/SKILL.md", "tastemaker.toml", "tastemaker.lock"), ()),
     (("projects/ryo/cli/src/main.rs",), ("ryo",)),
+    (("projects/ryo/crates/core/README.md", "projects/ryo/docs/design.md"), ()),
+    (("projects/asymptote/Cargo.lock", "projects/tastemaker/crates/core/tests/api.rs"), ("tastemaker", "asymptote")),
     (("projects/asymptote/tastemaker.lock",), ("asymptote",)),
     (("projects/tastemaker/cli/src/main.rs",), ("tastemaker",)),
     (("projects/tastemaker/src/a", "projects/asymptote/src/a", "README.md"), ("tastemaker", "asymptote")),
@@ -1237,7 +1238,8 @@ def test_only_changed_products_start_jobs(event: str, paths: tuple[str, ...], pr
     workflow = check_workflow()
     jobs = checked_products(workflow, changed(*paths, event=event))
     assert jobs.pop("root") == ["changes", "root", "pull-request", "gate"]
-    assert jobs == {p: ["check-linux", *RELEASE_ROW_NAMES, *(["python-release", "bench"] if p == "ryo" else [])] for p in products}
+    assert jobs == {p: ["check-linux", RELEASE_ROW_NAMES[0], *(["check memory, ubuntu-26.04"] if p in {"ryo", "tastemaker"} else []),
+                        *RELEASE_ROW_NAMES[1:], *(["python-release", "bench"] if p == "ryo" else [])] for p in products}
 
 
 def test_a_hand_run_checks_its_one_product() -> None:
@@ -2153,7 +2155,8 @@ def groups_of(job: dict) -> list[set[str]]:
             run = step.get("run", "")
             if not run.startswith("asymptote check"):
                 continue
-            run = run.replace("${{ steps.groups.outputs.groups }}", (re.search(r"--groups (\S+)", named.get("groups", "")) or [None, ""])[1])
+            settings = named.get("groups", "").partition("--groups ")[2].strip()
+            run = run.replace("${{ steps.groups.outputs.groups }}", settings)
             run = run.replace("${{ matrix.check.groups }}", row.get("groups", "")).replace("${{ matrix.group }}", row.get("group", ""))
             matched = re.search(r"--groups (\S+)", run)
             listed |= set(matched[1].split(",")) if matched else set()
@@ -2230,11 +2233,11 @@ def test_the_bench_lock_is_seeded_only_by_hand() -> None:
     assert "asymptote up" not in read(DIRECTORY / "check.yml")
 
 
-def pull_request_time_problems(manifests: dict[str, dict], check: str) -> list[str]:
+def pull_request_time_problems(manifests: dict[str, dict], check: dict) -> list[str]:
     """Every tool, in any product, of a group the check workflow asks for (which a pull request runs) that holds a wall time (a
     measure in `-ms` or `-s`) to a tolerance: a time on a shared runner never judges a pull request (the owner's decision of
     2026-11-17), in any product, not only ryo's bench."""
-    asked = {group for listed in re.findall(r"--groups (\S+)", check) if "${{" not in listed for group in listed.split(",")}
+    asked = set().union(*(groups for job in check["jobs"].values() for groups in groups_of(job)))
     found = []
     for name, manifest in manifests.items():
         for tool in manifest["tools"]:
@@ -2246,7 +2249,7 @@ def pull_request_time_problems(manifests: dict[str, dict], check: str) -> list[s
 
 def test_no_tool_a_pull_request_runs_holds_a_time() -> None:
     manifests = {str(path.parent.relative_to(ROOT)): tomllib.loads(read(path)) for path in [ROOT / "asymptote.toml", *listed(ROOT, "projects/*/asymptote.toml")]}
-    check = read(DIRECTORY / "check.yml") + read(DIRECTORY / "check-product.yml")
+    check = check_workflow()
     assert pull_request_time_problems(manifests, check) == []
     # Planted: Tastemaker's memory tool as #52 first had it, holding `validate`'s wall times beside its peaks.
     planted = deepcopy(manifests)
