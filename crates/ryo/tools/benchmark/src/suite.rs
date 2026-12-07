@@ -1,6 +1,6 @@
 //! Select workloads, time the production path and check its independently captured results.
 use crate::{
-    arguments::{self, OutputMode, ReplayOptions},
+    arguments::{self, CaseSelection, OutputMode, ReplayOptions},
     capture::Capture,
     case::{Preparation, ReplayCase},
     collector,
@@ -77,12 +77,7 @@ impl<W: Write> ReplaySuite<W> {
         C: ReplayCase<RecordingKit>,
     {
         let operation: &str = C::OPERATION.into();
-        if self
-            .options
-            .selected
-            .as_ref()
-            .is_some_and(|selected| selected != operation)
-        {
+        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
             return Ok(());
         }
         self.selection = Selection::Matched;

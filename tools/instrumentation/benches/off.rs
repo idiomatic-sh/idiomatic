@@ -36,28 +36,41 @@ fn bare_step(value: u64) -> u64 {
     value.wrapping_add(1)
 }
 
-fn observed_step(value: u64, kit: &impl Instruments) -> u64 {
-    let start = kit.enter(POINT);
-    let answer = value.wrapping_add(1);
-    kit.outcome(POINT, DONE);
-    kit.leave(
-        start,
-        &[MeasurementCount {
-            name: ELEMENTS,
-            value: 1.into(),
-        }],
-    );
-    answer
+struct Probe<I> {
+    instruments: I,
 }
+
+impl<I: Instruments> Probe<I> {
+    const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    fn step(&self, value: u64) -> u64 {
+        let start = self.instruments.enter(POINT);
+        let answer = value.wrapping_add(1);
+        self.instruments.outcome(POINT, DONE);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: ELEMENTS,
+                value: 1.into(),
+            }],
+        );
+        answer
+    }
+}
+
+const OFF_PROBE: Probe<Off> = Probe::new(Off);
+const COUNTED_PROBE: Probe<Counted> = Probe::new(Counted);
 
 #[inline(never)]
 fn off_step(value: u64) -> u64 {
-    observed_step(value, &Off)
+    OFF_PROBE.step(value)
 }
 
 #[inline(never)]
 fn counted_step(value: u64) -> u64 {
-    observed_step(value, &Counted)
+    COUNTED_PROBE.step(value)
 }
 
 #[inline(never)]

@@ -1,6 +1,6 @@
 # Ryo profiler
 
-Pass the recorder supplied by `ryo_profiler::profile` through the production composition. The returned profile keeps
+At the composition root, bind the recorder supplied by `ryo_profiler::profile` when constructing each instrumented workload. Workers can share the constructed workload. The returned profile keeps
 the application's original result and the recorder's per-thread inventory of completed spans, named counts and outcomes.
 The monotonic wall interval includes joined workers. Thread CPU covers the caller of `profile`.
 

@@ -1,5 +1,5 @@
 //! Translate package bench arguments to typed replay options.
-use crate::error::ReplayError;
+use crate::{artifacts::RecordedOperation, error::ReplayError};
 use std::{ffi::OsString, num::NonZeroUsize};
 
 #[derive(Debug)]
@@ -11,11 +11,20 @@ pub(crate) enum OutputMode {
     Sample,
 }
 
+/// Operations requested by the user.
+#[derive(Debug)]
+pub(crate) enum CaseSelection {
+    /// Select all registered cases.
+    All,
+    /// Select only the operation with this name.
+    Named(RecordedOperation),
+}
+
 /// Selection, output mode and independent sample count for one bench invocation.
 #[derive(Debug)]
 pub(crate) struct ReplayOptions {
     /// Exact operation name, or every registered operation when absent.
-    pub selected: Option<String>,
+    pub selected: CaseSelection,
     /// Number of preparations per operation.
     pub samples: NonZeroUsize,
     /// List or execute the selected operations.
@@ -44,7 +53,7 @@ pub(crate) fn parse_os(
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {
     let mut args = args.into_iter().filter(|argument| argument != "--bench");
     let mut options = ReplayOptions {
-        selected: None,
+        selected: CaseSelection::All,
         samples: NonZeroUsize::MIN.saturating_add(2),
         mode: OutputMode::Sample,
     };
@@ -52,10 +61,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOpti
         match flag.as_str() {
             "--list" => options.mode = OutputMode::List,
             "--case" => {
-                options.selected = Some(
+                options.selected = CaseSelection::Named(RecordedOperation(
                     args.next()
                         .ok_or_else(|| ReplayError::new("--case requires a name"))?,
-                );
+                ));
             }
             "--samples" => {
                 let value = args

@@ -98,6 +98,24 @@ counts = { files_scanned = 2, files_skipped = 1 }
     std::fs::write(&manifest, source.replace("expected", "metadata")).expect("remove oracle role");
     let missing = Capture::load(&manifest).expect_err("metadata cannot act as an oracle");
     assert!(missing.to_string().contains("requires input and expected"));
+    let counts = "counts = { files_scanned = 2, files_skipped = 1 }";
+    for invalid in [
+        "rows_in = 2",
+        "rows_out = 1",
+        "",
+        "counts = {}\nrows_in = 2",
+        "counts = {}\nrows_in = 2\nrows_out = 1",
+        "counts = {}\nunknown = 1",
+    ] {
+        std::fs::write(&manifest, source.replace(counts, invalid)).expect("write invalid counters");
+        let error =
+            Capture::load(&manifest).expect_err("count forms must be complete and exclusive");
+        assert!(
+            error
+                .to_string()
+                .contains("named counts or a complete legacy")
+        );
+    }
     std::fs::write(&manifest, format!("format = 2\n{source}")).expect("plant a future schema");
     let unsupported =
         Capture::load(&manifest).expect_err("the runner only decodes the known version");
