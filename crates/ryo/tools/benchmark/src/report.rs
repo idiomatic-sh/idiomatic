@@ -2,7 +2,6 @@
 pub(crate) mod checks;
 pub(crate) mod reference;
 
-use self::checks::write_check;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -137,7 +136,7 @@ fn protocol<T>(
     match result {
         Ok(value) => Ok(value),
         Err(error) => {
-            write_check(
+            checks::write_check(
                 output,
                 false,
                 "performance",
@@ -174,14 +173,14 @@ pub fn write(
             output,
             "{name} ns-per-element={small:.6} ns-per-element-4n={large:.6} growth-percent={growth:.6}"
         )?;
-        write_check(
+        checks::write_check(
             output,
             true,
             name,
             "measurement-at-N",
             &format!("measured {small:.6} ns per element"),
         )?;
-        write_check(
+        checks::write_check(
             output,
             true,
             name,
@@ -307,7 +306,7 @@ fn reference_verdicts(
         } else {
             (true, "no confirmed regression across both blocks")
         };
-        write_check(
+        checks::write_check(
             output,
             verdict,
             name,
@@ -375,7 +374,7 @@ pub fn compare(
             output,
             "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
         )?;
-        write_check(
+        checks::write_check(
             output,
             verdict,
             name,
