@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ci.tag import command, composition
 from ci.tag.use_case_test import FakeManifest, FakeTags, Journal, created, versions
 
@@ -11,43 +13,47 @@ def job(journal: Journal, **head: str):
     return lambda: composition.compose(composition.Parts(manifest=FakeManifest(journal, versions(**head)), tags=FakeTags(journal)))
 
 
-def test_the_released_products_are_printed_and_tagged_when_pushed(capsys, monkeypatch) -> None:
+def test_tag_uses_the_verified_sha_and_selected_product(monkeypatch, capsys) -> None:
+    journal = Journal()
+    monkeypatch.setenv("GITHUB_SHA", "verified-sha")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    manifest = FakeManifest(journal, {"verified-sha": {"asymptote": "0.2.0", "ryo": "1.0.0"}, "HEAD": {"asymptote": "0.9.0"}})
+    parts = composition.Parts(manifest=manifest, tags=FakeTags(journal))
+    assert command.run(["--push", "--product", "asymptote"], lambda: composition.compose(parts)) == 0
+    assert capsys.readouterr().out == "idiomatic-sh-asymptote-v0.2.0\n"
+    assert created(journal) == [("create", "idiomatic-sh-asymptote-v0.2.0", "verified-sha")]
+
+
+def test_the_dispatch_receives_the_exact_tag_or_an_empty_output(tmp_path, monkeypatch) -> None:
     journal = Journal()
-    assert command.run(["--push"], job(journal, ryo="0.2.0", tastemaker="0.2.0")) == 0
-    assert capsys.readouterr().out == '["ryo", "tastemaker"]\n'
-    assert [call[1] for call in created(journal)] == ["idiomatic-sh-ryo-v0.2.0", "idiomatic-sh-tastemaker-v0.2.0"]
-
-
-def test_on_github_actions_the_products_are_the_step_s_output(tmp_path, monkeypatch) -> None:
     output = tmp_path / "output"
-    output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    journal = Journal()
-    assert command.run(["--dry-run"], job(journal, asymptote="0.1.2")) == 0
-    assert output.read_text() == 'before=1\nproducts=["asymptote"]\n'
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    for product in ["ryo", "asymptote"]:
+        assert command.run(["--dry-run", "--product", product], job(journal, asymptote="0.2.0")) == 0
+    assert output.read_text() == "tag=\ntag=idiomatic-sh-asymptote-v0.2.0\n"
     assert created(journal) == []
 
 
-def test_a_commit_that_releases_nothing_passes_with_an_empty_list(capsys, monkeypatch) -> None:
-    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    assert command.run(["--push"], job(Journal())) == 0
-    assert capsys.readouterr().out == "[]\n"
+def test_push_requires_an_explicit_product() -> None:
+    with pytest.raises(SystemExit) as exit:
+        command.run(["--push"], job(Journal()))
+    assert exit.value.code == 2
 
 
-def test_a_product_without_a_version_is_refused_with_status_2(capsys, monkeypatch) -> None:
-    monkeypatch.setenv("GITHUB_OUTPUT", "/nonexistent/output")
+def test_missing_version_returns_failure_without_tag_or_dispatch_output(tmp_path, monkeypatch, capsys) -> None:
     journal = Journal()
-    manifest = FakeManifest(journal, {"HEAD": {"ryo": "0.2.0"}})
-    assert command.run(["--push"], lambda: composition.compose(composition.Parts(manifest=manifest, tags=FakeTags(journal)))) == 2
-    assert "tag: crates/tastemaker/Cargo.toml declares no workspace version at HEAD" in capsys.readouterr().err
-    assert created(journal) == [], "a refused run writes no output and creates no tag"
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_SHA", "verified")
+    parts = composition.Parts(manifest=FakeManifest(journal, {"verified": {"ryo": "0.2.0"}}), tags=FakeTags(journal))
+    assert command.run(["--push", "--product", "tastemaker"], lambda: composition.compose(parts)) == 2
+    assert "crates/tastemaker/Cargo.toml declares no workspace version at verified" in capsys.readouterr().err
+    assert not output.exists()
+    assert created(journal) == []
 
 
-def test_a_mode_is_required() -> None:
-    try:
-        command.run([], job(Journal()))
-    except SystemExit as exit:
-        assert exit.code == 2
-    else:
-        raise AssertionError("a run without a mode was accepted")
+def test_the_product_alone_does_not_authorize_tagging() -> None:
+    with pytest.raises(SystemExit) as exit:
+        command.run(["--product", "ryo"], job(Journal()))
+    assert exit.value.code == 2

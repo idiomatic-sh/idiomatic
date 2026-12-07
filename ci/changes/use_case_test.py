@@ -34,7 +34,7 @@ class FakePending(Pending):
         self.answer = unreleased
         self.asked = 0
 
-    def unreleased(self) -> frozenset[str]:
+    def unreleased(self, products: frozenset[str]) -> frozenset[str]:
         self.asked += 1
         return self.answer
 

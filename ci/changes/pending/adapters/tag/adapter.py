@@ -18,5 +18,5 @@ class TagPending(Pending):
     def __init__(self, job: UseCase) -> None:
         self.job = job
 
-    def unreleased(self) -> frozenset[str]:
-        return frozenset(self.job.run(Request("HEAD", push=False)))
+    def unreleased(self, products: frozenset[str]) -> frozenset[str]:
+        return frozenset(product for product in products if self.job.run(Request(product, "HEAD", push=False)))

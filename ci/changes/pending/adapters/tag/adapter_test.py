@@ -15,9 +15,9 @@ class Job:
         self.released = released
         self.asked: list[Request] = []
 
-    def run(self, request: Request) -> tuple[str, ...]:
+    def run(self, request: Request) -> str | None:
         self.asked.append(request)
-        return self.released
+        return request.product if request.product in self.released else None
 
 
 def test_the_tag_adapter_implements_the_port() -> None:
@@ -27,5 +27,5 @@ def test_the_tag_adapter_implements_the_port() -> None:
 
 def test_the_unreleased_products_are_the_ones_the_tag_job_would_tag_at_the_checkout_without_pushing() -> None:
     job = Job(("ryo", "tastemaker"))
-    assert TagPending(job).unreleased() == frozenset({"ryo", "tastemaker"})  # type: ignore[arg-type]
-    assert job.asked == [Request("HEAD", push=False)]
+    assert TagPending(job).unreleased(frozenset({"ryo"})) == frozenset({"ryo"})  # type: ignore[arg-type]
+    assert job.asked == [Request("ryo", "HEAD", push=False)]

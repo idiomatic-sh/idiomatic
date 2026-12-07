@@ -262,3 +262,39 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.changes.outputs.skips }}
+  release-ryo:
+    needs: [root, pull-request, check-ryo]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: ryo
+  release-asymptote:
+    needs: [root, pull-request, check-asymptote]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: asymptote
+  release-tastemaker:
+    needs: [changes, root, pull-request, check-tastemaker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.tastemaker-waits-for-ryo == 'false'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: tastemaker
+  release-tastemaker-after-ryo:
+    needs: [changes, root, pull-request, check-tastemaker, release-ryo]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.tastemaker-waits-for-ryo == 'true' && needs.release-ryo.outputs.published == 'true'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: tastemaker

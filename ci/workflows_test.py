@@ -92,7 +92,9 @@ SEED = re.compile(r'asymptote (up --root crates/[\w-]+ --reason "seed on [\w.-]+
 SEED_CHECK = "asymptote check --root crates/ryo --groups bench"
 HANDED = {"CARGO_REGISTRY_TOKEN", "GH_TOKEN"}
 # The dispatch step is handed two more: the products the `tag` job tagged and the commit they were tagged at.
-DISPATCH_HANDED = {"GH_TOKEN", "PRODUCTS", "COMMIT"}
+DISPATCH_HANDED = {"GH_TOKEN", "PRODUCT", "TAG"}
+TAG_COMMAND = 'uv run ci/tag/command.py --push --product "$PRODUCT"'
+MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 # What may start a workflow: a hand run, and a pull request to main for the workflows `REQUESTED` names, the check alone (GitHub's
 # standard hosted runners are free on a public repository). The workflows `PUSHED` names may start on a push to main too, which
 # only a merged pull request makes: the check, whose run on main saves the stores a pull request restores;
@@ -108,7 +110,6 @@ PULL_REQUEST = {"branches": ["main"], "types": ["opened", "synchronize", "reopen
 # The condition every job of a workflow a pull request starts carries: anything but a pull request that is a draft.
 READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 PUSHED = {"check.yml"}
-RELEASED = {"release.yml"}
 WORKFLOW_RUN = {"workflows": ["check"], "types": ["completed"], "branches": ["main"]}
 SCHEDULED: set[str] = set()
 # What may follow a job's check: uploading what its tools left (a bench's documents) as the run's artifact, and saving the job's
@@ -145,13 +146,9 @@ RELEASE_STEP = "GitHub Release"
 # The release's dispatch is the one other step that is not a job command: the `dispatch` job builds and publishes nothing, it starts
 # this workflow from each new tag, one product at a time, and waits for each run (`gh` calls over the tagged products).
 DISPATCH_STEP = "Dispatch the release"
-DISPATCH_LINE = re.compile(
-    r"\s*(for product in \$\(jq -r '\.\[\]' <<< \"\$PRODUCTS\"\); do|done|for _ in \$\(seq 20\); do"
-    r"|tag=\"\$\(gh api .*\)\"|since=\"\$\(date -u \+%Y-%m-%dT%H:%M:%SZ\)\""
-    r"|gh workflow run release\.yml --repo \"\$GITHUB_REPOSITORY\" --ref \"\$tag\" -f product=\"\$product\" -f publish=true"
-    r"|run=\"\"|run=\"\$\(gh run list .*\)\"|\[ -n \"\$run\" \] && break|sleep 15"
-    r"|\[ -n \"\$run\" \] \|\| \{ echo \"::error::no release run for \$tag started within 5 minutes\"; exit 1; \}"
-    r"|gh run watch \"\$run\" --repo \"\$GITHUB_REPOSITORY\" --interval 60 --exit-status)"
+DISPATCH_LINES = (
+    'run="$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" -H \'X-GitHub-Api-Version: 2022-11-28\' -f ref="$TAG" -f "inputs[product]=$PRODUCT" -f \'inputs[publish]=true\' -F return_run_details=true | jq -er \'.workflow_run_id | numbers | select(. > 0)\')"',
+    'gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 60 --exit-status',
 )
 # One release per product, over the directories of `dist/archives`, each named for its product's tag.
 RELEASE_LINE = re.compile(
@@ -273,15 +270,15 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
     started = triggers(workflow)
     pushed = name in PUSHED
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    extra = ({"push"} if pushed else set()) | ({"workflow_run"} if name in RELEASED else set())
+    extra = ({"push"} if pushed else set()) | ({"workflow_call"} if name == "release-verified.yml" else set())
     if name == "check-product.yml":
         return [] if started == {"workflow_call"} else ["check-product.yml must be reusable only"]
     found = [f"{name} starts on {each}" for each in sorted(started - allowed - extra)]
     on = workflow["on" if "on" in workflow else True]
     if pushed and "push" in started and (on.get("push") if isinstance(on, dict) else None) != {"branches": ["main"]}:
         found.append(f"{name} starts on a push to more than main")
-    if name in RELEASED and "workflow_run" in started and (on.get("workflow_run") if isinstance(on, dict) else None) != WORKFLOW_RUN:
-        found.append(f"{name} must start on the completion of the check on main alone")
+    if name == "release-verified.yml" and started != {"workflow_call"}:
+        found.append(f"{name} must be called only by verified project checks")
     if "pull_request" in started and name not in REQUESTED:
         found.append(f"{name} starts on pull_request")
     elif "pull_request" in started:
@@ -291,8 +288,8 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
         elif given != PULL_REQUEST:
             found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
-    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch", "workflow_run"}:
-        found.append(f"{name} publishes, so it starts only by hand or on a completed check on main")
+    if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {"workflow_dispatch"}:
+        found.append(f"{name} publishes, so it must use workflow_dispatch")
     return found
 
 
@@ -365,15 +362,15 @@ def problems(workflow: dict) -> list[str]:
             runs = [each for each in runs if each not in SETUP]
             if seeds(job) and all(SEED.fullmatch(each) for each in runs):
                 runs = []
-            if len(runs) > 1 or any(not COMMAND.fullmatch(each) and each != CHANGES_RUN for each in runs):
+            if len(runs) > 1 or any(not COMMAND.fullmatch(each) and not (name == "changes" and each == CHANGES_RUN) and not (name == "tag" and each == TAG_COMMAND) for each in runs):
                 found.append(f"{name} does not check and does not run exactly one job command: {runs}")
             for step in job.get("steps", []):
                 if step.get("name") == RELEASE_STEP:
                     found += [f"{name} releases with {line!r}" for line in step["run"].strip().splitlines() if not RELEASE_LINE.fullmatch(line)]
             for step in job.get("steps", []):
                 if step.get("name") == DISPATCH_STEP:
-                    found += [f"{name} dispatches with {line!r}" for line in step["run"].strip().splitlines() if not DISPATCH_LINE.fullmatch(line)]
-            if any(set(step.get("env", {})) - (DISPATCH_HANDED if step.get("name") == DISPATCH_STEP else {"GH_TOKEN", "EVENT", "HEAD", "BASE", "PRODUCT"} if name == "changes" else HANDED) for step in job["steps"]):
+                    found += [f"{name} dispatches with {line!r}" for line in step["run"].strip().splitlines() if line.strip() not in DISPATCH_LINES]
+            if any(set(step.get("env", {})) - (DISPATCH_HANDED if step.get("name") == DISPATCH_STEP else ({"GH_TOKEN", "PRODUCT"} if step.get("run") == TAG_COMMAND else {"GH_TOKEN", "EVENT", "HEAD", "BASE", "PRODUCT"} if name == "changes" else HANDED)) for step in job.get("steps", [])):
                 found.append(f"{name} hands a step more than {sorted(HANDED)}")
 
     def gated(name: str, seen: frozenset[str] = frozenset()) -> bool:
@@ -388,7 +385,14 @@ def problems(workflow: dict) -> list[str]:
     deciding |= {name for each in dispatching for name in needs(jobs[each])}
     deciding |= dispatching
     found += [f"{name} neither checks nor waits for a job that does" for name in jobs if not gated(name) and name not in deciding]
-    if not any(checks(job) or seeds(job) for job in jobs.values()):
+    verified_dispatch = (
+        workflow.get("name") == "release-verified"
+        and set(jobs) == {"tag", "dispatch"}
+        and jobs["tag"].get("if") == MAIN_PUSH
+        and needs(jobs["dispatch"]) == ["tag"]
+        and any(step.get("run") == TAG_COMMAND for step in jobs["tag"]["steps"])
+    )
+    if not verified_dispatch and not any(checks(job) or seeds(job) for job in jobs.values()):
         found.append("no job calls asymptote check")
     return found
 
@@ -552,7 +556,7 @@ def test_a_pull_request_to_main_starts_only_the_check() -> None:
     assert trigger_problems("check.yml", defaults) == trigger_problems("check.yml", unedited)
     assert trigger_problems("release-pr.yml", requested) == ["release-pr.yml starts on pull_request"]
     assert trigger_problems("release.yml", requested | {"on": {"pull_request": {"branches": ["main"]}, "workflow_run": WORKFLOW_RUN}}) == [
-        "release.yml starts on pull_request"
+        "release.yml starts on workflow_run", "release.yml starts on pull_request"
     ]
     every = yaml.safe_load("on:\n  pull_request:\n  workflow_dispatch:\njobs: {}\n")
     assert trigger_problems("check.yml", every) == ["check.yml starts on a pull request to more than main"]
@@ -563,7 +567,7 @@ def test_a_pull_request_to_main_starts_only_the_check() -> None:
     release["on" if "on" in release else True]["pull_request"] = {"branches": ["main"]}
     assert trigger_problems("release.yml", release) == [
         "release.yml starts on pull_request",
-        "release.yml publishes, so it starts only by hand or on a completed check on main",
+        "release.yml publishes, so it must use workflow_dispatch",
     ]
 
 
@@ -656,28 +660,19 @@ def test_a_workflow_that_publishes_starts_only_by_hand_or_on_a_push_to_main() ->
     on_a_pull_request = {"on": {"workflow_dispatch": None, "pull_request": None}, "jobs": {"publish": publish}}
     assert trigger_problems("release.yml", on_a_pull_request) == [
         "release.yml starts on pull_request",
-        "release.yml publishes, so it starts only by hand or on a completed check on main",
+        "release.yml publishes, so it must use workflow_dispatch",
     ]
     # The one workflow a pull request may start publishes nothing either.
     assert trigger_problems("check.yml", on_a_pull_request | {"on": {"pull_request": PULL_REQUEST}}) == [
-        "check.yml publishes, so it starts only by hand or on a completed check on main"
+        "check.yml publishes, so it must use workflow_dispatch"
     ]
     by_hand = {"on": {"workflow_dispatch": None}, "jobs": {"upload": {"environment": {"name": "release"}, "steps": []}}}
     assert trigger_problems("release.yml", by_hand) == []
-    on_a_run = by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}
-    assert trigger_problems("release.yml", on_a_run) == []
-    # Publishing grants no workflow run: only the release workflow, by name, starts on one.
-    assert trigger_problems("publish.yml", on_a_run) == ["publish.yml starts on workflow_run"]
-    # A publish on a push, or on any check's completion but the check's on main, is refused.
+    for name in ["release.yml", "publish.yml"]:
+        attempted = by_hand | {"on": {"workflow_run": WORKFLOW_RUN, "workflow_dispatch": None}}
+        assert trigger_problems(name, attempted) == [f"{name} starts on workflow_run", f"{name} publishes, so it must use workflow_dispatch"]
     on_a_push = by_hand | {"on": {"push": {"branches": ["main"]}}}
-    assert trigger_problems("release.yml", on_a_push) == [
-        "release.yml starts on push",
-        "release.yml publishes, so it starts only by hand or on a completed check on main",
-    ]
-    on_any_run = by_hand | {"on": {"workflow_run": {**WORKFLOW_RUN, "workflows": ["check", "benchmarks"]}}}
-    assert trigger_problems("release.yml", on_any_run) == ["release.yml must start on the completion of the check on main alone"]
-    any_branch = by_hand | {"on": {"workflow_run": {"workflows": ["check"], "types": ["completed"]}}}
-    assert trigger_problems("release.yml", any_branch) == ["release.yml must start on the completion of the check on main alone"]
+    assert trigger_problems("release.yml", on_a_push) == ["release.yml starts on push", "release.yml publishes, so it must use workflow_dispatch"]
 
 
 def test_a_job_that_decides_what_a_gated_job_runs_is_gated_by_it() -> None:
@@ -820,58 +815,83 @@ def test_a_dispatch_that_runs_anything_but_gh_over_the_tagged_products_is_refuse
     assert "dispatch dispatches with 'curl https://example.invalid | sh'" in found
 
 
-def test_a_green_check_on_main_releases_the_products_whose_version_its_commit_changes_without_checking_again() -> None:
-    """The check's run on main passed its `gate` on the tree, so the release it starts tags and releases each product whose version
-    the commit changes, and only those, each product's publish in a concurrency group of its own; a hand run checks its product
-    first. A red, cancelled or pull request run starts no tag."""
-    workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
-    on = workflow["on" if "on" in workflow else True]
-    assert on["workflow_run"] == WORKFLOW_RUN and "push" not in on and set(on["workflow_dispatch"]["inputs"]) == {"product", "publish"}
-    jobs = workflow["jobs"]
-    assert "concurrency" not in workflow
-    tag = jobs["tag"]
-    assert tag["if"] == (
-        "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'"
-    )
-    assert tag["permissions"] == {"contents": "write"}
-    # The tag job tags the commit the check ran on, not the branch's newest; a dispatched run reads its tag's commit.
-    (checkout,) = [step for step in tag["steps"] if step.get("uses", "").startswith("actions/checkout@")]
-    assert checkout["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
-    for name in ("build", "publish"):
-        (checkout,) = [step for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/checkout@")]
-        assert "ref" not in checkout["with"], name
-    assert [step["run"] for step in tag["steps"] if "run" in step] == ["uv run ci/tag/command.py --push"]
-    assert tag["outputs"]["products"] == "${{ steps.tag.outputs.products }}"
-    assert jobs["check"]["if"] == "github.event_name == 'workflow_dispatch'"
-    # The run a completed check starts builds and publishes nothing: it dispatches the release from each new tag, and only that
-    # job holds `actions: write`; no other job of the workflow runs on `workflow_run`.
-    dispatch = jobs["dispatch"]
+def release_caller_problems(workflow: dict) -> list[str]:
+    """Each release trusts only its own native check and the common checks, with one explicit publishing dependency."""
+    callers = {name: job for name, job in workflow["jobs"].items() if job.get("uses") == "./.github/workflows/release-verified.yml"}
+    independent = " && needs.changes.outputs.tastemaker-waits-for-ryo == 'false'"
+    coupled = " && needs.changes.outputs.tastemaker-waits-for-ryo == 'true' && needs.release-ryo.outputs.published == 'true'"
+    expected = {
+        "release-ryo": ("ryo", [], ""),
+        "release-asymptote": ("asymptote", [], ""),
+        "release-tastemaker": ("tastemaker", ["changes"], independent),
+        "release-tastemaker-after-ryo": ("tastemaker", ["changes", "release-ryo"], coupled),
+    }
+    found = []
+    if callers.keys() != expected.keys():
+        found.append("the three products require four release paths, including the coupled Tastemaker release")
+    for name in callers.keys() & expected.keys():
+        job = callers[name]
+        product, extra, condition = expected[name]
+        if set(needs(job)) != {"root", "pull-request", f"check-{product}", *extra}:
+            found.append(f"{name} must wait for its own verified project and common checks")
+        if job.get("if") != MAIN_PUSH + condition or job.get("with") != {"product": product}:
+            found.append(f"{name} must release only {product} on its eligible main push")
+        if job.get("permissions") != {"contents": "write", "actions": "write"}:
+            found.append(f"{name} must grant only tag and dispatch permissions")
+    return sorted(found)
+
+
+def test_an_unrelated_product_result_never_releases_or_blocks_its_neighbor() -> None:
+    check = yaml.safe_load(read(DIRECTORY / "check.yml"))
+    assert release_caller_problems(check) == []
+    for dependency in ["check-tastemaker", "gate"]:
+        wrong = deepcopy(check)
+        required = wrong["jobs"]["release-asymptote"]["needs"]
+        required.remove("check-asymptote")
+        required.append(dependency)
+        assert release_caller_problems(wrong) == ["release-asymptote must wait for its own verified project and common checks"]
+    wrong = deepcopy(check)
+    wrong["jobs"]["release-ryo"]["with"]["product"] = "asymptote"
+    assert release_caller_problems(wrong) == ["release-ryo must release only ryo on its eligible main push"]
+    wrong = deepcopy(check)
+    wrong["jobs"]["release-tastemaker-after-ryo"]["if"] = MAIN_PUSH
+    assert release_caller_problems(wrong) == ["release-tastemaker-after-ryo must release only tastemaker on its eligible main push"]
+
+
+def test_only_a_verified_project_can_tag_and_dispatch_its_own_revision() -> None:
+    workflow = yaml.safe_load(read(DIRECTORY / "release-verified.yml"))
+    assert triggers(workflow) == {"workflow_call"}
+    assert set(workflow[True]["workflow_call"]["inputs"]) == {"product"}
+    tag, dispatch = (workflow["jobs"][name] for name in ["tag", "dispatch"])
+    assert tag["if"] == MAIN_PUSH and tag["permissions"] == {"contents": "write"}
+    checkout, = [step for step in tag["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkout["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
+    tagging, = [step for step in tag["steps"] if "run" in step]
+    assert tagging["run"] == TAG_COMMAND and tagging["env"]["PRODUCT"] == "${{ inputs.product }}"
+    assert tag["outputs"] == {"tag": "${{ steps.tag.outputs.tag }}"}
     assert dispatch["needs"] == "tag" and dispatch["permissions"] == {"actions": "write", "contents": "read"}
-    assert dispatch["if"] == "${{ needs.tag.result == 'success' && needs.tag.outputs.products != '[]' }}"
-    (dispatching,) = [step for step in dispatch["steps"] if step.get("name") == DISPATCH_STEP]
-    assert len(dispatch["steps"]) == 1 and dispatching["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert "--ref \"$tag\"" in dispatching["run"] and "-f publish=true" in dispatching["run"] and "--exit-status" in dispatching["run"]
-    assert [name for name, each in jobs.items() if "actions" in each.get("permissions", {})] == ["dispatch"]
-    assert "actions" not in workflow["permissions"]
-    for name in ("groups", "check", "build"):
-        assert "github.event_name == 'workflow_dispatch'" in jobs[name]["if"], name
+    assert dispatch["if"] == "${{ needs.tag.result == 'success' && needs.tag.outputs.tag != '' }}"
+    dispatching, = dispatch["steps"]
+    assert dispatching["env"] == {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ needs.tag.outputs.tag }}", "PRODUCT": "${{ inputs.product }}"}
+    assert tuple(dispatching["run"].strip().splitlines()) == DISPATCH_LINES
+    assert workflow[True]["workflow_call"]["outputs"]["published"]["value"] == "${{ jobs.dispatch.outputs.published }}"
+    assert dispatch["outputs"]["published"] == "${{ steps.publish.outcome == 'success' }}"
+    assert dispatching["id"] == "publish"
+
+    release = yaml.safe_load(read(DIRECTORY / "release.yml"))
+    assert triggers(release) == {"workflow_dispatch"}
+    assert set(release[True]["workflow_dispatch"]["inputs"]) == {"product", "publish"}
+    jobs = release["jobs"]
+    assert set(jobs) == {"groups", "check", "build", "publish"}
+    assert jobs["check"]["if"] == "github.event_name == 'workflow_dispatch'"
+    for name in ["build", "publish"]:
+        checkout, = [step for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+        assert "ref" not in checkout["with"]
     assert jobs["build"]["needs"] == "check"
     assert jobs["build"]["if"] == "${{ !cancelled() && !failure() && github.event_name == 'workflow_dispatch' }}"
     publish = jobs["publish"]
     assert publish["if"] == "${{ !cancelled() && needs.build.result == 'success' }}"
     assert publish["concurrency"] == {"group": "release-${{ matrix.product }}", "cancel-in-progress": False}
-    # One product's publish at a time: the dispatch job starts each product's run after the one before finished, in the `tag`
-    # job's order, so ryo's crates are on crates.io before tastemaker's publish starts.
-    # The run is found, not guessed: a timestamp taken before the dispatch, then up to 20 tries 15 s apart (5 minutes) for a
-    # release.yml workflow_dispatch run on the tag created since, failing the job when none appears.
-    script = dispatching["run"]
-    assert script.index("since=") < script.index("gh workflow run") < script.index("gh run list") < script.index("gh run watch")
-    assert "--event workflow_dispatch --branch \"$tag\"" in script and "sleep 15" in script and "seq 20" in script
-    assert '.headBranch == \\"$tag\\" and .createdAt >= \\"$since\\"' in script and "exit 1" in script
-    assert "sleep 20" not in script
-    # A watch polls every minute: GitHub's default 3 seconds over a release's hour or two exceeds the token's 1,000 requests an hour.
-    assert "gh run watch \"$run\" --repo \"$GITHUB_REPOSITORY\" --interval 60 --exit-status" in script
-    assert PRODUCTS.index("ryo") < PRODUCTS.index("tastemaker")
     # Each build row's artifact is named for its product, and a publish downloads its product's alone, a directory per target.
     (upload,) = [step for step in jobs["build"]["steps"] if step["uses"].startswith("actions/upload-artifact@")]
     assert upload["with"]["name"] == "${{ matrix.product }}-${{ matrix.platform.target }}"
@@ -1159,7 +1179,7 @@ class Unreleased:
     def __init__(self, products: frozenset[str]) -> None:
         self.products = products
 
-    def unreleased(self) -> frozenset[str]:
+    def unreleased(self, products: frozenset[str]) -> frozenset[str]:
         return self.products
 
 

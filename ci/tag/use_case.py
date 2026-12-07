@@ -1,9 +1,4 @@
-"""The `tag` job's use case: the order of its steps over their ports, and nothing else.
-
-A product is released by the first green commit whose workspace version has no tag yet, `idiomatic-sh-<product>-v<version>`: the commit
-that changes it, or, when that commit's check was red, the next green one (a rerun finds the tag made). A product whose manifest declares no workspace version at the commit is refused before any tag is created. Asked to, the job creates each such
-product's tag at the commit; the release then builds and publishes those products alone.
-"""
+"""Tag the verified revision of one product when its version is still unreleased."""
 
 from __future__ import annotations
 
@@ -29,8 +24,9 @@ class Refused(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Request:
-    """What one run of the job is asked to do: the commit to judge, and whether to create the tags."""
+    """What one run of the job is asked to do: the verified product and commit, and whether to create the tag."""
 
+    product: str
     revision: str
     push: bool
 
@@ -42,16 +38,16 @@ class UseCase:
         self.manifest = manifest
         self.tags = tags
 
-    def run(self, request: Request) -> tuple[str, ...]:
-        """The products `request.revision` releases, in `PRODUCTS`' order, each one's tag created when `request.push` asks."""
-        released = []
-        for product in PRODUCTS:
-            version = self.manifest.version(product, request.revision)
-            if version is None:
-                raise Refused(f"crates/{product}/Cargo.toml declares no workspace version at {request.revision}")
-            if not self.tags.exists(tag(product, version)):
-                released.append((product, version))
+    def run(self, request: Request) -> str | None:
+        """Return the exact new tag, or None if the verified product's version was already tagged."""
+        if request.product not in PRODUCTS:
+            raise Refused(f"unknown product: {request.product}")
+        version = self.manifest.version(request.product, request.revision)
+        if version is None:
+            raise Refused(f"crates/{request.product}/Cargo.toml declares no workspace version at {request.revision}")
+        name = tag(request.product, version)
+        if self.tags.exists(name):
+            return None
         if request.push:
-            for product, version in released:
-                self.tags.create(tag(product, version), request.revision)
-        return tuple(product for product, _ in released)
+            self.tags.create(name, request.revision)
+        return name

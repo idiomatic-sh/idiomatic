@@ -5,18 +5,15 @@
 
 It runs the same on a laptop and in CI: `uv run ci/tag/command.py --help`.
 
-    uv run ci/tag/command.py --dry-run
+    uv run ci/tag/command.py --dry-run --product asymptote
 
-It names, as a JSON list, the products the checkout's commit releases: each whose workspace version in `crates/<product>/Cargo.toml`
-has no tag yet, `idiomatic-sh-<product>-v<version>`. `--push` then creates
-each of those tags at the commit. On GitHub Actions the list is also the job's `products` output, which the release's build and
-publish run over.
+It prints the exact release tag of that one product, or nothing when the tag already exists.
+On GitHub Actions it writes the same value to the tag output.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
@@ -31,33 +28,33 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from ci.tag import composition  # noqa: E402
-from ci.tag.use_case import Refused, Request, UseCase  # noqa: E402
+from ci.tag.use_case import PRODUCTS, Refused, Request, UseCase  # noqa: E402
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
     """The command line's arguments."""
     parser = argparse.ArgumentParser(prog="ci/tag/command.py", description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--dry-run", action="store_true", help="name the products the commit releases; create no tag")
-    mode.add_argument("--push", action="store_true", help="name them and create each one's tag at the commit")
+    mode.add_argument("--dry-run", action="store_true", help="print the product’s pending tag without creating it")
+    mode.add_argument("--push", action="store_true", help="create the product’s pending tag at the verified commit")
+    parser.add_argument("--product", required=True, choices=PRODUCTS)
     return parser.parse_args(argv)
 
 
 def run(argv: list[str], compose: Callable[[], UseCase]) -> int:
-    """Runs the job `compose` makes as the command line asks and writes the products it releases: 0 when it runs, a commit that
-    releases nothing included, 2 when the request is refused."""
+    """Print the new tag. An already published version succeeds with an empty output. A refused request exits 2."""
     arguments = parse(argv)
     try:
-        products = json.dumps(list(compose().run(Request("HEAD", arguments.push))))
+        name = compose().run(Request(arguments.product, os.environ.get("GITHUB_SHA", "HEAD"), arguments.push)) or ""
     except Refused as refused:
         print(f"tag: {refused}", file=sys.stderr)
         return 2
-    print(products)
+    print(name)
     # GitHub Actions reads a step's outputs from the file it names in GITHUB_OUTPUT.
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with Path(output).open("a", encoding="utf-8") as file:
-            file.write(f"products={products}\n")
+            file.write(f"tag={name}\n")
     return 0
 
 

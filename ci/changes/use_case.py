@@ -102,5 +102,5 @@ class UseCase:
         built_on = {product: self.builds.built_on(product) for product in products}
         if not any(built_on.values()):
             return frozenset()
-        unreleased = self.pending.unreleased()
+        unreleased = self.pending.unreleased(frozenset().union(*built_on.values()))
         return frozenset(product for product, others in built_on.items() if others & unreleased)

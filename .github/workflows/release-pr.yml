@@ -5,8 +5,8 @@
 # every crate of the product to one new version, bumped from the conventional commits, writes them to the product's
 # `CHANGELOG.md`, and is titled `chore(<product>): release <version>`; the job commits the version to the product's
 # `tastemaker.toml` on its branch too. release-plz opens the pull request and nothing else: it publishes nothing, creates no tag
-# and no GitHub Release. Merging the pull request is the release: release.yml tags the version the push to main changes and
-# publishes it. A pull request the workflow's token opens starts no workflow, so the job then starts check.yml by hand on the
+# and no GitHub Release. The verified main push tags only this product and dispatches release.yml at that tag.
+# A pull request the workflow's token opens starts no workflow, so the job then starts check.yml by hand on the
 # pull request's branch for the product, and that run's `gate` is the check run of the branch's head commit that branch
 # protection requires. The token is the workflow's own: no secret is kept for it.
 name: release-pr
