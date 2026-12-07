@@ -137,11 +137,11 @@ fn django_adapter_records_one_build_and_rejects_an_empty_observation() {
             .expect("one timed call"),
         1
     );
-    index_span::dispatch(&input, &Off);
+    index_span::IndexSpan::new(Off).dispatch(&input);
     let recorder = Recorder::default();
     let empty = recorder.snapshot().expect("empty recorder");
     assert!(verify_snapshot(&capture, index_span::REFERENCE, &empty).is_err());
-    index_span::dispatch(&input, &recorder);
+    index_span::IndexSpan::new(recorder.clone()).dispatch(&input);
     let completed = recorder.snapshot().expect("complete recording");
     verify_snapshot(&capture, index_span::REFERENCE, &completed)
         .expect("one build with 1,043 rows in each direction");

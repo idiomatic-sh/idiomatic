@@ -18,7 +18,7 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         |error: &dyn std::fmt::Display| ReplayError::new(format!("{}: {error}", path.display()));
     let text = fs::read_to_string(path).map_err(|error| fail(&error))?;
     let manifest: schemas::Manifest = toml::from_str(&text).map_err(|error| fail(&error))?;
-    if manifest.format.is_some_and(|version| version != 1) {
+    if matches!(manifest.format, schemas::CaptureFormat::Unsupported) {
         return Err(fail(&ReplayProblem::UnsupportedFormat));
     }
     let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
@@ -64,11 +64,7 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         files,
         inputs: input_files,
         digest: CaptureManifestDigest(digest),
-        points: manifest
-            .points
-            .into_iter()
-            .map(decode_point)
-            .collect::<Result<_, _>>()?,
+        points: manifest.points.into_iter().map(decode_point).collect(),
         operations: manifest
             .operations
             .into_iter()
@@ -78,21 +74,21 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
 }
 
 /// Decode the caller's named counts or the two fields in historical Ryo captures.
-fn decode_point(point: schemas::Expectation) -> Result<RecordedPoint, ReplayError> {
-    let named = match (point.counts, point.rows_in, point.rows_out) {
-        (Some(counts), None, None) => counts
+fn decode_point(point: schemas::Expectation) -> RecordedPoint {
+    let named = match point.totals {
+        schemas::ReferenceCounts::Named { counts } => counts
             .into_iter()
             .map(|(key, value)| (RecordedName(key.into()), value.into()))
             .collect(),
-        (None, Some(inputs), Some(outputs)) => BTreeMap::from([
+        schemas::ReferenceCounts::Legacy {
+            rows_in: inputs,
+            rows_out: outputs,
+        } => BTreeMap::from([
             (RecordedName(schemas::LEGACY_INPUT.into()), inputs.into()),
             (RecordedName(schemas::LEGACY_OUTPUT.into()), outputs.into()),
         ]),
-        _ => {
-            return Err(ReplayProblem::InvalidCountEncoding.into());
-        }
     };
-    Ok(RecordedPoint {
+    RecordedPoint {
         operation: RecordedOperation(point.operation),
         name: RecordedName(point.point.into()),
         counts: PointCounts {
@@ -104,7 +100,7 @@ fn decode_point(point: schemas::Expectation) -> Result<RecordedPoint, ReplayErro
                 .map(|(name, amount)| (RecordedName(name.into()), Calls(amount)))
                 .collect(),
         },
-    })
+    }
 }
 
 /// Decode a verified shard of the original Ryo point capture.

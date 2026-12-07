@@ -41,11 +41,22 @@ pub fn restore(capture: &Capture) -> Result<CapturedIndexBuild, ReplayError> {
     })
 }
 
-/// Replay the captured production call on the adapter injected by the composition.
-pub fn dispatch<I>(span: &CapturedIndexBuild, kit: &I)
-where
-    I: Instruments,
-{
-    let start = kit.enter(BUILD_POINT);
-    kit.leave(start, &span.counts);
+/// Replays Ryo's index-build instrumentation call using the selected adapter.
+#[derive(Debug)]
+pub struct IndexSpan<I> {
+    /// Adapter selected when constructing this workload.
+    instruments: I,
+}
+
+impl<I: Instruments> IndexSpan<I> {
+    /// Bind the adapter for every dispatch of this workload.
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Submit the point and named counts from one captured production call.
+    pub fn dispatch(&self, span: &CapturedIndexBuild) {
+        let start = self.instruments.enter(BUILD_POINT);
+        self.instruments.leave(start, &span.counts);
+    }
 }
