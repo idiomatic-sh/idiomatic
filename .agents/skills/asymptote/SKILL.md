@@ -3,7 +3,11 @@ name: asymptote
 description: Run Asymptote checks and ratchet the project's checked-in baseline for findings and performance.
 ---
 
-Asymptote runs project checks against a checked-in baseline. A new finding from a tool with `output = "sarif"` fails the check. A benchmark with `output = "bmf"` fails when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance. Pass/fail commands such as `cargo test` omit `output` and must succeed every run.
+Asymptote runs project checks against a checked-in baseline.
+
+- **SARIF findings** use `output = "sarif"`, and any new finding fails the check.
+- **BMF benchmarks** with `output = "bmf"` fail when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance.
+- **Pass/fail commands** such as `cargo test` omit `output` and must succeed every run.
 
 Run `asymptote down` after verifying which accepted findings have cleared. A plain check tightens a performance baseline when the whole measured range improves. Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
 
