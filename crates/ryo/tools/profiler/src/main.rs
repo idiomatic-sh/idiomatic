@@ -16,8 +16,9 @@ fn run(
     }
     let capture = Capture::load(&Capture::manifest(Path::new(&directory)))?;
     let input = index_span::restore(&capture)?;
-    index_span::dispatch(&input, &Off);
-    let measured = profile(|kit| index_span::dispatch(&input, kit))?;
+    index_span::IndexSpan::new(Off).dispatch(&input);
+    let measured =
+        profile(|recorder| index_span::IndexSpan::new(recorder.clone()).dispatch(&input))?;
     verify_snapshot(&capture, index_span::REFERENCE, &measured.observations)?;
     // This historical input ran on one thread. Reject a different attribution before publishing the report.
     if measured.observations.threads.len() != 1 {
