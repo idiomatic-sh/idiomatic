@@ -2,7 +2,7 @@
 pub(crate) mod checks;
 pub(crate) mod reference;
 
-use crate::suite::write_check;
+use self::checks::write_check;
 use std::collections::BTreeMap;
 use std::io;
 
