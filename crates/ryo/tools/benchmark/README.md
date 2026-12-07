@@ -21,6 +21,19 @@ the earlier reference image, identified in the manifest by `table_capture_sha256
 away, so its reported interval includes the sampler's own cost. Table's crate-local workload measures the index construction.
 A manifest's point may declare `outcomes = { name = count }`; an omitted outcome map expects none.
 
+## Read a result
+
+Each `CHECK` line contains five tab-separated fields. Read the status, operation, requirement and details after `CHECK`. A named oracle compares one property of the result with an independent expectation. The sample number identifies the replay to reproduce. For example, the symbols replay reports two distinct checks:
+
+```text
+CHECK	PASS	symbols.intern	oracle.assigned-ids	sample=1 matched
+CHECK	PASS	symbols.intern	oracle.spelling-roundtrip	sample=1 matched
+```
+
+If the IDs differ, the suite still checks the spellings, runs later selected cases and returns a failing exit status. Existing timing, operation and point records remain available in the same stream. Use `--case <operation> --samples 1` for a focused replay.
+
+The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes.
+
 ## QA checklist
 
 - [ ] Which caller needs each public operation? [Interface ownership](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
