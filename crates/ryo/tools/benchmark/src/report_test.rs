@@ -91,7 +91,9 @@ fn paired_measure_probes_and_invalid_measurements() {
 
 /// Build a two-size Divan table with independently controlled medians.
 fn table(name: &str, small: u64, large: u64) -> String {
-    format!("├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns\n│  ╰─ 1024 x │ y │ {large} ns")
+    format!(
+        "├─ {name} │ │\n│  ├─ 256 x │ y │ {small} ns │ mean │ 31 │ 31\n│  ╰─ 1024 x │ y │ {large} ns │ mean │ 31 │ 31"
+    )
 }
 
 #[test]
@@ -190,6 +192,16 @@ fn invalid_reference_never_qualifies() {
     )
     .expect_err("extra reference subject must fail");
     assert_ne!(unexpected.to_string(), "growth comparison failed");
+    let too_few = baseline.replace("│ mean │ 31", "│ mean │ 3");
+    let sample_count = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(too_few.clone()),
+        |_| Ok(baseline.clone()),
+        &mut result,
+    )
+    .expect_err("the raw reference must contain the requested sample count");
+    assert_eq!(sample_count.to_string(), "expected 31 Divan samples, saw 3");
     let invalid = baseline.replace("256 ns", "inf ns");
     let nonfinite = crate::report::compare(
         &["scan"],
