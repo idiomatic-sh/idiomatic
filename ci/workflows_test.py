@@ -1298,14 +1298,14 @@ def test_a_hand_run_checks_its_one_product() -> None:
 
 
 def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
-    """Every entry at the repository's top is a product directory's parent (`crates`), shared, or the root's alone, so the
+    """Every entry at the repository's top is a product directory's parent (`projects`), shared, or the root's alone, so the
     `changes` job refuses no path a pull request can touch today; and every path a product's tool names outside the products'
     directories is shared, or a product's check could miss a change it reads. The whole tree a tool names is the `changes`
     job's `RUN_TIME_READS` readers' (Tastemaker's and asymptote's tests), checked on every change outside the products'
     directories, and the `root` job's; another product's directory a tool names makes it that product's reader."""
     tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split("\0")
     tops = sorted({path.split("/")[0] for path in tracked if path})
-    assert [top for top in tops if top != "crates" and top not in SHARED and top not in ROOT_ONLY] == []
+    assert [top for top in tops if top != "projects" and top not in SHARED and top not in ROOT_ONLY] == []
     assert [each for each in (*SHARED, *ROOT_ONLY) if each not in tops] == []
     assert not set(SHARED) & set(ROOT_ONLY)
     assert unshared_inputs(SHARED) == []
@@ -1325,7 +1325,7 @@ def unshared_inputs(shared: tuple[str, ...]) -> list[str]:
         for tool in tomllib.loads(read(manifest))["tools"]:
             for each in tool.get("inputs", ["."]):
                 relative = Path(os.path.relpath(os.path.normpath(manifest.parent / each.split("{")[0]), ROOT)).as_posix()
-                if relative not in (".", "crates") and not relative.startswith("crates/") and relative.split("/")[0] not in shared:
+                if relative not in (".", "projects") and not relative.startswith("projects/") and relative.split("/")[0] not in shared:
                     found.add(f"{manifest.parent.name}/{tool['id']}: {relative}")
     return sorted(found)
 
