@@ -1257,8 +1257,9 @@ Keep verified true zero counts for no-I/O crates. Require raw allocation, heap, 
   build notes give the commands. A confirmed reference regression, a missed candidate target, or an inconclusive
   target blocks performance acceptance. The owner authorized an initial record only for a target the evidence meets.
 - Table and symbols allow **up to 2% more candidate time per element at 4N than at N**, separately for each
-  named operation. Compute `100 × (cost_per_element_4N / cost_per_element_N − 1)` for each pair. The operation
-  qualifies when all fourteen observations are ≤ 2%. If all fourteen exceed 2%, it misses. A mixture is
+  named operation. Compare the original median durations for each pair, in common units: `25 × elapsed_4N ≤ 102 × elapsed_N`
+  is equivalent to `cost_per_element_4N ≤ 1.02 × cost_per_element_N`. The printed growth percentage is for reporting.
+  The operation qualifies when all fourteen pairs meet the bound. If all fourteen exceed it, the operation misses. A mixture is
   inconclusive. Both a miss and an inconclusive result block package qualification. This comparison covers the
   two measured sizes. The frozen-reference checks at each size and on growth with a slower 4N keep their own
   thresholds. Other packages retain their existing absolute scaling rules.
