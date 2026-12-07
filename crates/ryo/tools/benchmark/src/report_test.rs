@@ -137,6 +137,26 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
             assert!(String::from_utf8_lossy(&result).contains(metric));
         }
     }
+    let extra = format!("{baseline}\n{}", table("other", 256, 1024));
+    let error = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(extra.clone()),
+        |_| Ok(baseline.clone()),
+        &mut result,
+    )
+    .expect_err("extra reference subject must fail");
+    assert_ne!(error.to_string(), "growth comparison failed");
+    let invalid = baseline.replace("256 ns", "inf ns");
+    let error = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(invalid.clone()),
+        |_| Ok(baseline.clone()),
+        &mut result,
+    )
+    .expect_err("nonfinite positive reference cannot yield a valid finite growth");
+    assert_eq!(error.to_string(), "invalid Divan median");
     let error = crate::report::compare(
         &["scan"],
         256,

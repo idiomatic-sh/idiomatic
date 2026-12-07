@@ -126,6 +126,11 @@ pub fn compare(
     mut candidate: impl FnMut(u32) -> io::Result<String>,
     output: &mut impl io::Write,
 ) -> io::Result<()> {
+    writeln!(
+        output,
+        "n={size} four-n={} pairs=7 divan-samples=31 statistic=median",
+        u64::from(size) * 4
+    )?;
     // Each pair records the slowest reference and the fastest candidate for a named measure.
     let mut bounds = vec![[(f64::NEG_INFINITY, f64::INFINITY); 3]; required.len()];
     for round in 0_u8..7 {
