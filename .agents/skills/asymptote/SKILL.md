@@ -9,11 +9,19 @@ Asymptote runs project checks against a checked-in baseline.
 - **BMF benchmarks** with `output = "bmf"` fail when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance.
 - **Pass/fail commands** such as `cargo test` omit `output` and must succeed every run.
 
-Run `asymptote down` after verifying which accepted findings have cleared. A plain check tightens a performance baseline when the whole measured range improves. Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
+Three commands can change the checked-in baseline.
 
-Our convention is to keep an `asymptote.toml` at three levels. The repository manifest owns repository checks, each project workspace manifest owns checks shared across its crates, and each crate manifest owns that crate’s checks. Run Asymptote from the directory whose checks you want. A workspace can pin one CLI version for all its members.
+- Run `asymptote down` after verifying which accepted findings have cleared.
+- A plain `asymptote check` tightens a performance baseline when the whole measured range improves.
+- Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
 
-Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
+Our convention is to keep an `asymptote.toml` at three levels.
+
+- **Repository** manifests own checks that apply to the whole repository.
+- **Workspace** manifests own checks shared across the crates in a project.
+- **Crate** manifests own checks specific to that crate.
+
+Run Asymptote from the directory whose checks you want. A workspace can pin one CLI version for all its members. Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
 
 | When | Command | What runs |
 | --- | --- | --- |
