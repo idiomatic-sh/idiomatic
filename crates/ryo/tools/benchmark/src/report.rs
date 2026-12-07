@@ -290,7 +290,7 @@ fn reference_verdicts(
                 )?;
                 (
                     true,
-                    "higher ratio alone is inconclusive; slower 4N cost was not confirmed",
+                    "no confirmed regression: higher ratio without adverse 4N separation",
                 )
             } else {
                 writeln!(
