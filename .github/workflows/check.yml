@@ -1,10 +1,3 @@
-# Pull requests check product inputs changed since the merge base. A push to main checks its before-to-after range.
-# Nested crate source, tests, workspace lockfiles and runner manifests select their product. README-only edits run root checks.
-# The root checks and required PR verdict run independently of product selection. A manual run selects one product.
-# Each product calls check-product.yml for its Linux and platform jobs. Ryo also runs its Python release check and bench.
-# On main, a product releases after its own checks and the common checks succeed. An unpublished Ryo dependency can
-# hold Tastemaker's release until the required version publishes. Other products can release independently.
-# A draft PR receives a failing verdict until it is ready for review.
 name: check
 on:
   # `edited` too: an edited title starts a run, so the pull-request job checks the title the pull request now has. A draft runs
@@ -20,9 +13,8 @@ on:
     inputs:
       product:
         description: The one product this run checks
-        type: choice
+        type: string
         required: true
-        options: [ryo, tastemaker, asymptote]
 permissions:
   contents: read
 env:
@@ -42,7 +34,10 @@ jobs:
       products: ${{ steps.changes.outputs.products }}
       rows: ${{ steps.changes.outputs.rows }}
       skips: ${{ steps.changes.outputs.skips }}
-      tastemaker-waits-for-ryo: ${{ steps.changes.outputs.tastemaker-waits-for-ryo }}
+      pipelines: ${{ steps.changes.outputs.pipelines }}
+      root-workspaces: ${{ steps.changes.outputs.root-workspaces }}
+      repository-groups: ${{ steps.changes.outputs.repository-groups }}
+      message-group: ${{ steps.changes.outputs.message-group }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   # The repository root's own groups, which no product has, so the root's tools alone.
   root:
+    needs: changes
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     defaults:
@@ -100,10 +96,7 @@ jobs:
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-          workspaces: |
-            crates/asymptote -> ../../target
-            crates/tastemaker -> ../../target
-            crates/ryo -> ../../target
+          workspaces: ${{ fromJSON(needs.changes.outputs.root-workspaces) }}
       # The installed tools, restored whole while the tool table is unchanged: install.py then leaves every tool at its declared
       # version as it is.
       - id: cargo_bin_cache
@@ -136,7 +129,7 @@ jobs:
           key: asymptote-${{ runner.os }}-${{ runner.arch }}-root-repository-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             asymptote-${{ runner.os }}-${{ runner.arch }}-root-repository-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
-      - run: asymptote check --root . --groups repository,repository-check
+      - run: asymptote check --root . --groups ${{ fromJSON(needs.changes.outputs.repository-groups) }}
       - name: Save the asymptote store
         if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -147,6 +140,7 @@ jobs:
   # the run. The event is no file of the repository,
   # and no stamp holds it, so this job keeps no asymptote store: it checks the live event every time.
   pull-request:
+    needs: changes
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     defaults:
@@ -199,34 +193,33 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
-      - run: asymptote check --root . --groups pull-request
-  check-ryo:
+      - run: asymptote check --root . --groups ${{ fromJSON(needs.changes.outputs.message-group) }}
+  products:
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && contains(fromJSON(needs.changes.outputs.products), 'ryo')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'push' && needs.changes.outputs.rows != '[]'
     uses: ./.github/workflows/check-product.yml
     with:
-      product: ryo
-      rows: ${{ toJSON(fromJSON(needs.changes.outputs.rows).ryo) }}
-  check-tastemaker:
-    needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && contains(fromJSON(needs.changes.outputs.products), 'tastemaker')
-    uses: ./.github/workflows/check-product.yml
+      rows: ${{ needs.changes.outputs.rows }}
+  push-products:
+    needs: [changes, root, pull-request]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.pipelines != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.pipelines) }}
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/check-and-release.yml
     with:
-      product: tastemaker
-      rows: ${{ toJSON(fromJSON(needs.changes.outputs.rows).tastemaker) }}
-  check-asymptote:
-    needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && contains(fromJSON(needs.changes.outputs.products), 'asymptote')
-    uses: ./.github/workflows/check-product.yml
-    with:
-      product: asymptote
-      rows: ${{ toJSON(fromJSON(needs.changes.outputs.rows).asymptote) }}
+      project: ${{ toJSON(matrix.project) }}
+      dependent: ${{ toJSON(matrix.dependent) }}
   # The one verdict, run on every event, a draft pull request's too: GitHub counts a skipped required check as passing, so a
   # skipped gate would let a draft merge with no check. It fails on a draft, which runs no check, and otherwise when a job it waits
   # for failed or was cancelled, or was skipped but the ones the `changes` job left with nothing to run (its `skips`). A failed
   # `changes` job fails it, and skips every job that waits for it, none of which it then lets skip.
   gate:
-    needs: [changes, root, pull-request, check-ryo, check-tastemaker, check-asymptote]
+    needs: [changes, root, pull-request, products, push-products]
     if: always()
     runs-on: ubuntu-26.04
     steps:
@@ -239,39 +232,3 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.changes.outputs.skips }}
-  release-ryo:
-    needs: [root, pull-request, check-ryo]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-      actions: write
-    uses: ./.github/workflows/release-verified.yml
-    with:
-      product: ryo
-  release-asymptote:
-    needs: [root, pull-request, check-asymptote]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-      actions: write
-    uses: ./.github/workflows/release-verified.yml
-    with:
-      product: asymptote
-  release-tastemaker:
-    needs: [changes, root, pull-request, check-tastemaker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.tastemaker-waits-for-ryo == 'false'
-    permissions:
-      contents: write
-      actions: write
-    uses: ./.github/workflows/release-verified.yml
-    with:
-      product: tastemaker
-  release-tastemaker-after-ryo:
-    needs: [changes, root, pull-request, check-tastemaker, release-ryo]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.tastemaker-waits-for-ryo == 'true' && needs.release-ryo.outputs.published == 'true'
-    permissions:
-      contents: write
-      actions: write
-    uses: ./.github/workflows/release-verified.yml
-    with:
-      product: tastemaker

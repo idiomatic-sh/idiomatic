@@ -28,6 +28,9 @@ if typing.TYPE_CHECKING:
 # (not for a group whose answer stands on state outside the repository: crates.io's live index, the newest release tag); `save`
 # is whether its run seeds the Rust cache (one row per machine, since all of a machine's rows share the one key).
 CHECK_ROWS: tuple[dict[str, str | bool], ...] = (
+    {"runner": "ubuntu-26.04", "groups": "lint,clippy", "label": "quality", "store": True, "save": True},
+    {"runner": "ubuntu-26.04", "groups": "python-release", "label": "python-release", "store": True, "save": True},
+    {"runner": "ubuntu-26.04", "groups": "bench", "label": "bench", "store": False, "save": True},
     {"runner": "ubuntu-26.04", "groups": "check,release-tests,release-coverage", "label": "tests", "store": True, "save": False},
     {"runner": "ubuntu-26.04", "groups": "memory", "label": "memory", "store": False, "save": False},
     {"runner": "ubuntu-26.04", "groups": "release-clippy", "label": "release-clippy", "store": True, "save": False},
@@ -42,6 +45,9 @@ CHECK_ROWS: tuple[dict[str, str | bool], ...] = (
 )
 # The row that resolves a product's packages afresh from crates.io, which waits while a product it builds against is unreleased.
 RESOLUTION = "release-resolution"
+# These are already-required suites for the listed products. A renamed or missing
+# group must refuse their plan, otherwise a product could pass by deleting its tool.
+REQUIRED_BY = {"bench": {"ryo"}, "python-release": {"ryo"}, "memory": {"ryo", "tastemaker"}}
 
 
 def product_input(path: str, product: str) -> bool:
@@ -79,10 +85,11 @@ class Request:
 
 @dataclasses.dataclass(frozen=True)
 class Plan:
-    """What the run checks: the products, the release's check rows, and the decided jobs left with nothing to run."""
+    """Concrete check rows and the independent main-push calls that own their verified releases."""
 
     products: tuple[str, ...]
     rows: tuple[dict[str, object], ...]
+    pipelines: tuple[dict, ...]
     skips: tuple[str, ...]
 
 
@@ -108,21 +115,51 @@ class UseCase:
             products = (request.product,)
         else:
             raise Refused(f"{request.event} starts no check")
-        waiting = self.waiting(products)
-        memory = {product for product in products if "memory" in (self.manifest.groups(product) or ())}
-        rows = tuple(
-            {"product": product, "check": row}
-            for product in products
-            for row in CHECK_ROWS
-            if not (product in waiting and row["label"] == RESOLUTION)
-            and (row["groups"] != "memory" or product in memory)
+        dependencies = {product: self.builds.built_on(product) for product in products}
+        required = frozenset().union(*dependencies.values())
+        unreleased = self.pending.unreleased(required) if required else frozenset()
+        checks = {}
+        for product in products:
+            groups = self.manifest.groups(product)
+            if not groups:
+                raise Refused(f"{product} has no declared check groups")
+            waiting = dependencies[product] & unreleased
+            rows = []
+            for row in CHECK_ROWS:
+                group = row["groups"]
+                if group in REQUIRED_BY and product not in REQUIRED_BY[group]:
+                    continue
+                if group == RESOLUTION and waiting:
+                    continue
+                missing = set(group.split(",")) - groups
+                if missing:
+                    raise Refused(f"{product} check {row['label']} needs undeclared groups: {sorted(missing)}")
+                bench = group == "bench"
+                rows.append({
+                    "product": product, "root": f"crates/{product}", **row,
+                    "timeout": 390 if bench else 360, "receipts": "target/benchmark/" if bench else "",
+                    "environment": {"CARGO_BUILD_JOBS": "6"} if bench else {},
+                    "cache": f"{product}-{group}" if group in {"bench", "python-release"} else product,
+                })
+            checks[product] = {"product": product, "rows": rows, "publish": not waiting}
+        # Each independent product gets its own native workflow call. Only an actually unpublished
+        # dependency pairs two products. Their checks still start together inside that call.
+        paired = {}
+        for product in products:
+            pending = dependencies[product] & unreleased
+            together = pending & checks.keys()
+            if together:
+                if len(pending) != 1:
+                    raise Refused(f"{product} needs multiple unpublished dependencies: {sorted(pending)}")
+                prerequisite, = together
+                if prerequisite in paired or not checks[prerequisite]["publish"]:
+                    raise Refused(f"unsupported publication dependencies for {product}")
+                paired[prerequisite] = product
+        pipelines = tuple(
+            {"project": checks[p], "dependent": checks.get(paired.get(p))}
+            for p in products if p not in paired.values()
         )
-        return Plan(products, rows, tuple(f"check-{product}" for product in PRODUCTS if product not in products))
-
-    def waiting(self, products: tuple[str, ...]) -> frozenset[str]:
-        """The products whose resolution row waits: each builds against a product whose version has no tag yet."""
-        built_on = {product: self.builds.built_on(product) for product in products}
-        if not any(built_on.values()):
-            return frozenset()
-        unreleased = self.pending.unreleased(frozenset().union(*built_on.values()))
-        return frozenset(product for product, others in built_on.items() if others & unreleased)
+        rows = tuple(row for project in checks.values() for row in project["rows"])
+        enabled = "push-products" if request.event == "push" else "products"
+        skips = tuple(name for name in ("products", "push-products") if not rows or name != enabled)
+        return Plan(products, rows, pipelines, skips)

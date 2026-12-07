@@ -9,8 +9,13 @@ It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
     uv run ci/changes/command.py --event=pull_request --base=origin/main --head=HEAD
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
-The command prints the selected products, their matrix rows, allowed skips, and whether
-Tastemaker must wait for Ryo's release. GitHub Actions reads the same values from the step outputs.
+Read the rows of the current PR locally, including their package root, group names and runner:
+
+    python3 ci/changes/command.py --event=pull_request --base=origin/main --head=HEAD | sed -n 's/^rows=//p' | jq -r '.[] | [.root,.groups,.runner] | @tsv'
+
+Each row runs a declared Asymptote group at its root. Independent main-push releases are
+separate pipeline entries. An entry has a dependent only when its release needs the first
+project to publish. GitHub Actions reads the same plan through the step outputs.
 """
 
 from __future__ import annotations
@@ -27,7 +32,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from ci.changes import composition  # noqa: E402
-from ci.changes.use_case import Refused, Request, UseCase  # noqa: E402
+from ci.changes.use_case import Refused, Request, UseCase
+from ci.tag.use_case import PRODUCTS  # noqa: E402  # noqa: E402
 
 
 def parse(argv: list[str]) -> Request:
@@ -51,11 +57,12 @@ def run(argv: list[str], job: UseCase) -> int:
         return 2
     outputs = {
         "products": plan.products,
-        "rows": {product: [row for row in plan.rows if row["product"] == product] for product in plan.products},
+        "rows": plan.rows,
+        "pipelines": plan.pipelines,
         "skips": plan.skips,
-        "tastemaker-waits-for-ryo": "tastemaker" in plan.products and not any(
-            row["product"] == "tastemaker" and row["check"]["label"] == "release-resolution" for row in plan.rows
-        ),
+        "repository-groups": "repository,repository-check",
+        "message-group": "pull-request",
+        "root-workspaces": "\n".join(f"crates/{name} -> ../../target" for name in PRODUCTS),
     }
     lines = "".join(f"{name}={json.dumps(value, separators=(',', ':'))}\n" for name, value in outputs.items())
     print(lines, end="")

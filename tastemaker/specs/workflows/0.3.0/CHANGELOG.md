@@ -2,11 +2,11 @@
 
 ## 0.3.0
 
-The repository calls `check-product.yml` and `release-verified.yml` through `workflow_call`. These two workflows receive the selected product from a verified caller. Every other named workflow retains its manual dispatch entry point.
+The repository calls `check-product.yml`, `check-and-release.yml` and `release-verified.yml` through `workflow_call`. These workflows receive the selected rows or verified publication from their caller. Every other named workflow retains its manual dispatch entry point.
 
 ### Moving up from 0.2.0
 
-Use the reusable trigger for the two new files. The caller conditions, permissions and triggers are verified in `ci/workflows_test.py`.
+Use the reusable trigger for the three reusable files. The caller conditions, permissions and triggers are verified in `ci/workflows_test.py`.
 
 ## 0.2.0
 

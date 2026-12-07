@@ -8,7 +8,10 @@ from ci.changes.builds.interface import Builds
 from ci.changes.diff.interface import Diff
 from ci.changes.pending.interface import Pending
 from ci.changes.use_case import CHECK_ROWS, Refused, Request, UseCase
-from ci.groups.use_case_test import DECLARED, FakeManifest
+from ci.groups.use_case_test import FakeManifest
+
+COMMON = {group for row in CHECK_ROWS for group in row["groups"].split(",")} - {"memory", "bench", "python-release"}
+DECLARED = {"asymptote": COMMON, "tastemaker": COMMON | {"memory"}, "ryo": COMMON | {"memory", "bench", "python-release"}}
 
 
 class FakeDiff(Diff):
@@ -59,9 +62,12 @@ def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> UseCase:
 def test_directory_ownership(event, paths, expected) -> None:
     plan = job(*paths).run(Request(event, "", "base", "head"))
     assert plan.products == expected
-    assert plan.rows == tuple({"product": p, "check": row} for p in expected for row in CHECK_ROWS
-                              if row["label"] != "memory" or "memory" in DECLARED[p])
-    assert plan.skips == tuple(f"check-{p}" for p in ("ryo", "tastemaker", "asymptote") if p not in expected)
+    assert [(r["product"], r["label"]) for r in plan.rows] == [
+        (p, r["label"]) for p in expected for r in CHECK_ROWS if set(r["groups"].split(",")) <= DECLARED[p]
+    ]
+    allowed = "push-products" if event == "push" else "products"
+    assert plan.skips == tuple(k for k in ("products", "push-products") if not expected or k != allowed)
+
 
 
 def test_only_a_selected_dependents_resolution_row_can_wait() -> None:
@@ -70,8 +76,28 @@ def test_only_a_selected_dependents_resolution_row_can_wait() -> None:
     assert planner.run(Request("workflow_dispatch", "asymptote")).products == ("asymptote",)
     assert pending.asked == 0
     plan = planner.run(Request("push", "", "base", "head"))
-    assert plan.rows == tuple({"product": "tastemaker", "check": r} for r in CHECK_ROWS if r["label"] != "release-resolution")
+    assert "release-resolution" not in {r["label"] for r in plan.rows}
+    assert plan.pipelines[0]["project"]["publish"] is False
     assert pending.asked == 1
+
+
+def test_only_the_unpublished_dependency_pairs_two_projects():
+    request = Request("push", "", "base", "head")
+    paths = tuple(f"crates/{name}/Cargo.toml" for name in DECLARED)
+    plan = job(*paths, unreleased=frozenset({"ryo"})).run(request)
+    assert [(p["project"]["product"], (p["dependent"] or {}).get("product")) for p in plan.pipelines] == [
+        ("ryo", "tastemaker"), ("asymptote", None),
+    ]
+    assert all(p["project"]["publish"] for p in plan.pipelines)
+    assert all(p["dependent"] is None for p in job(*paths).run(request).pipelines)
+
+
+@pytest.mark.parametrize(("product", "missing"), [("asymptote", "release-tests"), ("ryo", "bench"),
+                                                  ("ryo", "python-release"), ("tastemaker", "memory")])
+def test_missing_mandatory_group_refuses_the_plan(product, missing):
+    manifest = FakeManifest({product: DECLARED[product] - {missing}})
+    with pytest.raises(Refused, match="undeclared groups"):
+        UseCase(FakeDiff(()), FakeBuilds(), FakePending(frozenset()), manifest).run(Request("workflow_dispatch", product))
 
 
 @pytest.mark.parametrize("request_args", [("push", "", "", "head"), ("pull_request", "", "base", ""),

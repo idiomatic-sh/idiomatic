@@ -36,9 +36,8 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "cargo clippy" not in build["run"][2]
     assert quality["group"] == "clippy"
     assert "cargo clippy" in " ".join(quality["run"])
-    workflow = (ROOT / ".github/workflows/check-product.yml").read_text()
-    # The clippy group runs on every pull request, in the Linux job's one asymptote call.
-    assert "--groups lint,clippy\n" in workflow
+    from ci.changes.use_case import CHECK_ROWS
+    assert any("clippy" in row["groups"].split(",") for row in CHECK_ROWS)
 
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():

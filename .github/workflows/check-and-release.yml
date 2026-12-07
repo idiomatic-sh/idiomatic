@@ -1,0 +1,42 @@
+# One independent main-push verification. The planner supplies an optional project whose
+# release requires the first publication. Both sets of checks may run immediately.
+name: check-and-release
+on:
+  workflow_call:
+    inputs:
+      project:
+        type: string
+        required: true
+      dependent:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: ./.github/workflows/check-product.yml
+    with:
+      rows: ${{ toJSON(fromJSON(inputs.project).rows) }}
+  check-dependent:
+    if: inputs.dependent != 'null'
+    uses: ./.github/workflows/check-product.yml
+    with:
+      rows: ${{ toJSON(fromJSON(inputs.dependent).rows) }}
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && fromJSON(inputs.project).publish
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: ${{ fromJSON(inputs.project).product }}
+  publish-dependent:
+    needs: [check-dependent, publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish.outputs.published == 'true'
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/release-verified.yml
+    with:
+      product: ${{ fromJSON(inputs.dependent).product }}

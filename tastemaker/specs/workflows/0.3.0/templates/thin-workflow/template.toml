@@ -1,9 +1,9 @@
-description = "Match the workflow name to its filename and require the prescribed entry point. check-product and release-verified accept calls from other workflows. Public workflows accept manual dispatch."
+description = "Match the workflow name to its filename and require the prescribed entry point. check-product, check-and-release and release-verified accept calls from other workflows. Public workflows accept manual dispatch."
 why = "A standalone repository workflow stays runnable by hand. Reusable workflow entry points require an upstream caller and the inputs it supplies."
 content = '''
 name: {{ workflow }}
 on:
-{% if workflow in ["check-product", "release-verified"] %}  workflow_call:
+{% if workflow in ["check-product", "check-and-release", "release-verified"] %}  workflow_call:
 {% else %}  workflow_dispatch:
 {% endif %}
 '''
