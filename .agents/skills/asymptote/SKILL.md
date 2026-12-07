@@ -11,7 +11,7 @@ Asymptote runs project checks against a checked-in baseline.
 
 Run `asymptote down` after verifying which accepted findings have cleared. A plain check tightens a performance baseline when the whole measured range improves. Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
 
-From the crate directory, start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Group names below are project-defined.
+Each project or crate that configures checks declares its commands and groups in its own `asymptote.toml`. Run Asymptote from that directory, starting with `asymptote --help` and `asymptote check --help`. A workspace can pin one CLI version for all its members. Use the repository’s pinned Asymptote and substitute your project’s group names in the examples below.
 
 | When | Command | What runs |
 | --- | --- | --- |
