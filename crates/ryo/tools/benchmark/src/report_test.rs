@@ -115,7 +115,7 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect("matched reference");
-    assert_eq!(*arms.borrow(), "RCCRRCCRRCCRRC");
+    assert_eq!(*arms.borrow(), "RCCRRCCRRCCRRCCRRCCRRCCRRCCR");
 
     for (candidate, metric) in [
         (table("scan", 512, 2048), "regression scan ns-per-element:"),
@@ -139,15 +139,34 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
     }
     let faster_n = table("scan", 128, 1024);
     result.clear();
-    crate::report::compare(
+    let target = crate::report::compare(
         &["scan"],
         256,
         |_| Ok(baseline.clone()),
         |_| Ok(faster_n.clone()),
         &mut result,
     )
-    .expect("faster at N and unchanged at 4N");
+    .expect_err("relative to its own faster N, 4N misses the candidate target");
+    assert_eq!(target.to_string(), "package growth targets did not qualify");
     assert!(String::from_utf8_lossy(&result).contains("inconclusive scan growth-percent"));
+    assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=miss"));
+    let mut calls = 0_u8;
+    let uncertain = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(baseline.clone()),
+        |_| {
+            calls += 1;
+            Ok(table("scan", 256, if calls < 8 { 1120 } else { 1000 }))
+        },
+        &mut result,
+    )
+    .expect_err("a one-block target miss cannot qualify");
+    assert_eq!(
+        uncertain.to_string(),
+        "package growth targets did not qualify"
+    );
+    assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=inconclusive"));
     let extra = format!("{baseline}\n{}", table("other", 256, 1024));
     let unexpected = crate::report::compare(
         &["scan"],
