@@ -1,5 +1,9 @@
 # asymptote-workspace
 
+## 0.3.0
+
+Discover the public products under `projects/*` and exclude the relocated Ryo corpus from the repository conflict-marker scan.
+
 ## 0.2.0
 
 The root's tools move to root-only groups, which no product has: `repository` (tastemaker, taplo, yamllint, editorconfig, merge-conflict,

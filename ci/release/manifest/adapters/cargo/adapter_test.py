@@ -52,7 +52,7 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
     platforms(tmp_path / "projects/demo", ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
     (tmp_path / "projects/demo" / SHIPPED).write_text("")
-    (tmp_path / "crates/other").mkdir()
+    (tmp_path / "projects/other").mkdir()
 
     def fake(argv, **_):
         assert argv[:2] == ["cargo", "metadata"]

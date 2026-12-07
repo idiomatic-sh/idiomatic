@@ -87,7 +87,7 @@ COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
 # The one other job command: seeding ryo's bench lock on the runner that judges it, after the check of both bench groups: what
 # it found unseeded or over its best recorded (`up`), and the records of measures no tool reports any more dropped (`down`)
 # (benchmarks.yml).
-SEED = re.compile(r'asymptote (up --root crates/[\w-]+ --reason "seed on [\w.-]+"|down --root crates/[\w-]+)')
+SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
 # The check a seed stands on: the bench group alone (the timing group repeats the whole bench, and no job runs it twice).
 SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
 HANDED = {"CARGO_REGISTRY_TOKEN", "GH_TOKEN"}

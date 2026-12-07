@@ -11,8 +11,8 @@ __pycache__/
 .tastemaker_cache/
 *.egg-info/
 *.tsbuildinfo
-/crates/*/packages/**/dist/
-/crates/*/packages/**/build/
+/projects/*/packages/**/dist/
+/projects/*/packages/**/build/
 .env
 .env.*
 !.env.example

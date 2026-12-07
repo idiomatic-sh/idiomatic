@@ -174,7 +174,7 @@ CHECKED: list[str] = []
 
 
 def run_check(
-    tmp_path: Path, monkeypatch, listing: str, rustdoc: dict, *, rustdoc_exit: int = 0, gated_listing: str = "", gated_rustdoc: dict | None = None
+    tmp_path: Path, monkeypatch, listing: str, rustdoc: dict, *, rustdoc_exit: int = 0, gated_listing: str = "", gated_rustdoc: dict | None = None, baseline_root: str = "projects/demo"
 ) -> list:
     """Runs the check against faked tools. `gated_listing` and `gated_rustdoc` are what the tools answer only when a feature is
     switched on, `--all-features`, as an item behind `#[cfg(feature = "fixtures")]` is."""
@@ -206,9 +206,11 @@ def run_check(
             )
         elif "public-api" in argv:
             out = listing + (gated_listing if "--all-features" in argv else "")
+        elif argv[:2] == ["git", "ls-tree"]:
+            out = f"{baseline_root}/Cargo.toml\n"
         elif argv[:2] == ["git", "archive"]:
             with tarfile.open(argv[argv.index("-o") + 1], "w") as tar:
-                for name in ("projects/demo/Cargo.toml", "projects/demo/tastemaker/specs/Cargo.toml"):
+                for name in (f"{baseline_root}/Cargo.toml", f"{baseline_root}/tastemaker/specs/Cargo.toml"):
                     entry = tarfile.TarInfo(name)
                     entry.size = 2
                     tar.addfile(entry, io.BytesIO(b"[]"))
@@ -336,3 +338,9 @@ def test_a_product_with_no_release_refuses(tmp_path) -> None:
     root = released(tmp_path, {"idiomatic-sh-other-v0.2.0": "main"})
     with pytest.raises(RuntimeError, match="no released tag of demo to compare the SDK with"):
         sdk_api.baseline(root, "demo")
+
+def test_a_pre_move_release_uses_its_own_workspace_and_manifest(tmp_path, monkeypatch) -> None:
+    calls = run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"), baseline_root="crates/demo")
+    archive, compare = calls[-2:]
+    assert archive[-2:] == ["idiomatic-sh-demo-v0.1.4", "crates/demo"]
+    assert Path(compare[-1]).parts[-2:] == ("crates", "demo")
