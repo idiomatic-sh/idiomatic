@@ -13,6 +13,12 @@ Keep logic with the code that needs it. Give a shared concept a small interface 
 - The provider owns its representation, invariants, and operations whose meaning holds across callers. In a codebase that uses plain records, a provider function can enforce an invariant while the record carries the data.
 - Call a concrete function directly when it fits. When a caller needs an interface, describe the smallest set of operations it relies on. Callers that need the same contract can share it.
 
+## Configure dependencies at construction
+
+Let the code that assembles the application (the composition root) read configuration, choose implementations, and inject the capability each service or adapter needs at construction. A constructor makes that dependency visible. A global or service locator hides it.
+
+For example, let the profiling setting choose the recorder for `IndexBuilder::new(recorder)`. Then `builder.build(rows)` takes the data to index. A pure `lookup(index, key)` takes the key because it changes the answer. Keep the profiling switch and kit out of that call.
+
 ## Decide whether to extend the provider
 
 Name the caller and the guarantee it needs before adding a method or option. Put the operation in the provider if it protects a provider invariant or gives existing callers the same guarantee. Keep a rule that changes with one caller’s purpose alongside that caller.
