@@ -1,20 +1,20 @@
 //! The repository port, implemented with the git command line: one engine for every question, so the renames it
 //! carries records through are the ones git itself reports, and nothing else of git is linked.
 
-use super::connection::{completed, completed_with_input};
+use super::connection::{completed, completed_with_input, git, git_over, previous_prefix, tree};
 use std::path::Path;
 
 use super::constants::{
     AT_PATH, CACHED, DIFF, DIFF_TARGET, END, HEAD, INDEX, INTENT_TO_ADD, LOG_ADDED, LOG_RENAMES,
-    LS_FILES, LS_TREE, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
+    LS_FILES, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
 };
 use super::schemas::{history, introductions, is_object_id, paths, renames};
 use super::settings::RepositoryGitSettings;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames, Targets,
-    TrackedFile, TrackedFiles, Worktree,
+    Files, GitArguments, GitQuery, Introductions, RenameHistory, Renames, Targets, TrackedFile,
+    TrackedFiles, Worktree,
 };
 use asymptote_values::domain::git::constants::TOP_LEVEL;
 use asymptote_values::domain::inputs::service::beneath;
@@ -82,21 +82,6 @@ fn from_top(root: &ProductRoot, top: &Path) -> Result<RepoPath, RepositoryError>
             .join(SEPARATOR)
             .into(),
     ))
-}
-
-/// What `git <arguments>` printed in the product's directory, or why it failed.
-fn git(root: &ProductRoot, arguments: &GitArguments<'_>) -> Result<Printed, RepositoryError> {
-    git_over(root, arguments, None)
-}
-
-/// What `git <arguments>` printed over the index file `index`, the repository's own when none.
-fn git_over(
-    root: &ProductRoot,
-    arguments: &GitArguments<'_>,
-    index: Option<&Path>,
-) -> Result<Printed, RepositoryError> {
-    let output = completed(root, arguments, index, GitQuery::Command)?;
-    Ok(Printed(String::from_utf8_lossy(&output.stdout).into()))
 }
 
 /// Runs `git <arguments>` over the index file `index` for its effect alone: nothing it prints is wanted.
@@ -354,20 +339,24 @@ impl RepositoryPort for RepositoryGitAdapter {
     ) -> Result<TrackedFiles, RepositoryError> {
         let root = &self.settings.root;
         let revision = known(root, revision)?;
-        let listed = git(
-            root,
-            &GitArguments(
-                LS_TREE
-                    .iter()
-                    .copied()
-                    .chain([&*revision.0, PATHS, &*prefix.0])
-                    .collect(),
-            ),
-        )?;
+        let mut listed = tree(root, &revision, prefix)?;
+        let top;
+        let mut directory = root;
+        if listed.is_empty() {
+            let worktree = self.settings.worktree.as_ref().map_err(Clone::clone)?;
+            let relative = from_top(root, &worktree.top)?;
+            if !relative.0.is_empty() {
+                top = ProductRoot(worktree.top.to_string_lossy().into_owned().into());
+                if let Some(previous) = previous_prefix(&top, &revision, &relative, prefix)? {
+                    listed = tree(&top, &revision, &previous)?;
+                    directory = &top;
+                }
+            }
+        }
         let mut files = Vec::new();
-        for path in paths(&listed.0) {
+        for path in listed {
             let at = format!("{}{AT_PATH}{}", revision.0, path.0);
-            let text = git(root, &GitArguments(vec![SHOW, &at]))?;
+            let text = git(directory, &GitArguments(vec![SHOW, &at]))?;
             files.push(TrackedFile {
                 path,
                 text: OperationText(text.0),
