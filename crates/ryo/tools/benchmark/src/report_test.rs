@@ -149,7 +149,11 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect_err("relative to its own faster N, 4N misses the candidate target");
-    assert_eq!(target.to_string(), "package growth targets did not qualify");
+    assert!(
+        target
+            .to_string()
+            .contains("1 target misses, 0 inconclusive targets")
+    );
     assert!(String::from_utf8_lossy(&result).contains("inconclusive scan growth-percent"));
     assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=miss"));
     let mut calls = 0_u8;

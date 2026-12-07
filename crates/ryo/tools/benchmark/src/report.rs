@@ -196,7 +196,9 @@ pub fn compare(
     )?;
     let first = window(required, size, 1, &mut reference, &mut candidate, output)?;
     let second = window(required, size, 2, &mut reference, &mut candidate, output)?;
-    let mut qualified = true;
+    let mut regressions = 0_usize;
+    let mut misses = 0_usize;
+    let mut inconclusive = 0_usize;
     for ((name, initial), confirmation) in required.iter().zip(first).zip(second) {
         let mut slower_at_4n = false;
         for (metric, ((before, current), (repeated, after))) in MEASURES
@@ -214,7 +216,7 @@ pub fn compare(
                         output,
                         "regression {name} {metric}: both blocks separate adversely from reference"
                     )?;
-                    qualified = false;
+                    regressions += 1;
                     if metric == "ns-per-element-4n" {
                         slower_at_4n = true;
                     }
@@ -226,10 +228,10 @@ pub fn compare(
         let status = if high <= 0.0_f64 && repeat_high <= 0.0_f64 {
             "observed"
         } else if low > 0.0_f64 && repeat_low > 0.0_f64 {
-            qualified = false;
+            misses += 1;
             "miss"
         } else {
-            qualified = false;
+            inconclusive += 1;
             "inconclusive"
         };
         writeln!(
@@ -237,8 +239,14 @@ pub fn compare(
             "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
         )?;
     }
-    if !qualified {
-        return Err(io::Error::other("package growth targets did not qualify"));
+    writeln!(
+        output,
+        "qualification reference-regressions={regressions} target-misses={misses} target-inconclusive={inconclusive}"
+    )?;
+    if regressions != 0 || misses != 0 || inconclusive != 0 {
+        return Err(io::Error::other(format!(
+            "package did not qualify: {regressions} reference regressions, {misses} target misses, {inconclusive} inconclusive targets"
+        )));
     }
     writeln!(
         output,
