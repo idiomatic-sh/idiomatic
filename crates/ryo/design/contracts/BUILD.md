@@ -199,8 +199,8 @@ directly with another. Within the last wave CLI joins before the benchmark and p
 ### Step 4. Integrate and gate each wave
 
 One integrator runs builds/26-integrate.txt. Start the integration branch at prep. Use the PR order below inside
-each wave. In wave 5 stage outbound/language first for its consumers. Land it and all nine providers together
-at the wave gate after PR 15. Before rebasing, review the branch scope against its moves, applicable workspace rows
+each wave. In wave 3 stage outbound/language (PR 14), outbound/corpus (PR 15), then the nine language providers
+(PR 16). Run their joint gate after PR 16. Before rebasing, review the branch scope against its moves, applicable workspace rows
 and upgrade rows.
 At each wave join, repeat the [crate PR gates](#22-landing-a-crate-pr) for affected packages and compiled consumers
 on the joined revision. Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted

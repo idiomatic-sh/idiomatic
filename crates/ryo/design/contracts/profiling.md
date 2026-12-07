@@ -1238,10 +1238,15 @@ Require matching full keys and units, not any P-number prefix. Reject missing ca
 component, wrong workload, nonnumeric or unearned zero, and unsupported on a supported capture. Plant each failure.
 Keep verified true zero counts for no-I/O crates. Require raw allocation, heap, trace and counter evidence separately.
 
-- Asymptote: one operation template runs every crate's benches (`benchmark-collector bench crate:{crate}`), keyed
-  `{ tool = "performance/{crate}", benchmark = "<bench>", measure = "ns-per-element" | "ns-per-element-4n" |
-  "growth-percent" }`,
-  the fillers lock shape of benchmarks G11, so one lock family holds every crate.
+- The package bench reports three values for each named subject: ns per element at N, ns per element at 4N,
+  and the percentage change between them. A complete report proves both sizes ran. It cannot decide whether
+  either size is slower than a reference.
+- The existing Ryo `joined-build` Asymptote check consumes the bench process exit status. The BMF locks for
+  language-linter workloads apply to those workloads only. Table and symbols have no approved numerical BMF
+  entries. Record any same-session package comparison separately with both code revisions, workers, sizes and
+  sample evidence. Review any proposed BMF registration or initial baseline with the owner.
+- The [release budgets](BUILD.md#2-success-criteria) apply to assembled engine workloads at .27.
+  A package timing cannot satisfy an engine CPU, peak-memory or allocation limit.
 
 ### 9.3 Enforcement
 

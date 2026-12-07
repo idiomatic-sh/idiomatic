@@ -689,8 +689,9 @@ of the measuring concept's `constants.rs`, referenced at each emission), so its 
 | N39 | Compile time by unit | Before: read brief. Build: compile-unit timing receipts. |
 
 **N35.** Growth (P36), bench: each bench runs at N and 4N and prints `ns-per-element`, `ns-per-element-4n`,
-`growth-percent`, held by `performance/<crate>` lock entries keyed by benchmark and measure. Compare both sizes to
-their respective references with identical operations and workers (profiling.md section 9.2).
+`growth-percent`, keyed by package, benchmark and measure. Compare both sizes against the same operations and workers.
+Distinguish an observed timing from a judged regression. The current records and limits are described in
+[profiling §9.2](profiling.md#92-where-the-numbers-come-out).
 
 **N36.** Micro-bench (P37), bench: the crate registers `[[bench]]` targets covering every public use case and
 service method, through its public `new` (with `instrumentation::Off`) and its own local fixtures only. Map each

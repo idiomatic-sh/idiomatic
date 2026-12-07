@@ -197,6 +197,18 @@ def review_links(page, lines):
     return errors
 
 
+def question_resources(page, lines):
+    """Identify each question's destinations independent of page depth or link text."""
+    def destination(href):
+        if href.startswith("https://"):
+            return href
+        path, separator, anchor = href.partition("#")
+        return str((page.parent / path).resolve()) + separator + anchor
+
+    return [[destination(href) for href in re.findall(r"\]\(([^)]+)\)", line)]
+            for line in lines if line.startswith("- [ ] ")]
+
+
 def review_coverage(root):
     """Check visible obligations and local evidence links, never assign a review verdict."""
     rubric = root / "REVIEW-CHECKLIST.md"
@@ -225,6 +237,22 @@ def review_coverage(root):
         dossier = str(page.parent.relative_to(root)) if page.is_relative_to(root) else ""
         evidence = (page.with_name("qa.md") if page.name == "spec.md" and dossier not in ("templates", "domain/measure")
                     else shared_qa)
+        # Keep common resources per question. The ownership and layout links depend on the package role.
+        resources = question_resources(rubric, rubric_lines)
+        if len(resources) == 8:
+            domain = dossier.startswith("domain/") and dossier != "domain/measure"
+            if not domain:
+                resources[0] = resources[2]
+            if domain:
+                resources[3] = [str(root / "PATTERN.md") + "#closed-domain-package-inventory",
+                                str(root / "tm-entries.md") + "#58-domain-and-injection"]
+            elif dossier.startswith(("inbound/", "application/", "outbound/")):
+                resources[3] = [str(root / "PATTERN.md") + "#63-directories"]
+            elif dossier.startswith("edges/") or dossier == "languages":
+                resources[3] = [str(root / "PATTERN.md") + "#64-which-namespace-uses-which-crate-spec"]
+            resources[7] = [str(evidence) + ("#current-review-evidence" if evidence == shared_qa else "")]
+            if question_resources(page, lines) != resources:
+                errors.append(f"{page}: review question links differ from their role's resources")
         for target, anchor in ((rubric, "accepted-feedback-review"),
                                (evidence, "" if evidence != shared_qa else "current-review-evidence")):
             href = os.path.relpath(target, page.parent) + ("#" + anchor if anchor else "")

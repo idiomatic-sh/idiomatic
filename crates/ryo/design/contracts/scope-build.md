@@ -147,7 +147,7 @@ the destination columns and command consumers when implementing the migration.
 2. **First shipped domain package (table, PR 2).** Compile and run the applicable contract and allocation targets
    separately. These contain ordinary Rust `#[test]` functions. Run the shared runner's report/parser
    regression in its own dev-tooling package. Table only depends on that tooling for development.
-3. **Remaining domain PRs (3, 4, 9, 10, 11, 13 and 16).** Apply the same placement to each package.
+3. **Remaining domain PRs (3–9 in [the build order](BUILD.md#step-4-integrate-and-gate-each-wave)).** Apply the same placement to symbols, tree, relations, operators, ryoql, plan and programs, in that order.
    The work order determines which subjects have contract cases and which have allocation guarantees.
    Use the existing PR table for each package's concrete workload. Exercise each native harness separately.
 4. **Integration (.26).** For each domain join, compare Cargo's discovered tests and actual passing names

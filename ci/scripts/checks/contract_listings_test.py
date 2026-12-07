@@ -95,6 +95,7 @@ def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path)
     for broken, reason in [
         (original.replace("## QA checklist", "## Old review"), "expected one visible QA checklist"),
         (original.replace("- [ ] Can the caller", "- [x] Can the caller"), "pre-checked review obligations"),
+        (original.replace("#67-injection)", "#63-directories)"), "differ from their role"),
         (original.replace("#67-injection)", "#unwritten-rule)"), "missing review heading"),
         (original.replace("](qa.md)", "](../symbols/qa.md)"), "missing QA reference qa.md"),
     ]:
