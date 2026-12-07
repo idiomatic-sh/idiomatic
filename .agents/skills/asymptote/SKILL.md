@@ -3,17 +3,23 @@ name: asymptote
 description: Run Asymptote checks and ratchet the project's checked-in baseline for findings and performance.
 ---
 
+# Asymptote
+
+## How checks pass or fail
+
 Asymptote runs project checks against a checked-in baseline.
 
 - **SARIF findings** use `output = "sarif"`, and any new finding fails the check.
 - **BMF benchmarks** with `output = "bmf"` fail when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance.
 - **Pass/fail commands** such as `cargo test` omit `output` and must succeed every run.
 
-Three commands can change the checked-in baseline.
+## Ratcheting the baseline
 
 - Run `asymptote down` after verifying which accepted findings have cleared.
 - A plain `asymptote check` tightens a performance baseline when the whole measured range improves.
 - Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
+
+## Where checks are defined
 
 Our convention is to keep an `asymptote.toml` at three levels.
 
@@ -21,7 +27,11 @@ Our convention is to keep an `asymptote.toml` at three levels.
 - **Workspace** manifests own checks shared across the crates in a project.
 - **Crate** manifests own checks specific to that crate.
 
-Run Asymptote from the directory whose checks you want. A workspace can pin one CLI version for all its members. Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
+Run Asymptote from the directory whose checks you want. A workspace can pin one CLI version for all its members.
+
+## When to run checks
+
+Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
 
 | When | Command | What runs |
 | --- | --- | --- |
