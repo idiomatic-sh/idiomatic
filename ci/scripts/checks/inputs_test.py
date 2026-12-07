@@ -25,7 +25,7 @@ def test_a_compiling_tool_reruns_when_anything_it_compiles_changes() -> None:
     those inputs reach every path dependency out of the product, and the build configuration and toolchain: a change to a
     sibling SDK the product compiles moves the stamp, and the run is never reused over it."""
     root = Path(__file__).resolve().parents[3]
-    for manifest in sorted(root.glob("crates/*/asymptote.toml")):
+    for manifest in sorted(root.glob("projects/*/asymptote.toml")):
         product = manifest.parent.resolve()
         workspace = tomllib.loads((product / "Cargo.toml").read_text())
         members = [product / "Cargo.toml"] + [

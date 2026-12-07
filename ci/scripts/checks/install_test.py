@@ -29,14 +29,14 @@ def manifest(path: Path, tools: str) -> None:
 
 
 def test_a_tool_two_products_declare_alike_is_refused(tmp_path) -> None:
-    manifest(tmp_path / "crates/b/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
-    manifest(tmp_path / "crates/a/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
+    manifest(tmp_path / "projects/b/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
+    manifest(tmp_path / "projects/a/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
     with pytest.raises(SystemExit):
         install.declared_crates(tmp_path, shared=[])
 
 
 def test_a_tool_the_root_declares_is_refused_in_a_product(tmp_path) -> None:
-    manifest(tmp_path / "crates/a/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
+    manifest(tmp_path / "projects/a/Cargo.toml", 'cargo-deny = { version = "0.20.2", locked = true }')
     with pytest.raises(SystemExit):
         install.declared_crates(tmp_path, shared=[install.Crate("cargo-deny", "0.20.2")])
 
@@ -47,9 +47,9 @@ def test_every_tool_is_declared_in_one_place() -> None:
 
 
 def test_the_installed_crates_are_read_from_cargo(monkeypatch) -> None:
-    listing = "cargo-deny v0.20.2:\n    cargo-deny\ntm v0.1.0 (/work/crates/tastemaker/cli):\n    tm\n"
+    listing = "cargo-deny v0.20.2:\n    cargo-deny\ntm v0.1.0 (/work/projects/tastemaker/cli):\n    tm\n"
     monkeypatch.setattr(install, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, listing, ""))
-    assert install.installed_crates() == {"cargo-deny": ("0.20.2", ""), "tm": ("0.1.0", "/work/crates/tastemaker/cli")}
+    assert install.installed_crates() == {"cargo-deny": ("0.20.2", ""), "tm": ("0.1.0", "/work/projects/tastemaker/cli")}
 
 
 def test_a_gh_extension_is_installed_pinned_only_when_missing_or_at_another_tag(monkeypatch) -> None:
@@ -84,7 +84,7 @@ def test_a_caret_pin_is_met_by_any_version_it_allows() -> None:
 
 
 def test_asymptote_is_the_version_the_root_asymptote_toml_pins(tmp_path) -> None:
-    (tmp_path / "asymptote.toml").write_text('asymptote = "9.9.9"\nmembers = ["crates/*"]\n')
+    (tmp_path / "asymptote.toml").write_text('asymptote = "9.9.9"\nmembers = ["projects/*"]\n')
     assert install.pinned("asymptote", tmp_path) == "9.9.9"
     (crate,) = [crate for crate in install.ROOT_CRATES if crate.name == "idiomatic-sh-asymptote"]
     assert (crate.version, crate.bins) == (install.pinned("asymptote"), ("asymptote",))
@@ -110,21 +110,21 @@ def test_every_command_a_check_runs_bare_is_installed_by_the_script() -> None:
     provided = set(install.TOOLS) | set(install.ARCHIVES) | {
         bin for crate in [*install.ROOT_CRATES, *install.declared_crates()] for bin in (crate.bins or (crate.name,))
     }
-    for manifest_path in [ROOT / "asymptote.toml", *sorted(ROOT.glob("crates/*/asymptote.toml"))]:
+    for manifest_path in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
         tools = tomllib.loads(manifest_path.read_text())["tools"]
         unknown = commands(tools) - provided - SYSTEM
         assert not unknown, f"{manifest_path.relative_to(ROOT)} runs {sorted(unknown)}, which nothing installs"
 
 
 def test_no_check_names_a_version_or_a_launcher() -> None:
-    for manifest_path in [ROOT / "asymptote.toml", *sorted(ROOT.glob("crates/*/asymptote.toml"))]:
+    for manifest_path in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
         text = " ".join(" ".join(tool.get(key, [])) for tool in tomllib.loads(manifest_path.read_text())["tools"] for key in ("run", "fix"))
         for pinned in ("==", "--from", "uvx", "cargo bin"):
             assert pinned not in text, f"{manifest_path.relative_to(ROOT)} names {pinned!r} in a run or fix line"
 
 
 def test_a_tool_s_unavailable_machines_are_read_from_its_manifest(tmp_path) -> None:
-    manifest(tmp_path / "crates/a/Cargo.toml", 'tool = { version = "0.1.0", unavailable = { x86_64-unknown-linux-gnu = "no Linux archive" } }')
+    manifest(tmp_path / "projects/a/Cargo.toml", 'tool = { version = "0.1.0", unavailable = { x86_64-unknown-linux-gnu = "no Linux archive" } }')
     (crate,) = install.declared_crates(tmp_path, shared=[])
     assert crate.unavailable == {"x86_64-unknown-linux-gnu": "no Linux archive"}
 
@@ -277,11 +277,11 @@ def test_a_python_tool_on_another_python_minor_is_reinstalled(monkeypatch) -> No
 
 
 def product(root: Path, name: str, version: str) -> Path:
-    """A product workspace at `crates/<name>` whose `cli` member is the package `idiomatic-sh-<name>` at the workspace's `version`."""
-    (root / f"crates/{name}/cli").mkdir(parents=True)
-    (root / f"crates/{name}/Cargo.toml").write_text(f'[workspace]\nmembers = ["cli"]\n\n[workspace.package]\nversion = "{version}"\n')
-    (root / f"crates/{name}/cli/Cargo.toml").write_text(f'[package]\nname = "idiomatic-sh-{name}"\nversion.workspace = true\n')
-    return root / f"crates/{name}/cli"
+    """A product workspace at `projects/<name>` whose `cli` member is the package `idiomatic-sh-<name>` at the workspace's `version`."""
+    (root / f"projects/{name}/cli").mkdir(parents=True)
+    (root / f"projects/{name}/Cargo.toml").write_text(f'[workspace]\nmembers = ["cli"]\n\n[workspace.package]\nversion = "{version}"\n')
+    (root / f"projects/{name}/cli/Cargo.toml").write_text(f'[package]\nname = "idiomatic-sh-{name}"\nversion.workspace = true\n')
+    return root / f"projects/{name}/cli"
 
 
 def test_a_tool_pinned_at_its_own_unreleased_tree_version_is_built_from_the_tree(tmp_path, monkeypatch) -> None:
@@ -331,4 +331,4 @@ def test_every_own_tool_is_found_in_the_tree() -> None:
     for crate in install.ROOT_CRATES:
         if crate.name.startswith(install.OURS):
             assert crate.name in tree, crate.name
-    assert tree["idiomatic-sh-asymptote"][0] == ROOT / "crates/asymptote/cli"
+    assert tree["idiomatic-sh-asymptote"][0] == ROOT / "projects/asymptote/cli"

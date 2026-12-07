@@ -1,6 +1,6 @@
 """The `changes` job's use case: the order of its steps over their ports, and nothing else.
 
-A pull request checks every product whose checks read a path it changes. Each path is a product's (`crates/<product>/...`),
+A pull request checks every product whose checks read a path it changes. Each path is a product's (`projects/<product>/...`),
 shared (`SHARED`: the workflows, the CI helpers, the tools, the toolchain and cargo configuration, the root's Tastemaker package
 and its definitions), or outside every product beside those (`ROOT_ONLY`: the root's documents and the configuration of its own
 checks). A change to a product's directory checks it and every product that reads it, closed over who reads whom: a product
@@ -39,21 +39,21 @@ if typing.TYPE_CHECKING:
 # What a workspace's tests read at run time beyond the packages cargo builds, each from the repository's top, swept by hand: a
 # test that reads a file no path dependency reaches is invisible to cargo metadata, so it is named here, with the code that reads it.
 RUN_TIME_READS = {
-    "crates/ryo": [
+    "projects/ryo": [
         # cli/tests/replay/rule_fixtures.rs:40,49 reads the root's Tastemaker package.
         "tastemaker",
     ],
     # cli/tests/replay/check.rs:325-356 checks a `git archive` of the repository's HEAD, and benchmark_fixture.rs:35-46 copies
     # every tastemaker.lock of the repository: tastemaker's tests read the whole tree.
-    "crates/tastemaker": [""],
+    "projects/tastemaker": [""],
     # cli/tests/replay reads the root's Tastemaker packages and the repository's tree through its fixtures: the whole tree.
-    "crates/asymptote": [""],
+    "projects/asymptote": [""],
     "tools/lints": [],
 }
 # The products whose tests read the whole tree at run time: every change, wherever its paths lie, checks them.
-WHOLE_TREE = tuple(product for product in PRODUCTS if "" in RUN_TIME_READS.get(f"crates/{product}", []))
+WHOLE_TREE = tuple(product for product in PRODUCTS if "" in RUN_TIME_READS.get(f"projects/{product}", []))
 
-# What every product's check reads outside `crates/`, each a top-level file or directory: a change to one checks every product.
+# What every product's check reads outside `projects/`, each a top-level file or directory: a change to one checks every product.
 # The workflows and CI helpers (`.github`, `ci`; ci/scripts/checks runs inside the products' clippy and api tools), the tools
 # the checks install and the dylint library (`tools`), the toolchain and cargo configuration (`rust-toolchain.toml`, `.cargo`,
 # `clippy.toml`, `rustfmt.toml`), the root's Tastemaker package, read by every product's tests (`tastemaker`), the root's
@@ -139,7 +139,7 @@ def place(path: str) -> str | None:
     """Where `path`, written from the repository's top, lies: the product whose directory holds it, or None for a path outside
     every product's directory, shared or not (`shared` tells them apart)."""
     top, _, rest = path.partition("/")
-    if top == "crates":
+    if top == "projects":
         product = rest.partition("/")[0]
         if product in PRODUCTS and "/" in rest:
             return product
@@ -156,8 +156,8 @@ def shared(path: str) -> bool:
 
 def run_time_named(product: str) -> frozenset[str]:
     """The other products whose directory, or a path inside it, `product`'s tests read at run time (`RUN_TIME_READS`)."""
-    named = RUN_TIME_READS.get(f"crates/{product}", [])
-    return frozenset(other for other in PRODUCTS if other != product and any(each.split("/")[:2] == ["crates", other] for each in named))
+    named = RUN_TIME_READS.get(f"projects/{product}", [])
+    return frozenset(other for other in PRODUCTS if other != product and any(each.split("/")[:2] == ["projects", other] for each in named))
 
 
 class UseCase:

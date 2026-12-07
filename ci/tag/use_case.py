@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
     from ci.tag.manifest.interface import Manifest
     from ci.tag.tags.interface import Tags
 
-# The products, each a workspace under `crates/<product>` released on its own.
+# The products, each a workspace under `projects/<product>` released on its own.
 PRODUCTS = ("ryo", "tastemaker", "asymptote")
 
 
@@ -48,7 +48,7 @@ class UseCase:
         for product in PRODUCTS:
             version = self.manifest.version(product, request.revision)
             if version is None:
-                raise Refused(f"crates/{product}/Cargo.toml declares no workspace version at {request.revision}")
+                raise Refused(f"projects/{product}/Cargo.toml declares no workspace version at {request.revision}")
             if not self.tags.exists(tag(product, version)):
                 released.append((product, version))
         if request.push:

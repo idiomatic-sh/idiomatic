@@ -13,7 +13,7 @@ def test_the_file_adapter_implements_the_port() -> None:
 
 
 def test_the_groups_are_the_ones_the_product_s_tools_declare(tmp_path) -> None:
-    manifest = tmp_path / "crates" / "ryo" / "asymptote.toml"
+    manifest = tmp_path / "projects" / "ryo" / "asymptote.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text('[[tools]]\nid = "fmt"\ngroup = "lint"\n\n[[tools]]\nid = "taplo"\ngroup = "lint"\n\n[[tools]]\nid = "heap"\ngroup = "memory"\n')
     assert FileManifest(tmp_path).groups("ryo") == frozenset({"lint", "memory"})

@@ -9,5 +9,5 @@ class Manifest(typing.Protocol):
     """The `manifest` step, done one way per adapter: a product's workspace version at a commit."""
 
     def version(self, product: str, revision: str) -> str | None:
-        """The workspace version `crates/<product>/Cargo.toml` declares at `revision`, or None when it has none there."""
+        """The workspace version `projects/<product>/Cargo.toml` declares at `revision`, or None when it has none there."""
         ...

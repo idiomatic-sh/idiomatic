@@ -29,7 +29,7 @@ def test_the_file_is_read_from_the_branch(monkeypatch) -> None:
 
     monkeypatch.setattr(subprocess, "run", run)
     assert GithubPlacement(Path("/repo")).read("ryo", "release-plz-ryo-1") == TEXT
-    assert calls == [(["gh", "api", "repos/{owner}/{repo}/contents/crates/ryo/tastemaker.toml?ref=release-plz-ryo-1"], Path("/repo"))]
+    assert calls == [(["gh", "api", "repos/{owner}/{repo}/contents/projects/ryo/tastemaker.toml?ref=release-plz-ryo-1"], Path("/repo"))]
 
 
 def test_the_file_is_committed_on_the_branch_over_the_blob_it_replaces(monkeypatch) -> None:
@@ -42,7 +42,7 @@ def test_the_file_is_committed_on_the_branch_over_the_blob_it_replaces(monkeypat
     monkeypatch.setattr(subprocess, "run", run)
     GithubPlacement(Path("/repo")).write("ryo", "release-plz-ryo-1", "new\n", "chore(ryo): release 0.1.3")
     assert calls[1] == [
-        "gh", "api", "--method", "PUT", "repos/{owner}/{repo}/contents/crates/ryo/tastemaker.toml",
+        "gh", "api", "--method", "PUT", "repos/{owner}/{repo}/contents/projects/ryo/tastemaker.toml",
         "-f", "message=chore(ryo): release 0.1.3",
         "-f", f"content={base64.b64encode(b'new' + bytes([10])).decode()}",
         "-f", "sha=blob",
