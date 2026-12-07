@@ -194,6 +194,10 @@ pub fn compare(
         "n={size} four-n={} blocks=2 pairs=7 divan-samples=31 statistic=median",
         u64::from(size) * 4
     )?;
+    writeln!(
+        output,
+        "Flat but noisy timings may be inconclusive; no package equivalence margin is assumed."
+    )?;
     let first = window(required, size, 1, &mut reference, &mut candidate, output)?;
     let second = window(required, size, 2, &mut reference, &mut candidate, output)?;
     let mut regressions = 0_usize;
