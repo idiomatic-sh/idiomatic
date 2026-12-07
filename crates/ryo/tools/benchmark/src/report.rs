@@ -28,7 +28,12 @@ fn nanoseconds(cell: &str) -> io::Result<f64> {
 }
 
 /// Parse the same finite N, 4N and relative growth values for printed and comparative reports.
-fn measurements(required: &[&str], table: &str, size: u32) -> io::Result<Vec<[f64; 3]>> {
+fn measurements(
+    required: &[&str],
+    table: &str,
+    size: u32,
+    sample_count: Option<u32>,
+) -> io::Result<Vec<[f64; 3]>> {
     let large_size = size
         .checked_mul(4)
         .filter(|_| size != 0)
@@ -70,6 +75,19 @@ fn measurements(required: &[&str], table: &str, size: u32) -> io::Result<Vec<[f6
         let median = cells
             .nth(1)
             .ok_or_else(|| io::Error::other("missing Divan median"))?;
+        if let Some(expected) = sample_count {
+            let samples = cells
+                .nth(1)
+                .ok_or_else(|| io::Error::other("missing Divan sample count"))?
+                .trim()
+                .parse::<u32>()
+                .map_err(io::Error::other)?;
+            if samples != expected {
+                return Err(io::Error::other(format!(
+                    "expected {expected} Divan samples, saw {samples}"
+                )));
+            }
+        }
         let cost = nanoseconds(median)? / f64::from(count);
         if sample.replace(cost).is_some() {
             return Err(io::Error::other(format!(
@@ -104,7 +122,7 @@ pub fn write(
     size: u32,
     output: &mut impl io::Write,
 ) -> io::Result<()> {
-    let results = measurements(required, table, size)?;
+    let results = measurements(required, table, size, None)?;
     for (name, [small, large, growth]) in required.iter().zip(results) {
         writeln!(
             output,
@@ -148,8 +166,8 @@ fn window(
             let current = candidate(31)?;
             (reference(31)?, current)
         };
-        let baseline = measurements(required, &original, size)?;
-        let measured = measurements(required, &current, size)?;
+        let baseline = measurements(required, &original, size, Some(31))?;
+        let measured = measurements(required, &current, size, Some(31))?;
         for (((name, observations), before), after) in required
             .iter()
             .zip(&mut windows)
