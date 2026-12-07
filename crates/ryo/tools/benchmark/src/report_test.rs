@@ -138,7 +138,7 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         }
     }
     let extra = format!("{baseline}\n{}", table("other", 256, 1024));
-    let error = crate::report::compare(
+    let unexpected = crate::report::compare(
         &["scan"],
         256,
         |_| Ok(extra.clone()),
@@ -146,9 +146,9 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect_err("extra reference subject must fail");
-    assert_ne!(error.to_string(), "growth comparison failed");
+    assert_ne!(unexpected.to_string(), "growth comparison failed");
     let invalid = baseline.replace("256 ns", "inf ns");
-    let error = crate::report::compare(
+    let nonfinite = crate::report::compare(
         &["scan"],
         256,
         |_| Ok(invalid.clone()),
@@ -156,7 +156,7 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect_err("nonfinite positive reference cannot yield a valid finite growth");
-    assert_eq!(error.to_string(), "invalid Divan median");
+    assert_eq!(nonfinite.to_string(), "invalid Divan median");
     let error = crate::report::compare(
         &["scan"],
         256,
