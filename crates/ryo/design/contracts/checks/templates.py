@@ -211,6 +211,7 @@ def question_resources(page, lines):
 
 def review_coverage(root):
     """Check visible obligations and local evidence links, never assign a review verdict."""
+    root = root.resolve()
     rubric = root / "REVIEW-CHECKLIST.md"
     shared_qa = root / "QA-DOCS.md"
     errors = []
@@ -221,6 +222,9 @@ def review_coverage(root):
     errors.extend(review_links(rubric, rubric_lines))
     expected = {root / name / "spec.md" for name in (*FOLDERS, "domain/measure", "templates")}
     discovered = set(root.rglob("spec.md"))
+    for unknown in sorted(discovered - expected):
+        errors.append(f"{unknown}: unassigned spec role")
+    canonical_resources = question_resources(rubric, rubric_lines)
     pages = expected | discovered | {root / name for name in SHARED_SPECS}
     pages.update(root.parents[1] / "tools" / tool / "README.md" for tool in ("benchmark", "profiler"))
     for page in sorted(pages):
@@ -238,7 +242,7 @@ def review_coverage(root):
         evidence = (page.with_name("qa.md") if page.name == "spec.md" and dossier not in ("templates", "domain/measure")
                     else shared_qa)
         # Keep common resources per question. The ownership and layout links depend on the package role.
-        resources = question_resources(rubric, rubric_lines)
+        resources = canonical_resources.copy()
         if len(resources) == 8:
             domain = dossier.startswith("domain/") and dossier != "domain/measure"
             if not domain:

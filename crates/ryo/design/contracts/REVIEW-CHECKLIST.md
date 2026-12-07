@@ -689,7 +689,7 @@ of the measuring concept's `constants.rs`, referenced at each emission), so its 
 | N39 | Compile time by unit | Before: read brief. Build: compile-unit timing receipts. |
 
 **N35.** Growth (P36), bench: each bench runs at N and 4N and prints `ns-per-element`, `ns-per-element-4n`,
-`growth-percent`, keyed by package, benchmark and measure. Compare both sizes against the same operations and workers.
+`growth-percent`, keyed by package, benchmark and measure. Compare timings at N and 4N and their growth against a reference run using the same operations, inputs and workers.
 Distinguish an observed timing from a judged regression. The current records and limits are described in
 [profiling §9.2](profiling.md#92-where-the-numbers-come-out).
 

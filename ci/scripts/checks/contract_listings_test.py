@@ -103,6 +103,12 @@ def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path)
         result = verdict()
         assert result.returncode == 1 and reason in result.stdout, result.stdout
     spec.write_text(original)
+    edge = contracts / "edges/sdk/spec.md"
+    contents = edge.read_text()
+    edge.write_text(contents.replace("#64-which-namespace-uses-which-crate-spec)", "#63-directories)"))
+    result = verdict()
+    assert result.returncode == 1 and "differ from their role" in result.stdout
+    edge.write_text(contents)
     (contracts / "domain/table/qa.md").unlink()
     result = verdict()
     assert result.returncode == 1 and "missing QA reference qa.md" in result.stdout
