@@ -13,6 +13,42 @@ const TABLE_OPERATIONS: [&str; 9] = [
     "inline_key/of",
 ];
 
+/// Preserve the original numeric records and distinguish collection from qualification.
+fn assert_collection(output: &[u8], expected: &str, subjects: &[&str]) {
+    let text = std::str::from_utf8(output).expect("UTF-8 report");
+    let numeric = text
+        .lines()
+        .filter(|line| line.contains(" ns-per-element="));
+    assert!(
+        numeric.eq(expected.lines()),
+        "original numeric records must match"
+    );
+    assert!(text.contains("Collection only."));
+    let rows: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("CHECK\t"))
+        .collect();
+    assert_eq!(rows.len(), subjects.len() * 2);
+    for subject in subjects {
+        for requirement in ["measurement-at-N", "measurement-at-4N"] {
+            assert!(rows.iter().any(|row| {
+                row.starts_with(&format!("CHECK\tPASS\t{subject}\t{requirement}\tmeasured "))
+            }));
+        }
+    }
+}
+
+/// Malformed observations can report the protocol failure but can never pass a requirement.
+fn assert_protocol_failure(output: &[u8]) {
+    let text = std::str::from_utf8(output).expect("UTF-8 failure report");
+    let checks: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("CHECK\t"))
+        .collect();
+    assert!(
+        matches!(checks.as_slice(), [row] if row.starts_with("CHECK\tFAIL\tperformance\tmeasurement-protocol\t"))
+    );
+}
 #[test]
 fn paired_and_invalid_measurements() {
     use std::fmt::Write as _;
@@ -29,7 +65,7 @@ fn paired_and_invalid_measurements() {
     }
     let mut output = Vec::new();
     write(&TABLE_OPERATIONS, &table, 256, &mut output).expect("complete paired medians");
-    assert_eq!(output, expected.as_bytes());
+    assert_collection(&output, &expected, &TABLE_OPERATIONS);
     for broken in [
         table.lines().skip(3).collect::<Vec<_>>().join("\n"),
         table.replacen("shape/from", "shape/columns", 1),
@@ -39,9 +75,9 @@ fn paired_and_invalid_measurements() {
         table.replacen("256 ns", "0 ns", 1),
     ] {
         let mut partial = Vec::new();
-        let error = write(&TABLE_OPERATIONS, &broken, 256, &mut partial)
+        let _error = write(&TABLE_OPERATIONS, &broken, 256, &mut partial)
             .expect_err("invalid benchmark table");
-        assert!(partial.is_empty(), "partial summary after {error}");
+        assert_protocol_failure(&partial);
     }
 }
 #[test]
@@ -62,7 +98,7 @@ fn paired_measure_probes_and_invalid_measurements() {
     let mut output = Vec::new();
     write(&OPERATIONS, TABLE, 4096, &mut output).expect("complete paired medians");
     let expected: String = ["bare_probe", "off_outcome", "off_probe"].map(|name| format!("{name} ns-per-element=1.000000 ns-per-element-4n=1.000000 growth-percent=0.000000\n")).concat();
-    assert_eq!(output, expected.as_bytes(), "one scaled row per operation");
+    assert_collection(&output, &expected, &OPERATIONS);
 
     let no_final_operation = TABLE.split("╰─ off_probe").next().expect("table prefix");
     for broken in [
@@ -83,9 +119,9 @@ fn paired_measure_probes_and_invalid_measurements() {
             .join("\n"),
     ] {
         let mut partial = Vec::new();
-        let error =
+        let _error =
             write(&OPERATIONS, &broken, 4096, &mut partial).expect_err("invalid benchmark table");
-        assert!(partial.is_empty(), "partial output after {error}");
+        assert_protocol_failure(&partial);
     }
 }
 
@@ -201,7 +237,10 @@ fn invalid_reference_never_qualifies() {
         &mut result,
     )
     .expect_err("the raw reference must contain the requested sample count");
-    assert_eq!(sample_count.to_string(), "expected 31 Divan samples, saw 3");
+    assert_eq!(
+        sample_count.to_string(),
+        "scan at 256: expected 31 Divan samples, saw 3"
+    );
     let invalid = baseline.replace("256 ns", "inf ns");
     let nonfinite = crate::report::compare(
         &["scan"],
@@ -211,7 +250,7 @@ fn invalid_reference_never_qualifies() {
         &mut result,
     )
     .expect_err("nonfinite positive reference cannot yield a valid finite growth");
-    assert_eq!(nonfinite.to_string(), "invalid Divan median");
+    assert_eq!(nonfinite.to_string(), "scan at 256: invalid Divan median");
     let error = crate::report::compare(
         &["scan"],
         256,
@@ -221,4 +260,102 @@ fn invalid_reference_never_qualifies() {
     )
     .expect_err("reference failure propagates");
     assert_eq!(error.to_string(), "broken reference");
+}
+
+#[test]
+fn qualifications_report_each_independent_requirement() {
+    let subjects = ["steady", "n-only", "four-n-only", "ratio-only", "uncertain"];
+    let reference = subjects.map(|subject| table(subject, 256, 1024)).join("\n");
+    let mut runs = 0_usize;
+    let mut output = Vec::new();
+    let error = crate::report::compare(
+        &subjects,
+        256,
+        |_| Ok(reference.clone()),
+        |_| {
+            runs += 1;
+            Ok([
+                table(subjects[0], 256, 1024),
+                table(subjects[1], 512, 1024),
+                table(subjects[2], 256, 2048),
+                table(subjects[3], 128, 1024),
+                table(subjects[4], 256, if runs <= 7 { 1100 } else { 1000 }),
+            ]
+            .join("\n"))
+        },
+        &mut output,
+    )
+    .expect_err("independent failures reject the package");
+    assert!(
+        error
+            .to_string()
+            .contains("3 reference regressions, 2 target misses, 1 inconclusive targets")
+    );
+    let text = String::from_utf8(output).expect("UTF-8 verdicts");
+    let checks: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("CHECK\t"))
+        .collect();
+    assert_eq!(checks.len(), 4 * subjects.len());
+    let expected = [
+        ["PASS", "PASS", "PASS", "PASS"],
+        ["FAIL", "PASS", "PASS", "PASS"],
+        ["PASS", "FAIL", "FAIL", "FAIL"],
+        ["PASS", "PASS", "PASS", "FAIL"],
+        ["PASS", "PASS", "PASS", "FAIL"],
+    ];
+    let requirements = [
+        "reference-at-N",
+        "reference-at-4N",
+        "reference-growth-with-slower-4N",
+        "absolute-scaling",
+    ];
+    for ((subject, verdicts), rows) in subjects
+        .into_iter()
+        .zip(expected)
+        .zip(checks.as_chunks::<4>().0)
+    {
+        for ((row, verdict), requirement) in rows.iter().zip(verdicts).zip(requirements) {
+            assert!(
+                row.starts_with(&format!("CHECK\t{verdict}\t{subject}\t{requirement}\t")),
+                "{row}"
+            );
+        }
+    }
+    assert!(text.contains(
+        "ratio-only\treference-growth-with-slower-4N\thigher ratio alone is inconclusive"
+    ));
+    assert!(text.contains("ratio-only\tabsolute-scaling\ttarget missed"));
+    assert!(text.contains("uncertain\tabsolute-scaling\tinconclusive"));
+}
+
+#[test]
+fn interrupted_confirmation_emits_no_success_verdicts() {
+    let reference = table("scan", 256, 1024);
+    let mut calls = 0_u8;
+    let mut output = Vec::new();
+    let error = crate::report::compare(
+        &["scan"],
+        256,
+        |_| Ok(reference.clone()),
+        |_| {
+            calls += 1;
+            if calls == 8 {
+                Err(std::io::Error::other("pricing failed\nsecond line"))
+            } else {
+                Ok(reference.clone())
+            }
+        },
+        &mut output,
+    )
+    .expect_err("missing confirmation");
+    assert!(error.to_string().starts_with("pricing failed"));
+    assert_protocol_failure(&output);
+    let text = String::from_utf8(output).expect("UTF-8 protocol failure");
+    assert!(
+        text.contains("block=1 pair=7 subject=scan"),
+        "retain complete raw observations"
+    );
+    assert!(text.contains("candidate block 2 pair 1: pricing failed\\nsecond line"));
+    assert!(!text.contains("qualification reference-regressions="));
 }

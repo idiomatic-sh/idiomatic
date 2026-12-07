@@ -1,5 +1,6 @@
 //! Validate the paired Divan medians before reporting per-element costs.
 
+use crate::suite::write_check;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -57,41 +58,55 @@ fn measurements(
                     "duplicate Divan operation {label}"
                 )));
             }
-            current = operations.get_mut(label);
+            current = operations.get_mut(label).map(|measures| (label, measures));
             continue;
         }
-        let pair = current
-            .as_deref_mut()
+        let (name, pair) = current
+            .as_mut()
             .ok_or_else(|| io::Error::other("missing Divan operation"))?;
-        let count = first.parse::<u32>().map_err(io::Error::other)?;
+        let count = first.parse::<u32>().map_err(|error| {
+            io::Error::other(format!(
+                "unexpected Divan row {label} after {name}: {error}"
+            ))
+        })?;
         let [small, large] = pair;
         let sample = if count == size {
             small
         } else if count == large_size {
             large
         } else {
-            return Err(io::Error::other(format!("unexpected batch size {count}")));
+            return Err(io::Error::other(format!(
+                "{name}: unexpected batch size {count}"
+            )));
         };
         let median = cells
             .nth(1)
-            .ok_or_else(|| io::Error::other("missing Divan median"))?;
+            .ok_or_else(|| io::Error::other(format!("{name} at {count}: missing Divan median")))?;
         if let Some(expected) = sample_count {
             let samples = cells
                 .nth(1)
-                .ok_or_else(|| io::Error::other("missing Divan sample count"))?
+                .ok_or_else(|| {
+                    io::Error::other(format!("{name} at {count}: missing Divan sample count"))
+                })?
                 .trim()
                 .parse::<u32>()
-                .map_err(io::Error::other)?;
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "{name} at {count}: invalid Divan sample count: {error}"
+                    ))
+                })?;
             if samples != expected {
                 return Err(io::Error::other(format!(
-                    "expected {expected} Divan samples, saw {samples}"
+                    "{name} at {count}: expected {expected} Divan samples, saw {samples}"
                 )));
             }
         }
-        let cost = nanoseconds(median)? / f64::from(count);
+        let cost = nanoseconds(median)
+            .map_err(|error| io::Error::other(format!("{name} at {count}: {error}")))?
+            / f64::from(count);
         if sample.replace(cost).is_some() {
             return Err(io::Error::other(format!(
-                "duplicate Divan sample at {count}"
+                "duplicate Divan sample for {name} at {count}"
             )));
         }
     }
@@ -99,16 +114,37 @@ fn measurements(
     for &name in required {
         let Some([Some(small), Some(large)]) = operations.remove(name) else {
             return Err(io::Error::other(format!(
-                "missing Divan measures for {name}"
+                "missing Divan measures for {name}: need sizes {size} and {large_size}"
             )));
         };
         let growth = 100.0_f64 * (large / small - 1.0_f64);
         if small <= 0.0_f64 || large <= 0.0_f64 || !growth.is_finite() {
-            return Err(io::Error::other("non-finite growth"));
+            return Err(io::Error::other(format!("{name}: non-finite growth")));
         }
         results.push([small, large, growth]);
     }
     Ok(results)
+}
+
+/// Report fixed-column protocol errors without turning partial measurements into successes.
+fn protocol<T>(
+    result: io::Result<T>,
+    stage: impl std::fmt::Display,
+    output: &mut impl io::Write,
+) -> io::Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            write_check(
+                output,
+                false,
+                "performance",
+                "measurement-protocol",
+                &format!("{stage}: {error}; no verdicts issued for the incomplete run"),
+            )?;
+            Err(error)
+        }
+    }
 }
 
 /// Writes one result for each operation after validating both sizes for every operation.
@@ -122,11 +158,33 @@ pub fn write(
     size: u32,
     output: &mut impl io::Write,
 ) -> io::Result<()> {
-    let results = measurements(required, table, size, None)?;
+    let results = protocol(
+        measurements(required, table, size, None),
+        "collection",
+        output,
+    )?;
+    writeln!(
+        output,
+        "Collection only. Run --compare-growth to check the reference and absolute scaling requirements."
+    )?;
     for (name, [small, large, growth]) in required.iter().zip(results) {
         writeln!(
             output,
             "{name} ns-per-element={small:.6} ns-per-element-4n={large:.6} growth-percent={growth:.6}"
+        )?;
+        write_check(
+            output,
+            true,
+            name,
+            "measurement-at-N",
+            &format!("measured {small:.6} ns per element"),
+        )?;
+        write_check(
+            output,
+            true,
+            name,
+            "measurement-at-4N",
+            &format!("measured {large:.6} ns per element"),
         )?;
     }
     Ok(())
@@ -160,14 +218,23 @@ fn window(
         })
         .collect();
     for pair in 1_u8..=7 {
-        let (original, current) = if (block + pair).is_multiple_of(2) {
-            (reference(31)?, candidate(31)?)
-        } else {
-            let current = candidate(31)?;
-            (reference(31)?, current)
+        let mut arm = |name: &str, result: io::Result<String>| {
+            let samples = result.and_then(|table| measurements(required, &table, size, Some(31)));
+            protocol(
+                samples,
+                format_args!("{name} block {block} pair {pair}"),
+                output,
+            )
         };
-        let baseline = measurements(required, &original, size, Some(31))?;
-        let measured = measurements(required, &current, size, Some(31))?;
+        let (baseline, measured) = if (block + pair).is_multiple_of(2) {
+            (
+                arm("reference", reference(31))?,
+                arm("candidate", candidate(31))?,
+            )
+        } else {
+            let measured = arm("candidate", candidate(31))?;
+            (arm("reference", reference(31))?, measured)
+        };
         for (((name, observations), before), after) in required
             .iter()
             .zip(&mut windows)
@@ -193,6 +260,62 @@ fn window(
         }
     }
     Ok(windows)
+}
+
+/// Emit the reference checks, including the growth-ratio gate conditional on slower 4N.
+fn reference_verdicts(
+    name: &str,
+    initial: &GrowthWindow,
+    confirmation: &GrowthWindow,
+    output: &mut impl io::Write,
+) -> io::Result<usize> {
+    let mut regressions = 0;
+    let mut slower_at_4n = false;
+    let requirements = [
+        "reference-at-N",
+        "reference-at-4N",
+        "reference-growth-with-slower-4N",
+    ];
+    for ((metric, requirement), ((before, current), (repeated, after))) in MEASURES
+        .into_iter()
+        .zip(requirements)
+        .zip(initial.costs.into_iter().zip(confirmation.costs))
+    {
+        let (verdict, reason) = if current > before && after > repeated {
+            if metric == "growth-percent" && !slower_at_4n {
+                writeln!(
+                    output,
+                    "inconclusive {name} growth-percent: higher ratio without a confirmed slower 4N cost"
+                )?;
+                (
+                    true,
+                    "higher ratio alone is inconclusive; slower 4N cost was not confirmed",
+                )
+            } else {
+                writeln!(
+                    output,
+                    "regression {name} {metric}: both blocks separate adversely from reference"
+                )?;
+                regressions += 1;
+                if metric == "ns-per-element-4n" {
+                    slower_at_4n = true;
+                }
+                (false, "both blocks confirm a regression")
+            }
+        } else {
+            (true, "no confirmed regression across both blocks")
+        };
+        write_check(
+            output,
+            verdict,
+            name,
+            requirement,
+            &format!(
+                "{reason}; reference-max/candidate-min={before:.6}/{current:.6}, confirmation={repeated:.6}/{after:.6}"
+            ),
+        )?;
+    }
+    Ok(regressions)
 }
 
 /// Compare N and 4N against a measured reference, then check the candidate's own cost per element.
@@ -222,43 +345,42 @@ pub fn compare(
     let mut misses = 0_usize;
     let mut inconclusive = 0_usize;
     for ((name, initial), confirmation) in required.iter().zip(first).zip(second) {
-        let mut slower_at_4n = false;
-        for (metric, ((before, current), (repeated, after))) in MEASURES
-            .into_iter()
-            .zip(initial.costs.into_iter().zip(confirmation.costs))
-        {
-            if current > before && after > repeated {
-                if metric == "growth-percent" && !slower_at_4n {
-                    writeln!(
-                        output,
-                        "inconclusive {name} growth-percent: higher ratio without a confirmed slower 4N cost"
-                    )?;
-                } else {
-                    writeln!(
-                        output,
-                        "regression {name} {metric}: both blocks separate adversely from reference"
-                    )?;
-                    regressions += 1;
-                    if metric == "ns-per-element-4n" {
-                        slower_at_4n = true;
-                    }
-                }
-            }
-        }
+        regressions += reference_verdicts(name, &initial, &confirmation, output)?;
         let (low, high) = initial.growth;
         let (repeat_low, repeat_high) = confirmation.growth;
-        let status = if high <= 0.0_f64 && repeat_high <= 0.0_f64 {
-            "observed"
+        let (status, verdict, reason) = if high <= 0.0_f64 && repeat_high <= 0.0_f64 {
+            (
+                "observed",
+                true,
+                "all candidate growth observations were nonpositive",
+            )
         } else if low > 0.0_f64 && repeat_low > 0.0_f64 {
             misses += 1;
-            "miss"
+            (
+                "miss",
+                false,
+                "target missed; all candidate growth observations were positive",
+            )
         } else {
             inconclusive += 1;
-            "inconclusive"
+            (
+                "inconclusive",
+                false,
+                "inconclusive; the two blocks did not establish nonpositive growth",
+            )
         };
         writeln!(
             output,
             "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
+        )?;
+        write_check(
+            output,
+            verdict,
+            name,
+            "absolute-scaling",
+            &format!(
+                "{reason}; growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
+            ),
         )?;
     }
     writeln!(
