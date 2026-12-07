@@ -360,12 +360,12 @@ fn interrupted_confirmation_emits_no_success_verdicts() {
 fn two_percent_requires_all_fourteen_and_keeps_reference_checks() {
     for (first, last, split, original, target, reference_regression) in [
         ("4.691999 ns", "4.691999 ns", 14, 8, "observed", false),
-        ("4.692 ns", "4692 ps", 14, 8, "observed", false),
+        ("4.692 ns", "4692 ps", 7, 8, "observed", false),
         ("4.692001 ns", "4.692001 ns", 14, 8, "miss", false),
         ("6 ns", "6 ns", 14, 8, "miss", false),
-        ("4.692 ns", "0.004692001 µs", 1, 8, "inconclusive", false),
+        ("4.692 ns", "0.004692001 µs", 13, 8, "inconclusive", false),
         ("6 ns", "4.692 ns", 7, 8, "inconclusive", false),
-        ("4.692 ns", "4.6920e-3 µs", 14, 4, "observed", true),
+        ("4.692 ns", "4.6920e-3 µs", 7, 4, "observed", true),
     ] {
         let mut calls = 0_u8;
         let mut output = Vec::new();
