@@ -705,3 +705,13 @@ are measured at the calling service's point.
 | main's `Elements` compared by name only | none | main's 36 functions were a per-element model of the old reader; the listing is the tip's (mechanisms.md M43) |
 | resolved tree calls | builder | Adapt kind_codes in finish/file_version.rs:32, walk/numbered.rs:151,256 and parse fixtures frozen.rs:191,198,209, routes.rs:114,201 and walked.rs:48,52,119,123. Adapt tree is_token in walked.rs:52, numbered.rs:310, HTML adapter_test.rs:95 and Markdown projection.rs:18,74 and walk_test.rs:82. Keep the executor kind_codes(run) map and language-local Leaf helpers. |
 | file screen effect outside Python | gate | TypeScript and Rust effects are unmeasured; hold build 139 cells (upgrades.md §1.6). |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

@@ -668,3 +668,13 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 | Whether plan's `Crossing.bound` prefers `KeyedBy` where build 139's `domain_steps` reads `Partition.domains` before `reach` | domain/plan | decision 12 reads either; a crossing bounded only `BelowAncestorDomain` gives no domain step, as build 139 ignores `ancestor_domains` there |
 | The bodies of `pair_summary/exact.rs` and the witness evaluator were not read line by line | builder | the crate moves them unchanged; the tests of section 6 cover them |
 | No `tm check` was run on a skeleton | integrator | runs at join (brief S9) |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

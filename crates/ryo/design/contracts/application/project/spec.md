@@ -717,3 +717,13 @@ closed rules against the answer and instruction gates with the shared project ta
 | sealing the public traits against outside implementations | spec bead ryo-fmx3.1.13.23.4.171.15 | external spread and budget implementations use the public port methods |
 | no figure in this spec was re-measured | build bead ryo-fmx3.1.13.23.5.14 | perf rows 4, 7 and 23 are quoted from perf-gains.tsv; the gate measures them |
 | `FileRefusal::Relation` carries `PartialCause` where build 133 had `AbsenceCause` | application/execute | settled on execute's sheet |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

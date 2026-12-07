@@ -203,3 +203,16 @@ Current verdict: **PASS**.
 | 4 | FAIL |  |
 | 4b | PASS |  |
 | 4c | PASS |  |
+
+## Current review evidence
+
+Append one dated round per reviewed shared document or successor tool. Preserve the rounds above. Record the scope,
+revision and reviewer, then give each applicable QA1–QA8 item its command or deciding source and result. Link review
+comments, fixes, failing controls and verified reruns. Identify obligations due at a later join with their owner and
+bead. A result from an older revision does not certify the current one.
+
+| Successor | Evidence owner |
+| --- | --- |
+| Standalone instrumentation (supersedes domain/measure) | The shared utility’s independent packaged-client, API, recorder and Off cost proofs in its [package checklist](../../../../tools/instrumentation/README.md#qa-checklist). |
+| Ryo benchmark tool | The [typed replay runner](../../tools/benchmark/README.md#qa-checklist), capture verification, sample boundaries and package-owned real workloads. |
+| Ryo profiler tool | The [profiler](../../tools/profiler/README.md#qa-checklist), worker attribution and reference invocation. Record full engine coverage at the linked-program join. |

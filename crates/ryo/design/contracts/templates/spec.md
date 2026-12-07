@@ -14,6 +14,10 @@
        contain no benchmark rules. Keep packs, cases and references in tools/ or languages/*/benchmarks/.
      Delete these comments when filling the template. -->
 
+<!-- Domain dossiers and the execute pilot start with the exact crate directory structure. Domain ownership
+and suite migration details belong within that section. Execute includes its test placement audit there and its
+component replay and whole-program proof in 9.1 and 9.2. -->
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -190,3 +194,14 @@ Places with deliberately no point (per cell, row, element or token): list them.
 | Item | Owner | Why it is open |
 |---|---|---|
 | None. | | |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+<!-- When instantiating the template, set the two links relative to the dossier and target its own qa.md. -->
+Apply the [accepted feedback rubric](../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](../QA-DOCS.md#current-review-evidence).

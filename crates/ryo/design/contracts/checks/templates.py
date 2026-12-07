@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""templates.py [CONTRACTS_DIR] [--strict] [--plant]: every crate's spec.md and brief.md follow the two permanent forms,
+"""templates.py [CONTRACTS_DIR] [--strict] [--plant] [--qa]: every crate's spec.md and brief.md follow the two permanent forms,
 templates/spec.md and templates/brief.md (bead ryo-fmx3.1.13.23.4.171.2; owner: "NO SNOWFLAKES"). Prints one line per
 deviation and nothing when clean (exit 1 on a deviation, 0 when clean).
+
+`--qa` checks just the review obligations, rubric IDs and evidence links. The normal run also applies this check.
 
 For every crate folder (decisions.py's FOLDERS, less the dropped inbound/describe):
 - no spec.md yet (the rewrite is in progress): one diagnostic and a failing status;
@@ -16,14 +18,15 @@ For every crate folder (decisions.py's FOLDERS, less the dropped inbound/describ
 `--plant` checks a known-good pair (the templates themselves, filled with a name) prints nothing, then plants one fault of
 each class in memory and prints the classes it did not catch (exit 1 on a miss)."""
 import os, re, sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from spec_sections import headings, visible
+from spec_sections import headings, section, visible
 import done_when
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-from contract_folders import ACTIVE as FOLDERS
+from contract_folders import ACTIVE as FOLDERS, FOLDERS as CATALOG
 LABELS = ["BEAD", "WORKTREE", "BRANCH", "PR BASE", "CRATE"]
 ITEMS = ["6. PROFILE", "9. DONE WHEN:", "10. DO NOT:"]
 CHECKS_HEADING = re.compile(r"^`### (Builder|Integrator) checks\b.*` is missing$")
@@ -92,12 +95,28 @@ def check_brief(where, form, page, out):
             out.append(f"{where}:{n}: item line `{item}` is under `{under}`, want `{want[item][0][1]}`")
 
 
+def spec_order(crate, form, page):
+    """Apply the approved domain and execute pilot sections in their prescribed positions."""
+    if not (crate.startswith("domain/") or crate == "application/execute"):
+        return form
+    subject = crate.rsplit("/", 1)[1].capitalize()
+    layout = [f"## {subject} crate directory structure"]
+    if crate == "application/execute":
+        layout.append("### Execute test placement audit for review")
+        form = form.replace("## 10. Decisions", "### 9.1 Component replays\n### 9.2 Whole-program proof\n## 10. Decisions")
+    else:
+        titles = {heading for _, heading in headings(page)}
+        layout.extend(title for title in ("### Source role ownership", "### Package suites and migration")
+                      if title in titles)
+    return form.replace("## 0. Beads", "\n".join([*layout, "## 0. Beads"]))
+
+
 def check(crate, spec_form, brief_form, spec, brief, out, strict_pending):
     if spec is None:
         out.append(f"{crate}: pending (no spec.md)")
         return strict_pending
     before = len(out)
-    compare(f"{crate}/spec.md", spec_form, spec, out)
+    compare(f"{crate}/spec.md", spec_order(crate, spec_form, spec), spec, out)
     if brief is None:
         out.append(f"{crate}: no brief.md")
     else:
@@ -149,22 +168,77 @@ def plant(spec_form, brief_form):
     return 1 if missed else 0
 
 
+
+CHECKLIST = "## QA checklist"
+REVIEW_GROUPS = ("QA1–QA2", "QA3–QA4", "QA5–QA6", "QA7–QA8")
+SHARED_SPECS = ("BUILD.md", "PATTERN.md", "tooling-ownership.md", "profiling.md", "mechanisms.md",
+                "levers.md", "tm-entries.md", "dataflow.md", "gate-nocopy.md", "gate-outcome.md", "upgrades.md")
+
+
+def review_coverage(root):
+    """Check visible obligations and local evidence links, never assign a review verdict."""
+    rubric = root / "REVIEW-CHECKLIST.md"
+    shared_qa = root / "QA-DOCS.md"
+    errors = []
+    expected = {root / name / "spec.md" for name in (*FOLDERS, "domain/measure", "templates")}
+    discovered = set(root.rglob("spec.md"))
+    pages = expected | discovered | {root / name for name in SHARED_SPECS}
+    pages.update(root.parents[1] / "tools" / tool / "README.md" for tool in ("benchmark", "profiler"))
+    for page in sorted(pages):
+        if not page.is_file():
+            errors.append(f"{page}: missing contract")
+            continue
+        text = page.read_text(encoding="utf-8")
+        lines = section(text, CHECKLIST)
+        if sum(title == CHECKLIST for _, title in headings(text)) != 1:
+            errors.append(f"{page}: expected one visible QA checklist")
+        ids = [match[1] for line in lines if (match := re.match(r"^- \[ \] (QA\d+–QA\d+) ", line))]
+        if ids != list(REVIEW_GROUPS):
+            errors.append(f"{page}: missing, reordered or pre-checked review obligations")
+        dossier = str(page.parent.relative_to(root)) if page.is_relative_to(root) else ""
+        evidence = (page.with_name("qa.md") if page.name == "spec.md" and dossier not in ("templates", "domain/measure")
+                    else shared_qa)
+        for target, anchor in ((rubric, "accepted-feedback-review"),
+                               (evidence, "" if evidence != shared_qa else "current-review-evidence")):
+            href = os.path.relpath(target, page.parent) + ("#" + anchor if anchor else "")
+            if not any(f"]({href})" in line for line in lines) or not target.is_file():
+                errors.append(f"{page}: missing QA reference {href}")
+    if rubric.is_file():
+        ids = re.findall(r"^\| (QA\d+) \|", "\n".join(line for _, line in visible(rubric.read_text())), re.M)
+        if ids != [f"QA{n}" for n in range(1, 9)]:
+            errors.append(f"{rubric}: missing or repeated review IDs")
+    for page, heading in ((rubric, "### Accepted feedback review"), (shared_qa, "## Current review evidence")):
+        if not page.is_file() or heading not in (title for _, title in headings(page.read_text())):
+            errors.append(f"{page}: missing QA anchor {heading}")
+    # The standalone package must be independently usable without a Ryo checkout or Ryo evidence links.
+    utility = root.parents[3] / "tools/instrumentation/README.md"
+    local = section(utility.read_text(), CHECKLIST) if utility.is_file() else []
+    for proof in ("checks/isolated.py", "checks/off.py"):
+        if not any(f"]({proof})" in line for line in local) or not (utility.parent / proof).is_file():
+            errors.append(f"{utility}: missing package-local proof {proof}")
+    return errors
+
+
 def main():
     spec_form = read(os.path.join(ROOT, "templates", "spec.md"))
     brief_form = read(os.path.join(ROOT, "templates", "brief.md"))
     if "--plant" in sys.argv:
         return plant(spec_form, brief_form)
-    out, failed = [], False
-    from pathlib import Path
+    out = review_coverage(Path(ROOT).resolve())
+    failed = bool(out)
+    if "--qa" in sys.argv:
+        for line in out:
+            print(line)
+        return int(failed)
     start = read(os.path.join(ROOT, "START.md")) or ""
     indexed = re.findall(r"<td><code>([\w/-]+)</code></td>", start)
-    if indexed != list(FOLDERS):
+    if indexed != [folder for folder in CATALOG if folder != "inbound/describe"]:
         out.append("START.md: contract folders differ from the active decision inventory")
         failed = True
     present = {str(path.parent.relative_to(ROOT)) for name in ("sheet.md", "spec.md")
                for path in Path(ROOT).rglob(name)} - {"templates", "inbound/describe"}
-    if present != set(FOLDERS):
-        out.append(f"active sheets/specs differ from inventory: {sorted(present ^ set(FOLDERS))}")
+    if present != set(FOLDERS) | {"domain/measure"}:
+        out.append(f"active sheets/specs differ from inventory: {sorted(present ^ (set(FOLDERS) | {"domain/measure"}))}")
         failed = True
     for folder in FOLDERS:
         if not Path(ROOT, folder, "sheet.md").is_file():

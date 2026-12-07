@@ -116,8 +116,9 @@ from the first step. Follow upgrades.md on a conflict and record the precise aff
    NOT MEASURED AT A POINT: <per cell / row / element / token places>
    SWAPPABLE PARTS: <every injected replaceable part in spec section 9 and its constructor>
    OWNS: <phase keys, named outcomes, node events and fields, stderr record and process-contract test>
-   BENCH: <registered bench path for every public use case and service method via new, Off and local test data>
-   Use the public constructor. Run at N and 4N. Expect ns-per-element, ns-per-element-4n and growth-percent.
+   BENCH: <each covered source role, matching suite and typed replay case, immutable real input, independent answer>
+   Construct the workload with its required capabilities. For an assigned growth gate, run at N and 4N. Expect
+   ns-per-element, ns-per-element-4n and growth-percent.
    LANDING GATE: <step point> +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff
    DONE WHEN: I3, I4
    MAY IMPORT: <copy sheet IMPORTS including none; language crates use the language re-export of Instruments>
@@ -165,7 +166,7 @@ each benchmark to the listing item reached and the comparison. For G2 name the k
 
 9. DONE WHEN:
 
-### Builder checks on the crate PR head
+### Builder checks on the actual crate PR head
 
 Apply BUILD.md §2.2 in the contracts root to the real package and affected migrated
 consumers. Generated stubs exercise pending interface composition in the separate fit probe.

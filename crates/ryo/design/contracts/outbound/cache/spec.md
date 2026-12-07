@@ -558,3 +558,13 @@ on it is per row or element.
 | hono, vite, ripgrep, clap one edit on K | integrator (gate window) | collect matched floors |
 | hono, vite, ripgrep, clap warm rerun (b139 7.0 / 14.0 / 4.9 / 5.6 ms) | integrator (gate window) | K has historical observations; measure matched floors |
 | 5e10c3cbd's store (0.69 MB Django) and one edit (154 ms) | none | best measured, not restored: they replayed cross-file findings (decision 5) |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

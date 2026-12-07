@@ -372,3 +372,13 @@ or lint suppression. No crate has a test-only feature. Builders touch their assi
 whole-file moves, extract pinned ranges for splits and rewrites, create new destinations and leave retired sources
 for coordinated cleanup. Compare changes with the union in step 4. No builder edits shared manifests, other crates,
 contracts, CI or main. No builder merges a PR or deletes with a glob.
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](QA-DOCS.md#current-review-evidence).

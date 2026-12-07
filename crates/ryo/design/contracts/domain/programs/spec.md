@@ -57,7 +57,7 @@ The first tree is the package inventory. Use the [domain role rules](../../PATTE
 for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
 
 
-### Package test and replay migration
+### Package suites and migration
 
 Apply the following destination overrides when consuming [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv).
 Carry the remaining source and role-local tests to their listed paths.
@@ -773,3 +773,13 @@ there is no landing-gate line; the crate owns profile measure P38 (per-rule comp
 | Per-rule typing and non-Python start-up | plan, programs, lint | Measure remaining typing against 103 ms. TypeScript and Rust start-up are unsplit by cause. |
 | Shared-set coverage | execute, programs | TypeScript and Rust ten-worker gains and cross-file sharing beyond the prototype are unmeasured. Hold the non-Python cells. |
 | Layered dictionary and shared constants | symbols, operators | Outside section 4's measured set; workers copy the seed and keep constant tables private. |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

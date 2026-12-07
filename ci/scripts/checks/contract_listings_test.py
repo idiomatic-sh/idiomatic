@@ -62,3 +62,46 @@ def test_root_alias_requires_a_signed_neutral_type(tmp_path):
     assert "instrumentation::Imaginary" in result.stdout and "ryo_demo::Label" in result.stdout
     missing = check_listing(tmp_path, "check-types.py", valid.replace(" as Label", ""))
     assert missing.returncode == 1 and "ryo_demo::Label" in missing.stdout
+
+
+def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path):
+    """Exercise the registered template checker on the complete current catalog and three broken controls."""
+    import shutil
+
+    root = CHECKS.parent
+    repository = root.parents[3]
+    clone = tmp_path / "checkout"
+    inputs = set(root.rglob("*.md")) | set(CHECKS.glob("*.py"))
+    for tool in ("benchmark", "profiler"):
+        inputs.add(repository / "crates/ryo/tools" / tool / "README.md")
+    standalone = repository / "tools/instrumentation"
+    inputs.update(standalone / item for item in ("README.md", "checks/isolated.py", "checks/off.py"))
+    for source in inputs:
+        copy = clone / source.relative_to(repository)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, copy)
+    contracts = clone / root.relative_to(repository)
+    command = [sys.executable, contracts / "checks/templates.py", "--qa"]
+
+    def verdict():
+        return subprocess.run(command, capture_output=True, text=True, check=False)
+
+    result = verdict()
+    assert result.returncode == 0, result.stdout
+    spec = contracts / "domain/table/spec.md"
+    original = spec.read_text()
+    for broken, reason in [
+        (original.replace("## QA checklist", "## Old review"), "expected one visible QA checklist"),
+        (original.replace("- [ ] QA3–QA4", "- [x] QA3–QA4"), "pre-checked review obligations"),
+        (original.replace("](qa.md)", "](../symbols/qa.md)"), "missing QA reference qa.md"),
+    ]:
+        spec.write_text(broken)
+        result = verdict()
+        assert result.returncode == 1 and reason in result.stdout, result.stdout
+    spec.write_text(original)
+    (contracts / "domain/table/qa.md").unlink()
+    result = verdict()
+    assert result.returncode == 1 and "missing QA reference qa.md" in result.stdout
+    (clone / "tools/instrumentation/checks/off.py").unlink()
+    result = verdict()
+    assert result.returncode == 1 and "missing package-local proof checks/off.py" in result.stdout

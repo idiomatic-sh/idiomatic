@@ -536,7 +536,7 @@ OUTDIR is the judged image directory and PRICE_COMPARE_TAG the paired price-line
 benchmark REFERENCE_MANIFEST from profiling.md §9.4.
 Run I11/I12 in one shell.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

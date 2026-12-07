@@ -1270,3 +1270,13 @@ store-owned batched traversal; fastapi did not clear its noise check.
 | `RunCounts` | builder | it is a run counter kept as build 139 keeps `total_runs`, not profiling code |
 | M39: whether every `Need` and `Domain` of build 139's summary maps onto `StepSummary` | application/screen | the screen sheet's open claim (screen/sheet.md section 11) |
 | main's comparison case rows against build 139's arms (decision 14) | builder | not run: which rows build 139's f64 arms answer otherwise is found when they are restated |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

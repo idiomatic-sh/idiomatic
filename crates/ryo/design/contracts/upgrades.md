@@ -706,3 +706,13 @@ Section 0.3. The text stays general: no rule-shaped fact, no named relation adde
 Record each landed upgrade, measured effect, target and verdict. Only diagnostic residuals in §§2.6, 3.6, 5.6, 6.6
 and 7.6 may remain. Rerun invalid windows. A floor breach fails landing. Each missed outcome is OWED with its own
 performance bead. A diagnostic remainder cannot close an undelivered upgrade.
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](QA-DOCS.md#current-review-evidence).

@@ -440,3 +440,13 @@ instructions and cycles are supported and cycles are nonzero.
 | I001 evaluation remainder | builder | Named import relations need an owner decision; keyed joins and prepared regex remain general levers. Record the measured remainder if the text falls short. |
 | dagster and the TypeScript and Rust references against the restored inputs | integrator | only fastapi, django and pandas were re-run |
 | why each of the three failing benchmark tests fails (decision 6) | builder | not traced; the fix is not designed here |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

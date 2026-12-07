@@ -542,3 +542,13 @@ read's stability check, `agree` (per element); `FileBytes::bytes` (per element).
 | lint's content grouping keyed on `FileVersion.bytes` plus permission and environment, as `check_session.rs:799` does | inbound/lint | argued from the code, not tried |
 | A dotted-path memo across files in a language | gate | No run-lived language state is agreed. Record residual physical lookup instructions (upgrades.md §5.6). |
 | `tm check` and a compile of the draft lines | the build | not run at drafting |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

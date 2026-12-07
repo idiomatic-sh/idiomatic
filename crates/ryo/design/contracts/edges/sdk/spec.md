@@ -390,3 +390,13 @@ A failed preparation leaves the fault for the file that reaches the node. Execut
 | How `edges-apart` passes today while the command line depends on the SDK | edges/cli | not checked; after the build the command line composes inbound/lint and drops the SDK |
 | Remaining start-up typing cost and TS/Rust split by cause | lint, plan | upgrades.md §3.6 leaves both measurements open |
 | Shared preparation on TypeScript, Rust and cross-file rules | execute | Hold the TypeScript and Rust ten-worker floors. Cross-file sharing beyond the prototype remains unmeasured (upgrades.md §4.6). |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

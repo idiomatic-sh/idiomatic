@@ -376,3 +376,13 @@ rust, one project job (per element). These are measured out of process by crate.
 | the six languages without a gate image | the build | measured only through their provider bench; no instruction count taken |
 | `tm check` on the nine | the build | verify source placements and complete Tastemaker results at integration |
 | the hot functions split for `too_many_lines` (python's field and schedule walkers, the schema tables; typescript's `held`, `project`; rust's `kind_of`) | the build | the G1 line of each crate holds the cost; not measured at drafting |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

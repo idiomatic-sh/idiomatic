@@ -1116,6 +1116,12 @@ def write_md(path, counts):
         parts += ["| Item | Owner | Why it is open |", "|---|---|---|"] + [f"| {k}: {t.replace('|', chr(92) + '|')} | contracts | a failing check |" for k, t in FAILS]
     else:
         parts += ["| Item | Owner | Why it is open |", "|---|---|---|", "| None. | | |"]
+    # This is a generated spec. Carry the same closing review section as the other shared contracts.
+    with open(os.path.join(ROOT, "templates", "spec.md"), encoding="utf-8") as template:
+        checklist = template.read().split("## QA checklist\n", 1)[1]
+    checklist = "\n".join(line for line in checklist.splitlines() if not line.startswith("<!--"))
+    parts.extend(["", "## QA checklist", checklist.replace("(../REVIEW-CHECKLIST.md", "(REVIEW-CHECKLIST.md")
+                  .replace("(../QA-DOCS.md", "(QA-DOCS.md").rstrip()])
     import textwrap
     out, code = [], False
     for line in "\n".join(parts).split("\n"):   # prose wrapped at 120 (markdownlint MD013); tables and code kept whole

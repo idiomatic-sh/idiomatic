@@ -85,7 +85,7 @@ The first tree is the package inventory. Use the [domain role rules](../../PATTE
 for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
 
 
-### Package test and replay migration
+### Package suites and migration
 
 Apply the following destination overrides when consuming [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv).
 Carry the remaining source and role-local tests to their listed paths.
@@ -1131,3 +1131,13 @@ program. P38 covers plan. Benchmarks owns the per-rule compile and case times in
 | an observation's kinds follow from its producer's plan in the same lowering | domain/plan | argued, not checked |
 | no `tm check` on a skeleton of the crate | integrator | nominal-type rules may object to `Box<[u8]>` and the context table's carried shape |
 | inline `path:line` references in sheet prose | domain/plan | read by hand once, not script-checked; the `@rev:path:line` quotes are script-checked |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

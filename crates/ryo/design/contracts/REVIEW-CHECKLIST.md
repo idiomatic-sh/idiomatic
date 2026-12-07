@@ -144,7 +144,9 @@ Why: "optional is moronic"; "no public contracts have plain types".
 | B4 | Complete public shapes | Before: read listing and probe opaque values. Build: compare rustdoc. |
 | B5 | Layout-independent signatures | Before: read and probe. Build: run backend contract cases. |
 
-**B1.** No `Option` is public anywhere (each is two methods, a named enum, or a port not called).
+**B1.** Product listings follow the signed no-public-Option rule. Require ordinary inputs, and name states that callers
+must distinguish. An external wire format may omit a field when omission has a documented meaning. Decode that
+meaning at the boundary and test missing, invalid and present inputs (QA3).
 
 **B2.** No bare primitives: no str/String, integers, floats, bool, char, tuples, `&[u8]` in public signatures or
 fields. Use named newtypes instead.
@@ -219,16 +221,17 @@ edge places no `nu-hex`). For benchmarks follow benchmarks/spec.md section 2 and
 section 5: tools/benchmark, tools/benchmark_contracts, tools/profile_tools, crates/ryo/benchmarks/lint_images, the
 language linter benches and crates/tastemaker/benchmarks/project/live.
 
-**D2.** Every destination path in `moves.tsv` and every file in the sheet's section 5t Files list is a concept
-directory plus a primitive file name (`interface.rs`, `service.rs`, `types.rs`, `value.rs`, `constants.rs`,
-`errors.rs`, `item.rs`, `fixtures.rs` and `fixtures/`, `*_test.rs` and, outside `domain/`, the nu-hex and edge spec
-roles), the crate root, a manifest, or a `<dir>.rs` module file beside its directory that the sheet shows holding
-only `mod` lines. For domain package tests and benchmarks use the additional paths in the
+**D2.** Match each effective destination in moves.tsv and the package tree to a positive role in its applicable
+spec. For domain sources, concept directories contain the approved role files (including schema, types, service,
+interface and declared constants where applicable); module shells declare the prescribed modules. Nu-hex and edge
+packages use the roles in their own placements. Historical source basenames in the move ledger do not define
+roles. For domain package tests and benchmarks use the additional paths in the
 [domain test suites](PATTERN.md#domain-test-suites). Check each applicable Cargo root and its suite wiring
 against the TM placement. Independently verify that Cargo ran the expected named tests under each target.
 Run allocation cases serially with fresh profiler state. Keep the crate's native UI and BDD checks.
 
-**D3.** Each concept declares its trait in `interface.rs`. A local implementation lives in `service.rs`. A
+**D3.** When a concept requires a shared interface, declare its trait in `interface.rs` and implement local
+behavior in `service.rs`. Keep plain records free of caller-specific behavior. A
 contract-only concept has no local service: table declares StoreFactory and outbound/store implements it. Domain has
 no I/O.
 
@@ -279,8 +282,9 @@ Why: keep the performance wins.
 upgrades.md sections 0–7 with the first move: winning revision and range, destination, listing item, test, measured
 target and retained gains for each assigned crate.
 
-**F2.** Hot data stays in the store: readers borrow, cursors are Copy, no owned cell lists outside `store`/`table`,
-no per-cell crossing or `dyn`.
+**F2.** Keep stored tables in place. Readers borrow, cursors are Copy, and inner loops use static dispatch.
+For an explicit transfer of owned columns, verify the receiving adapter adopts translated vectors, preserves original
+and constant columns and does not allocate per row. Check the actual crossings and allocations.
 
 **F3.** Allocation and crossing tests are listed wherever the crate touches hot data.
 
@@ -749,11 +753,11 @@ clocks nor METER records.
 | N58 | Withdrawn profiling designs | Before: profiling.py static and listing review. |
 | N59 | Complete profile evidence | Before: read brief. Build: matrix, raw artifacts and point evidence. |
 
-**N49.** Instruments in every service: for each applicable measured service, every public constructor of a service,
-adapter or use-case implementation whose interface is CROSSED per file, step, worker or request (`Stores::new`, the
-adapters' factories, every `<Name>UseCaseImpl::new`) takes `I: instrumentation::Instruments` (form A) or
+**N49.** For each service that owns a measurement, its public constructor (or the constructor of its enclosing
+adapter or use-case) binds its required instruments at the lifetime of the observation. It takes `I:
+instrumentation::Instruments` (form A) or
 `E::Instruments` (form B), generic, never `dyn`, never built inside the crate. A `..Service::new` without it is
-named under the brief's NOT MEASURED AT A POINT with its per-element reason.
+named under the brief's NOT MEASURED AT A POINT with its applicable scope. Pure operations take only their inputs.
 
 **N50.** Typed points: for a crate with measured points, the listing has the crate's `<Crate>Point` enum (types.rs)
 and its `From<<Crate>Point> for PointName`. The brief's POINTS line names each with its stable name. No `PointName(`
@@ -771,8 +775,9 @@ one line. Trace the source, crossing and destination of each private part. Inspe
 and attach the receipt.
 
 **N53.** Only composition roots select tools. No engine crate names ryo_profile, profile_tools or a real tool, or
-calls a clock, allocator counter, tracing span or profiler directly. All product and gate compositions pass
-Off. Follow the dedicated profiler processes, metered image mains and SDK user's Linter::instrumented in
+calls a clock, allocator counter, tracing span or profiler directly. Default product and unmetered gate compositions construct
+observing services with Off. Profile compositions bind the recorder at the same construction sites. Follow the
+dedicated profiler processes, metered image mains and SDK user's Linter::instrumented in
 N40–N48. Apply instruments-composed-at-edge and no-local-timing. Verify the injected report, all enabled tools and
 the Off path.
 
@@ -800,6 +805,35 @@ its IMPORTS line and MAY IMPORT set are both exactly `language` (D5 import compa
 **N59.** Each applicable per-crate measure appears for the intended target and library. Follow section 7 in order.
 Fail on missing input, wrong kind, unit, target or library, missing component or key, empty required artifact,
 duplicate tool row, NONZERO or any other diagnostic. Check raw receipts even when the matrix precheck exits 0.
+
+### Accepted feedback review
+
+Apply QA1–QA8 alongside the existing A–N checks. At design review, cite the actual caller, reference input,
+expected result, planned command and owner for each build or join proof. At implementation review, attach results
+from the reviewed revision. Keep a future join proof open with its responsible work order until that join runs.
+
+| ID | Accepted decision and what to check | Evidence to attach |
+| --- | --- | --- |
+| QA1 | **Ownership and scope.** Records carry data. Keep caller-specific policy at the caller, and shared traits limited to operations real consumers need. Compare required capabilities and dependency direction for product, project tools and independent tools. | Cite the real caller and implementation. Compile the external fit on the signed API and show an excluded capability is unavailable where that restriction matters. |
+| QA2 | **Construction and lifetime.** Composition interprets configuration and binds required collaborators at construction for their actual lifetime (worker, job or sample). Pure operations take their algorithm inputs. Avoid per-call kits, switches and global lookups. | Trace construction through a real call. Test the same operation with Off and a recorder, and check cache reuse, worker identity or independent samples where applicable. |
+| QA3 | **Requiredness and information.** Make required data mandatory. Model distinct domain states and failures explicitly. An optional external value is appropriate when absence has a specific meaning. Preserve meaningful zero, empty and missing results across decoding. | Name the caller that distinguishes the states. Exercise valid empty/zero, absent, invalid and present inputs as applicable; show any existing sentinel has a proven contract. |
+| QA4 | **Layout, signatures and docs.** Use the closed roles in the applicable domain or nu-hex spec. Put domain concepts in directories and design primitives in files. Add a new role to the spec first. Keep public signatures, fits, module order, work orders and caller-facing docs synchronized. | Verify the prescribed first tree, destinations, signed API and positive Tastemaker controls. Each `#[must_use]` message explains the consequence of discarding the result; each ignored test has a specific nonblank reason. |
+| QA5 | **Package-local proof.** Test through native Cargo targets. Follow the spec’s source-role to suite mapping, ReplayCase implementation and naming rules. Exercise the real code in isolation with immutable, versioned corpus inputs and independent expected answers. | Reconcile declared and actually executed tests, including skips. Record corpus provenance/digests, the exact single-case invocation, output and an oracle mismatch that fails. For externally shared tools use an independent client and product-neutral inputs. |
+| QA6 | **Cost and observation.** Inject the chosen instrument throughout the program by constructing the observing services with it. Attribute points and named units at the operation that owns them. Test Off cost, hot-path allocations and scaling at realistic sizes against the approved budgets. | Prove ordering with representative inputs and allocation promises with a counting control. Record the measured configuration, baseline, units, thresholds, sample scope and noise. Attach the real package replay and the linked program’s observations at its join. Use the [approved target table](BUILD.md#2-success-criteria); distinguish CPU, heap and other tool scopes. |
+| QA7 | **Landing order and gates.** Run the package’s all-target build, strict lint, tests, signed API and real replays, then check already migrated consumers. Use the approved project Asymptote declarations and direct Cargo commands. Run the declared local group on each commit and full applicable gates before stacking. Inventory local scripts in the existing tracker and obtain explicit owner approval for every new Asymptote registration. | Cite revision, commands, exit statuses, changed consumers and the current linked-program join. Record stateless command failures directly. Tightening a verified ratchet is allowed; accepting findings or loosening a baseline requires explicit owner authorization. |
+| QA8 | **Review and closure.** Obtain independent review on the actual diff. Every finding needs a disposition, including valid observations confined to a later build or join. Preserve historical decisions and their evidence. | Link the comment, decision and affected check ID. For a correction, link the fix, failing control and passing rerun. For rejected or superseded proposals, cite the deciding rationale or replacement; for deferred work, record owner, gate and open bead. |
+
+For each accepted review comment, revise the affected contract and add or sharpen the corresponding permanent check.
+Run a control that would fail with the original defect, then verify the fixed revision. Record both in the dossier’s QA
+history before resolving the comment. From the contracts directory run `python3 checks/templates.py --qa` to verify
+coverage and evidence links. This structural check does not certify compliance. Keep unchecked, deferred and
+failed items visible. Historical PASS entries apply
+only to their recorded round. For example, a table transfer review must trace identifier translation to the
+cross-file caller, representation packing
+to its store, and source-order or allocation promises to concrete controls. A lookup review must test whether a valid
+empty result is distinguishable from a missing one when its caller requires that distinction. The
+[review procedure](SPEC-REVIEW.md) describes independent review and the
+[decision record](DECISIONS.md) identifies the accepted outcome when older proposals differ.
 
 ## 7. Behaviour
 

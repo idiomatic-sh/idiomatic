@@ -800,3 +800,13 @@ lint's
 |---|---|---|
 | unreached: profile: `InstrumentsPort` (port, api.txt:41) is reached by no edge from an entry of the SDK or the command line | contracts | a failing check |
 | unreached: profile: `RunClocksPort` (port, api.txt:44) is reached by no edge from an entry of the SDK or the command line | contracts | a failing check |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](QA-DOCS.md#current-review-evidence).

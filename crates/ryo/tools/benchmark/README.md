@@ -20,3 +20,13 @@ at engine revision `9ef7ff37`. Its row counts are independently cross-checked ag
 the earlier reference image, identified in the manifest by `table_capture_sha256`. The timed Off operation can be optimized
 away, so its reported interval includes the sampler's own cost. Table's crate-local workload measures the index construction.
 A manifest's point may declare `outcomes = { name = count }`; an omitted outcome map expects none.
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../design/contracts/REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](../../design/contracts/QA-DOCS.md#current-review-evidence).

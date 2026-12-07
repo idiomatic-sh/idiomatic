@@ -1259,3 +1259,13 @@ Operators exposes only empty default construction. The ordinary populated graph 
 | Per-rule split and cross-catalog merge | plan | Keep split; measure remaining SharedSteps::append calls. No cross-catalog merge implementation. |
 | Frozen-set cells | execute | TypeScript and Rust ten-worker cells and cross-file correctness need measurement. Layered words and shared constant tables remain outside the measured upgrade. |
 | Lines naming a ryo_table type depend on the table contract | domain/table | the table spike (gate-outcome.md section 8.9, S1) remains open pending repaired paired measurements |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

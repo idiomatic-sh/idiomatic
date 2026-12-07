@@ -794,3 +794,13 @@ inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `r
 | `check-types.py` reports `ryo_language::UNAVAILABLE_CAPABILITY` as defined nowhere | checks | it is a `pub const`, which the script's definition pattern does not take |
 | Cross-file memo keyed by dotted path | Python CPU gate at one worker | FileProject is lent per visit; record remaining fastapi instructions against 693.3 M Ir at observe_entry (upgrades.md 5.6). |
 | I001 evaluation residual | Benchmark gate, upgrades.md §7.6 | Price excess over 413 M Ir on fastapi; keep general fills and record the excess as OWED. |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

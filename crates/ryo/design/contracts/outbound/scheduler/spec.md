@@ -424,3 +424,13 @@ fetch of the next job number (per element). Both are measured out of process, by
 | 753bddbb90's perf effect (thread spawns per shard against the pool) | none | never measured; no record found |
 | the SDK's public `From<Arc<rayon::ThreadPool>> for WorkerPool` puts rayon on the SDK's surface | edges/sdk sheet | not this crate's |
 | whether a per-job enter and leave on `InstrumentsOff` is free inside the rayon closure | integrator | the landing-gate line for `scheduler.job` and `scheduler.off_owner_job` measures it |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

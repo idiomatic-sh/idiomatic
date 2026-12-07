@@ -403,3 +403,13 @@ adapter prints the live line's formula only.
 | `tm check` against the three template scenarios tm-entries.md 10d specifies for this layout (`tools/` placement, `library-only` on a root of `pub mod outbound;`, `io-at-boundary` for `tools/samples/service.rs`, which opens perf's control FIFO) | integration I4 | require selected releases and positive and planted scenarios on the actual paths |
 | each tool's cost at a point, as the bench measures it | the build (Integrator I6 to I8) | no timed run yet |
 | crabgrind's build needs Valgrind's headers (`valgrind/valgrind.h`), or its client requests panic at run time (crabgrind 0.6.0 build.rs:405-420) | the build | the profiler package's build host must carry them; a default install never builds crabgrind |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

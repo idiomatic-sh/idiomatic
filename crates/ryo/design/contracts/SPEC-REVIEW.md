@@ -11,6 +11,11 @@ A spec passes only with no blocking finding. A failed spec gets at most two fix 
 The full findings are in each bead's notes. Bead numbers are under `ryo-fmx3.1.13.23.4`: the first review is epic
 `.172`, the fixes are epic `.173`, the re-review is epic `.174`.
 
+For every new review, use the [accepted feedback rubric](REVIEW-CHECKLIST.md#accepted-feedback-review).
+Open an evidence round in the crate’s `qa.md`, or in the [shared QA record](QA-DOCS.md#current-review-evidence)
+for a shared contract or successor tool. Link each comment to its check ID, record its disposition and prove any
+accepted fix before resolving it. The table below retains the verdicts of the original review rounds.
+
 | Order | Spec | Why it matters | First review | Re-review bead | Re-review | Why |
 |---|---|---|---|---|---|---|
 | 1 | [domain/table](domain/table/spec.md) | every other crate is written against it | FAIL, 7 blocking (bead .172.2); fix bead .173.3 | .174.1 | FAIL | Six blocking findings; all seven of the first review's are fixed and the signatures match the listing. Four reads or writes do not match how the code works: matching always copies rows where the code borrows the index's rows or stops at the first match; pieces leaves out the rule that an absent key reads every piece, so the antijoin would keep rows the code drops (an answer change); population is not handed the step's shape, so the wrong-shape refusal has nothing to compare; and there is no way to copy a table's columns into a wider writer and add computed columns, which four operators do with one copy. Two allocation tests contradict the agreed word cache, and one done-when check fails on a correct crate. The atomic count on the shared shape is paid once per table made, never per row, and is under every noise floor by estimate. |

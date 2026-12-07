@@ -1306,3 +1306,13 @@ Reject a supplied named schema colliding with the catalog before use.
 |---|---|---|
 | How many times per file `packet.rs:127` calls `columns` on dagster or fastapi | execute | not counted; the static slice removes the allocation whatever the count |
 | Upgrade §7 remainder | benchmarks, owner | Measure the remaining evaluation cost after the query rewrite. General join and regex levers remain open. Reintroducing named import relations requires an owner decision. |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).

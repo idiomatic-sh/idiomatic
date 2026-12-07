@@ -885,3 +885,13 @@ contract's calls are benched by the store's bench through `Stores`.
 | the shared `Shape` fix of spike C2 was never rebuilt and measured | bead .121 | measured with S1 |
 | the store's one-enum reader (sheet.md:940-942) | outbound/store build | not measured |
 | Excess index calls after upgrades 1 and 2 | integrator | Count index builds and their Ir; split any remaining excess before changing the builder (upgrades.md §6.6). |
+
+## QA checklist
+
+- [ ] QA1–QA2 Trace callers, data ownership, operation inputs and injected capabilities.
+- [ ] QA3–QA4 Check required inputs, meaningful absence, directory roles and public contracts.
+- [ ] QA5–QA6 Prove isolated correctness, real replay, allocation costs and whole-program observation.
+- [ ] QA7–QA8 Run this stage’s gates and record review feedback, regression evidence and disposition.
+
+Apply the [accepted feedback rubric](../../REVIEW-CHECKLIST.md#accepted-feedback-review).
+Record this revision’s evidence and outstanding items in the [QA record](qa.md).
