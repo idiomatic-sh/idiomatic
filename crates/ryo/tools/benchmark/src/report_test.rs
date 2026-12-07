@@ -168,9 +168,10 @@ fn compares_every_subject_and_size_under_both_arm_orders() {
         &mut result,
     )
     .expect_err("a one-block target miss cannot qualify");
-    assert_eq!(
-        uncertain.to_string(),
-        "package growth targets did not qualify"
+    assert!(
+        uncertain
+            .to_string()
+            .contains("0 target misses, 1 inconclusive targets")
     );
     assert!(String::from_utf8_lossy(&result).contains("cost-per-element-N-to-4N=inconclusive"));
 }
