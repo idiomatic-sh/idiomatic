@@ -1,7 +1,11 @@
 ---
 name: asymptote
-description: Use Asymptote to select crate checks and interpret their results against the project's baseline.
+description: Run Asymptote checks and ratchet the project's checked-in baseline for findings and performance.
 ---
+
+Asymptote runs project checks against a checked-in baseline. A new finding from a tool with `output = "sarif"` fails the check. A benchmark with `output = "bmf"` fails when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance. Pass/fail commands such as `cargo test` omit `output` and must succeed every run.
+
+Run `asymptote down` after verifying which accepted findings have cleared. A plain check tightens a performance baseline when the whole measured range improves. Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
 
 From the crate directory, start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Group names below are project-defined.
 
@@ -16,5 +20,3 @@ From the crate directory, start with `asymptote --help` and `asymptote check --h
 Run Rust checks directly with Cargo and write custom Rust-project checks in Rust. CI runs full lint and test suites plus slower API, integration, replay and performance checks.
 
 - Record each local quality script’s path, command, purpose, and registration decision in the project tracker. Ask for approval before adding any check, script, or tool to `asymptote.toml`.
-- Use `output = "sarif"` for findings and `output = "bmf"` for numeric measurements. Omit `output` for pass/fail commands such as `cargo test`, which must pass every run.
-- Run `asymptote down` after verifying an improvement or cleared findings. Get explicit approval before every `asymptote up --reason "<why>"`, including accepting findings or creating or loosening a performance baseline.
