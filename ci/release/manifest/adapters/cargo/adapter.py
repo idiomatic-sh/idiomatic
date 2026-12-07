@@ -44,10 +44,10 @@ class CargoManifest(Manifest):
         self.root = root
 
     def shipped(self) -> tuple[str, ...]:
-        return tuple(sorted(path.parents[2].name for path in self.root.glob(f"crates/*/{SHIPPED}")))
+        return tuple(sorted(path.parents[2].name for path in self.root.glob(f"projects/*/{SHIPPED}")))
 
     def read(self, product: str) -> Product:
-        directory = self.root / "crates" / product
+        directory = self.root / "projects" / product
         metadata = json.loads(
             subprocess.run(
                 ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
@@ -75,7 +75,7 @@ class CargoManifest(Manifest):
 
     def release_targets(self) -> list[str]:
         """The release's targets: the one set every product's npm platform packages name."""
-        fixed = {tuple(platform_names(path)) for path in self.root.glob(f"crates/*/{PLATFORMS}")}
+        fixed = {tuple(platform_names(path)) for path in self.root.glob(f"projects/*/{PLATFORMS}")}
         if len(fixed) > 1:
             raise ValueError(f"the npm platforms disagree on the release's targets: {sorted(fixed)}")
         return list(next(iter(fixed), ()))

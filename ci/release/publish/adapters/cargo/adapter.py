@@ -74,7 +74,7 @@ def on_crates_io(name: str, version: str) -> bool:
     """Whether crates.io already holds `name` at `version`: a release run again after a failure (crates.io's rate limit on new
     crates stops a run part way) uploads only the crates it has not."""
     request = urllib.request.Request(
-        f"https://crates.io/api/v1/crates/{name}/{version}", headers={"User-Agent": "idiomatic-sh-release"}
+        f"https://crates.io/api/v1/projects/{name}/{version}", headers={"User-Agent": "idiomatic-sh-release"}
     )
     try:
         with urllib.request.urlopen(request, timeout=30):

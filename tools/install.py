@@ -15,11 +15,11 @@ Where a version is declared:
   product's workspace version, so a change that bumps a product still installs the release before it. A tool whose declared version
   is the version its own crate has in this tree and that crates.io does not hold yet (the change that bumps a product and pins it) is
   built from that crate (`cargo install --locked --path`), on every run, as its sources may change while its version does not.
-- a Rust tool only one product runs, in that product's `[workspace.metadata.bin]` (its `crates/*/Cargo.toml`):
+- a Rust tool only one product runs, in that product's `[workspace.metadata.bin]` (its `projects/*/Cargo.toml`):
   `name = { version = "x.y.z", locked = true, bins = [...] }`. A tool is
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
 - `cargo-dylint` and `dylint-link`, in `tools/lints/Cargo.toml` (`dylint_linting`): a library loads only into the dylint of its own version.
-- the nightly toolchain, in `crates/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
+- the nightly toolchain, in `projects/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
 - everything that is not Rust, in `TOOLS` below: it has no manifest here; the package managers ryo's tests compare against, which npm
   installs, in `NODE_TOOLS`.
 - the `gh` extensions, in `GH_EXTENSIONS` below: `gh extension install <repository> --pin <tag>`.
@@ -143,7 +143,7 @@ def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> lis
     """Every tool a product declares in `[workspace.metadata.bin]`; one `shared` holds or another product declares is an error."""
     found: dict[str, Crate] = {}
     declared_once = {crate.name for crate in shared}
-    for manifest in sorted(root.glob("crates/*/Cargo.toml")):
+    for manifest in sorted(root.glob("projects/*/Cargo.toml")):
         bins = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {}).get("metadata", {}).get("bin", {})
         for name, entry in bins.items():
             entry = {"version": entry} if isinstance(entry, str) else entry
@@ -171,7 +171,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 def nightly(root: Path = ROOT) -> str:
     """The nightly toolchain that writes rustdoc's JSON for the `sdk-api` tool and runs the doctests of `test-doc`."""
-    return tomllib.loads((root / "crates/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
+    return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
 def run(argv: list[str], check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
@@ -306,9 +306,9 @@ def published(name: str) -> set[str]:
 
 
 def tree_crates(root: Path = ROOT) -> dict[str, tuple[Path, str]]:
-    """Every package of a product's workspace in this tree (`crates/*/Cargo.toml`'s members): name -> (its directory, its version)."""
+    """Every package of a product's workspace in this tree (`projects/*/Cargo.toml`'s members): name -> (its directory, its version)."""
     found = {}
-    for workspace in sorted(root.glob("crates/*/Cargo.toml")):
+    for workspace in sorted(root.glob("projects/*/Cargo.toml")):
         manifest = tomllib.loads(workspace.read_text(encoding="utf-8"))["workspace"]
         version = manifest.get("package", {}).get("version")
         for member in manifest.get("members", []):
@@ -394,7 +394,7 @@ ARCHIVES = {
             "aarch64-pc-windows-msvc": ("windows_arm64.zip", "b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f"),
         },
     },
-    # The TypeScript benchmark's reference linter (crates/ryo/languages/typescript/benchmarks/linters/oxlint). Its release ships the
+    # The TypeScript benchmark's reference linter (projects/ryo/languages/typescript/benchmarks/linters/oxlint). Its release ships the
     # standalone executable in a tar.gz (a zip on Windows) as `oxlint-<target>`, the `member`; each SHA-256 is the one GitHub records for
     # the asset. The npm package of the same version is a Node script, so it is not the one installed.
     "oxlint": {

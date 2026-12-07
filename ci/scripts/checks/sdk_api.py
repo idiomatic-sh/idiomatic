@@ -71,6 +71,18 @@ def baseline(root: Path, product: str) -> str:
     return listed[0]
 
 
+def release_workspace(root: Path, revision: str, workspace: str) -> str:
+    """Use the workspace directory from the actual tagged tree, including releases before the projects/ move."""
+    old = f"crates/{Path(workspace).name}"
+    manifests = subprocess.run(
+        ["git", "ls-tree", "--name-only", revision, "--", f"{workspace}/Cargo.toml", f"{old}/Cargo.toml"],
+        cwd=root, check=True, capture_output=True, text=True, encoding="utf-8",
+    ).stdout.splitlines()
+    if len(manifests) != 1:
+        raise RuntimeError(f"expected one workspace manifest for {workspace} at {revision}, found {manifests}")
+    return Path(manifests[0]).parent.as_posix()
+
+
 def allowed_impl(document: dict, impl: dict, leaked: str) -> bool:
     """Whether `impl` is one listed in `ALLOWED_IMPLS`: an implementation for the listed internal type, whose type is the one leaked."""
     paths = document["paths"]
@@ -255,11 +267,13 @@ def check(directory: Path) -> None:
     # carry the SDK's own name, which semver-checks cannot tell from the SDK when it finds a package by name in a clone.
     with tempfile.TemporaryDirectory(prefix="baseline-") as scratch:
         archive, tree = Path(scratch) / "baseline.tar", Path(scratch) / "tree"
-        subprocess.run(["git", "archive", "--format=tar", "-o", str(archive), baseline(root, Path(workspace).name), workspace], cwd=root, check=True)
+        revision = baseline(root, Path(workspace).name)
+        recorded_workspace = release_workspace(root, revision, workspace)
+        subprocess.run(["git", "archive", "--format=tar", "-o", str(archive), revision, recorded_workspace], cwd=root, check=True)
         with tarfile.open(archive) as tar:
-            tar.extractall(tree, members=[each for each in tar if not each.name.startswith((f"{workspace}/tastemaker/", f"{workspace}/canonical/"))], filter="data")
+            tar.extractall(tree, members=[each for each in tar if not each.name.startswith((f"{recorded_workspace}/tastemaker/", f"{recorded_workspace}/canonical/"))], filter="data")
         subprocess.run(
-            ["cargo", "semver-checks", "--manifest-path", manifest, "-p", package, "--baseline-root", str(tree / workspace)],
+            ["cargo", "semver-checks", "--manifest-path", manifest, "-p", package, "--baseline-root", str(tree / recorded_workspace)],
             cwd=directory,
             check=True,
         )

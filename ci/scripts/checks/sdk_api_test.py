@@ -174,13 +174,13 @@ CHECKED: list[str] = []
 
 
 def run_check(
-    tmp_path: Path, monkeypatch, listing: str, rustdoc: dict, *, rustdoc_exit: int = 0, gated_listing: str = "", gated_rustdoc: dict | None = None
+    tmp_path: Path, monkeypatch, listing: str, rustdoc: dict, *, rustdoc_exit: int = 0, gated_listing: str = "", gated_rustdoc: dict | None = None, baseline_root: str = "projects/demo"
 ) -> list:
     """Runs the check against faked tools. `gated_listing` and `gated_rustdoc` are what the tools answer only when a feature is
     switched on, `--all-features`, as an item behind `#[cfg(feature = "fixtures")]` is."""
-    (tmp_path / "crates/demo").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "crates/demo/Cargo.toml").write_text(MANIFEST)
-    (tmp_path / "crates/demo/api.txt").write_text("pub fn demo::lint()\n")
+    (tmp_path / "projects/demo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "projects/demo/Cargo.toml").write_text(MANIFEST)
+    (tmp_path / "projects/demo/api.txt").write_text("pub fn demo::lint()\n")
     (tmp_path / "target/doc").mkdir(parents=True, exist_ok=True)
     (tmp_path / "target/doc/demo.json").write_text(json.dumps(rustdoc))
     calls = []
@@ -201,14 +201,16 @@ def run_check(
             out = json.dumps(
                 {
                     "target_directory": str(tmp_path / "target"),
-                    **graph(INTERNAL, manifest_path=str(tmp_path / "crates/demo/sdk/Cargo.toml")),
+                    **graph(INTERNAL, manifest_path=str(tmp_path / "projects/demo/sdk/Cargo.toml")),
                 }
             )
         elif "public-api" in argv:
             out = listing + (gated_listing if "--all-features" in argv else "")
+        elif argv[:2] == ["git", "ls-tree"]:
+            out = f"{baseline_root}/Cargo.toml\n"
         elif argv[:2] == ["git", "archive"]:
             with tarfile.open(argv[argv.index("-o") + 1], "w") as tar:
-                for name in ("crates/demo/Cargo.toml", "crates/demo/tastemaker/specs/Cargo.toml"):
+                for name in (f"{baseline_root}/Cargo.toml", f"{baseline_root}/tastemaker/specs/Cargo.toml"):
                     entry = tarfile.TarInfo(name)
                     entry.size = 2
                     tar.addfile(entry, io.BytesIO(b"[]"))
@@ -218,7 +220,7 @@ def run_check(
         return subprocess.CompletedProcess(argv, 0, stdout=out)
 
     monkeypatch.setattr(subprocess, "run", fake)
-    sdk_api.check(tmp_path / "crates/demo")
+    sdk_api.check(tmp_path / "projects/demo")
     CHECKED.extend(baseline)
     return calls
 
@@ -228,9 +230,9 @@ def test_it_checks_the_leaks_the_listing_and_the_semver_baseline(tmp_path, monke
     calls = run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"))
     # The SDK is named by its own manifest, and the baseline is the newest release tag's workspace without its assets, so a fixture crate
     # of the same name in either is no ambiguity.
-    assert calls[-1][:7] == ["cargo", "semver-checks", "--manifest-path", str(tmp_path / "crates/demo/sdk/Cargo.toml"), "-p", "demo-sdk", "--baseline-root"]
-    assert calls[-1][7].endswith("/tree/crates/demo")
-    assert ["git", "archive", "--format=tar", "-o", calls[-2][4], "idiomatic-sh-demo-v0.1.4", "crates/demo"] == calls[-2]
+    assert calls[-1][:7] == ["cargo", "semver-checks", "--manifest-path", str(tmp_path / "projects/demo/sdk/Cargo.toml"), "-p", "demo-sdk", "--baseline-root"]
+    assert calls[-1][7].endswith("/tree/projects/demo")
+    assert ["git", "archive", "--format=tar", "-o", calls[-2][4], "idiomatic-sh-demo-v0.1.4", "projects/demo"] == calls[-2]
     assert CHECKED == ["Cargo.toml"]
     # The rustdoc JSON the leaks are read from lists the `doc(hidden)` items too.
     assert any("rustdoc" in call and "--document-hidden-items" in call for call in calls)
@@ -248,10 +250,10 @@ def test_a_listing_that_is_not_the_recorded_one_fails_the_check(
         run_check(
             tmp_path, monkeypatch, "pub fn demo::other()\n", document("lint", "serde")
         )
-    evidence = tmp_path / "crates/demo/target/sdk-api"
+    evidence = tmp_path / "projects/demo/target/sdk-api"
     assert (evidence / "actual.txt").read_text() == "pub fn demo::other()\n"
     assert (evidence / "recorded.txt").read_text() == "pub fn demo::lint()\n"
-    assert (tmp_path / "crates/demo/api.txt").read_text() == "pub fn demo::lint()\n"
+    assert (tmp_path / "projects/demo/api.txt").read_text() == "pub fn demo::lint()\n"
     assert "-pub fn demo::lint()" in (evidence / "diff.txt").read_text()
     assert "+pub fn demo::other()" in (evidence / "diff.txt").read_text()
     metadata = json.loads((evidence / "metadata.json").read_text())
@@ -263,7 +265,7 @@ def test_a_listing_that_is_not_the_recorded_one_fails_the_check(
 def test_a_feature_gated_item_is_on_the_recorded_surface(tmp_path, monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="not the one recorded"):
         run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"), gated_listing="pub mod demo::fixtures\n")
-    assert "+pub mod demo::fixtures" in (tmp_path / "crates/demo/target/sdk-api/diff.txt").read_text()
+    assert "+pub mod demo::fixtures" in (tmp_path / "projects/demo/target/sdk-api/diff.txt").read_text()
 
 
 def test_a_feature_gated_item_naming_an_internal_type_is_a_leak(tmp_path, monkeypatch) -> None:
@@ -274,7 +276,7 @@ def test_a_feature_gated_item_naming_an_internal_type_is_a_leak(tmp_path, monkey
 def test_an_early_tool_failure_cannot_upload_a_stale_comparison(
     tmp_path, monkeypatch
 ) -> None:
-    evidence = tmp_path / "crates/demo/target/sdk-api"
+    evidence = tmp_path / "projects/demo/target/sdk-api"
     evidence.mkdir(parents=True)
     for name in ("actual.txt", "recorded.txt", "diff.txt", "metadata.json"):
         (evidence / name).write_text("stale previous run")
@@ -336,3 +338,9 @@ def test_a_product_with_no_release_refuses(tmp_path) -> None:
     root = released(tmp_path, {"idiomatic-sh-other-v0.2.0": "main"})
     with pytest.raises(RuntimeError, match="no released tag of demo to compare the SDK with"):
         sdk_api.baseline(root, "demo")
+
+def test_a_pre_move_release_uses_its_own_workspace_and_manifest(tmp_path, monkeypatch) -> None:
+    calls = run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"), baseline_root="crates/demo")
+    archive, compare = calls[-2:]
+    assert archive[-2:] == ["idiomatic-sh-demo-v0.1.4", "crates/demo"]
+    assert Path(compare[-1]).parts[-2:] == ("crates", "demo")
