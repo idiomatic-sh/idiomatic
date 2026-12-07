@@ -114,11 +114,74 @@ pub fn write(
     Ok(())
 }
 
-/// Interleave two like-for-like Divan binaries on this host, measuring the requested subjects.
+/// Measurements from one block of interleaved runs for one subject.
+struct GrowthWindow {
+    /// Slowest reference and fastest candidate for each measure.
+    costs: [(f64, f64); 3],
+    /// Observed range of the candidate's own 4N growth.
+    growth: (f64, f64),
+}
+
+/// Metrics emitted per subject, in the order produced by the Divan parser.
+const MEASURES: [&str; 3] = ["ns-per-element", "ns-per-element-4n", "growth-percent"];
+
+/// Record an independent block, reversing the starting arm on the second block.
+fn window(
+    required: &[&str],
+    size: u32,
+    block: u8,
+    reference: &mut impl FnMut(u32) -> io::Result<String>,
+    candidate: &mut impl FnMut(u32) -> io::Result<String>,
+    output: &mut impl io::Write,
+) -> io::Result<Vec<GrowthWindow>> {
+    let mut windows: Vec<_> = required
+        .iter()
+        .map(|_| GrowthWindow {
+            costs: [(f64::NEG_INFINITY, f64::INFINITY); 3],
+            growth: (f64::INFINITY, f64::NEG_INFINITY),
+        })
+        .collect();
+    for pair in 1_u8..=7 {
+        let (original, current) = if (block + pair).is_multiple_of(2) {
+            (reference(31)?, candidate(31)?)
+        } else {
+            let current = candidate(31)?;
+            (reference(31)?, current)
+        };
+        let baseline = measurements(required, &original, size)?;
+        let measured = measurements(required, &current, size)?;
+        for (((name, observations), before), after) in required
+            .iter()
+            .zip(&mut windows)
+            .zip(baseline)
+            .zip(measured)
+        {
+            let [_, _, growth] = after;
+            observations.growth.0 = observations.growth.0.min(growth);
+            observations.growth.1 = observations.growth.1.max(growth);
+            for (metric, ((highest, lowest), (previous, value))) in MEASURES.into_iter().zip(
+                observations
+                    .costs
+                    .iter_mut()
+                    .zip(before.into_iter().zip(after)),
+            ) {
+                writeln!(
+                    output,
+                    "block={block} pair={pair} subject={name} metric={metric} reference={previous} candidate={value}"
+                )?;
+                *highest = highest.max(previous);
+                *lowest = lowest.min(value);
+            }
+        }
+    }
+    Ok(windows)
+}
+
+/// Compare N and 4N against a measured reference, then check the candidate's own cost per element.
 ///
 /// # Errors
 ///
-/// Rejects a failed process, an incomplete or malformed report, or consistently slower candidate measurements.
+/// Rejects malformed or failed arms, a confirmed reference regression, or an unqualified candidate scaling target.
 pub fn compare(
     required: &[&str],
     size: u32,
@@ -128,75 +191,65 @@ pub fn compare(
 ) -> io::Result<()> {
     writeln!(
         output,
-        "n={size} four-n={} pairs=7 divan-samples=31 statistic=median",
+        "n={size} four-n={} blocks=2 pairs=7 divan-samples=31 statistic=median",
         u64::from(size) * 4
     )?;
-    // Each pair records the slowest reference and the fastest candidate for a named measure.
-    let mut bounds = vec![[(f64::NEG_INFINITY, f64::INFINITY); 3]; required.len()];
-    for round in 0_u8..7 {
-        let (baseline, current) = if round % 2 == 0 {
-            (reference(31)?, candidate(31)?)
-        } else {
-            let current = candidate(31)?;
-            (reference(31)?, current)
-        };
-        let baseline = measurements(required, &baseline, size)?;
-        let current = measurements(required, &current, size)?;
-        for (((name, limits), before), after) in
-            required.iter().zip(&mut bounds).zip(baseline).zip(current)
-        {
-            for (metric, ((highest, lowest), (previous, measured))) in
-                ["ns-per-element", "ns-per-element-4n", "growth-percent"]
-                    .into_iter()
-                    .zip(limits.iter_mut().zip(before.into_iter().zip(after)))
-            {
-                writeln!(
-                    output,
-                    "pair={} subject={name} metric={metric} reference={previous} candidate={measured}",
-                    round + 1
-                )?;
-                *highest = highest.max(previous);
-                *lowest = lowest.min(measured);
-            }
-        }
-    }
-    let mut failed = false;
-    for (name, limits) in required.iter().zip(bounds) {
-        let [
-            _,
-            (reference_4n, candidate_4n),
-            (reference_growth, candidate_growth),
-        ] = limits;
-        if candidate_growth > reference_growth && candidate_4n <= reference_4n {
-            writeln!(
-                output,
-                "inconclusive {name} growth-percent: higher ratio without a consistently slower 4N cost"
-            )?;
-        }
-        for (metric, (maximum, minimum)) in ["ns-per-element", "ns-per-element-4n"]
+    let first = window(required, size, 1, &mut reference, &mut candidate, output)?;
+    let second = window(required, size, 2, &mut reference, &mut candidate, output)?;
+    let mut regressions = 0_usize;
+    let mut misses = 0_usize;
+    let mut inconclusive = 0_usize;
+    for ((name, initial), confirmation) in required.iter().zip(first).zip(second) {
+        let mut slower_at_4n = false;
+        for (metric, ((before, current), (repeated, after))) in MEASURES
             .into_iter()
-            .zip(limits)
+            .zip(initial.costs.into_iter().zip(confirmation.costs))
         {
-            if minimum > maximum {
-                failed = true;
-                writeln!(
-                    output,
-                    "regression {name} {metric}: fastest candidate {minimum:.6} > slowest reference {maximum:.6}"
-                )?;
+            if current > before && after > repeated {
+                if metric == "growth-percent" && !slower_at_4n {
+                    writeln!(
+                        output,
+                        "inconclusive {name} growth-percent: higher ratio without a confirmed slower 4N cost"
+                    )?;
+                } else {
+                    writeln!(
+                        output,
+                        "regression {name} {metric}: both blocks separate adversely from reference"
+                    )?;
+                    regressions += 1;
+                    if metric == "ns-per-element-4n" {
+                        slower_at_4n = true;
+                    }
+                }
             }
         }
-        if candidate_growth > reference_growth && candidate_4n > reference_4n {
-            writeln!(
-                output,
-                "regression {name} growth-percent: fastest candidate {candidate_growth:.6} > slowest reference {reference_growth:.6}; 4N cost also increased"
-            )?;
-        }
-    }
-    if failed {
-        return Err(io::Error::other("growth comparison failed"));
+        let (low, high) = initial.growth;
+        let (repeat_low, repeat_high) = confirmation.growth;
+        let status = if high <= 0.0_f64 && repeat_high <= 0.0_f64 {
+            "observed"
+        } else if low > 0.0_f64 && repeat_low > 0.0_f64 {
+            misses += 1;
+            "miss"
+        } else {
+            inconclusive += 1;
+            "inconclusive"
+        };
+        writeln!(
+            output,
+            "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
+        )?;
     }
     writeln!(
         output,
-        "No consistently worse metric. Overlapping samples are inconclusive for small regressions."
+        "qualification reference-regressions={regressions} target-misses={misses} target-inconclusive={inconclusive}"
+    )?;
+    if regressions != 0 || misses != 0 || inconclusive != 0 {
+        return Err(io::Error::other(format!(
+            "package did not qualify: {regressions} reference regressions, {misses} target misses, {inconclusive} inconclusive targets"
+        )));
+    }
+    writeln!(
+        output,
+        "Package targets observed at the two measured sizes. Overlap with the reference is inconclusive for small regressions."
     )
 }
