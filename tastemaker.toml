@@ -12,6 +12,7 @@ workspace = { name = "idiomatic", dependencies = [
   { package = "idiomatic.benchmarks", path = "tastemaker/benchmarks" },
 ] }
 templates = [
+  { template = "idiomatic.arch/doc-page", file = ".agents/skills/{skill}/SKILL.md", params = { page = "SKILL" }, description = "A contributor skill, with one Markdown entry point in its named directory." },
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
