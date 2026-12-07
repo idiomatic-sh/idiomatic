@@ -6,9 +6,9 @@ Idiomatic.sh exists to improve the developer experience of humans and agents ali
 
 | Tool | Description |
 | --- | --- |
-| [Asymptote](crates/asymptote/README.md) | Track the state of code quality. Introduce new tools and ratchet down violations over time. |
-| [Ryo](crates/ryo/README.md) | Roll your own linter. Build your own linter on top of Ryo. |
-| [Tastemaker](crates/tastemaker/README.md) | Codify and enforce architecture. Author custom lint rules and scaffolds for design patterns. |
+| [Asymptote](projects/asymptote/README.md) | Track the state of code quality. Introduce new tools and ratchet down violations over time. |
+| [Ryo](projects/ryo/README.md) | Roll your own linter. Build your own linter on top of Ryo. |
+| [Tastemaker](projects/tastemaker/README.md) | Codify and enforce architecture. Author custom lint rules and scaffolds for design patterns. |
 
 ## Build
 

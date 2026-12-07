@@ -1,6 +1,6 @@
 """The `changes` job's use case: the order of its steps over their ports, and nothing else.
 
-Pull requests and pushes run the products under crates/<product>/ that changed in the event.
+Pull requests and pushes run the products under projects/<product>/ that changed in the event.
 Repository-level checks run separately. Manual dispatch selects the named product directly.
 
 Each checked product gets its Linux and platform jobs. When a dependency's version has no tag,
@@ -78,7 +78,7 @@ class UseCase:
             if not request.base or not request.head:
                 raise Refused(f"{request.event} requires both base and head revisions")
             paths = self.diff.paths(request.base, request.head, merge_base=request.event == "pull_request")
-            products = tuple(product for product in PRODUCTS if any(path.startswith(f"crates/{product}/") for path in paths))
+            products = tuple(product for product in PRODUCTS if any(path.startswith(f"projects/{product}/") for path in paths))
         elif request.event == "workflow_dispatch":
             if request.product not in PRODUCTS:
                 raise Refused(f"{request.product!r} is not a product: {', '.join(PRODUCTS)}")

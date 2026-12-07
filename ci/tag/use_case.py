@@ -9,7 +9,7 @@ if typing.TYPE_CHECKING:
     from ci.tag.manifest.interface import Manifest
     from ci.tag.tags.interface import Tags
 
-# The products, each a workspace under `crates/<product>` released on its own.
+# The products, each a workspace under `projects/<product>` released on its own.
 PRODUCTS = ("ryo", "tastemaker", "asymptote")
 
 
@@ -44,7 +44,7 @@ class UseCase:
             raise Refused(f"unknown product: {request.product}")
         version = self.manifest.version(request.product, request.revision)
         if version is None:
-            raise Refused(f"crates/{request.product}/Cargo.toml declares no workspace version at {request.revision}")
+            raise Refused(f"projects/{request.product}/Cargo.toml declares no workspace version at {request.revision}")
         name = tag(request.product, version)
         if self.tags.exists(name):
             return None

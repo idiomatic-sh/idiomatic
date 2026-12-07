@@ -1,6 +1,6 @@
 # Ryo: the design
 
-This is the one document ryo is built from. It states the design as it stands, once, with no history. The performance work that shaped it is not part of the design and is not published here. Ryo is built in `crates/ryo` with Tastemaker's scaffold; the specs, scaffolds and rules in `tastemaker/` and `crates/ryo/tastemaker/` define the tree, and where this page and they disagree they win.
+This is the one document ryo is built from. It states the design as it stands, once, with no history. The performance work that shaped it is not part of the design and is not published here. Ryo is built in `projects/ryo` with Tastemaker's scaffold; the specs, scaffolds and rules in `tastemaker/` and `projects/ryo/tastemaker/` define the tree, and where this page and they disagree they win.
 
 # A. The design
 
@@ -37,7 +37,7 @@ Languages built: rust, python, typescript, go, css, html, markdown, toml, json. 
 `<name>` is a placeholder. `?` marks a file present only when the primitive's spec makes it optional; every other file is required.
 
 ```
-crates/ryo/
+projects/ryo/
   tastemaker.toml                   places every crate below
   Cargo.toml  Cargo.lock  tastemaker.lock  asymptote.toml  deny.toml  README.md
   cli/                             package ryo
@@ -147,7 +147,7 @@ pub fn linked() -> ryo::languages::Language {
 
 A program links languages by handing their `linked()` to an entry, `ryo::linter::Languages(vec![ryo_json::linked()])`; a language's contract tests call `ryo::languages::contract::{parse, project, conformance}` behind the SDK's `fixtures` feature.
 
-**Tastemaker's calls**: `ryo::query::validate`, `ryo::query::describe`, `ryo::relation::{list, describe}`, `ryo::operator::{list, describe}` and `ryo::linter::lint`. Query compilation is cached inside the run; recognition becomes the report's `unread`. The record, capture, catalog, languages-list and corpus calls disappear. An `imports` allow-list in `crates/tastemaker/tastemaker.toml` enforces it, applied at Tastemaker's migration.
+**Tastemaker's calls**: `ryo::query::validate`, `ryo::query::describe`, `ryo::relation::{list, describe}`, `ryo::operator::{list, describe}` and `ryo::linter::lint`. Query compilation is cached inside the run; recognition becomes the report's `unread`. The record, capture, catalog, languages-list and corpus calls disappear. An `imports` allow-list in `projects/tastemaker/tastemaker.toml` enforces it, applied at Tastemaker's migration.
 
 **`connections.rs` rule**: in a verb directory (CLI and SDK alike) `connections.rs` is present exactly when that verb's composition uses a client, and absent otherwise; Tastemaker checks both directions. `composition.rs` is pure wiring over the clients the connections give.
 

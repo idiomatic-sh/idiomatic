@@ -54,7 +54,7 @@ jobs:
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-          workspaces: crates/${{ inputs.product }} -> ../../target
+          workspaces: projects/${{ inputs.product }} -> ../../target
       # The installed tools, restored whole while the tool table is unchanged: install.py then leaves every tool at its declared
       # version as it is.
       - id: cargo_bin_cache
@@ -64,7 +64,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       - name: The tools the checks run, each at the version declared for it
         run: uv run --script tools/install.py
         env:
@@ -79,31 +79,31 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       # The product's asymptote store: main's newest for these groups, under the installed tools' and this workflow's pins.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/${{ inputs.product }}/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/${{ inputs.product }}/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
+            asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
       # The job's groups the product's tools declare: asymptote refuses a group none of them does (asymptote has no `memory`).
       - id: groups
         run: uv run ci/groups/command.py --product ${{ inputs.product }} --groups lint,clippy,check,release-tests,release-coverage,memory
-      - run: asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}
+      - run: asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}
       - name: Save the asymptote store
         if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/${{ inputs.product }}/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/${{ inputs.product }}/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-check-linux-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preserve raw check diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-diagnostics-${{ inputs.product }}-check-linux
           path: |
-            crates/${{ inputs.product }}/target/checks/
+            projects/${{ inputs.product }}/target/checks/
             target/checks/
           if-no-files-found: ignore
   # The release's machines and groups beyond Linux x86's tests, for each product the run checks, a pull request's too: one job per
@@ -154,7 +154,7 @@ jobs:
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.check.save }}
           cache-on-failure: true
-          workspaces: crates/${{ inputs.product }} -> ../../target
+          workspaces: projects/${{ inputs.product }} -> ../../target
       # The installed tools, restored whole while the tool table is unchanged: install.py then leaves every tool at its declared
       # version as it is.
       - id: cargo_bin_cache
@@ -164,7 +164,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       - name: The tools the checks run, each at the version declared for it
         run: uv run --script tools/install.py
         env:
@@ -179,34 +179,34 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       # The product's asymptote store: main's newest for this group and machine, under the installed tools' and this workflow's
       # pins. None for a group whose answer stands on state outside the repository, which no stamp holds: release-resolution
       # resolves against crates.io's live index, and api's semver baseline is the newest release tag.
       - if: matrix.check.store
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/${{ inputs.product }}/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/${{ inputs.product }}/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
+            asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
       # The row's groups the product's tools declare, as the `check-linux` job asks its own.
       - id: groups
         run: uv run ci/groups/command.py --product ${{ inputs.product }} --groups ${{ matrix.check.groups }}
-      - run: asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}
+      - run: asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}
       - name: Save the asymptote store
         if: always() && github.ref == 'refs/heads/main' && matrix.check.store
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/${{ inputs.product }}/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/${{ inputs.product }}/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ inputs.product }}-${{ matrix.check.label }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preserve raw check diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-diagnostics-${{ inputs.product }}-${{ matrix.check.label }}-${{ matrix.check.runner }}
           path: |
-            crates/${{ inputs.product }}/target/checks/
+            projects/${{ inputs.product }}/target/checks/
             target/checks/
           if-no-files-found: ignore
   # Ryo's Python release build, on every run that checks ryo, a pull request's too.
@@ -245,7 +245,7 @@ jobs:
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-          workspaces: crates/ryo -> ../../target
+          workspaces: projects/ryo -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -253,7 +253,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       - name: Install pinned tools
         run: uv run --script tools/install.py
         env:
@@ -267,21 +267,21 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       # Ryo's asymptote store for this group: main's newest, under the installed tools' pins.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/ryo/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/ryo/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
-      - run: asymptote check --root crates/ryo --groups python-release
+            asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
+      - run: asymptote check --root projects/ryo --groups python-release
       - name: Save the asymptote store
         if: always() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: crates/ryo/.asymptote/cache
-          key: asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: projects/ryo/.asymptote/cache
+          key: asymptote-${{ runner.os }}-${{ runner.arch }}-ryo-python-release-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
   bench:
     # Ryo's linter benches, on every run that checks ryo, each on one Linux runner (never a check matrix row), its one asymptote
     # group: the collector verifies every default of the bench against its cases, then runs ryo and the pinned reference over each
@@ -328,7 +328,7 @@ jobs:
           add-job-id-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-          workspaces: crates/ryo -> ../../target
+          workspaces: projects/ryo -> ../../target
       - id: cargo_bin_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -336,7 +336,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
       - name: Install pinned tools
         run: uv run --script tools/install.py
         env:
@@ -350,8 +350,8 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
-      - run: asymptote check --root crates/ryo --groups bench
+          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+      - run: asymptote check --root projects/ryo --groups bench
       - name: Bench documents and per-rule receipts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -137,12 +137,12 @@ fn a_fresh_language_compiles_and_lacks_no_part() {
     if scratch.exists() {
         std::fs::remove_dir_all(&scratch).expect("the previous scene removed");
     }
-    let crates = scratch.join("crates");
+    let crates = scratch.join("projects");
     // Every lock first, so the copied ryo tree keeps its own: a version only another product's lock reads is not unread.
     crate::locks::copy_locks(&root(), &root(), &scratch).expect("the workspace locks copied");
-    copy(&root().join("crates/ryo"), &crates.join("ryo")).expect("ryo copied");
+    copy(&root().join("projects/ryo"), &crates.join("ryo")).expect("ryo copied");
     // The role package the proofs of collection-members and program-implementation-boundary name as `foreign`.
-    let roles = "crates/tastemaker/cli/tests/fixtures/replay/roles";
+    let roles = "projects/tastemaker/cli/tests/fixtures/replay/roles";
     copy(&root().join(roles), &scratch.join(roles)).expect("the role package copied");
     copy(&root().join("tastemaker"), &scratch.join("tastemaker"))
         .expect("the package tastemaker/ copied");
@@ -363,7 +363,7 @@ specs = [
     assert!(directory.join("app/src/cases.rs").is_file());
 }
 
-/// `tm scaffold`, over each sample under `crates/tastemaker/examples/`: a template placed at a source file is written, and the project reads it
+/// `tm scaffold`, over each sample under `projects/tastemaker/examples/`: a template placed at a source file is written, and the project reads it
 /// without a finding, whatever its language.
 #[test]
 fn scaffold_writes_a_file_the_project_reads_without_a_finding() {

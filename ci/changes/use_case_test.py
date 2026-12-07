@@ -45,10 +45,10 @@ def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> UseCase:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize(("paths", "expected"), [
-    (("crates/asymptote/a", "crates/asymptote/a"), ("asymptote",)),
-    (("crates/tastemaker/a", "tools/install.py"), ("tastemaker",)),
-    (("crates/ryo/a", "crates/ryo/python/b"), ("ryo",)),
-    (("crates/ryo/a", "crates/asymptote/a", "crates/tastemaker/a"), ("ryo", "tastemaker", "asymptote")),
+    (("projects/asymptote/a", "projects/asymptote/a"), ("asymptote",)),
+    (("projects/tastemaker/a", "tools/install.py"), ("tastemaker",)),
+    (("projects/ryo/a", "projects/ryo/python/b"), ("ryo",)),
+    (("projects/ryo/a", "projects/asymptote/a", "projects/tastemaker/a"), ("ryo", "tastemaker", "asymptote")),
     ((".agents/skills/asymptote/SKILL.md", "ci/x", "tools/x", "crates/ryo-extra/x"), ()),
     ((), ()),
 ])
@@ -61,7 +61,7 @@ def test_directory_ownership(event, paths, expected) -> None:
 
 def test_only_a_selected_dependents_resolution_row_can_wait() -> None:
     pending = FakePending(frozenset({"ryo"}))
-    planner = UseCase(FakeDiff(("crates/tastemaker/cli/main.rs",)), FakeBuilds(), pending)
+    planner = UseCase(FakeDiff(("projects/tastemaker/cli/main.rs",)), FakeBuilds(), pending)
     assert planner.run(Request("workflow_dispatch", "asymptote")).products == ("asymptote",)
     assert pending.asked == 0
     plan = planner.run(Request("push", "", "base", "head"))

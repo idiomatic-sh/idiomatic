@@ -2,7 +2,7 @@
 //! highest version), a replay rule the cli tests own (`tests/fixtures/replay-rules/<rule>/rule.toml`, an engine query no Tastemaker
 //! package defines), or the highest version of a Tastemaker rule (`tastemaker/rules/<rule>`) or a benchmark rule
 //! (`tastemaker/benchmarks/rules/<rule>`). The live rule is the
-//! highest version directory, compared as three numbers; a lock may pin a lower one (`crates/ryo/tastemaker.lock` pins
+//! highest version directory, compared as three numbers; a lock may pin a lower one (`projects/ryo/tastemaker.lock` pins
 //! pub-item-unreferenced-elsewhere 0.1.0), which the replay does not read.
 
 use std::path::{Path, PathBuf};

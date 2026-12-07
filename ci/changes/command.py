@@ -34,7 +34,7 @@ def parse(argv: list[str]) -> Request:
     """The request the command line asks for: the event that started the run, and a hand run's product (empty otherwise)."""
     parser = argparse.ArgumentParser(prog="ci/changes/command.py", description=__doc__.splitlines()[0])
     parser.add_argument("--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch")
-    parser.add_argument("--product", default="", help="a hand run's product, a directory under crates/")
+    parser.add_argument("--product", default="", help="a hand run's product, a directory under projects/")
     parser.add_argument("--base", default="", help="PR base commit or push before SHA")
     parser.add_argument("--head", default="", help="PR head commit or push after SHA")
     arguments = parser.parse_args(argv)

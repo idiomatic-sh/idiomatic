@@ -5,7 +5,7 @@ pub(super) const REPRO: &str = "repro";
 pub(super) const IMPORT: &str = "import";
 /// The keyword before an imported module.
 pub(super) const FROM: &str = "from";
-/// How far above a bench (`crates/ryo/languages/<lang>/benchmarks/linters/<linter>`) its repository is.
+/// How far above a bench (`projects/ryo/languages/<lang>/benchmarks/linters/<linter>`) its repository is.
 pub(super) const REPOSITORY_DEPTH: usize = 7;
 /// The identity key of the bench profile's digest.
 pub(super) const INVENTORY_SHA256: &str = "inventory_sha256";

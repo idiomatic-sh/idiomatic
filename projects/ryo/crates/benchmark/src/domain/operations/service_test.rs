@@ -30,7 +30,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || {
             (
                 "bench",
-                "/repository/crates/ryo/languages/typescript/benchmarks/linters/oxlint",
+                "/repository/projects/ryo/languages/typescript/benchmarks/linters/oxlint",
             )
         },
         expect: Expect::Value(Cow::Borrowed(

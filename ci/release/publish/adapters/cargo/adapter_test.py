@@ -277,7 +277,7 @@ COMMAND_LINES = {
 def test_each_products_real_order_puts_every_dependency_before_its_dependent(product: str, package: str) -> None:
     """Over this repository's own Cargo metadata, not a list: every crate the command line
     needs is before the crate that needs it, and the command line is last."""
-    metadata = cargo_metadata(ROOT / "crates" / product / "cli" / "Cargo.toml")
+    metadata = cargo_metadata(ROOT / "projects" / product / "cli" / "Cargo.toml")
     order = publication_order(metadata, package)
     position = {each["name"]: index for index, each in enumerate(order)}
     assert names(order)[-1] == package
@@ -295,7 +295,7 @@ def test_each_products_real_order_holds_every_crate_of_this_checkout_the_command
     """Completeness, from Cargo's resolved graph and not from the dependency lists the order
     is built from: every crate of this checkout that the command line's normal and build
     dependencies reach, renamed ones included, is published."""
-    metadata = cargo_metadata(ROOT / "crates" / product / "cli" / "Cargo.toml")
+    metadata = cargo_metadata(ROOT / "projects" / product / "cli" / "Cargo.toml")
     local = {each["id"]: each["name"] for each in metadata["packages"] if each["source"] is None}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     root = next(identity for identity, name in local.items() if name == package)
@@ -319,7 +319,7 @@ def test_each_product_publishes_only_its_own_crates(product: str, package: str) 
     """Each product is released on its own: of the crates its command line needs, it publishes those of its own workspace, all
     named for it (ryo's every `idiomatic-sh-ryo-*`, tastemaker's and asymptote's their command line and core), and none of another
     product's (tastemaker's ryo crates come from ryo's release)."""
-    metadata = cargo_metadata(ROOT / "crates" / product / "cli" / "Cargo.toml")
+    metadata = cargo_metadata(ROOT / "projects" / product / "cli" / "Cargo.toml")
     order = publication_order(metadata, package)
     own = {each["name"] for each in order if owned(metadata, each)}
     assert own and all(name == package or name.startswith(f"{package}-") for name in own)

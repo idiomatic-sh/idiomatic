@@ -48,7 +48,7 @@ def test_missing_version_returns_failure_without_tag_or_dispatch_output(tmp_path
     monkeypatch.setenv("GITHUB_SHA", "verified")
     parts = composition.Parts(manifest=FakeManifest(journal, {"verified": {"ryo": "0.2.0"}}), tags=FakeTags(journal))
     assert command.run(["--push", "--product", "tastemaker"], lambda: composition.compose(parts)) == 2
-    assert "crates/tastemaker/Cargo.toml declares no workspace version at verified" in capsys.readouterr().err
+    assert "projects/tastemaker/Cargo.toml declares no workspace version at verified" in capsys.readouterr().err
     assert not output.exists()
     assert created(journal) == []
 

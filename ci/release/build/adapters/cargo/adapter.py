@@ -18,4 +18,4 @@ class CargoBuild(Build):
     def build(self, product: Product, scope: str, into: Path) -> list[Artifact]:
         if scope != SHARED:
             return []
-        return [Artifact("cargo", self.root / "crates" / product.name / "cli", SHARED)]
+        return [Artifact("cargo", self.root / "projects" / product.name / "cli", SHARED)]

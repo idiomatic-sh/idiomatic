@@ -101,7 +101,7 @@ kind = "public-tool-contract"
 path = "evidence/public-sdk-explicit-provider-contract.json"
 sha256 = "dae21dfebd171038096bdb99dc3ec8ea5892aa1d2f989cf1430c476b0769edaf"
 source-revision = "8a7a563fd1cfad986f21f73903a53fd2481e0c22"
-source-path = "crates/ryo/crates/sdk/src/resources/linter/lint/types.rs"
+source-path = "projects/ryo/crates/sdk/src/resources/linter/lint/types.rs"
 rationale = "The prior public SDK defines explicit provider selection for unrelated filenames."
 
 [[cases.tool-contract-difference.evidence]]

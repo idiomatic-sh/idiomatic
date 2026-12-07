@@ -17,7 +17,7 @@ class GitManifest(Manifest):
 
     def version(self, product: str, revision: str) -> str | None:
         shown = subprocess.run(
-            ["git", "show", f"{revision}:crates/{product}/Cargo.toml"], cwd=self.root, check=False, capture_output=True, text=True, encoding="utf-8"
+            ["git", "show", f"{revision}:projects/{product}/Cargo.toml"], cwd=self.root, check=False, capture_output=True, text=True, encoding="utf-8"
         )
         if shown.returncode != 0:
             return None

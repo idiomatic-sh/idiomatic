@@ -1,6 +1,6 @@
 from pathlib import Path
 import json,sys,hashlib
-root=Path(__file__).parent/'repository/crates/ryo/languages/python/benchmarks/linters/ruff';rows=[]
+root=Path(__file__).parent/'repository/projects/ryo/languages/python/benchmarks/linters/ruff';rows=[]
 for code,cases in json.loads((Path(__file__).parent/'probe-inputs.json').read_text()).items():
  for case in cases:
   if not case['name'].startswith('independent-callable-lexical-ownership-'):continue

@@ -24,14 +24,14 @@ def test_merge_base_push_range_deletion_and_rename(tmp_path: Path) -> None:
     git("init", "-q", "-b", "main")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.com")
-    original = tmp_path / "crates/asymptote/old file"
+    original = tmp_path / "projects/asymptote/old file"
     original.parent.mkdir(parents=True)
     original.write_text("payload")
     git("add", ".")
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     git("checkout", "-qb", "topic")
-    new = tmp_path / "crates/tastemaker/file"
+    new = tmp_path / "projects/tastemaker/file"
     new.parent.mkdir()
     original.rename(new)
     git("add", "-A")
@@ -46,10 +46,10 @@ def test_merge_base_push_range_deletion_and_rename(tmp_path: Path) -> None:
     git("add", ".")
     git("commit", "-qm", "advance")
     diff = GitDiff(tmp_path)
-    assert set(diff.paths(base, "topic~1", merge_base=False)) == {"crates/asymptote/old file", "crates/tastemaker/file"}
-    assert set(diff.paths(base, head, merge_base=False)) == {"crates/asymptote/old file", "docs"}
-    assert set(diff.paths("main", head, merge_base=True)) == {"crates/asymptote/old file", "docs"}
-    assert set(diff.paths("main", head, merge_base=False)) == {"unrelated", "crates/asymptote/old file", "docs"}
+    assert set(diff.paths(base, "topic~1", merge_base=False)) == {"projects/asymptote/old file", "projects/tastemaker/file"}
+    assert set(diff.paths(base, head, merge_base=False)) == {"projects/asymptote/old file", "docs"}
+    assert set(diff.paths("main", head, merge_base=True)) == {"projects/asymptote/old file", "docs"}
+    assert set(diff.paths("main", head, merge_base=False)) == {"unrelated", "projects/asymptote/old file", "docs"}
     assert diff.paths(head, head, merge_base=False) == ()
     with pytest.raises(subprocess.CalledProcessError):
         diff.paths("0" * 40, head, merge_base=False)

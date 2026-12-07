@@ -1,4 +1,4 @@
-//! The topics `explain` answers, each in the words of the design (crates/tastemaker/docs).
+//! The topics `explain` answers, each in the words of the design (projects/tastemaker/docs).
 
 use super::types::{Form, KeyTable, Topic, TopicBody, TopicName, TopicText};
 use crate::domain::packages::constants::{

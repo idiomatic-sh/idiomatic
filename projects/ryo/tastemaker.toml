@@ -1,4 +1,4 @@
-# crates/ryo/tastemaker.toml (paths are relative to this file's directory)
+# projects/ryo/tastemaker.toml (paths are relative to this file's directory)
 # A crate sits at crates/<crate>. A product
 # starts with one crate of the one kind: `crates/core`, a
 # nu-hex (the use cases the command line calls, the core's values and rules, the ports it

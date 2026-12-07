@@ -89,7 +89,7 @@ COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( [\w./=-]+)*")
 # (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root crates/[\w-]+ --reason "seed on [\w.-]+"|down --root crates/[\w-]+)')
 # The check a seed stands on: the bench group alone (the timing group repeats the whole bench, and no job runs it twice).
-SEED_CHECK = "asymptote check --root crates/ryo --groups bench"
+SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
 HANDED = {"CARGO_REGISTRY_TOKEN", "GH_TOKEN"}
 # The dispatch step is handed two more: the products the `tag` job tagged and the commit they were tagged at.
 DISPATCH_HANDED = {"GH_TOKEN", "PRODUCT", "TAG"}
@@ -120,9 +120,9 @@ UPLOAD = "actions/upload-artifact@"
 # new version opens an empty store; the run and attempt end the key, and a run restores the newest entry of the same prefix.
 RESTORE = "actions/cache/restore@"
 SAVE = "actions/cache/save@"
-STORE = re.compile(r"(crates/[\w.$/{} -]+/)?\.asymptote/cache")
+STORE = re.compile(r"(projects/[\w.$/{} -]+/)?\.asymptote/cache")
 TOOLHASH = (
-    "${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', "
+    "${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', "
     "'.github/workflows/check.yml', '.github/workflows/check-product.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}"
 )
 # The check matrix's groups whose answer stands on state outside the repository, which no stamp holds: release-resolution resolves
@@ -163,7 +163,7 @@ SETUP = {"rustup toolchain install", "uv run --script tools/install.py"}
 # failure from turning into a pass: no skip, no masked step, exactly its one check, its environment, and receipts uploaded even
 # after failure.
 BENCH_JOB_GROUP = "bench"
-BENCH_JOB_CHECK = f"asymptote check --root crates/ryo --groups {BENCH_JOB_GROUP}"
+BENCH_JOB_CHECK = f"asymptote check --root projects/ryo --groups {BENCH_JOB_GROUP}"
 # The bench job sets no RAYON_NUM_THREADS of its own: the bench tool's run line pins every timed measure, once.
 BENCH_JOB_ENV = {"CARGO_BUILD_JOBS": "6"}
 BENCH_JOB_UPLOAD = {
@@ -421,7 +421,7 @@ def test_there_are_workflows_to_hold() -> None:
 
 
 def test_a_job_that_installs_and_ends_in_one_check_is_a_thin_edge() -> None:
-    workflow = {"jobs": {"check": job("cargo install --path crates/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
+    workflow = {"jobs": {"check": job("cargo install --path projects/asymptote/cli --locked", "asymptote check --groups lint,perf")}}
     assert problems(workflow) == []
 
 
@@ -708,12 +708,12 @@ def test_only_the_release_job_that_uploads_is_handed_a_token_and_only_after_the_
     (command,) = [step["run"] for step in publish["steps"] if "ci/release/command.py" in step.get("run", "")]
     assert "--product ${{ matrix.product }}" in command
     (checking,) = [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")]
-    assert checking == "asymptote check --root ${{ matrix.root || format('crates/{0}', inputs.product) }} --groups ${{ matrix.group }}"
+    assert checking == "asymptote check --root ${{ matrix.root || format('projects/{0}', inputs.product) }} --groups ${{ matrix.group }}"
     # Every product's release tools, one job per group: each group a product's asymptote.toml names beside lint, check, perf and
     # build is a row of the matrix, and every row is a group some product names, or the root's `repository`.
     released = {
         tool["group"]
-        for manifest in listed(ROOT, "crates/*/asymptote.toml")
+        for manifest in listed(ROOT, "projects/*/asymptote.toml")
         for tool in tomllib.loads(read(manifest))["tools"]
         if tool["group"].startswith("release")
     }
@@ -780,7 +780,7 @@ def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_s
     # The matrix's targets are the npm platform packages of every product that ships to npm: npm carries the wheel's binary.
     targets = sorted(row["target"] for row in build["strategy"]["matrix"]["platform"])
     packaged: dict[str, list[str]] = {}
-    for package in listed(ROOT, "crates/*/distribution/npm/platforms/*/package.json"):
+    for package in listed(ROOT, "projects/*/distribution/npm/platforms/*/package.json"):
         packaged.setdefault(package.parents[4].name, []).append(package.parent.name)
     assert packaged, "no product ships npm platform packages"
     assert {product: sorted(names) for product, names in packaged.items()} == {product: targets for product in packaged}
@@ -788,16 +788,16 @@ def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_s
     # ships to crates.io alone.
     built = {step["with"]["working-directory"] for step in build["steps"] if step["uses"].startswith("PyO3/maturin-action@")}
     assert built == {
-        "crates/asymptote/distribution/pypi",
-        "crates/ryo/cli",
-        "crates/tastemaker/distribution/pypi",
+        "projects/asymptote/distribution/pypi",
+        "projects/ryo/cli",
+        "projects/tastemaker/distribution/pypi",
     }
     # A row builds only its product, one of the products the run releases.
     building = {step["with"]["working-directory"]: step["if"] for step in build["steps"] if step["uses"].startswith("PyO3/maturin-action@")}
     assert {directory: condition.split("'")[1] for directory, condition in building.items()} == {
-        "crates/asymptote/distribution/pypi": "asymptote",
-        "crates/ryo/cli": "ryo",
-        "crates/tastemaker/distribution/pypi": "tastemaker",
+        "projects/asymptote/distribution/pypi": "asymptote",
+        "projects/ryo/cli": "ryo",
+        "projects/tastemaker/distribution/pypi": "tastemaker",
     }
     assert workflow["jobs"]["publish"]["needs"] == "build"
     released = "${{ fromJSON(format('[\"{0}\"]', inputs.product)) }}"
@@ -1017,17 +1017,17 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     )
     assert workflow["env"] == {"NEXTEST_PROFILE": "ci"}
     assert gate_problems(workflow) == []
-    assert sorted(path.parent.name for path in listed(ROOT, "crates/*/Cargo.toml")) == sorted(PRODUCTS)
+    assert sorted(path.parent.name for path in listed(ROOT, "projects/*/Cargo.toml")) == sorted(PRODUCTS)
     jobs = workflow["jobs"]
     linux, check = jobs["check-linux"], jobs["check"]
     assert linux["runs-on"] == "ubuntu-26.04"
     (linux_checking,) = [step["run"] for step in linux["steps"] if "asymptote check" in step.get("run", "")]
-    assert linux_checking == "asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
+    assert linux_checking == "asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
     # It asks each product the groups of `LINUX_GROUPS` its tools declare, through the one command that keeps them.
     (asking,) = [step for step in linux["steps"] if step.get("id") == "groups"]
     assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups " + ",".join(LINUX_GROUPS)
     # asymptote declares no `memory` group, so its Linux job asks the five others; ryo and Tastemaker declare all six.
-    for manifest in listed(ROOT, "crates/*/asymptote.toml"):
+    for manifest in listed(ROOT, "projects/*/asymptote.toml"):
         read(manifest)
     asked = groups_composition.build()
     assert {product: asked.run(GroupsRequest(product, LINUX_GROUPS)) for product in PRODUCTS} == {
@@ -1036,7 +1036,7 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
         "asymptote": ("lint", "clippy", "check", "release-tests", "release-coverage"),
     }
     (checking,) = [step["run"] for step in check["steps"] if "asymptote check" in step.get("run", "")]
-    assert checking == "asymptote check --root crates/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
+    assert checking == "asymptote check --root projects/${{ inputs.product }} --groups ${{ steps.groups.outputs.groups }}"
     (asking,) = [step for step in check["steps"] if step.get("id") == "groups"]
     assert asking["run"] == "uv run ci/groups/command.py --product ${{ inputs.product }} --groups ${{ matrix.check.groups }}"
     # Every product declares every group of every row, so no row of the check matrix runs less than it names.
@@ -1050,7 +1050,7 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
     # The linter benches run in a job of their own, `bench`, the release's `bench` row.
     bench = jobs["bench"]
     assert [step["run"] for step in bench["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --root crates/ryo --groups bench"
+        "asymptote check --root projects/ryo --groups bench"
     ]
     here |= {(bench["runs-on"], "bench")}
     assert here == {(row["runner"], row["group"]) for row in release if row.get("root") != "."}
@@ -1101,7 +1101,7 @@ def test_a_pull_request_or_hand_run_checks_every_product_behind_one_gate() -> No
             id="paths-filter-beside-the-command",
         ),
         pytest.param(
-            lambda workflow: workflow["on" if "on" in workflow else True]["pull_request"].update({"paths": ["crates/ryo/**"]}),
+            lambda workflow: workflow["on" if "on" in workflow else True]["pull_request"].update({"paths": ["projects/ryo/**"]}),
             id="workflow-paths-filter",
         ),
         pytest.param(
@@ -1163,7 +1163,7 @@ def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
     # A check at the root runs every member's tools of the groups it names: the root's groups are its own, so it runs none of them.
     root_groups = {tool["group"] for tool in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]}
     assert {"repository", "repository-check"} <= root_groups
-    for manifest in listed(ROOT, "crates/*/asymptote.toml"):
+    for manifest in listed(ROOT, "projects/*/asymptote.toml"):
         assert not root_groups & {tool["group"] for tool in tomllib.loads(read(manifest))["tools"]}, manifest
 
 
@@ -1189,7 +1189,7 @@ class Unreleased:
 
 def changed(*paths: str, event: str = "pull_request", product: str = "", unreleased: frozenset[str] = frozenset()) -> ChangesPlan:
     """Use real Cargo patch declarations for resolution rows and fake the Git changes and release status."""
-    for manifest in [*listed(ROOT, "crates/*/Cargo.toml"), *listed(ROOT, "crates/*/asymptote.toml")]:
+    for manifest in [*listed(ROOT, "projects/*/Cargo.toml"), *listed(ROOT, "projects/*/asymptote.toml")]:
         read(manifest)
     parts = changes_composition.Parts(diff=Changed(paths), builds=FileBuilds(ROOT), pending=Unreleased(unreleased))
     job = changes_composition.compose(parts)
@@ -1228,10 +1228,10 @@ RELEASE_ROW_NAMES = [
 @pytest.mark.parametrize("paths,products", [
     (("README.md", ".github/workflows/check.yml", "tools/install.py", "tastemaker.toml"), ()),
     ((".agents/skills/asymptote/SKILL.md", "tastemaker.toml", "tastemaker.lock"), ()),
-    (("crates/ryo/cli/src/main.rs",), ("ryo",)),
-    (("crates/asymptote/tastemaker.lock",), ("asymptote",)),
-    (("crates/tastemaker/cli/src/main.rs",), ("tastemaker",)),
-    (("crates/tastemaker/src/a", "crates/asymptote/src/a", "README.md"), ("tastemaker", "asymptote")),
+    (("projects/ryo/cli/src/main.rs",), ("ryo",)),
+    (("projects/asymptote/tastemaker.lock",), ("asymptote",)),
+    (("projects/tastemaker/cli/src/main.rs",), ("tastemaker",)),
+    (("projects/tastemaker/src/a", "projects/asymptote/src/a", "README.md"), ("tastemaker", "asymptote")),
 ])
 def test_only_changed_products_start_jobs(event: str, paths: tuple[str, ...], products: tuple[str, ...]) -> None:
     workflow = check_workflow()
@@ -1257,13 +1257,13 @@ def python_release_covered(workflow: dict) -> bool:
         and job.get("if") == "inputs.product == 'ryo'"
         and job.get("runs-on") == "ubuntu-26.04"
         and [step["run"] for step in job.get("steps", []) if "asymptote check" in step.get("run", "")]
-        == ["asymptote check --root crates/ryo --groups python-release"]
+        == ["asymptote check --root projects/ryo --groups python-release"]
         and "check-ryo" in jobs["gate"]["needs"]
     )
 
 
 def test_python_release_guard_cannot_be_orphaned_by_product_selection() -> None:
-    tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert any(tool["id"] == "correctness-python-release-build" and tool["group"] == "python-release" for tool in tools)
     workflow = check_workflow()
     assert python_release_covered(workflow)
@@ -1277,7 +1277,7 @@ def test_python_release_guard_cannot_be_orphaned_by_product_selection() -> None:
     waiting["jobs"]["python-release"]["needs"] = "root"
     wrong_group = deepcopy(workflow)
     command = next(step for step in wrong_group["jobs"]["python-release"]["steps"] if "asymptote check" in step.get("run", ""))
-    command["run"] = "asymptote check --root crates/ryo --groups check"
+    command["run"] = "asymptote check --root projects/ryo --groups check"
     assert all(not python_release_covered(changed) for changed in (missing, detached, skipped, waiting, wrong_group))
 
 
@@ -1308,7 +1308,7 @@ def test_rust_build_caches_keep_each_product_and_profile_separate() -> None:
         assert "prefix-key" not in cache
         assert cache["cache-workspace-crates"] is True
         shared = name in {"check-linux", "check"}
-        assert one_workspace(cache, "crates/${{ inputs.product }}" if shared else "crates/ryo")
+        assert one_workspace(cache, "projects/${{ inputs.product }}" if shared else "projects/ryo")
         # Saved by main alone, under a key with no job id; the matrix's rows save where `save` says (one row of each machine).
         assert cache["add-job-id-key"] is False and cache["cache-on-failure"] is True
         assert cache["save-if"] == "${{ " + MAIN + (" && matrix.check.save" if name == "check" else "") + " }}"
@@ -1318,12 +1318,12 @@ def test_rust_build_caches_keep_each_product_and_profile_separate() -> None:
         keys.add(cache["shared-key"])
     assert len(keys) == 3
     duplicate_target = deepcopy(cache)
-    duplicate_target["workspaces"] += "\ncrates/asymptote -> ../../target"
-    assert not one_workspace(duplicate_target, "crates/ryo")
+    duplicate_target["workspaces"] += "\nprojects/asymptote -> ../../target"
+    assert not one_workspace(duplicate_target, "projects/ryo")
     release = next(step for step in release_check()["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@"))["with"]
     assert "prefix-key" not in release
     assert release["cache-workspace-crates"] is True
-    assert one_workspace(release, "crates/${{ inputs.product }}")
+    assert one_workspace(release, "projects/${{ inputs.product }}")
     assert release["shared-key"] == "${{ matrix.runner }}-${{ matrix.group }}-${{ inputs.product }}"
 
 
@@ -1340,7 +1340,7 @@ def hand_rows(workflow: dict, product: str) -> list[dict]:
 
 def undeclared_rows(workflow: dict) -> list[str]:
     """Each row a hand release checks that asks a product for a group none of its tools declares, which asymptote refuses."""
-    for manifest in listed(ROOT, "crates/*/asymptote.toml"):
+    for manifest in listed(ROOT, "projects/*/asymptote.toml"):
         read(manifest)
     declared = {product: groups_composition.build().manifest.groups(product) for product in PRODUCTS}
     return [
@@ -1387,7 +1387,7 @@ def test_a_hand_run_opens_one_product_s_release_pull_request_after_its_lint_and_
     jobs = workflow["jobs"]
     assert set(jobs) == {"check", "release_pr"}
     (checking,) = [step["run"] for step in jobs["check"]["steps"] if "asymptote check" in step.get("run", "")]
-    assert checking == "asymptote check --root crates/${{ inputs.product }} --groups lint"
+    assert checking == "asymptote check --root projects/${{ inputs.product }} --groups lint"
     release_pr = jobs["release_pr"]
     assert release_pr["needs"] == "check"
     assert release_pr["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
@@ -1397,7 +1397,7 @@ def test_a_hand_run_opens_one_product_s_release_pull_request_after_its_lint_and_
     assert "secrets." not in read(DIRECTORY / "release-pr.yml")
     # release-plz opens the pull request alone: no publish, no tag and no GitHub Release, for every product.
     for name in PRODUCTS:
-        configuration = tomllib.loads(read(ROOT / "crates" / name / "release-plz.toml"))["workspace"]
+        configuration = tomllib.loads(read(ROOT / "projects" / name / "release-plz.toml"))["workspace"]
         assert {key: configuration[key] for key in ("publish", "git_tag_enable", "git_release_enable")} == {
             "publish": False,
             "git_tag_enable": False,
@@ -1435,7 +1435,7 @@ def release_plz_problems(product: str, configuration: dict, published: frozenset
 def test_release_plz_releases_every_published_crate_of_the_product(product: str) -> None:
     """Every crate a product publishes moves to the product's one version in its release pull request, its commits in the
     product's changelog."""
-    workspace = ROOT / "crates" / product
+    workspace = ROOT / "projects" / product
     assert publishable(workspace)
     assert release_plz_problems(product, tomllib.loads(read(workspace / "release-plz.toml")), publishable(workspace)) == []
 
@@ -1443,7 +1443,7 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 def test_a_published_crate_missing_from_release_plz_is_refused() -> None:
     """ryo's release-plz.toml lacked six published crates (derived, execution, execution-domain, execution-runtime, matching,
     operators): planted again, each is named."""
-    workspace = ROOT / "crates" / "ryo"
+    workspace = ROOT / "projects" / "ryo"
     configuration = tomllib.loads(read(workspace / "release-plz.toml"))
     dropped = {"idiomatic-sh-ryo-derived", "idiomatic-sh-ryo-operators"}
     configuration["package"] = [package for package in configuration["package"] if package["name"] not in dropped]
@@ -1483,7 +1483,7 @@ def _check_step(job: dict) -> dict:
         pytest.param(lambda job: _check_step(job).__setitem__("if", False), id="step-if-false"),
         pytest.param(lambda job: _check_step(job).__setitem__("continue-on-error", True), id="step-continue-on-error"),
         pytest.param(lambda job: _check_step(job).__setitem__("run", BENCH_JOB_CHECK + " || true"), id="masked-exit"),
-        pytest.param(lambda job: _check_step(job).__setitem__("run", "asymptote check --root crates/ryo --groups lint"), id="other-group"),
+        pytest.param(lambda job: _check_step(job).__setitem__("run", "asymptote check --root projects/ryo --groups lint"), id="other-group"),
         pytest.param(lambda job: _check_step(job).__setitem__("shell", "bash +e {0}"), id="shell-override"),
         pytest.param(lambda job: job.__setitem__("timeout-minutes", 360), id="no-headroom"),
         pytest.param(lambda job: job["env"].update({"RAYON_NUM_THREADS": "1"}), id="lost-environment"),
@@ -1499,13 +1499,13 @@ def test_bench_refuses_skips_masks_and_dropped_receipts(change) -> None:
 def test_the_bench_job_runs_its_one_group() -> None:
     """The job runs ryo's bench group, once: a matrix re-added, or the check pointed at another group, is refused."""
     workflow = check_workflow()
-    tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert BENCH_JOB_GROUP in {tool["group"] for tool in tools}
     assert bench_job_problems(workflow["jobs"]["bench"]) == []
     matrix = deepcopy(workflow["jobs"]["bench"])
     matrix["strategy"] = {"fail-fast": False, "matrix": {"group": ["bench", "bench-cases"]}}
     other_group = deepcopy(workflow["jobs"]["bench"])
-    _check_step(other_group)["run"] = "asymptote check --root crates/ryo --groups bench-cases"
+    _check_step(other_group)["run"] = "asymptote check --root projects/ryo --groups bench-cases"
     for changed in (matrix, other_group):
         assert bench_job_problems(changed)
 
@@ -1529,7 +1529,7 @@ def test_a_job_saves_only_its_asymptote_store_after_its_check() -> None:
         for name, defined in yaml.safe_load(read(path))["jobs"].items():
             assert store_problems(name, defined) == [], (path.name, name)
     key = f"asymptote-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-ryo-check-{TOOLHASH}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    kept = {"steps": store_of(job("asymptote check --root crates/ryo --groups check"), "crates/ryo/.asymptote/cache", key)}
+    kept = {"steps": store_of(job("asymptote check --root projects/ryo --groups check"), "projects/ryo/.asymptote/cache", key)}
     assert store_problems("check", kept) == [] and problems({"jobs": {"check": kept}}) == []
     unsaved_on_failure = deepcopy(kept)
     unsaved_on_failure["steps"][-1].pop("if")
@@ -1656,7 +1656,7 @@ def test_a_job_that_requires_its_receipts_restores_no_store_its_tools_cannot_ref
     """Asymptote reuses a tool's result without the files its run wrote: a job whose upload requires them restores no store, so
     every tool of its group runs and writes them. No tool declares `outputs` (asymptote has no such key) that a store could put
     back, so the rule is that no such job restores one."""
-    for manifest in [ROOT / "asymptote.toml", *listed(ROOT, "crates/*/asymptote.toml")]:
+    for manifest in [ROOT / "asymptote.toml", *listed(ROOT, "projects/*/asymptote.toml")]:
         assert all("outputs" not in tool for tool in tomllib.loads(read(manifest))["tools"]), manifest
     receipts = []
     for path in WORKFLOWS:
@@ -1667,7 +1667,7 @@ def test_a_job_that_requires_its_receipts_restores_no_store_its_tools_cannot_ref
     assert receipts == [("benchmarks.yml", "bench-seed"), ("benchmarks.yml", "memory-seed"), ("check-product.yml", "bench")]
     warm = check_workflow()["jobs"]["bench"]
     key = f"asymptote-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-ryo-bench-{TOOLHASH}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    warm["steps"].insert(0, store_of({"steps": []}, "crates/ryo/.asymptote/cache", key)[0])
+    warm["steps"].insert(0, store_of({"steps": []}, "projects/ryo/.asymptote/cache", key)[0])
     assert requires_receipts(warm) and store_steps(warm)
 
 
@@ -1687,15 +1687,15 @@ TM = re.compile(r"(^|\s)tm check\b")
 # What a workspace's tests read at run time beyond the packages cargo builds, each from the repository's top, swept by hand: a
 # test that reads a file no path dependency reaches is invisible to cargo metadata, so it is named here, with the code that reads it.
 RUN_TIME_READS = {
-    "crates/ryo": [
+    "projects/ryo": [
         # cli/tests/replay/rule_fixtures.rs:40,49 reads the root's Tastemaker package.
         "tastemaker",
     ],
     # cli/tests/replay/check.rs:325-356 checks a `git archive` of the repository's HEAD, and benchmark_fixture.rs:35-46 copies
     # every tastemaker.lock of the repository: tastemaker's tests read the whole tree.
-    "crates/tastemaker": [""],
+    "projects/tastemaker": [""],
     # cli/tests/replay reads the root's Tastemaker packages and the repository's tree through its fixtures: the whole tree.
-    "crates/asymptote": [""],
+    "projects/asymptote": [""],
     "tools/lints": [],
 }
 
@@ -1735,7 +1735,7 @@ def benchy(tool: dict) -> bool:
 # What a bench tool may name outside its product: the toolchain, and the helper that installs a pinned tool. The Tastemaker package of
 # benchmark rules, `tastemaker/benchmarks`, is the policy the pinned targets are checked with and is kept for no other purpose.
 BENCH_ALLOWED = {"rust-toolchain.toml", ".cargo", "clippy.toml", "rustfmt.toml", "tools/install.py", "tastemaker/benchmarks"}
-PRODUCTS_AT = ("crates/ryo", "crates/tastemaker", "crates/asymptote")
+PRODUCTS_AT = ("projects/ryo", "projects/tastemaker", "projects/asymptote")
 
 def bench_reaches(product: Path, top: Path = ROOT, tools: list[dict] | None = None) -> list[str]:
     """Each path a bench, perf or memory tool of the asymptote.toml at `product` names in its inputs or its run that is not its own
@@ -1771,7 +1771,7 @@ def bench_reaches(product: Path, top: Path = ROOT, tools: list[dict] | None = No
     return sorted(set(found))
 
 
-@pytest.mark.parametrize("product", ["crates/ryo", "crates/tastemaker", "crates/asymptote"])
+@pytest.mark.parametrize("product", ["projects/ryo", "projects/tastemaker", "projects/asymptote"])
 def test_a_bench_tool_reads_only_its_own_product_and_pinned_targets(product: str) -> None:
     """A product's bench, perf and memory tools measure its own directory and pinned external targets: none names another product,
     the repository's root or its definitions in its inputs or its run, beyond the packages its own build resolves."""
@@ -1781,20 +1781,20 @@ def test_a_bench_tool_reads_only_its_own_product_and_pinned_targets(product: str
 def test_a_bench_tool_that_reaches_another_product_or_the_root_is_named() -> None:
     """The reach this stops, planted on tools as they stood when Tastemaker's benches measured `tm` over ryo and the repository's own
     definitions: each of the paths below is named, and a tool outside the bench groups is not held to it."""
-    tastemaker = ROOT / "crates/tastemaker"
+    tastemaker = ROOT / "projects/tastemaker"
     before = {
         "id": "memory-commands",
         "group": "memory",
         "run": ["taskset", "-c", "0-3", "cargo", "bench", "--package", "idiomatic-sh-tastemaker", "--bench", "commands", "--", "--memory"],
         "inputs": [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."],
     }
-    assert bench_reaches(tastemaker, tools=[before]) == ["memory-commands: .", "memory-commands: crates/ryo", "memory-commands: tastemaker"]
+    assert bench_reaches(tastemaker, tools=[before]) == ["memory-commands: .", "memory-commands: projects/ryo", "memory-commands: tastemaker"]
     assert bench_reaches(tastemaker, tools=[{**before, "group": "check"}]) == []
-    ryo = ROOT / "crates/ryo"
+    ryo = ROOT / "projects/ryo"
     measure = {"id": "bench-measure", "group": "bench-measure", "run": ["cargo", "run", "--", "measure-valid"], "inputs": [".", "../tastemaker", "../../tastemaker"]}
-    assert bench_reaches(ryo, tools=[measure]) == ["bench-measure: crates/tastemaker", "bench-measure: tastemaker"]
+    assert bench_reaches(ryo, tools=[measure]) == ["bench-measure: projects/tastemaker", "bench-measure: tastemaker"]
     assert bench_reaches(ryo, tools=[{**measure, "run": ["cargo", "run", "--manifest-path", "../tastemaker/Cargo.toml"], "inputs": ["."]}]) == [
-        "bench-measure: crates/tastemaker/Cargo.toml"
+        "bench-measure: projects/tastemaker/Cargo.toml"
     ]
 
 
@@ -1832,7 +1832,7 @@ def unnamed_inputs(product: Path, top: Path = ROOT, tools: list[dict] | None = N
     return found
 
 
-@pytest.mark.parametrize("product", ["crates/ryo", "crates/tastemaker", "crates/asymptote", "."])
+@pytest.mark.parametrize("product", ["projects/ryo", "projects/tastemaker", "projects/asymptote", "."])
 def test_every_tool_names_everything_it_builds_runs_and_reads(product: str) -> None:
     """A persisted store reuses a tool while its inputs did not move, so each tool names every file its run names, every package
     cargo builds for it, and what its tests read at run time."""
@@ -1844,7 +1844,7 @@ def test_a_dependency_of_a_dependency_is_required(tmp_path: Path) -> None:
     every member whatever the test filter names."""
     (tmp_path / "rust-toolchain.toml").write_text("")
     (tmp_path / ".cargo").mkdir()
-    product = tmp_path / "crates/demo"
+    product = tmp_path / "projects/demo"
     for name in ("a", "b", "c", "d", "outside"):
         (product / name / "src").mkdir(parents=True)
         (product / name / "src/lib.rs").write_text("")
@@ -1857,7 +1857,7 @@ def test_a_dependency_of_a_dependency_is_required(tmp_path: Path) -> None:
     tool = {"id": "test-a", "group": "check", "run": ["cargo", "nextest", "run", "--workspace", "-E", "package(=a)"]}
     every = ["a", "b", "c", "d", "outside", "Cargo.toml", "../../rust-toolchain.toml", "../../.cargo"]
     assert unnamed_inputs(product, tmp_path, [tool | {"inputs": every}], {}) == []
-    for dropped, missing in (("c", "crates/demo/c"), ("d", "crates/demo/d"), ("outside", "crates/demo/outside")):
+    for dropped, missing in (("c", "projects/demo/c"), ("d", "projects/demo/d"), ("outside", "projects/demo/outside")):
         inputs = [each for each in every if each != dropped]
         assert unnamed_inputs(product, tmp_path, [tool | {"inputs": inputs}], {}) == [f"test-a: {missing}"]
 
@@ -1866,12 +1866,12 @@ def test_a_tool_that_misses_what_it_runs_or_reads_is_named() -> None:
     """Each class of a stale stored pass, planted on the real tools: a member the `--workspace` build compiles but the test
     filter does not name; a file the tests read at run time; a helper the run executes; and a capture input, which names
     nothing to the guard."""
-    ryo = ROOT / "crates/ryo"
+    ryo = ROOT / "projects/ryo"
     tools = {tool["id"]: tool for tool in tomllib.loads(read(ryo / "asymptote.toml"))["tools"]}
     narrow = ["Cargo.toml", "Cargo.lock", ".config", "languages/{lang}", "crates/language", "crates/sdk", "../../rust-toolchain.toml", "../../.cargo"]
     missing = unnamed_inputs(ryo, tools=[{**tools["test-language"], "inputs": narrow}])
-    assert "test-language: crates/ryo/cli" in missing and "test-language: crates/ryo/crates/execution" in missing
-    assert "test-language: crates/ryo/languages/python" in missing
+    assert "test-language: projects/ryo/cli" in missing and "test-language: projects/ryo/crates/execution" in missing
+    assert "test-language: projects/ryo/languages/python" in missing
     smoke = tools["smoke"]
     unread = unnamed_inputs(ryo, tools=[{**smoke, "inputs": [each for each in smoke["inputs"] if each != "../../tastemaker"]}])
     assert unread == ["smoke: tastemaker"]
@@ -1879,12 +1879,12 @@ def test_a_tool_that_misses_what_it_runs_or_reads_is_named() -> None:
     helper = "../../ci/scripts/checks/cargo_diagnostics.py"
     unrun = unnamed_inputs(ryo, tools=[{**clippy, "inputs": [each for each in clippy["inputs"] if each != helper]}])
     assert unrun == ["cargo-clippy: ci/scripts/checks/cargo_diagnostics.py"]
-    tastemaker = ROOT / "crates/tastemaker"
+    tastemaker = ROOT / "projects/tastemaker"
     (cli,) = [tool for tool in tomllib.loads(read(tastemaker / "asymptote.toml"))["tools"] if tool["id"] == "test-cli"]
     partial = unnamed_inputs(tastemaker, tools=[{**cli, "inputs": [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]}])
     assert partial == ["test-cli: ."]
     # `tm check` reads every tastemaker.lock: asymptote's tastemaker tool with its round-2 inputs misses the tree.
-    asymptote = ROOT / "crates/asymptote"
+    asymptote = ROOT / "projects/asymptote"
     (checked,) = [tool for tool in tomllib.loads(read(asymptote / "asymptote.toml"))["tools"] if tool["id"] == "tastemaker"]
     assert unnamed_inputs(asymptote, tools=[{**checked, "inputs": [".", "../../tastemaker"]}]) == ["tastemaker: ."]
 
@@ -1911,10 +1911,10 @@ def test_every_file_a_row_reads_is_an_input_of_ci_tests() -> None:
     given = read.inputs  # type: ignore[attr-defined]
     try:
         read.inputs = ["ci", "asymptote.toml"]  # type: ignore[attr-defined]
-        with pytest.raises(AssertionError, match="crates/ryo/tastemaker.lock"):
-            read(ROOT / "crates/ryo/tastemaker.lock")
-        with pytest.raises(AssertionError, match="crates/ryo/README.md"):
-            listed(ROOT / "crates/ryo", "README.md")
+        with pytest.raises(AssertionError, match="projects/ryo/tastemaker.lock"):
+            read(ROOT / "projects/ryo/tastemaker.lock")
+        with pytest.raises(AssertionError, match="projects/ryo/README.md"):
+            listed(ROOT / "projects/ryo", "README.md")
     finally:
         read.inputs = given  # type: ignore[attr-defined]
 
@@ -1949,7 +1949,7 @@ def ownership_problems(tools: list[dict]) -> list[str]:
     if operators.get("group") != "check" or "set -euo pipefail" not in script or not script.endswith("listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""):
         found.append("test-operators-doc must fail when the operators crate lists no doctest")
     filtered = set(re.findall(r"package\(=([\w-]+)\)", " ".join(by_id.get(TEST_CORE, {}).get("run", []))))
-    packages = {tomllib.loads(read(manifest))["package"]["name"] for manifest in listed(ROOT / "crates/ryo/crates", "*/Cargo.toml")}
+    packages = {tomllib.loads(read(manifest))["package"]["name"] for manifest in listed(ROOT / "projects/ryo/crates", "*/Cargo.toml")}
     found += [f"test-core runs no test of {name}" for name in sorted(packages - filtered)]
     bench = by_id.get("test-bench", {})
     if bench.get("group") != "check" or "--no-tests=fail" not in bench.get("run", []) or "package(=idiomatic-sh-ryo-{lang}-{linter}-benchmark)" not in bench.get("run", []):
@@ -1961,7 +1961,7 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
     """The ownership contracts the old hand-written job ran are ryo's check tools: the boundary contract and execution use case
     suites with their ignored tests, failing when empty; the operators crate's doctests, listed; every package under crates/
     in test-core; each linter bench's tests; every bench target in test mode."""
-    tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert ownership_problems(tools) == []
     by_id = {tool["id"]: tool for tool in tools}
     changes = [
@@ -2038,7 +2038,7 @@ def test_each_language_bench_is_one_pinned_tool() -> None:
     """Each linter bench is one tool of the bench group, expanded per bench directory: the pin, then the collector's bench verb,
     BMF with the bench's tolerances and no Tastemaker input; the bench job sets no worker count. Each planted violation is
     refused."""
-    tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     job = check_workflow()["jobs"]["bench"]
     assert bench_tool_problems(tools, job) == []
 
@@ -2068,13 +2068,13 @@ def test_each_language_bench_is_one_pinned_tool() -> None:
 
 def test_the_test_tools_filter_no_test_out() -> None:
     """The test tools run every test of the suite; one that filters a test out is refused."""
-    tools = {tool["id"]: tool for tool in tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]}
+    tools = {tool["id"]: tool for tool in tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]}
     assert {identity: tools[identity]["run"] for identity in UNFILTERED_TESTS} == UNFILTERED_TESTS
 
 
 # The measures the collector classes as deterministic (`DETERMINISTIC` in the BMF evidence constants), the one definition the
 # gate reads; every other measure the document writes is a time.
-EVIDENCE_CONSTANTS = ROOT / "crates/ryo/crates/benchmark/src/outbound/evidence/adapters/bmf/constants.rs"
+EVIDENCE_CONSTANTS = ROOT / "projects/ryo/crates/benchmark/src/outbound/evidence/adapters/bmf/constants.rs"
 
 
 def measure_classes() -> dict[str, list[str]]:
@@ -2119,7 +2119,7 @@ def test_a_timing_measure_never_gates_the_pull_request_bench() -> None:
     classes = measure_classes()
     assert classes["DETERMINISTIC"] == ["store-bytes", "store-files", "peak-rss-bytes", "warm-peak-rss-bytes", "edited-peak-rss-bytes"]
     assert set(classes["TIMING"]) == {"cpu-s", "wall-s", "warm-cpu-s", "edited-cpu-s", "total-ms", "max-case-ms", "compile-ms", "doubling-ratio", "larger-ms"}
-    manifest = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))
+    manifest = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))
     workflows = {path.name: yaml.safe_load(read(path)) for path in WORKFLOWS}
     assert timing_gate_problems(manifest, workflows) == []
     # Planted: #49's bench tool, which held every time to a tolerance in the gating group.
@@ -2178,7 +2178,7 @@ def test_no_job_runs_the_bench_twice() -> None:
     """A full bench run takes hours: no job checks two groups whose tools each run it, and no group holds two such tools.
     `bench-timing` repeats the bench, so no workflow runs it."""
     workflows = {path.name: yaml.safe_load(read(path)) for path in WORKFLOWS}
-    tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert twice_problems(workflows, tools) == []
     # Planted: the cancelled seed run's job, which checked both bench groups.
     planted = deepcopy(workflows)
@@ -2207,26 +2207,26 @@ def test_the_bench_lock_is_seeded_only_by_hand() -> None:
     memory = workflow["jobs"]["memory-seed"]
     assert memory["if"] == "${{ inputs.seed == 'tastemaker-memory' }}"
     assert [step["run"] for step in memory["steps"] if "run" in step and step["run"] not in SETUP] == [
-        "asymptote check --root crates/tastemaker --groups memory",
-        'asymptote up --root crates/tastemaker --reason "seed on ubuntu-26.04"',
-        "asymptote down --root crates/tastemaker",
+        "asymptote check --root projects/tastemaker --groups memory",
+        'asymptote up --root projects/tastemaker --reason "seed on ubuntu-26.04"',
+        "asymptote down --root projects/tastemaker",
     ]
-    assert memory["steps"][-1]["with"]["path"] == "crates/tastemaker/.asymptote/operations/"
+    assert memory["steps"][-1]["with"]["path"] == "projects/tastemaker/.asymptote/operations/"
     job = workflow["jobs"]["bench-seed"]
     assert job["if"] == "${{ inputs.seed == 'ryo-bench' }}"
     assert "needs" not in job and "strategy" not in job
     runs = [step["run"] for step in job.get("steps", []) if "run" in step and step["run"] not in SETUP]
-    assert runs == [SEED_CHECK, 'asymptote up --root crates/ryo --reason "seed on ubuntu-26.04"', "asymptote down --root crates/ryo"]
+    assert runs == [SEED_CHECK, 'asymptote up --root projects/ryo --reason "seed on ubuntu-26.04"', "asymptote down --root projects/ryo"]
     # `up` and `down` run after a check that finished, red (the lock did not hold this runner's numbers) or green, and `down`
     # only after `up` recorded.
     (up,) = [step for step in job.get("steps", []) if step.get("id") == "up"]
     assert up["if"] == "${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') }}"
-    (down,) = [step for step in job.get("steps", []) if step.get("run") == "asymptote down --root crates/ryo"]
+    (down,) = [step for step in job.get("steps", []) if step.get("run") == "asymptote down --root projects/ryo"]
     assert down["if"] == "${{ !cancelled() && steps.up.outcome == 'success' }}"
     assert not any("continue-on-error" in step for step in job["steps"])
     upload = job["steps"][-1]
     assert upload["uses"].startswith(UPLOAD) and upload["if"] == "always()"
-    assert upload["with"]["path"].split() == ["crates/ryo/.asymptote/operations/", "target/benchmark/"]
+    assert upload["with"]["path"].split() == ["projects/ryo/.asymptote/operations/", "target/benchmark/"]
     assert "asymptote up" not in read(DIRECTORY / "check.yml")
 
 
@@ -2245,16 +2245,16 @@ def pull_request_time_problems(manifests: dict[str, dict], check: str) -> list[s
 
 
 def test_no_tool_a_pull_request_runs_holds_a_time() -> None:
-    manifests = {str(path.parent.relative_to(ROOT)): tomllib.loads(read(path)) for path in [ROOT / "asymptote.toml", *listed(ROOT, "crates/*/asymptote.toml")]}
+    manifests = {str(path.parent.relative_to(ROOT)): tomllib.loads(read(path)) for path in [ROOT / "asymptote.toml", *listed(ROOT, "projects/*/asymptote.toml")]}
     check = read(DIRECTORY / "check.yml") + read(DIRECTORY / "check-product.yml")
     assert pull_request_time_problems(manifests, check) == []
     # Planted: Tastemaker's memory tool as #52 first had it, holding `validate`'s wall times beside its peaks.
     planted = deepcopy(manifests)
-    (memory,) = [tool for tool in planted["crates/tastemaker"]["tools"] if tool["id"] == "memory"]
+    (memory,) = [tool for tool in planted["projects/tastemaker"]["tools"] if tool["id"] == "memory"]
     memory["tolerance-percent"] |= {"validate-cold-ms": 25, "validate-warm-ms": 50}
     assert pull_request_time_problems(planted, check) == [
-        "crates/tastemaker: memory (memory) holds the time validate-cold-ms to a tolerance",
-        "crates/tastemaker: memory (memory) holds the time validate-warm-ms to a tolerance",
+        "projects/tastemaker: memory (memory) holds the time validate-cold-ms to a tolerance",
+        "projects/tastemaker: memory (memory) holds the time validate-warm-ms to a tolerance",
     ]
 
 
