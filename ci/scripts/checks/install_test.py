@@ -277,7 +277,7 @@ def test_a_python_tool_on_another_python_minor_is_reinstalled(monkeypatch) -> No
 
 
 def product(root: Path, name: str, version: str) -> Path:
-    """A product workspace at `crates/<name>` whose `cli` member is the package `idiomatic-sh-<name>` at the workspace's `version`."""
+    """A product workspace at `projects/<name>` whose `cli` member is the package `idiomatic-sh-<name>` at the workspace's `version`."""
     (root / f"projects/{name}/cli").mkdir(parents=True)
     (root / f"projects/{name}/Cargo.toml").write_text(f'[workspace]\nmembers = ["cli"]\n\n[workspace.package]\nversion = "{version}"\n')
     (root / f"projects/{name}/cli/Cargo.toml").write_text(f'[package]\nname = "idiomatic-sh-{name}"\nversion.workspace = true\n')

@@ -137,16 +137,16 @@ fn a_fresh_language_compiles_and_lacks_no_part() {
     if scratch.exists() {
         std::fs::remove_dir_all(&scratch).expect("the previous scene removed");
     }
-    let crates = scratch.join("projects");
+    let projects = scratch.join("projects");
     // Every lock first, so the copied ryo tree keeps its own: a version only another product's lock reads is not unread.
     crate::locks::copy_locks(&root(), &root(), &scratch).expect("the workspace locks copied");
-    copy(&root().join("projects/ryo"), &crates.join("ryo")).expect("ryo copied");
+    copy(&root().join("projects/ryo"), &projects.join("ryo")).expect("ryo copied");
     // The role package the proofs of collection-members and program-implementation-boundary name as `foreign`.
     let roles = "projects/tastemaker/cli/tests/fixtures/replay/roles";
     copy(&root().join(roles), &scratch.join(roles)).expect("the role package copied");
     copy(&root().join("tastemaker"), &scratch.join("tastemaker"))
         .expect("the package tastemaker/ copied");
-    let workspace = crates.join("ryo");
+    let workspace = projects.join("ryo");
     run(Command::new("git").arg("init").arg("-q"), &scratch);
     let tastemaker = env!("CARGO_BIN_EXE_tm");
     run(

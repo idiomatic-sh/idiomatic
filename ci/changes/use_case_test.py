@@ -49,7 +49,7 @@ def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> UseCase:
     (("projects/tastemaker/a", "tools/install.py"), ("tastemaker",)),
     (("projects/ryo/a", "projects/ryo/python/b"), ("ryo",)),
     (("projects/ryo/a", "projects/asymptote/a", "projects/tastemaker/a"), ("ryo", "tastemaker", "asymptote")),
-    ((".agents/skills/asymptote/SKILL.md", "ci/x", "tools/x", "crates/ryo-extra/x"), ()),
+    ((".agents/skills/asymptote/SKILL.md", "ci/x", "tools/x", "projects/ryo-extra/x"), ()),
     ((), ()),
 ])
 def test_directory_ownership(event, paths, expected) -> None:
