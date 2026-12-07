@@ -1,4 +1,5 @@
-# Pull requests check product directories changed since the merge base. A push to main checks its before-to-after range.
+# Pull requests check product inputs changed since the merge base. A push to main checks its before-to-after range.
+# Nested crate source, tests, workspace lockfiles and runner manifests select their product. README-only edits run root checks.
 # The root checks and required PR verdict run independently of product selection. A manual run selects one product.
 # Each product calls check-product.yml for its Linux and platform jobs. Ryo also runs its Python release check and bench.
 # On main, a product releases after its own checks and the common checks succeed. An unpublished Ryo dependency can

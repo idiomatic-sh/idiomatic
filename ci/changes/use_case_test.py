@@ -8,6 +8,7 @@ from ci.changes.builds.interface import Builds
 from ci.changes.diff.interface import Diff
 from ci.changes.pending.interface import Pending
 from ci.changes.use_case import CHECK_ROWS, Refused, Request, UseCase
+from ci.groups.use_case_test import DECLARED, FakeManifest
 
 
 class FakeDiff(Diff):
@@ -40,28 +41,32 @@ class FakePending(Pending):
 
 
 def job(*paths: str, unreleased: frozenset[str] = frozenset()) -> UseCase:
-    return UseCase(FakeDiff(paths), FakeBuilds(), FakePending(unreleased))
+    return UseCase(FakeDiff(paths), FakeBuilds(), FakePending(unreleased), FakeManifest(DECLARED))
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize(("paths", "expected"), [
-    (("crates/asymptote/a", "crates/asymptote/a"), ("asymptote",)),
-    (("crates/tastemaker/a", "tools/install.py"), ("tastemaker",)),
-    (("crates/ryo/a", "crates/ryo/python/b"), ("ryo",)),
-    (("crates/ryo/a", "crates/asymptote/a", "crates/tastemaker/a"), ("ryo", "tastemaker", "asymptote")),
+    (("crates/asymptote/crates/core/src/lib.rs", "crates/asymptote/crates/core/src/lib.rs"), ("asymptote",)),
+    (("crates/tastemaker/cli/tests/acceptance.rs", "tools/install.py"), ("tastemaker",)),
+    (("crates/ryo/Cargo.lock", "crates/ryo/languages/python/Cargo.toml"), ("ryo",)),
+    (("crates/ryo/Cargo.lock", "crates/asymptote/crates/core/src/lib.rs", "crates/tastemaker/cli/tests/acceptance.rs"), ("ryo", "tastemaker", "asymptote")),
     ((".agents/skills/asymptote/SKILL.md", "ci/x", "tools/x", "crates/ryo-extra/x"), ()),
+    (("crates/asymptote/README.md", "crates/ryo/crates/core/README.md", "crates/tastemaker/docs/guide.md"), ()),
+    (("crates/asymptote/crates/core/README.md", "crates/ryo/cli/asymptote.toml"), ("ryo",)),
+    (("crates/ryo/cli/benches/run.rs", "crates/tastemaker/cli/build.rs", "crates/asymptote/distribution/npm/package.json"), ("ryo", "tastemaker", "asymptote")),
     ((), ()),
 ])
 def test_directory_ownership(event, paths, expected) -> None:
     plan = job(*paths).run(Request(event, "", "base", "head"))
     assert plan.products == expected
-    assert plan.rows == tuple({"product": p, "check": row} for p in expected for row in CHECK_ROWS)
+    assert plan.rows == tuple({"product": p, "check": row} for p in expected for row in CHECK_ROWS
+                              if row["label"] != "memory" or "memory" in DECLARED[p])
     assert plan.skips == tuple(f"check-{p}" for p in ("ryo", "tastemaker", "asymptote") if p not in expected)
 
 
 def test_only_a_selected_dependents_resolution_row_can_wait() -> None:
     pending = FakePending(frozenset({"ryo"}))
-    planner = UseCase(FakeDiff(("crates/tastemaker/cli/main.rs",)), FakeBuilds(), pending)
+    planner = UseCase(FakeDiff(("crates/tastemaker/cli/src/main.rs",)), FakeBuilds(), pending, FakeManifest(DECLARED))
     assert planner.run(Request("workflow_dispatch", "asymptote")).products == ("asymptote",)
     assert pending.asked == 0
     plan = planner.run(Request("push", "", "base", "head"))
