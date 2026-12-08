@@ -256,14 +256,14 @@ pub fn ryo_ryoql::syntax::service::root(&ryo_ryoql::RyoQlQuery) -> ryo_ryoql::Qu
 pub fn ryo_ryoql::syntax::service::with_modules(ryo_ryoql::QueryView<'_>, ryo_ryoql::QueryView<'_>, &ryo_ryoql::QueryModuleCatalog) -> Result<ryo_ryoql::RyoQlQuery, ryo_ryoql::QueryBundleError>
 pub struct ryo_ryoql::syntax::types::RyoQlQuery  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 #   - values' `QueryBundle { pub root, pub modules }` renamed to the name users write and its fields made private, as the SDK's newtype kept them; made by both standalone conversions and `with_modules`
-pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError  [derives: Clone, Debug, PartialEq, Eq]
-impl core::fmt::Display for ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError
-impl core::error::Error for ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError
+pub enum ryo_ryoql::syntax::errors::QueryBundleError  [derives: Clone, Debug, PartialEq, Eq]
+impl core::fmt::Display for ryo_ryoql::syntax::errors::QueryBundleError
+impl core::error::Error for ryo_ryoql::syntax::errors::QueryBundleError
 #   - moved from the SDK's query errors
-pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankRootText
-pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankQuery
-pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankSourceId
-pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::DuplicateSourceId { id: ryo_ryoql::QuerySourceId }
+pub enum ryo_ryoql::syntax::errors::QueryBundleError::BlankRootText
+pub enum ryo_ryoql::syntax::errors::QueryBundleError::BlankQuery
+pub enum ryo_ryoql::syntax::errors::QueryBundleError::BlankSourceId
+pub enum ryo_ryoql::syntax::errors::QueryBundleError::DuplicateSourceId { id: ryo_ryoql::QuerySourceId }
 pub enum ryo_ryoql::syntax::errors::SyntaxError  [derives: Clone, Debug, PartialEq, Eq]
 impl core::fmt::Display for ryo_ryoql::syntax::errors::SyntaxError
 impl core::error::Error for ryo_ryoql::syntax::errors::SyntaxError

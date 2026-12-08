@@ -777,6 +777,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-ryoql"
+version = "0.2.0"
+dependencies = [
+ "cucumber",
+ "dhat",
+ "divan",
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-table",
+ "thiserror",
+ "tokio",
+ "winnow 0.7.15",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-symbols"
 version = "0.2.0"
 dependencies = [
@@ -1554,7 +1571,7 @@ dependencies = [
  "toml_datetime",
  "toml_parser",
  "toml_writer",
- "winnow",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -1572,7 +1589,7 @@ version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
- "winnow",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -1727,6 +1744,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "winnow"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

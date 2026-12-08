@@ -1,0 +1,34 @@
+ROOT	LOG015	10	3	0	1	violations
+STEP	LOG015	calls	169	195
+STEP	LOG015	functions	196	276
+STEP	LOG015	qualified	277	416
+STEP	LOG015	matching_calls	417	518
+STEP	LOG015	reportable	519	642
+STEP	LOG015	candidate_locations	643	705
+STEP	LOG015	suppression_candidates	706	873
+STEP	LOG015	suppression_found	874	968
+STEP	LOG015	violations	969	1066
+STEP	LOG015	ruf100_used	1067	1172
+FRAGMENT	python/ruff/calls	0	0	0	1	calls
+FRAGMENT	python/ruff/candidate-locations	0	1	0	1	located
+FRAGMENT	python/ruff/directive-active-file	0	0	0	3	needed
+FRAGMENT	python/ruff/directive-comment-seed	0	0	0	1	seeds
+FRAGMENT	python/ruff/noqa-blankets	1	0	0	9	blankets
+FRAGMENT	python/ruff/noqa-codes	1	0	0	4	codes
+FRAGMENT	python/ruff/noqa-directive-index	7	0	0	47	windows
+FRAGMENT	python/ruff/noqa-heads	1	0	0	16	heads
+FRAGMENT	python/ruff/noqa-line-map	0	0	0	12	merged_ranges
+FRAGMENT	python/ruff/noqa-probe	0	2	1	3	matches
+FRAGMENT	python/ruff/noqa-ranges	1	0	0	140	ranges
+FRAGMENT	python/ruff/suppress-matches	2	1	1	3	matched
+FRAGMENT	python/ruff/suppression-catalog	0	0	0	1	catalog
+FRAGMENT	python/ruff/suppression-code-aliases	0	0	0	1	aliases
+FRONT	LOG015	accepted
+RELATIONS	LOG015	semantic-syntax,semantic-child,qualified-name,source-location,comment,syntax-tree,indent-region
+OPERATORS	LOG015	select,join,project,source-matches,span-bounds,extend,union,rows,antijoin,closure,group-max,group-min,as-of,capture,replace,group-count,ordered-match
+ROOT	RUF200	1	0	0	0	diagnostics
+STEP	RUF200	diagnostics	0	131
+FRONT	RUF200	accepted
+RELATIONS	RUF200	manifest-diagnostic
+OPERATORS	RUF200	select
+REFUSAL	truncated-step	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0

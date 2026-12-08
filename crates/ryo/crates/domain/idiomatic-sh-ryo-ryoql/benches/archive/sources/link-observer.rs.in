@@ -1,0 +1,36 @@
+//! Expose the original private front-link operation to the reference observation binary.
+use ryo_values::domain::program::types::{ParsedQueryBundle, WrittenProgram};
+use ryo_values::domain::query_tokens::types::QueryBundle;
+
+/// Apply the existing expansion pass to the original reader's output, with no external observations.
+pub fn linked(bundle: &QueryBundle, parsed: ParsedQueryBundle) -> Result<WrittenProgram, String> {
+    crate::domain::expanding::service::link_with_observations(
+        bundle,
+        parsed.root,
+        &parsed.fragments,
+        &[],
+    )
+    .map_err(|error| error.to_string())
+}
+
+use ryo_values::domain::descriptions::types::{OperatorName, RelationName};
+
+/// Reproduce the two name fields constructed by build 139's typecheck/use_case.rs:162–171.
+/// The original public ValidateReport owns boxed spellings for both fields.
+pub fn summary(program: &WrittenProgram) -> (Vec<RelationName>, Vec<OperatorName>) {
+    use crate::domain::syntax::{
+        constants::operator_name,
+        service::{operators_used, relations_read},
+    };
+    use ryo_relations::domain::relations::service::name;
+    (
+        relations_read(program)
+            .into_iter()
+            .map(|relation| RelationName(Box::from(name(relation).0)))
+            .collect(),
+        operators_used(program)
+            .into_iter()
+            .map(|operator| OperatorName(Box::from(operator_name(operator))))
+            .collect(),
+    )
+}

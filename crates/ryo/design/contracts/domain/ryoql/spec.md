@@ -2,175 +2,183 @@
 
 ## Ryoql crate directory structure
 
-Target package layout derived from the [move inventory](moves.tsv), [test inventory](tests.tsv) and [build
-brief](brief.md). The Django capture filenames below are proposed deliverables.
+The [move inventory](moves.tsv) identifies each predecessor and the [test inventory](tests.tsv) tracks its predicates. This tree also includes the independent historical reader and phase oracles used by the package.
 
 ```text
 idiomatic-sh-ryo-ryoql/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── benches/
+│   ├── archive/
+│   │   └── sources/
+│   │       ├── Cargo.toml.in
+│   │       ├── admission.rs.in
+│   │       ├── growth_reference.rs.in
+│   │       ├── link-observer.rs.in
+│   │       ├── operations.rs.in
+│   │       └── phases.rs.in
+│   ├── fixtures.rs
+│   ├── performance.rs
+│   ├── suites/
+│   │   ├── binding.rs
+│   │   ├── check.rs
+│   │   ├── checking.rs
+│   │   ├── conditions.rs
+│   │   ├── expanding.rs
+│   │   ├── linking.rs
+│   │   ├── observation_inputs.rs
+│   │   ├── operation_shapes.rs
+│   │   ├── parse.rs
+│   │   ├── program.rs
+│   │   ├── program_line.rs
+│   │   ├── program_text.rs
+│   │   ├── query_syntax.rs
+│   │   ├── query_tokens.rs
+│   │   ├── remapping.rs
+│   │   ├── rooting.rs
+│   │   ├── syntax.rs
+│   │   └── validation.rs
+│   └── suites.rs
 ├── src/
-│   ├── binding.rs
 │   ├── binding/
-│   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
+│   ├── binding.rs
 │   ├── cases.rs
-│   ├── check.rs
 │   ├── check/
+│   │   ├── constants.rs
 │   │   ├── errors.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   ├── service_test/
-│   │   │   └── test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── check.rs
+│   ├── checking/
+│   │   ├── service.rs
+│   │   ├── service_test.rs
 │   │   └── types.rs
 │   ├── checking.rs
-│   ├── checking/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── conditions.rs
 │   ├── conditions/
-│   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   └── service_test.rs
-│   ├── describe/
+│   ├── conditions.rs
+│   ├── expanding/
+│   │   ├── service.rs
 │   │   └── service_test.rs
 │   ├── expanding.rs
-│   ├── expanding/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
 │   ├── lib.rs
-│   ├── linking.rs
 │   ├── linking/
 │   │   ├── errors.rs
-│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── linking.rs
+│   ├── observation_inputs/
+│   │   ├── errors.rs
 │   │   ├── service.rs
 │   │   └── service_test.rs
 │   ├── observation_inputs.rs
-│   ├── observation_inputs/
+│   ├── operation_shapes/
+│   │   ├── constants.rs
+│   │   ├── constants_test.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── operation_shapes.rs
+│   ├── parse/
+│   │   ├── constants.rs
 │   │   ├── errors.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── operation_shapes.rs
-│   ├── operation_shapes/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── parse.rs
-│   ├── parse/
-│   │   ├── interface.rs
+│   ├── program/
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   ├── service_test/
-│   │   │   ├── fixtures.rs
-│   │   │   └── test.rs
 │   │   └── types.rs
 │   ├── program.rs
-│   ├── program/
-│   │   └── types.rs
-│   ├── program_line.rs
 │   ├── program_line/
-│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── program_line.rs
+│   ├── program_text/
 │   │   ├── service.rs
 │   │   └── service_test.rs
 │   ├── program_text.rs
-│   ├── program_text/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── query_syntax.rs
 │   ├── query_syntax/
-│   │   └── types.rs
-│   ├── query_tokens.rs
-│   ├── query_tokens/
-│   │   ├── constants.rs
-│   │   └── types.rs
-│   ├── remapping.rs
-│   ├── remapping/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── rooting.rs
+│   ├── query_syntax.rs
+│   ├── query_tokens/
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── query_tokens.rs
+│   ├── remapping/
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── remapping.rs
 │   ├── rooting/
-│   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   └── service_test.rs
-│   ├── syntax.rs
+│   ├── rooting.rs
 │   ├── syntax/
 │   │   ├── constants.rs
+│   │   ├── constants_test.rs
 │   │   ├── errors.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   ├── service_test/
-│   │   │   ├── grammar.rs
-│   │   │   ├── grammar/
-│   │   │   │   └── test.rs
-│   │   │   ├── scenarios.rs
-│   │   │   ├── scenarios/
-│   │   │   │   ├── fixtures.rs
-│   │   │   │   └── test.rs
-│   │   │   └── test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── syntax.rs
+│   ├── validation/
+│   │   ├── errors.rs
+│   │   ├── errors_test.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── validation.rs
-│   └── validation/
-│       ├── errors.rs
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       └── types.rs
-├── benches/
-│   ├── performance.rs
-│   └── suites/
-│       ├── binding.rs
-│       ├── check.rs
-│       ├── checking.rs
-│       ├── conditions.rs
-│       ├── expanding.rs
-│       ├── linking.rs
-│       ├── observation_inputs.rs
-│       ├── operation_shapes.rs
-│       ├── parse.rs
-│       ├── program_line.rs
-│       ├── program_text.rs
-│       ├── remapping.rs
-│       ├── rooting.rs
-│       ├── syntax.rs
-│       └── validation.rs
+│   └── validation.rs
 └── tests/
     ├── allocations.rs
     ├── bdd.rs
     ├── check/
     │   ├── acceptance.feature
     │   └── acceptance.rs
+    ├── check.rs
     ├── contracts.rs
-    ├── fixtures/
-    │   └── check/
-    │       └── django/
-    │           ├── case.toml
-    │           ├── expected.capture
-    │           └── rule.ryoql
-    ├── suites/
-    │   ├── check/
-    │   │   └── contract.rs
-    │   └── syntax/
-    │       └── allocations.rs
-    └── support/
-        └── instruments/
-            └── recorder.rs
+    └── fixtures/
+        └── check/
+            └── django/
+                ├── case.toml
+                ├── controls/
+                │   ├── E902.ryoql
+                │   └── front-refusals.capture
+                ├── expected.capture
+                ├── fragments/
+                │   ├── directive-active-file.ryoql
+                │   ├── directive-comment-seed.ryoql
+                │   ├── noqa-blankets.ryoql
+                │   ├── noqa-codes.ryoql
+                │   ├── noqa-directive-index.ryoql
+                │   ├── noqa-heads.ryoql
+                │   ├── noqa-line-map.ryoql
+                │   ├── noqa-probe.ryoql
+                │   ├── noqa-ranges.ryoql
+                │   ├── suppress-matches.ryoql
+                │   ├── suppression-catalog.ryoql
+                │   └── suppression-code-aliases.ryoql
+                ├── fragments.list
+                ├── front.capture
+                ├── named-schema.capture
+                └── rule.ryoql
 ```
 
 ### Source role ownership
@@ -187,24 +195,58 @@ for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv]
 
 ### Package suites and migration
 
-Apply the [domain test suites](../../PATTERN.md#domain-test-suites) at this package’s PR. Use the destinations below
-when an older ledger row or command names the previous target. The named predicates and budgets carry forward.
+Run the following from the repository root. The first invocation runs the package tests, its Cucumber feature and its allocation control. The default bench runs the phase replays and then prices every public method. Use `-- --list` for replay IDs, `-- --case ID` for one case, or `-- --sample-count 3` for timing alone.
 
-| Inventory item | Target package location | Required evidence |
-|---|---|---|
-| `tests/points.rs` | `tests/suites/check/contract.rs` via `--test contracts` | `ryoql_enters_every_point` runs its recorded inputs through the public services, checks all 13 points and their outcomes, and verifies balanced checks for accepted and refused inputs. |
-| Test body in `tests/allocations.rs` | `tests/suites/syntax/allocations.rs` via the thin `tests/allocations.rs` target | `borrowed_standalone_allocations` checks the empty view and compares the valid input with the build-139 borrowed constructor. |
-| Local point recorder | `tests/support/instruments/recorder.rs` | Restore its individual event and outcome expectations. |
-| `tests/bdd.rs`, `tests/check/acceptance.feature`, `tests/check/acceptance.rs` | Same BDD target, feature and steps shown above | Preserve the native scenarios. |
+```sh
+cargo test --manifest-path crates/ryo/tmp/Cargo.toml --locked -p idiomatic-sh-ryo-ryoql
+cargo bench --manifest-path crates/ryo/tmp/Cargo.toml --locked -p idiomatic-sh-ryo-ryoql --bench performance
+```
 
-The proposed Django case stores real rule text with the recorded parse/check result or diagnostic.
-Run `contracts`, `allocations` and `bdd` independently. Keep the parser and checker unit tests at their
-source roles. Preserve the original rule text, outcomes and N/4N lock when exercising the performance target.
+The runtime replay subject under `tests/fixtures/check/` uses `ryo_replay::Suite::run_corpus_matrix` and `verify-domain-suites.py` to enforce the standard four-corpus matrix (`django`, `dagster`, `vscode`, `ruff`):
+- **`django`** (`36b5f39d93`): `LOG009` + 12 transitive Ruff fragments and `E902` (`django/db/models/query.py`).
+- **`dagster`** (`176cae912b`): `LOG015` + 14 transitive Ruff fragments and `RUF200` (`python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py`).
+- **`vscode`** (`1c26ea3347`): `oxc.bad-match-all-arg` + 5 transitive Oxlint fragments and `eslint.no-debugger` (`src/vs/editor/common/model/textModel.ts`).
+- **`ruff`** (`3ccbf96311`): `self_assignment` + 8 transitive Clippy fragments and `deprecated_cfg_attr` (`crates/ruff_python_parser/src/parser/expression.rs`).
 
-The suite roots register ordinary `#[test]` functions. CI verifies that the expected test names actually pass. Run
-the allocation target alone with `-- --test-threads=1` and reset the profiler for each test. TM checks the domain
-suite placement and the replay files paired with the production services. Use
-`cargo bench -p idiomatic-sh-ryo-ryoql --bench performance` for the crate-local replay comparison.
+The signed instrumentation contract determines expected point and outcome counts for each case. The native build-139 (`2a207464ce`) Rust compiler records independent root, fragment, relation, operator, admission, refusal, and linked-program outputs for every corpus. The immutable inputs, oracle file digests and expected point/outcome counts live in each corpus's `case.toml` ([django](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/django/case.toml), [dagster](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/dagster/case.toml), [vscode](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/vscode/case.toml), [ruff](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/ruff/case.toml)). The [capture commands](capture-reference.gdb) observe the historical executable.
+
+| Replay | Independently checked outputs |
+|---|---|
+| [`ryoql.binding`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/binding.rs) | bound fragment input spans, missing required scalar and call origin |
+| [`ryoql.check`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/check.rs) | parsed roots, step names and source offsets, all imported signatures, checked admission, relation summary, operator summary |
+| [`ryoql.checking`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/checking.rs) | checked fragment output columns, duplicate output column and declaration origin |
+| [`ryoql.conditions`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/conditions.rs) | unique and ambiguous kind sites |
+| [`ryoql.expanding`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/expanding.rs) | ordered expanded step names |
+| [`ryoql.linking`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/linking.rs) | linked origin and trace depth |
+| [`ryoql.observation_inputs`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/observation_inputs.rs) | reject shadowed observation source |
+| [`ryoql.operation_shapes`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/operation_shapes.rs) | first use operator roles |
+| [`ryoql.parse.modules`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/parse.rs) | all imported signatures |
+| [`ryoql.program`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/program.rs) | fragment identity boundaries |
+| [`ryoql.program_line`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/program_line.rs) | written emit subject key range |
+| [`ryoql.program_text`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/program_text.rs) | truncated captured statement |
+| [`ryoql.query_syntax`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/query_syntax.rs) | root select and call expressions |
+| [`ryoql.query_tokens`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/query_tokens.rs) | written call argument labels |
+| [`ryoql.remapping`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/remapping.rs) | hygienic step identities |
+| [`ryoql.rooting`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/rooting.rs) | root emit attribution |
+| [`ryoql.syntax.root`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/syntax.rs) | parsed roots, step names and source offsets |
+| [`ryoql.validation`](../../../../crates/domain/idiomatic-sh-ryo-ryoql/benches/suites/validation.rs) | reject unregistered source |
+
+The ten I11 methods below run at N = 12 and 4N = 48. A fragment cycle covers all twelve distinct fragments. Root and bundle cycles preserve the same LOG009/E902 mix at both sizes. Reported costs include the work named in the middle column.
+
+| Method | Timing ID | Timed work | Input prepared before timing | Historical comparison |
+|---|---|---|---|---|
+| `Syntax::read` | `syntax_read` | Read an unlocated root | Borrowed root text | Original bare-root reader |
+| `Syntax::read_root` | `syntax_root` | Read the root under its source identity | Borrowed source bundle | Original located root reader |
+| `Syntax::read_fragment` | `syntax_fragment` | Read a named fragment | Twelve original ID/text pairs | Original fragment reader |
+| `Syntax::read_bundle` | `syntax_bundle` | Read a root and its complete fragment catalog | Borrowed source bundle | Original bundle reader |
+| `Parse::rules` | `parse_rules` | Parse a batch into ordered per-rule results | References to both written roots | Ordered original root reads |
+| `Parse::modules` | `parse_modules` | Parse the supplied catalog into a shared map | LOG009 catalog and empty E902 catalog | Original fragment reader and shared ordered map |
+| `Check::check` | `check` | Read, link and validate the whole request | Owned requests | New front-only validation boundary |
+| `Check::check_parsed` | `check_parsed` | Read its root, reuse parsed fragments, link and validate | Owned requests and parsed catalogs | New validation boundary accepting pre-parsed fragments |
+| `Check::locate` | `check_locate` | Attribute the kind word `comment` in a linked program | Accepted queries | Original linked kind-word attribution |
+| `Check::summary` | `check_summary` | Collect the first-use relation and operator summaries | Accepted queries | Original typecheck report’s two name projections |
+
+Each method prints nanoseconds per element at both sizes and the percentage change. The package has no accepted `performance/ryoql` lock. Product-level Django cost and finding parity require the assembled engine. See the [profiling contract](../../profiling.md) and this crate’s [QA evidence](qa.md).
 
 ## 0. Beads
 
@@ -246,7 +288,7 @@ reads, and so that the lint path can parse rules without checking a rule that lo
 | lint path | Programs parses during ordinary admission. Only an eligible lowering refusal calls validation through lint’s injected RefusalPort for the diagnostic. |
 | refusal | a `CheckError`, `SyntaxError` or `UnreadFragment`: a message a person reads, with its place in the text |
 | `Attribution` | where a refusal sits: `Located(QueryOrigin)` or `Unlocated` (never `Option`) |
-| `Instruments` | the measuring adapter every constructor takes (domain/measure); `InstrumentsOff` in the product and gate images |
+| `Instruments` | the measuring adapter every constructor takes from the shared instrumentation package; `instrumentation::Off` in the product and gate images |
 | point | a named place where the crate enters and leaves the measuring adapter (`ryoql.<name>`) |
 | build 139 | the frozen perf baseline, commit 2a207464c |
 | M9, M11, M48 | The load, producer and admission mechanisms in upgrades sections 2–4 consume shared parse products. |
@@ -255,7 +297,7 @@ reads, and so that the lint path can parse rules without checking a rule that lo
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, relations, operators, measure | winnow =0.7.15, thiserror =2.0.20 | domain/programs (`Parse`), domain/plan (the vocabulary, `CheckedQuery`, `CheckError`), inbound/validate and edges/sdk `query run` (`Check`), edges/sdk and edges/cli (factories) | request (`check`); catalog and load (`modules`, `rules`); never per file |
+| table, relations, operators, shared instrumentation | winnow =0.7.15, thiserror =2.0.20 | domain/programs (`Parse`), domain/plan (the vocabulary, `CheckedQuery`, `CheckError`), inbound/validate and edges/sdk `query run` (`Check`), edges/sdk and edges/cli (factories) | request (`check`); catalog and load (`modules`, `rules`); never per file |
 
 ## 5. Contract
 
@@ -316,7 +358,7 @@ pub trait Syntax: Send + Sync {
 /// The winnow parsers behind `Syntax`. Generic over its environment so the measuring kit is fixed at compile time.
 pub struct SyntaxService<E: SyntaxEnv>;
 impl<E: SyntaxEnv> SyntaxService<E> {
-    /// Builds the parser from `instruments`, the measuring kit (`InstrumentsOff` in default builds). The parser looks
+    /// Builds the parser from `instruments`, the measuring kit (`instrumentation::Off` in default builds). The parser looks
     /// no operator up (build 139's winnow adapter has no operator lookup). Called once by the edge.
     pub fn new(instruments: E::Instruments) -> Self;
 }
@@ -611,14 +653,16 @@ returns SourceCollision through ObservationInputs.
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-RYOQL-1 | `check` MUST answer a `CheckedQuery` or a placed refusal, and MUST NOT lower to a plan, judge one, or type a step's columns; plan's typed refusals MUST print through `From<CheckError> for RefusedQuery` and `Display for RefusedQuery` with today's bytes. | tests `refused_query_bytes`, `check_through_fixtures`, `front_refusal_rows` |
-| REQ-RYOQL-2 | `check` MUST hand on the program it read and linked, its root id, hosted relations and declared named schemas including Span, so plan never parses the query again. | tests `checked_query_source_and_hosted`, `check_hands_on_the_parse` |
-| REQ-RYOQL-3 | Lint and programs MUST use Parse for ordinary admission and have no direct dependency on Check. Except for MissingParameter and UnknownKind, a lowering refusal MUST use the injected RefusalPort to obtain the validation diagnostic. | RyoQL tests `parse_rules_and_modules` and `unread_fragment_text` cover the Parse answers. Caller routing belongs to lint. |
-| REQ-RYOQL-4 | Today's front refusals MUST be kept: the same error kinds and places; an unreadable module MUST refuse its whole catalog; an unreadable rule MUST come back as `RuleProgram::Unread`, in order; an unknown parameter type MUST be refused with "no parameter type `{name}`"; a fragment parameter type MUST be read against the fragment vocabulary. | tests `unknown_parameter_type_refused`, `fragment_parameter_types_as_written`, `parse_contract`, `unread_fragment_text`, typecheck `refuses` rows; oracle-span front answers |
-| REQ-RYOQL-5 | Parse outputs MUST be shareable by every worker: `Send + Sync`, no `Rc`, `RefCell` or `Cell`. | tests `shared_program_rows`, `parsed_modules_rows` |
-| REQ-RYOQL-6 | The crate MUST import only `table`, `relations`, `operators` and `measure`. | Tastemaker `domain-dependencies`, `internal-package-allowlist`; `cargo tree` |
+| REQ-RYOQL-1 | `check` MUST answer a `CheckedQuery` or a placed refusal, and MUST NOT lower to a plan, judge one, or type a step's columns; plan's typed refusals MUST print through `From<CheckError> for RefusedQuery` and `Display for RefusedQuery` with today's bytes. | [Refusal transport](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/check/types_test.rs); [fourteen historical refusal rows](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/check/service_test/refusals.rs). |
+| REQ-RYOQL-2 | `check` MUST hand on the program it read and linked, its root id, hosted relations and declared named schemas including Span, so plan never parses the query again. | [Checker tests](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/check/service_test.rs): `checked_query_retains_the_original_root_and_caller_schemas` and `check_parsed_equals_check_and_reads_only_the_root`. |
+| REQ-RYOQL-3 | Lint and programs MUST use Parse for ordinary admission and have no direct dependency on Check. Except for MissingParameter and UnknownKind, a lowering refusal MUST use the injected RefusalPort to obtain the validation diagnostic. | [Ordered results and whole-catalog refusal](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/parse/service_test.rs). Lint and programs own their routing checks when built. |
+| REQ-RYOQL-4 | Today's front refusals MUST be kept: the same error kinds and places; an unreadable module MUST refuse its whole catalog; an unreadable rule MUST come back as `RuleProgram::Unread`, in order; an unknown parameter type MUST be refused with "no parameter type `{name}`"; a fragment parameter type MUST be read against the fragment vocabulary. | [Parameter vocabulary](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/check/service_test.rs), [catalog and rule refusals](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/parse/service_test.rs), [frozen front-end cases](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/django/controls/front-refusals.capture). |
+| REQ-RYOQL-5 | Parse outputs MUST be shareable by every worker: `Send + Sync`, no `Rc`, `RefCell` or `Cell`. | [Thread-safety and shared-storage tests](../../../../crates/domain/idiomatic-sh-ryo-ryoql/src/parse/types_test.rs). |
+| REQ-RYOQL-6 | The crate MUST import only the `table`, `relations` and `operators` domain crates and the shared `instrumentation` capability. | Tastemaker `domain-dependencies`, `internal-package-allowlist`; `cargo tree` |
 
 ## 7. Behaviour
+
+These scenarios describe the signed behaviour. The [two original executable Cucumber scenarios](../../../../crates/domain/idiomatic-sh-ryo-ryoql/tests/check/acceptance.feature) cover public acceptance and refusal. The package runs the other examples as Rust tests; the [migration inventory](tests.tsv) gives their Cargo test names. Recorder snapshots cover all thirteen front-end points.
 
 ```gherkin
 Feature: parse rules and module catalogs for the lint path

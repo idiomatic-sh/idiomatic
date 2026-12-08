@@ -75,9 +75,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    Cargo.toml (moves.tsv rows 1 and 29; description "RyoQL text to a checked program or a located refusal"):
 
    ```text
-   [dependencies]       ryo_table, ryo_relations, ryo_operators, ryo_measure (package idiomatic-sh-ryo-{table,relations,operators,measure});
+   [dependencies]       ryo_table, ryo_relations, ryo_operators (package idiomatic-sh-ryo-{table,relations,operators}) and instrumentation (idiomatic-instrumentation);
                         winnow =0.7.15, thiserror =2.0.20 (build 139's versions; no front file uses hashbrown)
-   [dev-dependencies]   cucumber =0.23.0, tokio =1.53.1 (macros, rt), cargo_metadata =0.23.1 (tests/bdd.rs); divan =0.1.21 (bench); dhat = "=0.3.3" (allocation test)
+   [dev-dependencies]   cucumber =0.23.0, tokio =1.53.1 (macros, rt), ryo_replay (package-local replay and historical comparison); divan =0.1.21 (bench); dhat = "=0.3.3" (allocation test)
    [[test]] bdd, harness = false        [[bench]] performance, path benches/performance.rs, harness = false
    ```
 
@@ -270,7 +270,7 @@ Record each origin before descending. Expose only the nested result to the calle
 
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
-   | The crate's own `benches/performance.rs` (divan) | `parse`, `check`, `syntax` grow linearly; Asymptote `performance/ryoql` lock entries | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
+   | The crate's own `benches/performance.rs` (divan) | `parse`, `check`, `syntax` report the ten per-method N and 4N costs; measure against the applicable historical operation | `cargo bench --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
    | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | the parse and the front checks keep every rule's answer (row 45's 22 texts included) | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/ryoql-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md step 8) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (runs once benchmarks joins) |
    | Per-rule compile and case times (P38, `bench-verify`) | rule compile still measured: `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md step 8) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | every step PASS, exit 0 | Integrator (from the first layer that builds an image, BUILD.md section 3 step 4) |
@@ -288,8 +288,8 @@ Record each origin before descending. Expose only the nested result to the calle
    |---|---|
    | `crate-ryoql` | spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-ryoql |
    | `domain-ryoql` | spec idiomatic.arch/domain: concepts syntax/, parse/, check/ |
-   | `internal-package-allowlist` | for this Cargo.toml: table, relations, operators, measure |
-   | `grammar-lists-every-parser` | (line 73): parsers = src/syntax/service.rs, src/program_text/service.rs, src/program_line/service.rs, src/conditions/service.rs; grammar = src/syntax/constants.rs |
+   | `internal-package-allowlist` | for this Cargo.toml: table, relations, operators, shared instrumentation |
+   | `grammar-lists-every-parser` | (line 73): parsers = src/{program_text,program_line,query_syntax,query_tokens}/service.rs; grammar = src/syntax/service_test/grammar.rs |
    | `relation-columns-by-name` | line 74 includes ryoql |
    | `static-domain-interfaces` | no `dyn Syntax`, `dyn Check`, ... |
    | `env-beside-struct` | SyntaxEnv, CheckEnv in service.rs |
@@ -418,7 +418,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (step 7) | Integrator |
 | N38 | binary size by crate | I18 P39-binary-bytes for every linked image, reconciled to its symbol sizes | Integrator |
 | N39 | compile time by crate | I18 P40-compile-s for the actual ryoql Cargo unit, matched to its timing receipt | Integrator |
-| N40 | tool: clock | clock row per point in the metered run; none with InstrumentsOff | Integrator |
+| N40 | tool: clock | clock row per point in the metered run; none with instrumentation::Off | Integrator |
 | N41 | tool: allocations | allocations row per point | Integrator |
 | N42 | tool: counts | counts row per point; `ryoql_enters_every_point` passes | Builder (test), Integrator (run) |
 | N43 | tool: trace | a trace span per point | Integrator |
@@ -475,8 +475,8 @@ misattributed or unsupported rows without host evidence. Match Off answers and r
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | 61 crate-local rows | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-ryoql` | exits 0 with all 61 crate-local rows passing |
-| I2 | direct Ryo dependencies | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints exactly idiomatic-sh-ryo-{measure,operators,relations,ryoql,table}, one full package name per line |
+| I1 | 61 crate-local rows | `cargo test --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-ryoql` | exits 0 with all 61 crate-local rows passing |
+| I2 | direct Ryo dependencies | `cargo tree --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 \| grep -oE 'idiomatic-instrumentation\|idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints idiomatic-instrumentation and idiomatic-sh-ryo-{operators,relations,ryoql,table}, one full package name per line |
 | I3 | nothing of the older lowering or the catalog port is left | see I3 below | prints nothing |
 | I4 | production imports of retired values modules | see I4 below | exits 0 with zero matches |
 | I5 | front refusal text and location | see I5 below | one test passes after checking all ten local cases |
@@ -485,7 +485,7 @@ misattributed or unsupported rows without host evidence. Match Off answers and r
 | I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3) |
 | I9 | zero-file start-up holds build 139 | see I9 below | exits 0; all eight startup medians within the fresh reference floors |
 | I10 | findings identical to build 139 on the twelve workloads | `bash $P/short-check.sh $(git rev-parse HEAD)` | prints PASS for every step and exits 0 |
-| I11 | the crate bench runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0 and prints ns-per-element, ns-per-element-4n and growth-percent for all ten methods against their keyed locks |
+| I11 | the crate bench runs at N and 4N | `cargo bench --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0 and prints ns-per-element, ns-per-element-4n and growth-percent for all ten methods; compare each applicable historical operation and report observations without seeding a lock |
 | I12 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile` | exits 0 and writes /tmp/ryo_ryoql-profile/by-crate.json |
 | I18 | linked images and Cargo unit | `benchmark-collector build-profile --out /tmp/build-profile` | exit 0, build-only P39 and P40 in by-crate.json |
 | I14 | exercising and zero-file captures | see I14 below | every command exits 0, distinct raw receipts and by-crate.json per workload |
@@ -552,7 +552,7 @@ git grep -nE '\bryo_values::domain::(plans|written_rows|lineage|plan_orders)\b' 
 test "$?" -eq 1 || exit 1
 # Expect exit 0 and no match.
 # I5: run the ten expected refusal cases against CheckService.
-bash -o pipefail -c 'cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-ryoql --lib front_refusal_rows |
+bash -o pipefail -c 'cargo test --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-ryoql --lib front_refusal_rows |
   grep -F "test result: ok. 1 passed; 0 failed;"' || exit 1
 # Expect one passing test covering all ten refusals, including their text and location.
 # I7: instruction counts by crate on each gate workload, compared with build 139.

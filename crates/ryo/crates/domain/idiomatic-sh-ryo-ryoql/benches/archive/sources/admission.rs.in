@@ -1,0 +1,167 @@
+//! Read and check exact, supplied Ruff documents using the build-139 public Rust API.
+use ryo_query_language::inbound::use_cases::typecheck::{
+    interface::TypecheckUseCase, use_case::TypecheckUseCaseImpl,
+};
+use ryo_query_language::outbound::{
+    catalog,
+    syntax::{factory, interface::SyntaxPort},
+};
+use ryo_values::domain::{
+    program::types::ParsedModules,
+    query_requests::types::QueryRequest,
+    query_tokens::types::{QueryBundle, QueryDocumentSource, QuerySourceId, QueryView},
+};
+use std::{collections::BTreeMap, env, error::Error, fs, path::Path, sync::Arc};
+fn document(id: &str, text: String) -> QueryDocumentSource {
+    QueryDocumentSource {
+        id: QuerySourceId(id.into()),
+        text: text.into(),
+    }
+}
+fn main() -> Result<(), Box<dyn Error>> {
+    if env::args().nth(1).as_deref() == Some("--refusal") {
+        return refusal();
+    }
+    if env::args().nth(1).as_deref() == Some("--named-shape") {
+        use ryo_relations::domain::relations::{
+            service::{column_name, columns, kind},
+            types::Relation,
+        };
+        for column in columns(Relation::IndentRegion) {
+            println!("{}\t{:?}", column_name(column).0, kind(column));
+        }
+        return Ok(());
+    }
+    let directory = env::args_os()
+        .nth(1)
+        .ok_or("missing captured document directory")?;
+    let directory = Path::new(&directory);
+    let mut modules = BTreeMap::new();
+    for entry in fs::read_dir(directory.join("fragments"))? {
+        let path = entry?.path();
+        let id = path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or("invalid fragment name")?;
+        let doc = document(&format!("python/ruff/{id}"), fs::read_to_string(&path)?);
+        if modules.insert(doc.id.clone(), doc).is_some() {
+            return Err("duplicate input id".into());
+        }
+    }
+    let parser = factory::winnow();
+    let checker = TypecheckUseCaseImpl::new(
+        Arc::new(factory::winnow()),
+        Arc::new(catalog::factory::language()),
+    );
+    for (id, root, fragments) in [
+        (
+            "LOG009",
+            fs::read_to_string(directory.join("rule.ryoql"))?,
+            modules,
+        ),
+        (
+            "E902",
+            fs::read_to_string(directory.join("controls/E902.ryoql"))?,
+            BTreeMap::new(),
+        ),
+    ] {
+        let bundle = QueryBundle {
+            root: document(id, root),
+            modules: Arc::new(fragments),
+        };
+        let parsed = parser.read_bundle(&bundle)?;
+        println!(
+            "ROOT\t{id}\t{}\t{}\t{}\t{}\t{}",
+            parsed.root.steps.len(),
+            parsed.root.imports.len(),
+            parsed.root.parameters.len(),
+            parsed.root.observations.len(),
+            parsed.root.emit.step.0
+        );
+        for step in &parsed.root.steps {
+            println!(
+                "STEP\t{id}\t{}\t{}\t{}",
+                step.name.0, step.span.start.0, step.span.end.0
+            );
+        }
+        for (name, fragment) in &parsed.fragments {
+            println!(
+                "FRAGMENT\t{}\t{}\t{}\t{}\t{}\t{}",
+                name.0,
+                fragment.imports.len(),
+                fragment.inputs.len(),
+                fragment.parameters.len(),
+                fragment.steps.len(),
+                fragment.result.step.0
+            );
+        }
+        let request = QueryRequest {
+            text: bundle,
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            modules: ParsedModules::default(),
+        };
+        let checked = checker.check(request.clone())?;
+        eprintln!("frozen admission {id}: {checked:?}");
+        let report = checker.typecheck(request)?;
+        println!("FRONT\t{id}\taccepted");
+        println!(
+            "RELATIONS\t{id}\t{}",
+            report
+                .relations
+                .iter()
+                .map(|item| item.0.as_ref())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        println!(
+            "OPERATORS\t{id}\t{}",
+            report
+                .operators
+                .iter()
+                .map(|item| item.0.as_ref())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        eprintln!("frozen lowering {id}: {} steps", report.steps.0);
+    }
+    let why = parser
+        .read(QueryView("let nope = ;"))
+        .expect_err("frozen refusal");
+    println!("REFUSAL\ttruncated-step\t{why}");
+    Ok(())
+}
+
+/// Observe one front refusal directly from the old typed checker before plan lowering.
+fn refusal() -> Result<(), Box<dyn Error>> {
+    use ryo_query_language::inbound::use_cases::typecheck::errors::TypecheckError;
+    let mut args = env::args().skip(2);
+    let root = args.next().ok_or("missing root query")?;
+    let mut modules = BTreeMap::new();
+    if let Some(fragment) = args.next() {
+        let source = document("fragment", fragment);
+        modules.insert(source.id.clone(), source);
+    }
+    if args.next().is_some() {
+        return Err("usage: admission --refusal ROOT [FRAGMENT]".into());
+    }
+    let checker = TypecheckUseCaseImpl::new(
+        Arc::new(factory::winnow()),
+        Arc::new(catalog::factory::language()),
+    );
+    let why = checker.check(QueryRequest {
+        text: QueryBundle { root: document("<query>", root), modules: Arc::new(modules) },
+        hosted: Vec::new(), observations: Vec::new(), modules: ParsedModules::default(),
+    }).expect_err("expected a refusal from the original checker");
+    let (inner, source) = match &why {
+        TypecheckError::Located { error, origin } => (error.as_ref(), &*origin.source_id.0),
+        other => (other, ""),
+    };
+    let span = match inner {
+        TypecheckError::Syntax { span, .. } | TypecheckError::UnknownRelation { span, .. } |
+        TypecheckError::Type { span, .. } | TypecheckError::Invalid { span, .. } => span,
+        _ => return Err(format!("unexpected non-front refusal {why:?}").into()),
+    };
+    println!("{}\t{}\t{}\t{}", why, source, span.start.0, span.end.0);
+    Ok(())
+}

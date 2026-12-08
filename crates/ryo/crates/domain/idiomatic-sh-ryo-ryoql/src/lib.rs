@@ -1,0 +1,38 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+mod program;
+mod program_line;
+mod program_text;
+mod query_syntax;
+mod query_tokens;
+pub mod syntax;
+pub use syntax::errors::QueryBundleError;
+pub use syntax::{
+    errors::SyntaxError,
+    interface::Syntax,
+    service::{SyntaxEnv, SyntaxService},
+    types::*,
+};
+pub mod parse;
+pub use parse::{interface::Parse, service::ParseService, types::*};
+pub mod check;
+pub use check::{
+    errors::CheckError,
+    interface::Check,
+    service::{CheckEnv, CheckService},
+    types::*,
+};
+mod binding;
+mod checking;
+mod conditions;
+mod expanding;
+mod linking;
+mod observation_inputs;
+mod operation_shapes;
+mod remapping;
+mod rooting;
+mod validation;
+
+#[cfg(test)]
+mod cases;

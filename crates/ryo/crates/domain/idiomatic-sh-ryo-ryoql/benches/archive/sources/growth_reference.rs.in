@@ -1,0 +1,173 @@
+//! Build 139 acted on these same captured Ruff programs. No parser or lowering is reimplemented here.
+use ryo_query_language::{
+    domain::{
+        kind_check::location::located,
+        plan_lowering::types::{RuleProgram, UnreadQuery},
+    },
+    original_link_probe::{linked, summary},
+    outbound::syntax::{factory::winnow, interface::SyntaxPort as _},
+};
+use ryo_values::domain::{
+    program::types::{ParsedModules, WrittenProgram},
+    query_tokens::types::{QueryBundle, QueryDocumentSource, QuerySourceId, QueryView},
+};
+use std::{collections::BTreeMap, hint::black_box, io, path::Path, sync::Arc};
+const SIZE: u16 = 12;
+const OPERATIONS: &[&str] = &[
+    "syntax_read",
+    "syntax_root",
+    "syntax_fragment",
+    "syntax_bundle",
+    "parse_rules",
+    "parse_modules",
+    "check_locate",
+    "check_summary",
+];
+
+fn input() -> Vec<QueryBundle> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("django");
+    let capture = ryo_replay::Capture::load(&ryo_replay::Capture::manifest(&dir))
+        .expect("authenticate build-139 capture");
+    let text = |file: &str| {
+        str::from_utf8(capture.file(file).expect("captured artifact")).expect("RyoQL UTF-8")
+    };
+    let document = |name: &str, source: &str| QueryDocumentSource {
+        id: QuerySourceId(name.into()),
+        text: source.into(),
+    };
+    let modules: BTreeMap<_, _> = text("fragments.list")
+        .lines()
+        .map(|row| {
+            let (id, path) = row.split_once('\t').expect("captured fragment ID and path");
+            let item = document(id, text(path));
+            (item.id.clone(), item)
+        })
+        .collect();
+    assert_eq!(modules.len(), usize::from(SIZE));
+    vec![
+        QueryBundle {
+            root: document("LOG009", text("rule.ryoql")),
+            modules: Arc::new(modules),
+        },
+        QueryBundle {
+            root: document("E902", text("controls/E902.ryoql")),
+            modules: Arc::default(),
+        },
+    ]
+}
+fn programs() -> Vec<WrittenProgram> {
+    let syntax = winnow();
+    input()
+        .iter()
+        .map(|doc| {
+            linked(
+                doc,
+                syntax
+                    .read_bundle(doc)
+                    .expect("original reader accepts input"),
+            )
+            .expect("original linker accepts input")
+        })
+        .collect()
+}
+macro_rules! read_method {
+    ($id:ident,$method:ident) => {
+        #[divan::bench(args=[SIZE,4*SIZE])]
+        fn $id(bencher: divan::Bencher<'_, '_>, size: u16) {
+            let docs = input();
+            let syntax = winnow();
+            bencher.bench_local(|| {
+                for doc in docs.iter().cycle().take(usize::from(size)) {
+                    let _answer = black_box(syntax.$method(black_box(doc)));
+                }
+            });
+        }
+    };
+}
+read_method!(syntax_root, read_root);
+read_method!(syntax_bundle, read_bundle);
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn syntax_read(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = input();
+    let syntax = winnow();
+    bencher.bench_local(|| {
+        for doc in docs.iter().cycle().take(usize::from(size)) {
+            let _answer = black_box(syntax.read(black_box(QueryView(&doc.root.text))));
+        }
+    });
+}
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn syntax_fragment(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = input();
+    let syntax = winnow();
+    let fragments = docs[0].modules.values().collect::<Vec<_>>();
+    bencher.bench_local(|| {
+        for doc in fragments.iter().cycle().take(usize::from(size)) {
+            let _answer = black_box(
+                syntax.read_fragment(black_box(&doc.id), black_box(QueryView(&doc.text))),
+            );
+        }
+    });
+}
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn parse_rules(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = input();
+    let syntax = winnow();
+    let rules = docs
+        .iter()
+        .map(|doc| &doc.root.text)
+        .cycle()
+        .take(usize::from(size))
+        .collect::<Vec<_>>();
+    bencher.bench_local(|| {
+        let rows = black_box(&rules)
+            .iter()
+            .map(|text| match syntax.read(QueryView(text)) {
+                Ok(program) => RuleProgram::Parsed(Box::new(program)),
+                Err(error) => RuleProgram::Unread(UnreadQuery(error.to_string().into())),
+            })
+            .collect::<Vec<_>>();
+        black_box(rows)
+    });
+}
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn parse_modules(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = input();
+    let syntax = winnow();
+    bencher.bench_local(|| {
+        for doc in docs.iter().cycle().take(usize::from(size)) {
+            // The check-session module reader builds one parsed map per catalog.
+            let answer = black_box(&doc.modules)
+                .iter()
+                .map(|(id, source)| {
+                    let id = QuerySourceId(Arc::from(id.0.as_ref()));
+                    syntax
+                        .read_fragment(&id, QueryView(&source.text))
+                        .map(|result| (id, result))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()
+                .map(|parsed| ParsedModules(Arc::new(parsed)));
+            let _answer = black_box(answer);
+        }
+    });
+}
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn check_locate(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = programs();
+    bencher.bench_local(|| {
+        for program in docs.iter().cycle().take(usize::from(size)) {
+            let _answer = black_box(
+                located(black_box(program), black_box("comment")).and_then(|(_, origin)| origin),
+            );
+        }
+    });
+}
+#[divan::bench(args=[SIZE,4*SIZE])]
+fn check_summary(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let docs = programs();
+    bencher.bench_local(|| {
+        for program in docs.iter().cycle().take(usize::from(size)) {
+            let _answer = black_box(summary(black_box(program)));
+        }
+    });
+}

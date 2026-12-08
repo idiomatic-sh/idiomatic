@@ -1,0 +1,29 @@
+ROOT	self_assignment	5	3	0	0	violations
+STEP	self_assignment	binaries	173	206
+STEP	self_assignment	assignments	207	289
+STEP	self_assignment	same	290	334
+STEP	self_assignment	candidates	335	384
+STEP	self_assignment	violations	385	518
+FRAGMENT	rust/clippy/attribute-items	1	1	0	86	items
+FRAGMENT	rust/clippy/binary-operands	0	0	0	25	operands
+FRAGMENT	rust/clippy/eq-expr-value	2	1	0	4	pure
+FRAGMENT	rust/clippy/lint-attributes	1	1	1	18	kept
+FRAGMENT	rust/clippy/numeric-constants	0	0	0	18	constants
+FRAGMENT	rust/clippy/path-names	0	0	0	3	names
+FRAGMENT	rust/clippy/side-effects	0	1	1	5	effectful
+FRAGMENT	rust/clippy/spanless-eq	1	1	0	7	equal
+FRONT	self_assignment	accepted
+RELATIONS	self_assignment	syntax-tree,syntax-child,expression-shape,numeric-literal,decorates,attribute-path,semantic-child
+OPERATORS	self_assignment	select,join,antijoin,union,replace,axis,group-count,project,group-min,span-between,span-bounds,extend
+ROOT	deprecated_cfg_attr	4	1	0	0	violations
+STEP	deprecated_cfg_attr	attributes	59	137
+STEP	deprecated_cfg_attr	skips	138	337
+STEP	deprecated_cfg_attr	candidates	338	388
+STEP	deprecated_cfg_attr	violations	389	525
+FRAGMENT	rust/clippy/attribute-items	1	1	0	86	items
+FRAGMENT	rust/clippy/lint-attributes	1	1	1	18	kept
+FRAGMENT	rust/clippy/path-names	0	0	0	3	names
+FRONT	deprecated_cfg_attr	accepted
+RELATIONS	deprecated_cfg_attr	syntax-tree,decorates,syntax-child,attribute-path,semantic-child
+OPERATORS	deprecated_cfg_attr	select,source-matches,join,axis,antijoin,group-count,project,union,group-min,span-between,span-bounds,replace,extend
+REFUSAL	truncated-step	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0

@@ -1,0 +1,41 @@
+ROOT	oxc.bad-match-all-arg	24	3	0	0	violations
+STEP	oxc.bad-match-all-arg	tokens	200	292
+STEP	oxc.bad-match-all-arg	identifiers	293	382
+STEP	oxc.bad-match-all-arg	names	383	507
+STEP	oxc.bad-match-all-arg	computed	508	663
+STEP	oxc.bad-match-all-arg	arguments	664	778
+STEP	oxc.bad-match-all-arg	first_arguments	779	859
+STEP	oxc.bad-match-all-arg	callees	860	1060
+STEP	oxc.bad-match-all-arg	callee_rows	1061	1124
+STEP	oxc.bad-match-all-arg	wrapped_callees	1125	1185
+STEP	oxc.bad-match-all-arg	bare_callees	1186	1288
+STEP	oxc.bad-match-all-arg	calls	1289	1365
+STEP	oxc.bad-match-all-arg	method_callees	1366	1520
+STEP	oxc.bad-match-all-arg	method_properties	1521	1710
+STEP	oxc.bad-match-all-arg	static_methods	1711	1818
+STEP	oxc.bad-match-all-arg	static_named	1819	1972
+STEP	oxc.bad-match-all-arg	computed_methods	1973	2108
+STEP	oxc.bad-match-all-arg	string_named	2109	2284
+STEP	oxc.bad-match-all-arg	named	2285	2342
+STEP	oxc.bad-match-all-arg	patterns	2343	2467
+STEP	oxc.bad-match-all-arg	pattern_rows	2468	2583
+STEP	oxc.bad-match-all-arg	missing	2584	2643
+STEP	oxc.bad-match-all-arg	hits	2644	2737
+STEP	oxc.bad-match-all-arg	found	2738	2864
+STEP	oxc.bad-match-all-arg	violations	2865	2963
+FRAGMENT	typescript/oxlint/constant-values	1	1	0	8	values
+FRAGMENT	typescript/oxlint/eslint-directives	0	1	1	48	kept
+FRAGMENT	typescript/oxlint/parenthesized	0	1	0	43	wrapped
+FRAGMENT	typescript/oxlint/regexp-without-global	2	1	0	47	resolved
+FRAGMENT	typescript/oxlint/unique-bindings	0	1	0	2	bound
+FRONT	oxc.bad-match-all-arg	accepted
+RELATIONS	oxc.bad-match-all-arg	semantic-syntax,semantic-child,string-literal,binding-read,binding-use,comment
+OPERATORS	oxc.bad-match-all-arg	select,join,group-min,span-bounds,project,union,antijoin,group-max,group-count,span-between,closure,replace,source-matches,ordered-match,extend
+ROOT	eslint.no-debugger	2	1	0	0	violations
+STEP	eslint.no-debugger	statements	62	158
+STEP	eslint.no-debugger	violations	159	256
+FRAGMENT	typescript/oxlint/eslint-directives	0	1	1	48	kept
+FRONT	eslint.no-debugger	accepted
+RELATIONS	eslint.no-debugger	semantic-syntax,comment
+OPERATORS	eslint.no-debugger	select,replace,union,source-matches,span-bounds,join,span-between,ordered-match,antijoin,extend
+REFUSAL	truncated-step	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0

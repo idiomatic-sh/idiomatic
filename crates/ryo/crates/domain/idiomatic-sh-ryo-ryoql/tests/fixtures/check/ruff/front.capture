@@ -1,0 +1,879 @@
+checking	self_assignment	rust/clippy/attribute-items	attribute=node,tree=node,item=node,name=symbol,shape=number,token=node,inner=node,extent=span,begin=number,file=file
+checking	self_assignment	rust/clippy/binary-operands	id=node,op=symbol,left=node,right=node,file=file,span=span
+checking	self_assignment	rust/clippy/eq-expr-value	id=node,left=node,right=node,file=file,span=span
+checking	self_assignment	rust/clippy/lint-attributes	id=node,file=file,span=span
+checking	self_assignment	rust/clippy/numeric-constants	id=node,kind=symbol,value=symbol,file=file
+checking	self_assignment	rust/clippy/path-names	id=node,file=file,name=symbol
+checking	self_assignment	rust/clippy/side-effects	id=node,file=file
+checking	self_assignment	rust/clippy/spanless-eq	id=node,left=node,right=node,file=file,span=span
+program_line	self_assignment	violations	file	id	519	556
+query_syntax	self_assignment	binaries	call	binary_operands
+query_syntax	self_assignment	assignments	select	false	1
+query_syntax	self_assignment	same	call	eq_expr_value
+query_tokens	self_assignment	eq_expr_value	pairs
+query_syntax	self_assignment	candidates	select	false	0
+query_syntax	self_assignment	violations	call	lint_attributes
+query_tokens	self_assignment	lint_attributes	candidates
+query_tokens	self_assignment	lint_attributes	names
+program	self_assignment	5	0	6
+program	self_assignment	38	35	4
+program	self_assignment	32	29	5
+program	self_assignment	55	31	2
+program	self_assignment	32	2	5
+program	self_assignment	161	145	3
+program	self_assignment	76	63	10
+program	self_assignment	59	4	3
+binding	self_assignment	32	29	pairs	63	144
+binding	self_assignment	55	31	operands	0	47
+binding	self_assignment	32	2	pairs	104	185
+binding	self_assignment	76	63	attributes	49	98
+binding	self_assignment	59	4	candidates	59	120
+expanding	self_assignment	binaries
+remapping	self_assignment	binaries	5
+expanding	self_assignment	roles
+remapping	self_assignment	roles	6
+expanding	self_assignment	op_tokens
+remapping	self_assignment	op_tokens	7
+expanding	self_assignment	left_operands
+remapping	self_assignment	left_operands	8
+expanding	self_assignment	right_operands
+remapping	self_assignment	right_operands	9
+expanding	self_assignment	parens
+remapping	self_assignment	parens	10
+expanding	self_assignment	paren_inner
+remapping	self_assignment	paren_inner	11
+expanding	self_assignment	paren_twice
+remapping	self_assignment	paren_twice	12
+expanding	self_assignment	paren_once
+remapping	self_assignment	paren_once	13
+expanding	self_assignment	unwrapped
+remapping	self_assignment	unwrapped	14
+expanding	self_assignment	left_parenthesized
+remapping	self_assignment	left_parenthesized	15
+expanding	self_assignment	left_plain
+remapping	self_assignment	left_plain	16
+expanding	self_assignment	lefts
+remapping	self_assignment	lefts	17
+expanding	self_assignment	right_parenthesized
+remapping	self_assignment	right_parenthesized	18
+expanding	self_assignment	right_plain
+remapping	self_assignment	right_plain	19
+expanding	self_assignment	rights
+remapping	self_assignment	rights	20
+expanding	self_assignment	paren_spans
+remapping	self_assignment	paren_spans	21
+expanding	self_assignment	nested_parens
+remapping	self_assignment	nested_parens	22
+expanding	self_assignment	outermost_parens
+remapping	self_assignment	outermost_parens	23
+expanding	self_assignment	wrapped_binaries
+remapping	self_assignment	wrapped_binaries	24
+expanding	self_assignment	bare_binaries
+remapping	self_assignment	bare_binaries	25
+expanding	self_assignment	spanned_binaries
+remapping	self_assignment	spanned_binaries	26
+expanding	self_assignment	with_op
+remapping	self_assignment	with_op	27
+expanding	self_assignment	with_left
+remapping	self_assignment	with_left	28
+expanding	self_assignment	binaries
+remapping	self_assignment	binaries	0
+expanding	self_assignment	assignments
+remapping	self_assignment	assignments	1
+expanding	self_assignment	shapes
+remapping	self_assignment	shapes	32
+expanding	self_assignment	left_classes
+remapping	self_assignment	left_classes	33
+expanding	self_assignment	same_shape
+remapping	self_assignment	same_shape	34
+expanding	self_assignment	numbers
+remapping	self_assignment	numbers	38
+expanding	self_assignment	parens
+remapping	self_assignment	parens	39
+expanding	self_assignment	paren_inner
+remapping	self_assignment	paren_inner	40
+expanding	self_assignment	parenthesized_numbers
+remapping	self_assignment	parenthesized_numbers	41
+expanding	self_assignment	operands
+remapping	self_assignment	operands	42
+expanding	self_assignment	negatable
+remapping	self_assignment	negatable	43
+expanding	self_assignment	negatable_children
+remapping	self_assignment	negatable_children	44
+expanding	self_assignment	minus_signs
+remapping	self_assignment	minus_signs	45
+expanding	self_assignment	operand_children
+remapping	self_assignment	operand_children	46
+expanding	self_assignment	negated_operands
+remapping	self_assignment	negated_operands	47
+expanding	self_assignment	negated
+remapping	self_assignment	negated	48
+expanding	self_assignment	negated_values
+remapping	self_assignment	negated_values	49
+expanding	self_assignment	parenthesized_negations
+remapping	self_assignment	parenthesized_negations	50
+expanding	self_assignment	pattern_literals
+remapping	self_assignment	pattern_literals	51
+expanding	self_assignment	plain_patterns
+remapping	self_assignment	plain_patterns	52
+expanding	self_assignment	signed
+remapping	self_assignment	signed	53
+expanding	self_assignment	expressions
+remapping	self_assignment	expressions	54
+expanding	self_assignment	constants
+remapping	self_assignment	constants	35
+expanding	self_assignment	left_values
+remapping	self_assignment	left_values	36
+expanding	self_assignment	same_value
+remapping	self_assignment	same_value	37
+expanding	self_assignment	equal
+remapping	self_assignment	equal	29
+expanding	self_assignment	lefts
+remapping	self_assignment	lefts	30
+expanding	self_assignment	effect_nodes
+remapping	self_assignment	effect_nodes	55
+expanding	self_assignment	inner_effects
+remapping	self_assignment	inner_effects	56
+expanding	self_assignment	holding
+remapping	self_assignment	holding	57
+expanding	self_assignment	being
+remapping	self_assignment	being	58
+expanding	self_assignment	effectful
+remapping	self_assignment	effectful	31
+expanding	self_assignment	same
+remapping	self_assignment	same	2
+expanding	self_assignment	candidates
+remapping	self_assignment	candidates	3
+expanding	self_assignment	levels
+remapping	self_assignment	levels	59
+expanding	self_assignment	level_metas
+remapping	self_assignment	level_metas	60
+expanding	self_assignment	level_trees
+remapping	self_assignment	level_trees	61
+expanding	self_assignment	level_attributes
+remapping	self_assignment	level_attributes	62
+expanding	self_assignment	tree_nodes
+remapping	self_assignment	tree_nodes	76
+expanding	self_assignment	attribute_trees
+remapping	self_assignment	attribute_trees	77
+expanding	self_assignment	trees
+remapping	self_assignment	trees	78
+expanding	self_assignment	slots
+remapping	self_assignment	slots	79
+expanding	self_assignment	significant
+remapping	self_assignment	significant	80
+expanding	self_assignment	unread_openers
+remapping	self_assignment	unread_openers	81
+expanding	self_assignment	separators
+remapping	self_assignment	separators	82
+expanding	self_assignment	members
+remapping	self_assignment	members	83
+expanding	self_assignment	preceding
+remapping	self_assignment	preceding	84
+expanding	self_assignment	farther
+remapping	self_assignment	farther	85
+expanding	self_assignment	nearest
+remapping	self_assignment	nearest	86
+expanding	self_assignment	placed
+remapping	self_assignment	placed	87
+expanding	self_assignment	path_members
+remapping	self_assignment	path_members	88
+expanding	self_assignment	tails
+remapping	self_assignment	tails	89
+expanding	self_assignment	literal_members
+remapping	self_assignment	literal_members	90
+expanding	self_assignment	later_tails
+remapping	self_assignment	later_tails	91
+expanding	self_assignment	first_tails
+remapping	self_assignment	first_tails	92
+expanding	self_assignment	second_tails
+remapping	self_assignment	second_tails	93
+expanding	self_assignment	tail_counts
+remapping	self_assignment	tail_counts	94
+expanding	self_assignment	trailing_paths
+remapping	self_assignment	trailing_paths	95
+expanding	self_assignment	pathed
+remapping	self_assignment	pathed	96
+expanding	self_assignment	headed
+remapping	self_assignment	headed	97
+expanding	self_assignment	words
+remapping	self_assignment	words	98
+expanding	self_assignment	single_tails
+remapping	self_assignment	single_tails	99
+expanding	self_assignment	list_tails
+remapping	self_assignment	list_tails	100
+expanding	self_assignment	double_tails
+remapping	self_assignment	double_tails	101
+expanding	self_assignment	literal_seconds
+remapping	self_assignment	literal_seconds	102
+expanding	self_assignment	literal_tails
+remapping	self_assignment	literal_tails	103
+expanding	self_assignment	valued
+remapping	self_assignment	valued	104
+expanding	self_assignment	bare_literals
+remapping	self_assignment	bare_literals	105
+expanding	self_assignment	bare_items
+remapping	self_assignment	bare_items	106
+expanding	self_assignment	read_words
+remapping	self_assignment	read_words	107
+expanding	self_assignment	read_lists
+remapping	self_assignment	read_lists	108
+expanding	self_assignment	read_values
+remapping	self_assignment	read_values	109
+expanding	self_assignment	read_some
+remapping	self_assignment	read_some	110
+expanding	self_assignment	read_more
+remapping	self_assignment	read_more	111
+expanding	self_assignment	read_items
+remapping	self_assignment	read_items	112
+expanding	self_assignment	unread_items
+remapping	self_assignment	unread_items	113
+expanding	self_assignment	unread_item_attributes
+remapping	self_assignment	unread_item_attributes	114
+expanding	self_assignment	member_after
+remapping	self_assignment	member_after	115
+expanding	self_assignment	adjacent
+remapping	self_assignment	adjacent	116
+expanding	self_assignment	joined_segments
+remapping	self_assignment	joined_segments	117
+expanding	self_assignment	colon_runs
+remapping	self_assignment	colon_runs	118
+expanding	self_assignment	colon_gaps
+remapping	self_assignment	colon_gaps	119
+expanding	self_assignment	colon_pairs
+remapping	self_assignment	colon_pairs	120
+expanding	self_assignment	pair_ends
+remapping	self_assignment	pair_ends	121
+expanding	self_assignment	led_pairs
+remapping	self_assignment	led_pairs	122
+expanding	self_assignment	pair_attributes
+remapping	self_assignment	pair_attributes	123
+expanding	self_assignment	open_pairs
+remapping	self_assignment	open_pairs	124
+expanding	self_assignment	open_pair_attributes
+remapping	self_assignment	open_pair_attributes	125
+expanding	self_assignment	paired_firsts
+remapping	self_assignment	paired_firsts	126
+expanding	self_assignment	paired_seconds
+remapping	self_assignment	paired_seconds	127
+expanding	self_assignment	paired
+remapping	self_assignment	paired	128
+expanding	self_assignment	colons
+remapping	self_assignment	colons	129
+expanding	self_assignment	lone_colons
+remapping	self_assignment	lone_colons	130
+expanding	self_assignment	lone_colon_attributes
+remapping	self_assignment	lone_colon_attributes	131
+expanding	self_assignment	unread_separators
+remapping	self_assignment	unread_separators	132
+expanding	self_assignment	unread_paths
+remapping	self_assignment	unread_paths	133
+expanding	self_assignment	unread_shapes
+remapping	self_assignment	unread_shapes	134
+expanding	self_assignment	unread
+remapping	self_assignment	unread	135
+expanding	self_assignment	path_later
+remapping	self_assignment	path_later	136
+expanding	self_assignment	path_firsts
+remapping	self_assignment	path_firsts	137
+expanding	self_assignment	member_later
+remapping	self_assignment	member_later	138
+expanding	self_assignment	member_earlier
+remapping	self_assignment	member_earlier	139
+expanding	self_assignment	member_firsts
+remapping	self_assignment	member_firsts	140
+expanding	self_assignment	member_lasts
+remapping	self_assignment	member_lasts	141
+expanding	self_assignment	item_ends
+remapping	self_assignment	item_ends	142
+expanding	self_assignment	item_extents
+remapping	self_assignment	item_extents	143
+expanding	self_assignment	item_bounds
+remapping	self_assignment	item_bounds	144
+expanding	self_assignment	written
+remapping	self_assignment	written	161
+expanding	self_assignment	unraw
+remapping	self_assignment	unraw	162
+expanding	self_assignment	path_rows
+remapping	self_assignment	path_rows	145
+expanding	self_assignment	first_names
+remapping	self_assignment	first_names	146
+expanding	self_assignment	named
+remapping	self_assignment	named	147
+expanding	self_assignment	word_rows
+remapping	self_assignment	word_rows	148
+expanding	self_assignment	word_shaped
+remapping	self_assignment	word_shaped	149
+expanding	self_assignment	list_rows
+remapping	self_assignment	list_rows	150
+expanding	self_assignment	list_shaped
+remapping	self_assignment	list_shaped	151
+expanding	self_assignment	value_rows
+remapping	self_assignment	value_rows	152
+expanding	self_assignment	string_rows
+remapping	self_assignment	string_rows	153
+expanding	self_assignment	string_shaped
+remapping	self_assignment	string_shaped	154
+expanding	self_assignment	literal_rows
+remapping	self_assignment	literal_rows	155
+expanding	self_assignment	literal_shaped
+remapping	self_assignment	literal_shaped	156
+expanding	self_assignment	named_shapes
+remapping	self_assignment	named_shapes	157
+expanding	self_assignment	valued_shapes
+remapping	self_assignment	valued_shapes	158
+expanding	self_assignment	shaped
+remapping	self_assignment	shaped	159
+expanding	self_assignment	read
+remapping	self_assignment	read	160
+expanding	self_assignment	items
+remapping	self_assignment	items	63
+expanding	self_assignment	level_lints
+remapping	self_assignment	level_lints	64
+expanding	self_assignment	lint_levels
+remapping	self_assignment	lint_levels	65
+expanding	self_assignment	lint_deciders
+remapping	self_assignment	lint_deciders	66
+expanding	self_assignment	lint_nearest
+remapping	self_assignment	lint_nearest	67
+expanding	self_assignment	lint_silencers
+remapping	self_assignment	lint_silencers	68
+expanding	self_assignment	lint_silenced
+remapping	self_assignment	lint_silenced	69
+expanding	self_assignment	warnings_levels
+remapping	self_assignment	warnings_levels	70
+expanding	self_assignment	warnings_deciders
+remapping	self_assignment	warnings_deciders	71
+expanding	self_assignment	warnings_nearest
+remapping	self_assignment	warnings_nearest	72
+expanding	self_assignment	warnings_silencers
+remapping	self_assignment	warnings_silencers	73
+expanding	self_assignment	warnings_silenced
+remapping	self_assignment	warnings_silenced	74
+expanding	self_assignment	silenced
+remapping	self_assignment	silenced	75
+expanding	self_assignment	violations
+remapping	self_assignment	violations	4
+linking	self_assignment	0	rust/clippy/binary-operands	2730	2895	2
+linking	self_assignment	1	self_assignment	207	289	0
+linking	self_assignment	2	rust/clippy/eq-expr-value	491	575	2
+linking	self_assignment	3	self_assignment	335	384	0
+linking	self_assignment	4	rust/clippy/lint-attributes	2157	2259	2
+linking	self_assignment	5	rust/clippy/binary-operands	88	168	2
+linking	self_assignment	6	rust/clippy/binary-operands	169	322	2
+linking	self_assignment	7	rust/clippy/binary-operands	323	470	2
+linking	self_assignment	8	rust/clippy/binary-operands	471	566	2
+linking	self_assignment	9	rust/clippy/binary-operands	567	663	2
+linking	self_assignment	10	rust/clippy/binary-operands	664	738	2
+linking	self_assignment	11	rust/clippy/binary-operands	739	900	2
+linking	self_assignment	12	rust/clippy/binary-operands	901	1042	2
+linking	self_assignment	13	rust/clippy/binary-operands	1043	1137	2
+linking	self_assignment	14	rust/clippy/binary-operands	1138	1196	2
+linking	self_assignment	15	rust/clippy/binary-operands	1197	1343	2
+linking	self_assignment	16	rust/clippy/binary-operands	1344	1442	2
+linking	self_assignment	17	rust/clippy/binary-operands	1443	1504	2
+linking	self_assignment	18	rust/clippy/binary-operands	1505	1653	2
+linking	self_assignment	19	rust/clippy/binary-operands	1654	1754	2
+linking	self_assignment	20	rust/clippy/binary-operands	1755	1819	2
+linking	self_assignment	21	rust/clippy/binary-operands	1820	1905	2
+linking	self_assignment	22	rust/clippy/binary-operands	1906	2020	2
+linking	self_assignment	23	rust/clippy/binary-operands	2021	2125	2
+linking	self_assignment	24	rust/clippy/binary-operands	2126	2267	2
+linking	self_assignment	25	rust/clippy/binary-operands	2268	2369	2
+linking	self_assignment	26	rust/clippy/binary-operands	2370	2443	2
+linking	self_assignment	27	rust/clippy/binary-operands	2444	2582	2
+linking	self_assignment	28	rust/clippy/binary-operands	2583	2729	2
+linking	self_assignment	29	rust/clippy/spanless-eq	1067	1120	4
+linking	self_assignment	30	rust/clippy/eq-expr-value	300	347	2
+linking	self_assignment	31	rust/clippy/side-effects	463	512	4
+linking	self_assignment	32	rust/clippy/spanless-eq	221	281	4
+linking	self_assignment	33	rust/clippy/spanless-eq	282	453	4
+linking	self_assignment	34	rust/clippy/spanless-eq	454	635	4
+linking	self_assignment	35	rust/clippy/numeric-constants	2084	2146	6
+linking	self_assignment	36	rust/clippy/spanless-eq	673	862	4
+linking	self_assignment	37	rust/clippy/spanless-eq	863	1066	4
+linking	self_assignment	38	rust/clippy/numeric-constants	68	134	6
+linking	self_assignment	39	rust/clippy/numeric-constants	135	209	6
+linking	self_assignment	40	rust/clippy/numeric-constants	210	371	6
+linking	self_assignment	41	rust/clippy/numeric-constants	372	529	6
+linking	self_assignment	42	rust/clippy/numeric-constants	530	594	6
+linking	self_assignment	43	rust/clippy/numeric-constants	595	697	6
+linking	self_assignment	44	rust/clippy/numeric-constants	698	847	6
+linking	self_assignment	45	rust/clippy/numeric-constants	848	998	6
+linking	self_assignment	46	rust/clippy/numeric-constants	999	1160	6
+linking	self_assignment	47	rust/clippy/numeric-constants	1161	1316	6
+linking	self_assignment	48	rust/clippy/numeric-constants	1317	1423	6
+linking	self_assignment	49	rust/clippy/numeric-constants	1424	1497	6
+linking	self_assignment	50	rust/clippy/numeric-constants	1498	1664	6
+linking	self_assignment	51	rust/clippy/numeric-constants	1665	1851	6
+linking	self_assignment	52	rust/clippy/numeric-constants	1852	1957	6
+linking	self_assignment	53	rust/clippy/numeric-constants	1958	2029	6
+linking	self_assignment	54	rust/clippy/numeric-constants	2030	2083	6
+linking	self_assignment	55	rust/clippy/side-effects	108	190	4
+linking	self_assignment	56	rust/clippy/side-effects	191	297	4
+linking	self_assignment	57	rust/clippy/side-effects	298	358	4
+linking	self_assignment	58	rust/clippy/side-effects	359	462	4
+linking	self_assignment	59	rust/clippy/lint-attributes	193	330	2
+linking	self_assignment	60	rust/clippy/lint-attributes	331	507	2
+linking	self_assignment	61	rust/clippy/lint-attributes	508	683	2
+linking	self_assignment	62	rust/clippy/lint-attributes	684	749	2
+linking	self_assignment	63	rust/clippy/attribute-items	10104	10203	4
+linking	self_assignment	64	rust/clippy/lint-attributes	808	971	2
+linking	self_assignment	65	rust/clippy/lint-attributes	972	1068	2
+linking	self_assignment	66	rust/clippy/lint-attributes	1069	1137	2
+linking	self_assignment	67	rust/clippy/lint-attributes	1138	1256	2
+linking	self_assignment	68	rust/clippy/lint-attributes	1257	1364	2
+linking	self_assignment	69	rust/clippy/lint-attributes	1365	1512	2
+linking	self_assignment	70	rust/clippy/lint-attributes	1513	1609	2
+linking	self_assignment	71	rust/clippy/lint-attributes	1610	1686	2
+linking	self_assignment	72	rust/clippy/lint-attributes	1687	1813	2
+linking	self_assignment	73	rust/clippy/lint-attributes	1814	1929	2
+linking	self_assignment	74	rust/clippy/lint-attributes	1930	2089	2
+linking	self_assignment	75	rust/clippy/lint-attributes	2090	2156	2
+linking	self_assignment	76	rust/clippy/attribute-items	253	331	4
+linking	self_assignment	77	rust/clippy/attribute-items	332	442	4
+linking	self_assignment	78	rust/clippy/attribute-items	443	522	4
+linking	self_assignment	79	rust/clippy/attribute-items	523	701	4
+linking	self_assignment	80	rust/clippy/attribute-items	702	983	4
+linking	self_assignment	81	rust/clippy/attribute-items	984	1082	4
+linking	self_assignment	82	rust/clippy/attribute-items	1083	1211	4
+linking	self_assignment	83	rust/clippy/attribute-items	1212	1372	4
+linking	self_assignment	84	rust/clippy/attribute-items	1373	1548	4
+linking	self_assignment	85	rust/clippy/attribute-items	1549	1692	4
+linking	self_assignment	86	rust/clippy/attribute-items	1693	1812	4
+linking	self_assignment	87	rust/clippy/attribute-items	1813	2056	4
+linking	self_assignment	88	rust/clippy/attribute-items	2057	2213	4
+linking	self_assignment	89	rust/clippy/attribute-items	2214	2307	4
+linking	self_assignment	90	rust/clippy/attribute-items	2308	2476	4
+linking	self_assignment	91	rust/clippy/attribute-items	2477	2598	4
+linking	self_assignment	92	rust/clippy/attribute-items	2599	2696	4
+linking	self_assignment	93	rust/clippy/attribute-items	2697	2795	4
+linking	self_assignment	94	rust/clippy/attribute-items	2796	2876	4
+linking	self_assignment	95	rust/clippy/attribute-items	2877	3012	4
+linking	self_assignment	96	rust/clippy/attribute-items	3013	3100	4
+linking	self_assignment	97	rust/clippy/attribute-items	3101	3195	4
+linking	self_assignment	98	rust/clippy/attribute-items	3196	3280	4
+linking	self_assignment	99	rust/clippy/attribute-items	3281	3437	4
+linking	self_assignment	100	rust/clippy/attribute-items	3438	3640	4
+linking	self_assignment	101	rust/clippy/attribute-items	3641	3799	4
+linking	self_assignment	102	rust/clippy/attribute-items	3800	3959	4
+linking	self_assignment	103	rust/clippy/attribute-items	3960	4109	4
+linking	self_assignment	104	rust/clippy/attribute-items	4110	4297	4
+linking	self_assignment	105	rust/clippy/attribute-items	4298	4410	4
+linking	self_assignment	106	rust/clippy/attribute-items	4411	4508	4
+linking	self_assignment	107	rust/clippy/attribute-items	4509	4549	4
+linking	self_assignment	108	rust/clippy/attribute-items	4550	4595	4
+linking	self_assignment	109	rust/clippy/attribute-items	4596	4638	4
+linking	self_assignment	110	rust/clippy/attribute-items	4639	4696	4
+linking	self_assignment	111	rust/clippy/attribute-items	4697	4754	4
+linking	self_assignment	112	rust/clippy/attribute-items	4755	4812	4
+linking	self_assignment	113	rust/clippy/attribute-items	4813	4909	4
+linking	self_assignment	114	rust/clippy/attribute-items	4910	4974	4
+linking	self_assignment	115	rust/clippy/attribute-items	4975	5234	4
+linking	self_assignment	116	rust/clippy/attribute-items	5235	5312	4
+linking	self_assignment	117	rust/clippy/attribute-items	5313	5554	4
+linking	self_assignment	118	rust/clippy/attribute-items	5555	5680	4
+linking	self_assignment	119	rust/clippy/attribute-items	5681	5827	4
+linking	self_assignment	120	rust/clippy/attribute-items	5828	5929	4
+linking	self_assignment	121	rust/clippy/attribute-items	5930	6083	4
+linking	self_assignment	122	rust/clippy/attribute-items	6084	6242	4
+linking	self_assignment	123	rust/clippy/attribute-items	6243	6306	4
+linking	self_assignment	124	rust/clippy/attribute-items	6307	6411	4
+linking	self_assignment	125	rust/clippy/attribute-items	6412	6472	4
+linking	self_assignment	126	rust/clippy/attribute-items	6473	6523	4
+linking	self_assignment	127	rust/clippy/attribute-items	6524	6583	4
+linking	self_assignment	128	rust/clippy/attribute-items	6584	6645	4
+linking	self_assignment	129	rust/clippy/attribute-items	6646	6716	4
+linking	self_assignment	130	rust/clippy/attribute-items	6717	6810	4
+linking	self_assignment	131	rust/clippy/attribute-items	6811	6873	4
+linking	self_assignment	132	rust/clippy/attribute-items	6874	6960	4
+linking	self_assignment	133	rust/clippy/attribute-items	6961	7033	4
+linking	self_assignment	134	rust/clippy/attribute-items	7034	7111	4
+linking	self_assignment	135	rust/clippy/attribute-items	7112	7171	4
+linking	self_assignment	136	rust/clippy/attribute-items	7172	7306	4
+linking	self_assignment	137	rust/clippy/attribute-items	7307	7410	4
+linking	self_assignment	138	rust/clippy/attribute-items	7411	7535	4
+linking	self_assignment	139	rust/clippy/attribute-items	7536	7662	4
+linking	self_assignment	140	rust/clippy/attribute-items	7663	7764	4
+linking	self_assignment	141	rust/clippy/attribute-items	7765	7867	4
+linking	self_assignment	142	rust/clippy/attribute-items	7868	8047	4
+linking	self_assignment	143	rust/clippy/attribute-items	8048	8150	4
+linking	self_assignment	144	rust/clippy/attribute-items	8151	8258	4
+linking	self_assignment	145	rust/clippy/path-names	207	260	6
+linking	self_assignment	146	rust/clippy/attribute-items	8289	8405	4
+linking	self_assignment	147	rust/clippy/attribute-items	8406	8573	4
+linking	self_assignment	148	rust/clippy/attribute-items	8574	8809	4
+linking	self_assignment	149	rust/clippy/attribute-items	8810	8870	4
+linking	self_assignment	150	rust/clippy/attribute-items	8871	9112	4
+linking	self_assignment	151	rust/clippy/attribute-items	9113	9173	4
+linking	self_assignment	152	rust/clippy/attribute-items	9174	9428	4
+linking	self_assignment	153	rust/clippy/attribute-items	9429	9555	4
+linking	self_assignment	154	rust/clippy/attribute-items	9556	9620	4
+linking	self_assignment	155	rust/clippy/attribute-items	9621	9749	4
+linking	self_assignment	156	rust/clippy/attribute-items	9750	9816	4
+linking	self_assignment	157	rust/clippy/attribute-items	9817	9879	4
+linking	self_assignment	158	rust/clippy/attribute-items	9880	9948	4
+linking	self_assignment	159	rust/clippy/attribute-items	9949	10008	4
+linking	self_assignment	160	rust/clippy/attribute-items	10009	10103	4
+linking	self_assignment	161	rust/clippy/path-names	53	111	6
+linking	self_assignment	162	rust/clippy/path-names	112	206	6
+rooting	self_assignment	self_assignment	519	556
+conditions	self_assignment	attr	unlocated
+conditions	self_assignment	literal	unlocated
+conditions	self_assignment	ident	unlocated
+conditions	self_assignment	no-such-kind	unlocated
+binding	refusal	missing scalar parameter `names` (from `rust/clippy/lint-attributes` at byte 402)
+checking	refusal	relation column `id` is declared more than once (from `rust/clippy/lint-attributes` at byte 96)
+operation_shapes	self_assignment	select,join,antijoin,union,replace,axis,group-count,project,group-min,span-between,span-bounds,extend
+checking	deprecated_cfg_attr	rust/clippy/attribute-items	attribute=node,tree=node,item=node,name=symbol,shape=number,token=node,inner=node,extent=span,begin=number,file=file
+checking	deprecated_cfg_attr	rust/clippy/lint-attributes	id=node,file=file,span=span
+checking	deprecated_cfg_attr	rust/clippy/path-names	id=node,file=file,name=symbol
+program_line	deprecated_cfg_attr	violations	file	span	526	565
+query_syntax	deprecated_cfg_attr	attributes	select	false	1
+query_syntax	deprecated_cfg_attr	skips	call	source-matches
+query_tokens	deprecated_cfg_attr	source-matches	from
+query_tokens	deprecated_cfg_attr	source-matches	span
+query_tokens	deprecated_cfg_attr	source-matches	pattern
+query_tokens	deprecated_cfg_attr	source-matches	output
+query_syntax	deprecated_cfg_attr	candidates	select	false	0
+query_syntax	deprecated_cfg_attr	violations	call	lint_attributes
+query_tokens	deprecated_cfg_attr	lint_attributes	candidates
+query_tokens	deprecated_cfg_attr	lint_attributes	names
+program	deprecated_cfg_attr	106	90	3
+program	deprecated_cfg_attr	21	8	10
+program	deprecated_cfg_attr	4	3	3
+binding	deprecated_cfg_attr	21	8	attributes	49	98
+binding	deprecated_cfg_attr	4	3	candidates	59	120
+expanding	deprecated_cfg_attr	attributes
+remapping	deprecated_cfg_attr	attributes	0
+expanding	deprecated_cfg_attr	skips
+remapping	deprecated_cfg_attr	skips	1
+expanding	deprecated_cfg_attr	candidates
+remapping	deprecated_cfg_attr	candidates	2
+expanding	deprecated_cfg_attr	levels
+remapping	deprecated_cfg_attr	levels	4
+expanding	deprecated_cfg_attr	level_metas
+remapping	deprecated_cfg_attr	level_metas	5
+expanding	deprecated_cfg_attr	level_trees
+remapping	deprecated_cfg_attr	level_trees	6
+expanding	deprecated_cfg_attr	level_attributes
+remapping	deprecated_cfg_attr	level_attributes	7
+expanding	deprecated_cfg_attr	tree_nodes
+remapping	deprecated_cfg_attr	tree_nodes	21
+expanding	deprecated_cfg_attr	attribute_trees
+remapping	deprecated_cfg_attr	attribute_trees	22
+expanding	deprecated_cfg_attr	trees
+remapping	deprecated_cfg_attr	trees	23
+expanding	deprecated_cfg_attr	slots
+remapping	deprecated_cfg_attr	slots	24
+expanding	deprecated_cfg_attr	significant
+remapping	deprecated_cfg_attr	significant	25
+expanding	deprecated_cfg_attr	unread_openers
+remapping	deprecated_cfg_attr	unread_openers	26
+expanding	deprecated_cfg_attr	separators
+remapping	deprecated_cfg_attr	separators	27
+expanding	deprecated_cfg_attr	members
+remapping	deprecated_cfg_attr	members	28
+expanding	deprecated_cfg_attr	preceding
+remapping	deprecated_cfg_attr	preceding	29
+expanding	deprecated_cfg_attr	farther
+remapping	deprecated_cfg_attr	farther	30
+expanding	deprecated_cfg_attr	nearest
+remapping	deprecated_cfg_attr	nearest	31
+expanding	deprecated_cfg_attr	placed
+remapping	deprecated_cfg_attr	placed	32
+expanding	deprecated_cfg_attr	path_members
+remapping	deprecated_cfg_attr	path_members	33
+expanding	deprecated_cfg_attr	tails
+remapping	deprecated_cfg_attr	tails	34
+expanding	deprecated_cfg_attr	literal_members
+remapping	deprecated_cfg_attr	literal_members	35
+expanding	deprecated_cfg_attr	later_tails
+remapping	deprecated_cfg_attr	later_tails	36
+expanding	deprecated_cfg_attr	first_tails
+remapping	deprecated_cfg_attr	first_tails	37
+expanding	deprecated_cfg_attr	second_tails
+remapping	deprecated_cfg_attr	second_tails	38
+expanding	deprecated_cfg_attr	tail_counts
+remapping	deprecated_cfg_attr	tail_counts	39
+expanding	deprecated_cfg_attr	trailing_paths
+remapping	deprecated_cfg_attr	trailing_paths	40
+expanding	deprecated_cfg_attr	pathed
+remapping	deprecated_cfg_attr	pathed	41
+expanding	deprecated_cfg_attr	headed
+remapping	deprecated_cfg_attr	headed	42
+expanding	deprecated_cfg_attr	words
+remapping	deprecated_cfg_attr	words	43
+expanding	deprecated_cfg_attr	single_tails
+remapping	deprecated_cfg_attr	single_tails	44
+expanding	deprecated_cfg_attr	list_tails
+remapping	deprecated_cfg_attr	list_tails	45
+expanding	deprecated_cfg_attr	double_tails
+remapping	deprecated_cfg_attr	double_tails	46
+expanding	deprecated_cfg_attr	literal_seconds
+remapping	deprecated_cfg_attr	literal_seconds	47
+expanding	deprecated_cfg_attr	literal_tails
+remapping	deprecated_cfg_attr	literal_tails	48
+expanding	deprecated_cfg_attr	valued
+remapping	deprecated_cfg_attr	valued	49
+expanding	deprecated_cfg_attr	bare_literals
+remapping	deprecated_cfg_attr	bare_literals	50
+expanding	deprecated_cfg_attr	bare_items
+remapping	deprecated_cfg_attr	bare_items	51
+expanding	deprecated_cfg_attr	read_words
+remapping	deprecated_cfg_attr	read_words	52
+expanding	deprecated_cfg_attr	read_lists
+remapping	deprecated_cfg_attr	read_lists	53
+expanding	deprecated_cfg_attr	read_values
+remapping	deprecated_cfg_attr	read_values	54
+expanding	deprecated_cfg_attr	read_some
+remapping	deprecated_cfg_attr	read_some	55
+expanding	deprecated_cfg_attr	read_more
+remapping	deprecated_cfg_attr	read_more	56
+expanding	deprecated_cfg_attr	read_items
+remapping	deprecated_cfg_attr	read_items	57
+expanding	deprecated_cfg_attr	unread_items
+remapping	deprecated_cfg_attr	unread_items	58
+expanding	deprecated_cfg_attr	unread_item_attributes
+remapping	deprecated_cfg_attr	unread_item_attributes	59
+expanding	deprecated_cfg_attr	member_after
+remapping	deprecated_cfg_attr	member_after	60
+expanding	deprecated_cfg_attr	adjacent
+remapping	deprecated_cfg_attr	adjacent	61
+expanding	deprecated_cfg_attr	joined_segments
+remapping	deprecated_cfg_attr	joined_segments	62
+expanding	deprecated_cfg_attr	colon_runs
+remapping	deprecated_cfg_attr	colon_runs	63
+expanding	deprecated_cfg_attr	colon_gaps
+remapping	deprecated_cfg_attr	colon_gaps	64
+expanding	deprecated_cfg_attr	colon_pairs
+remapping	deprecated_cfg_attr	colon_pairs	65
+expanding	deprecated_cfg_attr	pair_ends
+remapping	deprecated_cfg_attr	pair_ends	66
+expanding	deprecated_cfg_attr	led_pairs
+remapping	deprecated_cfg_attr	led_pairs	67
+expanding	deprecated_cfg_attr	pair_attributes
+remapping	deprecated_cfg_attr	pair_attributes	68
+expanding	deprecated_cfg_attr	open_pairs
+remapping	deprecated_cfg_attr	open_pairs	69
+expanding	deprecated_cfg_attr	open_pair_attributes
+remapping	deprecated_cfg_attr	open_pair_attributes	70
+expanding	deprecated_cfg_attr	paired_firsts
+remapping	deprecated_cfg_attr	paired_firsts	71
+expanding	deprecated_cfg_attr	paired_seconds
+remapping	deprecated_cfg_attr	paired_seconds	72
+expanding	deprecated_cfg_attr	paired
+remapping	deprecated_cfg_attr	paired	73
+expanding	deprecated_cfg_attr	colons
+remapping	deprecated_cfg_attr	colons	74
+expanding	deprecated_cfg_attr	lone_colons
+remapping	deprecated_cfg_attr	lone_colons	75
+expanding	deprecated_cfg_attr	lone_colon_attributes
+remapping	deprecated_cfg_attr	lone_colon_attributes	76
+expanding	deprecated_cfg_attr	unread_separators
+remapping	deprecated_cfg_attr	unread_separators	77
+expanding	deprecated_cfg_attr	unread_paths
+remapping	deprecated_cfg_attr	unread_paths	78
+expanding	deprecated_cfg_attr	unread_shapes
+remapping	deprecated_cfg_attr	unread_shapes	79
+expanding	deprecated_cfg_attr	unread
+remapping	deprecated_cfg_attr	unread	80
+expanding	deprecated_cfg_attr	path_later
+remapping	deprecated_cfg_attr	path_later	81
+expanding	deprecated_cfg_attr	path_firsts
+remapping	deprecated_cfg_attr	path_firsts	82
+expanding	deprecated_cfg_attr	member_later
+remapping	deprecated_cfg_attr	member_later	83
+expanding	deprecated_cfg_attr	member_earlier
+remapping	deprecated_cfg_attr	member_earlier	84
+expanding	deprecated_cfg_attr	member_firsts
+remapping	deprecated_cfg_attr	member_firsts	85
+expanding	deprecated_cfg_attr	member_lasts
+remapping	deprecated_cfg_attr	member_lasts	86
+expanding	deprecated_cfg_attr	item_ends
+remapping	deprecated_cfg_attr	item_ends	87
+expanding	deprecated_cfg_attr	item_extents
+remapping	deprecated_cfg_attr	item_extents	88
+expanding	deprecated_cfg_attr	item_bounds
+remapping	deprecated_cfg_attr	item_bounds	89
+expanding	deprecated_cfg_attr	written
+remapping	deprecated_cfg_attr	written	106
+expanding	deprecated_cfg_attr	unraw
+remapping	deprecated_cfg_attr	unraw	107
+expanding	deprecated_cfg_attr	path_rows
+remapping	deprecated_cfg_attr	path_rows	90
+expanding	deprecated_cfg_attr	first_names
+remapping	deprecated_cfg_attr	first_names	91
+expanding	deprecated_cfg_attr	named
+remapping	deprecated_cfg_attr	named	92
+expanding	deprecated_cfg_attr	word_rows
+remapping	deprecated_cfg_attr	word_rows	93
+expanding	deprecated_cfg_attr	word_shaped
+remapping	deprecated_cfg_attr	word_shaped	94
+expanding	deprecated_cfg_attr	list_rows
+remapping	deprecated_cfg_attr	list_rows	95
+expanding	deprecated_cfg_attr	list_shaped
+remapping	deprecated_cfg_attr	list_shaped	96
+expanding	deprecated_cfg_attr	value_rows
+remapping	deprecated_cfg_attr	value_rows	97
+expanding	deprecated_cfg_attr	string_rows
+remapping	deprecated_cfg_attr	string_rows	98
+expanding	deprecated_cfg_attr	string_shaped
+remapping	deprecated_cfg_attr	string_shaped	99
+expanding	deprecated_cfg_attr	literal_rows
+remapping	deprecated_cfg_attr	literal_rows	100
+expanding	deprecated_cfg_attr	literal_shaped
+remapping	deprecated_cfg_attr	literal_shaped	101
+expanding	deprecated_cfg_attr	named_shapes
+remapping	deprecated_cfg_attr	named_shapes	102
+expanding	deprecated_cfg_attr	valued_shapes
+remapping	deprecated_cfg_attr	valued_shapes	103
+expanding	deprecated_cfg_attr	shaped
+remapping	deprecated_cfg_attr	shaped	104
+expanding	deprecated_cfg_attr	read
+remapping	deprecated_cfg_attr	read	105
+expanding	deprecated_cfg_attr	items
+remapping	deprecated_cfg_attr	items	8
+expanding	deprecated_cfg_attr	level_lints
+remapping	deprecated_cfg_attr	level_lints	9
+expanding	deprecated_cfg_attr	lint_levels
+remapping	deprecated_cfg_attr	lint_levels	10
+expanding	deprecated_cfg_attr	lint_deciders
+remapping	deprecated_cfg_attr	lint_deciders	11
+expanding	deprecated_cfg_attr	lint_nearest
+remapping	deprecated_cfg_attr	lint_nearest	12
+expanding	deprecated_cfg_attr	lint_silencers
+remapping	deprecated_cfg_attr	lint_silencers	13
+expanding	deprecated_cfg_attr	lint_silenced
+remapping	deprecated_cfg_attr	lint_silenced	14
+expanding	deprecated_cfg_attr	warnings_levels
+remapping	deprecated_cfg_attr	warnings_levels	15
+expanding	deprecated_cfg_attr	warnings_deciders
+remapping	deprecated_cfg_attr	warnings_deciders	16
+expanding	deprecated_cfg_attr	warnings_nearest
+remapping	deprecated_cfg_attr	warnings_nearest	17
+expanding	deprecated_cfg_attr	warnings_silencers
+remapping	deprecated_cfg_attr	warnings_silencers	18
+expanding	deprecated_cfg_attr	warnings_silenced
+remapping	deprecated_cfg_attr	warnings_silenced	19
+expanding	deprecated_cfg_attr	silenced
+remapping	deprecated_cfg_attr	silenced	20
+expanding	deprecated_cfg_attr	violations
+remapping	deprecated_cfg_attr	violations	3
+linking	deprecated_cfg_attr	0	deprecated_cfg_attr	59	137	0
+linking	deprecated_cfg_attr	1	deprecated_cfg_attr	138	337	0
+linking	deprecated_cfg_attr	2	deprecated_cfg_attr	338	388	0
+linking	deprecated_cfg_attr	3	rust/clippy/lint-attributes	2157	2259	2
+linking	deprecated_cfg_attr	4	rust/clippy/lint-attributes	193	330	2
+linking	deprecated_cfg_attr	5	rust/clippy/lint-attributes	331	507	2
+linking	deprecated_cfg_attr	6	rust/clippy/lint-attributes	508	683	2
+linking	deprecated_cfg_attr	7	rust/clippy/lint-attributes	684	749	2
+linking	deprecated_cfg_attr	8	rust/clippy/attribute-items	10104	10203	4
+linking	deprecated_cfg_attr	9	rust/clippy/lint-attributes	808	971	2
+linking	deprecated_cfg_attr	10	rust/clippy/lint-attributes	972	1068	2
+linking	deprecated_cfg_attr	11	rust/clippy/lint-attributes	1069	1137	2
+linking	deprecated_cfg_attr	12	rust/clippy/lint-attributes	1138	1256	2
+linking	deprecated_cfg_attr	13	rust/clippy/lint-attributes	1257	1364	2
+linking	deprecated_cfg_attr	14	rust/clippy/lint-attributes	1365	1512	2
+linking	deprecated_cfg_attr	15	rust/clippy/lint-attributes	1513	1609	2
+linking	deprecated_cfg_attr	16	rust/clippy/lint-attributes	1610	1686	2
+linking	deprecated_cfg_attr	17	rust/clippy/lint-attributes	1687	1813	2
+linking	deprecated_cfg_attr	18	rust/clippy/lint-attributes	1814	1929	2
+linking	deprecated_cfg_attr	19	rust/clippy/lint-attributes	1930	2089	2
+linking	deprecated_cfg_attr	20	rust/clippy/lint-attributes	2090	2156	2
+linking	deprecated_cfg_attr	21	rust/clippy/attribute-items	253	331	4
+linking	deprecated_cfg_attr	22	rust/clippy/attribute-items	332	442	4
+linking	deprecated_cfg_attr	23	rust/clippy/attribute-items	443	522	4
+linking	deprecated_cfg_attr	24	rust/clippy/attribute-items	523	701	4
+linking	deprecated_cfg_attr	25	rust/clippy/attribute-items	702	983	4
+linking	deprecated_cfg_attr	26	rust/clippy/attribute-items	984	1082	4
+linking	deprecated_cfg_attr	27	rust/clippy/attribute-items	1083	1211	4
+linking	deprecated_cfg_attr	28	rust/clippy/attribute-items	1212	1372	4
+linking	deprecated_cfg_attr	29	rust/clippy/attribute-items	1373	1548	4
+linking	deprecated_cfg_attr	30	rust/clippy/attribute-items	1549	1692	4
+linking	deprecated_cfg_attr	31	rust/clippy/attribute-items	1693	1812	4
+linking	deprecated_cfg_attr	32	rust/clippy/attribute-items	1813	2056	4
+linking	deprecated_cfg_attr	33	rust/clippy/attribute-items	2057	2213	4
+linking	deprecated_cfg_attr	34	rust/clippy/attribute-items	2214	2307	4
+linking	deprecated_cfg_attr	35	rust/clippy/attribute-items	2308	2476	4
+linking	deprecated_cfg_attr	36	rust/clippy/attribute-items	2477	2598	4
+linking	deprecated_cfg_attr	37	rust/clippy/attribute-items	2599	2696	4
+linking	deprecated_cfg_attr	38	rust/clippy/attribute-items	2697	2795	4
+linking	deprecated_cfg_attr	39	rust/clippy/attribute-items	2796	2876	4
+linking	deprecated_cfg_attr	40	rust/clippy/attribute-items	2877	3012	4
+linking	deprecated_cfg_attr	41	rust/clippy/attribute-items	3013	3100	4
+linking	deprecated_cfg_attr	42	rust/clippy/attribute-items	3101	3195	4
+linking	deprecated_cfg_attr	43	rust/clippy/attribute-items	3196	3280	4
+linking	deprecated_cfg_attr	44	rust/clippy/attribute-items	3281	3437	4
+linking	deprecated_cfg_attr	45	rust/clippy/attribute-items	3438	3640	4
+linking	deprecated_cfg_attr	46	rust/clippy/attribute-items	3641	3799	4
+linking	deprecated_cfg_attr	47	rust/clippy/attribute-items	3800	3959	4
+linking	deprecated_cfg_attr	48	rust/clippy/attribute-items	3960	4109	4
+linking	deprecated_cfg_attr	49	rust/clippy/attribute-items	4110	4297	4
+linking	deprecated_cfg_attr	50	rust/clippy/attribute-items	4298	4410	4
+linking	deprecated_cfg_attr	51	rust/clippy/attribute-items	4411	4508	4
+linking	deprecated_cfg_attr	52	rust/clippy/attribute-items	4509	4549	4
+linking	deprecated_cfg_attr	53	rust/clippy/attribute-items	4550	4595	4
+linking	deprecated_cfg_attr	54	rust/clippy/attribute-items	4596	4638	4
+linking	deprecated_cfg_attr	55	rust/clippy/attribute-items	4639	4696	4
+linking	deprecated_cfg_attr	56	rust/clippy/attribute-items	4697	4754	4
+linking	deprecated_cfg_attr	57	rust/clippy/attribute-items	4755	4812	4
+linking	deprecated_cfg_attr	58	rust/clippy/attribute-items	4813	4909	4
+linking	deprecated_cfg_attr	59	rust/clippy/attribute-items	4910	4974	4
+linking	deprecated_cfg_attr	60	rust/clippy/attribute-items	4975	5234	4
+linking	deprecated_cfg_attr	61	rust/clippy/attribute-items	5235	5312	4
+linking	deprecated_cfg_attr	62	rust/clippy/attribute-items	5313	5554	4
+linking	deprecated_cfg_attr	63	rust/clippy/attribute-items	5555	5680	4
+linking	deprecated_cfg_attr	64	rust/clippy/attribute-items	5681	5827	4
+linking	deprecated_cfg_attr	65	rust/clippy/attribute-items	5828	5929	4
+linking	deprecated_cfg_attr	66	rust/clippy/attribute-items	5930	6083	4
+linking	deprecated_cfg_attr	67	rust/clippy/attribute-items	6084	6242	4
+linking	deprecated_cfg_attr	68	rust/clippy/attribute-items	6243	6306	4
+linking	deprecated_cfg_attr	69	rust/clippy/attribute-items	6307	6411	4
+linking	deprecated_cfg_attr	70	rust/clippy/attribute-items	6412	6472	4
+linking	deprecated_cfg_attr	71	rust/clippy/attribute-items	6473	6523	4
+linking	deprecated_cfg_attr	72	rust/clippy/attribute-items	6524	6583	4
+linking	deprecated_cfg_attr	73	rust/clippy/attribute-items	6584	6645	4
+linking	deprecated_cfg_attr	74	rust/clippy/attribute-items	6646	6716	4
+linking	deprecated_cfg_attr	75	rust/clippy/attribute-items	6717	6810	4
+linking	deprecated_cfg_attr	76	rust/clippy/attribute-items	6811	6873	4
+linking	deprecated_cfg_attr	77	rust/clippy/attribute-items	6874	6960	4
+linking	deprecated_cfg_attr	78	rust/clippy/attribute-items	6961	7033	4
+linking	deprecated_cfg_attr	79	rust/clippy/attribute-items	7034	7111	4
+linking	deprecated_cfg_attr	80	rust/clippy/attribute-items	7112	7171	4
+linking	deprecated_cfg_attr	81	rust/clippy/attribute-items	7172	7306	4
+linking	deprecated_cfg_attr	82	rust/clippy/attribute-items	7307	7410	4
+linking	deprecated_cfg_attr	83	rust/clippy/attribute-items	7411	7535	4
+linking	deprecated_cfg_attr	84	rust/clippy/attribute-items	7536	7662	4
+linking	deprecated_cfg_attr	85	rust/clippy/attribute-items	7663	7764	4
+linking	deprecated_cfg_attr	86	rust/clippy/attribute-items	7765	7867	4
+linking	deprecated_cfg_attr	87	rust/clippy/attribute-items	7868	8047	4
+linking	deprecated_cfg_attr	88	rust/clippy/attribute-items	8048	8150	4
+linking	deprecated_cfg_attr	89	rust/clippy/attribute-items	8151	8258	4
+linking	deprecated_cfg_attr	90	rust/clippy/path-names	207	260	6
+linking	deprecated_cfg_attr	91	rust/clippy/attribute-items	8289	8405	4
+linking	deprecated_cfg_attr	92	rust/clippy/attribute-items	8406	8573	4
+linking	deprecated_cfg_attr	93	rust/clippy/attribute-items	8574	8809	4
+linking	deprecated_cfg_attr	94	rust/clippy/attribute-items	8810	8870	4
+linking	deprecated_cfg_attr	95	rust/clippy/attribute-items	8871	9112	4
+linking	deprecated_cfg_attr	96	rust/clippy/attribute-items	9113	9173	4
+linking	deprecated_cfg_attr	97	rust/clippy/attribute-items	9174	9428	4
+linking	deprecated_cfg_attr	98	rust/clippy/attribute-items	9429	9555	4
+linking	deprecated_cfg_attr	99	rust/clippy/attribute-items	9556	9620	4
+linking	deprecated_cfg_attr	100	rust/clippy/attribute-items	9621	9749	4
+linking	deprecated_cfg_attr	101	rust/clippy/attribute-items	9750	9816	4
+linking	deprecated_cfg_attr	102	rust/clippy/attribute-items	9817	9879	4
+linking	deprecated_cfg_attr	103	rust/clippy/attribute-items	9880	9948	4
+linking	deprecated_cfg_attr	104	rust/clippy/attribute-items	9949	10008	4
+linking	deprecated_cfg_attr	105	rust/clippy/attribute-items	10009	10103	4
+linking	deprecated_cfg_attr	106	rust/clippy/path-names	53	111	6
+linking	deprecated_cfg_attr	107	rust/clippy/path-names	112	206	6
+rooting	deprecated_cfg_attr	deprecated_cfg_attr	526	565
+conditions	deprecated_cfg_attr	attr	deprecated_cfg_attr	123	136
+conditions	deprecated_cfg_attr	literal	unlocated
+conditions	deprecated_cfg_attr	ident	unlocated
+conditions	deprecated_cfg_attr	no-such-kind	unlocated
+operation_shapes	deprecated_cfg_attr	select,source-matches,join,axis,antijoin,group-count,project,union,group-min,span-between,span-bounds,replace,extend
+observation_inputs	deprecated_cfg_attr	invalid observation inputs: observation input `function` repeats or shadows an existing source
+validation	deprecated_cfg_attr	no relation named `unregistered-capture-source` (from `deprecated_cfg_attr` at byte 59)
+program_text	deprecated_cfg_attr	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 59

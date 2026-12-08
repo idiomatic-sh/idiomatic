@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use ryo_operators as ops;
+use ryo_ryoql::{parse::service as parsing, syntax::service as syntax};
 use ryo_relations as rel;
 use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorWord, ParameterName};
 use ryo_relations::{Catalog, NameRef, RelationLookup};
@@ -45,7 +46,7 @@ impl Syntax for CountingSyntax {
     fn read_bundle(&self, query: &RyoQlQuery) -> Result<ParsedQueryBundle, SyntaxError> {
         let root = self.read_root(query)?;
         let mut fragments = BTreeMap::new();
-        for source in query.modules().sources() {
+        for source in syntax::sources(syntax::modules(query)) {
             let fragment = self.read_fragment(source.name, source.text)?;
             fragments.insert(source.name.clone(), fragment);
         }
@@ -71,10 +72,10 @@ impl Syntax for CountingSyntax {
     }
 
     fn read_root(&self, query: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError> {
-        self.read(query.root()).map_err(|error| match error {
+        self.read(syntax::root(query)).map_err(|error| match error {
             SyntaxError::Unreadable { span, message } => SyntaxError::Located {
                 origin: ryo_ryoql::QueryOrigin {
-                    source_id: query.root_id().clone(),
+                    source_id: syntax::root_id(query).clone(),
                     span,
                     trace: Vec::new().into(),
                 },
@@ -91,7 +92,7 @@ struct FixtureParse<S>(S);
 impl<S: Syntax> Parse for FixtureParse<S> {
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let mut parsed = BTreeMap::new();
-        for source in catalog.sources() {
+        for source in syntax::sources(catalog) {
             let fragment = self
                 .0
                 .read_fragment(source.name, source.text)
@@ -109,7 +110,7 @@ impl<S: Syntax> Parse for FixtureParse<S> {
             .iter()
             .map(|rule| match rule {
                 RuleText::Missing => RuleProgram::Unread(UnreadQuery::from(String::from("no query"))),
-                RuleText::Written(text) => match self.0.read(text.text()) {
+                RuleText::Written(text) => match self.0.read(syntax::query_text_text(text)) {
                     Ok(program) => RuleProgram::Parsed(program.into()),
                     Err(error) => RuleProgram::Unread(UnreadQuery::from(error.to_string())),
                 },
@@ -176,12 +177,12 @@ fn compose(kit: LocalInstruments) -> CheckService<CheckKit> {
 
 /// Finding 24, syntax/service.rs:344. Look up one written call in the injected operator catalog.
 fn operators_used<E: CheckEnv>(operators: &E::Operators, call: &ryo_ryoql::Call) -> OperatorLookup {
-    operators.find(OperatorWord::from(<&str>::from(call.name.text())))
+    operators.find(OperatorWord::from(<&str>::from(syntax::operation_name_text(&call.name))))
 }
 
 /// Finding 24, syntax/service.rs:293. Probe just the catalog lookup for a written relation.
 fn relation_read<E: CheckEnv>(catalog: &E::Catalog, written: &ryo_ryoql::WrittenRelation) -> RelationLookup {
-    catalog.relation_named(NameRef::from(<&str>::from(written.text())))
+    catalog.relation_named(NameRef::from(<&str>::from(syntax::written_relation_text(written))))
 }
 
 /// Finding 24, assembling/service.rs:46. Pair a declared name with its already resolved root kind.
@@ -194,7 +195,7 @@ fn parameters(declared: &ryo_ryoql::ParameterDeclaration, kind: ParameterType) -
 
 /// Finding 24, checking/service.rs:73. Lend the written type of each fragment parameter for signature checking.
 fn fragment_parameters(fragment: &FragmentProgram) -> impl Iterator<Item = &str> {
-    fragment.parameters.iter().map(|declared| <&str>::from(declared.kind.text()))
+    fragment.parameters.iter().map(|declared| <&str>::from(syntax::type_name_text(&declared.kind)))
 }
 
 /// Finding 26, typecheck/use_case.rs:83. Retain a root clone while passing the entire bundle into linking.
@@ -283,37 +284,34 @@ fn bundle_contract(
         fragments: HashMap::from([(Box::from("fragment"), fragment_program)]),
         reads: Mutex::new(0),
     };
-    let module = ryo_ryoql::QueryModuleSource::try_new("a".into(), "fragment".into())?;
-    let catalog = QueryModuleCatalog::try_new([module])?;
-    let named = RyoQlQuery::with_modules("named".into(), "invalid".into(), &catalog)?;
+    let module = syntax::query_module_source_try_new("a".into(), "fragment".into())?;
+    let catalog = syntax::query_module_catalog_try_new([module])?;
+    let named = syntax::with_modules("named".into(), "invalid".into(), &catalog)?;
     assert!(
         matches!(syntax.read_bundle(&named), Err(SyntaxError::Located { origin, .. })
-        if &origin.source_id == named.root_id())
+        if &origin.source_id == syntax::root_id(&named))
     );
-    let query = RyoQlQuery::with_modules("named".into(), valid_root, &catalog)?;
+    let query = syntax::with_modules("named".into(), valid_root, &catalog)?;
     let bundle = syntax.read_bundle(&query)?;
-    let source = catalog.sources().next().expect("fixture catalog has a source");
+    let source = syntax::sources(&catalog).next().expect("fixture catalog has a source");
     assert_eq!(syntax.read_fragment(source.name, source.text)?, bundle.fragments[source.name]);
     assert!(matches!(syntax.read_fragment(source.name, "bad".into()), Err(SyntaxError::Located { origin, .. })
         if origin.source_id == *source.name));
     let parse = FixtureParse(syntax);
     assert_eq!(
-        parse
-            .modules(query.modules())
-            .map_err(|error| error.to_string())?
-            .fragments(),
+        parsing::fragments(&parse.modules(syntax::modules(&query)).map_err(|error| error.to_string())?),
         &bundle.fragments
     );
     let rule = RuleText::Written(ryo_ryoql::QueryText::from(String::from(<&str>::from(valid_root))));
-    assert!(matches!(parse.rules(&[&rule]).as_slice(), [RuleProgram::Parsed(p)] if p.program() == &bundle.root));
+    assert!(matches!(parse.rules(&[&rule]).as_slice(), [RuleProgram::Parsed(p)] if parsing::program(p) == &bundle.root));
     Ok(())
 }
 
 /// M1.67, sdk/src/resources/linter/lint/session/call_cache.rs:231. Feed one backing's ordered content to the digest.
 fn catalog_fields(catalog: &QueryModuleCatalog, mut frame_text: impl FnMut(&str)) {
-    for source in catalog.sources() {
-        frame_text(source.name.text().into());
-        frame_text(source.id.text().into());
+    for source in syntax::sources(catalog) {
+        frame_text(syntax::query_source_id_text(source.name).into());
+        frame_text(syntax::query_source_id_text(source.id).into());
         frame_text(source.text.into());
     }
 }
@@ -416,13 +414,13 @@ fn vocabulary(parameter: ryo_ryoql::WrittenParameter, text: ryo_ryoql::QueryText
     let mut parameters = std::collections::BTreeSet::new();
     parameters.insert(parameter.clone());
     assert!(parameters.contains(&parameter));
-    let offset = ryo_ryoql::syntax::types::ByteOffset::from(<&str>::from(text.text()).len());
+    let offset = ryo_ryoql::syntax::types::ByteOffset::from(<&str>::from(syntax::query_text_text(&text)).len());
     let span: ryo_ryoql::syntax::types::QuerySpan = QuerySpan {
         start: 0.into(),
         end: offset,
     };
-    assert_eq!(usize::from(span.end), <&str>::from(text.text()).len());
-    assert!(ParsedModules::default().fragments().is_empty());
+    assert_eq!(usize::from(span.end), <&str>::from(syntax::query_text_text(&text)).len());
+    assert!(parsing::fragments(&ParsedModules::default()).is_empty());
 }
 
 /// M1.55, validation/service.rs:212-222. Carry a named schema independently of hosted and observed inputs.
@@ -453,9 +451,9 @@ fn frame_catalogs<D>(
 ) {
     let mut by_backing = HashMap::new();
     for query in queries {
-        let catalog = query.modules();
-        let digest = by_backing.entry(catalog.identity()).or_insert_with(|| digest_catalog(catalog));
-        frame(query.root_id().text(), query.root(), digest);
+        let catalog = syntax::modules(query);
+        let digest = by_backing.entry(syntax::identity(catalog)).or_insert_with(|| digest_catalog(catalog));
+        frame(syntax::query_source_id_text(syntax::root_id(query)), syntax::root(query), digest);
     }
 }
 
@@ -476,4 +474,23 @@ fn query_width(inner: &ryo_ryoql::QueryOrigin, outer: ryo_ryoql::QueryOrigin) {
     let refusal = RefusedQuery::from(CheckError::Located { origin: outer, error: Box::new(located) });
     assert_eq!(usize::from(refusal.span.start), byte);
     assert_eq!(usize::from(refusal.span.end), byte + 1);
+}
+
+/// Exercise the injected public reader/checker with a named file and span schema.
+#[test]
+fn named_query_reports_reader_and_checker_outcomes_to_its_supplied_kit() {
+    let text = standalone("let f = select * from \"function\"; emit f subject \"file\" key(\"span\");")
+        .expect("named query text");
+    points(ryo_ryoql::QueryRequest {
+        text,
+        hosted: Vec::new(),
+        observations: Vec::new(),
+        named: vec![ryo_ryoql::NamedRelationSchema {
+            name: rel::RelationName::from(String::from("function")),
+            columns: vec![
+                ryo_table::ShapeColumn { name: String::from("file").into(), kind: ryo_table::CellKind::File },
+                ryo_table::ShapeColumn { name: String::from("span").into(), kind: ryo_table::CellKind::Span },
+            ],
+        }],
+    });
 }

@@ -1,0 +1,908 @@
+format = 1
+corpus_matrix = true
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+workload = "Dagster Ruff gate (413 rules). LOG015 (which fires on sql_event_log.py) with its 14 transitive Ruff fragments plus RUF200 were compiled through the build-139 public Rust compiler to record step ranges, fragment signatures, admission, phases and ordered summaries on those exact bytes."
+request_sha256 = "357df7c74b7f416261c186f9d71d57a133b8a94ebe00a6069db5bb9e1e9cc5c0"
+findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
+
+[operations]
+"ryoql.query_tokens" = 2
+"ryoql.query_syntax" = 2
+"ryoql.program" = 2
+"ryoql.validation" = 1
+"ryoql.rooting" = 2
+"ryoql.remapping" = 2
+"ryoql.program_text" = 1
+"ryoql.program_line" = 2
+"ryoql.operation_shapes" = 2
+"ryoql.observation_inputs" = 1
+"ryoql.linking" = 2
+"ryoql.expanding" = 2
+"ryoql.conditions" = 2
+"ryoql.checking" = 3
+"ryoql.binding" = 3
+"ryoql.check" = 2
+"ryoql.parse.modules" = 2
+"ryoql.syntax.root" = 2
+
+[[files]]
+path = "controls/RUF200.ryoql"
+roles = ["input"]
+sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
+
+[[files]]
+path = "controls/mutations.capture"
+roles = ["input"]
+sha256 = "57e290cab95c6a7deb09a5f603e3fec6800c9743232a99971de5fb3b5dce729a"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "cbecbcb69d70320a61dcfc222a29d19faa9179913a74141b6c8de87a8ffe3eee"
+
+[[files]]
+path = "fragments/calls.ryoql"
+roles = ["input"]
+sha256 = "bbb7b3512a86c6a488ab19dbb36d8ab0dedfb43cd5a43a3d781d114eb03b5743"
+
+[[files]]
+path = "fragments/candidate-locations.ryoql"
+roles = ["input"]
+sha256 = "dea837af3143203736d893823b30738ec2ea0efb460b600be558a560e887c4be"
+
+[[files]]
+path = "fragments/directive-active-file.ryoql"
+roles = ["input"]
+sha256 = "530bc20dc531e909caf0979096ad0c92548957d95638e5fff6b3f9aa7e1b5595"
+
+[[files]]
+path = "fragments/directive-comment-seed.ryoql"
+roles = ["input"]
+sha256 = "476be2e1810b7360900be41fda034f25f9e77ebe117214b48733c68d0640208c"
+
+[[files]]
+path = "fragments/noqa-blankets.ryoql"
+roles = ["input"]
+sha256 = "438d927c4ad3bedb056bdede908376ba11b39e27cff9b1d20eef5f0a2ba7bb64"
+
+[[files]]
+path = "fragments/noqa-codes.ryoql"
+roles = ["input"]
+sha256 = "93a60e7ff93e06ec119a96e07659582dc2a007b6e7f5eb0587213df7849422e1"
+
+[[files]]
+path = "fragments/noqa-directive-index.ryoql"
+roles = ["input"]
+sha256 = "984f25462ea44ce8c6795dd37d2b20638ef6537448a0fafa25cb92ccc79394e7"
+
+[[files]]
+path = "fragments/noqa-heads.ryoql"
+roles = ["input"]
+sha256 = "7701f9aabb215abfb5a712875d3bfa86123ac4d579eeff39d2cd41da9eb70119"
+
+[[files]]
+path = "fragments/noqa-line-map.ryoql"
+roles = ["input"]
+sha256 = "6556074d7922d36b5dd1de290e715a22cc2ee227772aa1ad0f396a03723dcdaf"
+
+[[files]]
+path = "fragments/noqa-probe.ryoql"
+roles = ["input"]
+sha256 = "9b5ee439bac0a3f051df4b3344b62f977dd45e672da807bec40d49e64a543094"
+
+[[files]]
+path = "fragments/noqa-ranges.ryoql"
+roles = ["input"]
+sha256 = "9f2cd33bc1c379cea84be7522aeb2cd487c9ac5a5e8d35655e411d7fdac6980e"
+
+[[files]]
+path = "fragments/suppress-matches.ryoql"
+roles = ["input"]
+sha256 = "37f768d278758a193c26c25f6ea862ae3958450bd94c9e50f7864fd654dbab45"
+
+[[files]]
+path = "fragments/suppression-catalog.ryoql"
+roles = ["input"]
+sha256 = "e917274946a55b02ccd1c3a1f96f3c29c3ebd80ffad5ec387440a1da2d30ef19"
+
+[[files]]
+path = "fragments/suppression-code-aliases.ryoql"
+roles = ["input"]
+sha256 = "e1bcd4149bba3b550210080adae3d48b299e1c7853f7225e6598a60d314249a8"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "2982e2b72a352abc04c244b65ca1aab6cf7a12775ca6afd0b94ce875e56d5ddb"
+
+[[files]]
+path = "front.capture"
+roles = ["expected"]
+sha256 = "57cf7ca4ec2db18c19540a2c998163856a0f3cc9d4207686f4c429c0f187035a"
+
+[[files]]
+path = "named-schema.capture"
+roles = ["input"]
+sha256 = "ac6f6992c6a55a4fde0aae6fb7997d024b6bbed1bf20882f0a9f47db64acbcda"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "c25141375a1583f6f456c9b1ccb0b63a3051fa5ded3b86d38c811cb20e25a4a1"
+
+[[files]]
+path = "rule.ryoql"
+roles = ["input"]
+sha256 = "8147feefea05ffe501c86fb33ee7a194e16b8b2874ffaf078d25c718ac67ac05"
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryoql.check.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryoql.parse.modules"
+calls = 2
+counts = { rows_in = 14, rows_out = 14 }
+outcomes = { parsed = 2 }
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.check"
+calls = 3
+counts = {}
+outcomes = { accepted = 2, refused = 1 }
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.syntax.bundle"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.syntax.read"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.syntax.root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.check.link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryoql.syntax.fragment"
+calls = 28
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.check"
+calls = 3
+counts = {}
+outcomes = { accepted = 2, refused = 1 }
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.syntax.bundle"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.syntax.read"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.syntax.root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.check.link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryoql.syntax.fragment"
+calls = 28
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryoql.check.locate"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.check"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.syntax.bundle"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.syntax.read"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.syntax.root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.check.link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.check.inputs"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.check.validate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.syntax.fragment"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryoql.check.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.check"
+calls = 1
+counts = {}
+outcomes = { refused = 1 }
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.syntax.bundle"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.syntax.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.syntax.root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.check.link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryoql.check.inputs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.check"
+calls = 1
+counts = {}
+outcomes = { refused = 1 }
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.syntax.bundle"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.syntax.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.syntax.root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.check.link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.check.inputs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryoql.check.validate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryoql.syntax.read"
+calls = 1
+counts = {}

@@ -1,0 +1,6 @@
+binding_needle	, code="LOG015"
+checking_fragment	noqa-line-map
+checking_from	id: node, file: file
+checking_to	id: node, id: file
+conditions_words	func,indent,whitespace,no-such-kind
+validation_relation	manifest-diagnostic

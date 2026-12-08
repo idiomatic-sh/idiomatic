@@ -1,0 +1,21 @@
+//! Source attribution retains the actual validation fault and optional source.
+use super::errors::{ValidationError, attributed};
+use crate::{QueryOrigin, cases::span};
+
+#[test]
+fn origin_attaches_to_the_original_error_only_when_supplied() {
+    let fault = || ValidationError::BlankObservation { span: span(2, 4) };
+    let origin = QueryOrigin {
+        source_id: crate::QueryView::from("imported").into(),
+        span: span(5, 9),
+        trace: Vec::new().into(),
+    };
+    assert_eq!(attributed(fault(), None), fault());
+    assert_eq!(
+        attributed(fault(), Some(&origin)),
+        ValidationError::Located {
+            origin,
+            error: Box::new(fault())
+        }
+    );
+}

@@ -1,0 +1,225 @@
+//! Project distinct phase observations from the original engine, before plan lowering.
+use ryo_query_language::{
+    domain::kind_check::location::located,
+    inbound::use_cases::typecheck::{
+        interface::TypecheckUseCase as _, use_case::TypecheckUseCaseImpl,
+    },
+    original_link_probe::linked,
+    outbound::{
+        catalog,
+        syntax::{factory, interface::SyntaxPort as _},
+    },
+};
+use ryo_values::domain::{
+    observations::types::{BoundObservationInput, ObservationBindingName},
+    plan_parts::types::StepScope,
+    program::types::ParsedModules,
+    query_requests::types::QueryRequest,
+    query_tokens::types::{
+        Attribution, QueryBundle, QueryDocumentSource, QuerySourceId, QueryView, StepIdentified,
+    },
+};
+use std::{collections::BTreeMap, env, error::Error, fs, path::Path, sync::Arc};
+fn doc(id: &str, text: String) -> QueryDocumentSource {
+    QueryDocumentSource {
+        id: QuerySourceId(id.into()),
+        text: text.into(),
+    }
+}
+fn main() -> Result<(), Box<dyn Error>> {
+    let path = env::args_os()
+        .nth(1)
+        .ok_or("supply the original captured documents")?;
+    let base = Path::new(&path);
+    let mut modules = BTreeMap::new();
+    for line in fs::read_to_string(base.join("fragments.list"))?.lines() {
+        let (id, path) = line.split_once('\t').ok_or("missing captured fragment ID or file")?;
+        let source = doc(id, fs::read_to_string(base.join(path))?);
+        if modules.insert(source.id.clone(), source).is_some() {
+            return Err("duplicate captured module".into());
+        }
+    }
+    let parser = factory::winnow();
+    let checker = TypecheckUseCaseImpl::new(
+        Arc::new(factory::winnow()),
+        Arc::new(catalog::factory::language()),
+    );
+    for (id, file, modules) in [
+        ("LOG009", "rule.ryoql", modules),
+        ("E902", "controls/E902.ryoql", BTreeMap::new()),
+    ] {
+        let bundle = QueryBundle {
+            root: doc(id, fs::read_to_string(base.join(file))?),
+            modules: Arc::new(modules),
+        };
+        let parsed = parser.read_bundle(&bundle)?;
+        let root = &parsed.root;
+        for (name, fragment) in &parsed.fragments {
+            let columns = fragment
+                .output
+                .columns
+                .iter()
+                .map(|column| format!("{}={}", column.name.0, column.kind.0))
+                .collect::<Vec<_>>()
+                .join(",");
+            println!("checking\t{id}\t{}\t{columns}", name.0);
+        }
+        println!(
+            "program_line\t{id}\t{}\t{}\t{}\t{}\t{}",
+            root.emit.step.0,
+            root.emit.subject.0,
+            root.emit
+                .key
+                .iter()
+                .map(|c| c.0.as_ref())
+                .collect::<Vec<_>>()
+                .join(","),
+            root.emit.span.start.0,
+            root.emit.span.end.0
+        );
+
+        for step in &root.steps {
+            use ryo_values::domain::query_syntax::types::{Expression, Joining};
+            match &step.expression {
+                Expression::Select(select) => println!(
+                    "query_syntax\t{id}\t{}\tselect\t{}\t{}",
+                    step.name.0,
+                    matches!(select.join, Joining::Joined(_)),
+                    select.filters.len()
+                ),
+                Expression::Call(call) => {
+                    println!("query_syntax\t{id}\t{}\tcall\t{}", step.name.0, call.name.0);
+                    for arg in &call.arguments {
+                        println!("query_tokens\t{id}\t{}\t{}", call.name.0, arg.name.0);
+                    }
+                }
+            }
+        }
+        let program = linked(&bundle, parsed)?;
+        for contract in &program.fragment_contracts {
+            println!(
+                "program\t{id}\t{}\t{}\t{}",
+                contract.first.0,
+                contract.result.0,
+                contract.output.columns.len()
+            );
+        }
+        for c in &program.fragment_contracts {
+            for input in &c.inputs {
+                println!(
+                    "binding\t{id}\t{}\t{}\t{}\t{}\t{}",
+                    c.first.0, c.result.0, input.name.0, input.span.start.0, input.span.end.0
+                );
+            }
+        }
+        for step in &program.steps {
+            println!("expanding\t{id}\t{}", step.name.0);
+            if let StepIdentified::Assigned(key) = step.name.1 {
+                println!("remapping\t{id}\t{}\t{}", step.name.0, key.0);
+            }
+        }
+        for (identity, origin) in &program.step_origins {
+            println!(
+                "linking\t{id}\t{}\t{}\t{}\t{}\t{}",
+                identity.0,
+                origin.source_id.0,
+                origin.span.start.0,
+                origin.span.end.0,
+                origin.trace.len()
+            );
+        }
+        if let Attribution::Located(origin) = &program.emit_origin {
+            println!(
+                "rooting\t{id}\t{}\t{}\t{}",
+                origin.source_id.0, origin.span.start.0, origin.span.end.0
+            );
+        }
+        for word in ["f-string-part", "indent", "whitespace", "no-such-kind"] {
+            match located(&program, word) {
+                Some((span, Some(origin))) => println!(
+                    "conditions\t{id}\t{word}\t{}\t{}\t{}",
+                    origin.source_id.0, span.start.0, span.end.0
+                ),
+                _ => println!("conditions\t{id}\t{word}\tunlocated"),
+            }
+        }
+        let request = QueryRequest {
+            text: bundle.clone(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            modules: ParsedModules::default(),
+        };
+        if id == "LOG009" {
+            let mut unbound = request.clone();
+            let text = unbound.text.root.text.replacen(", code=\"LOG009\"", "", 1);
+            assert_ne!(text.as_str(), &*unbound.text.root.text);
+            unbound.text.root.text = text.into();
+            let error = checker
+                .check(unbound)
+                .expect_err("required fragment scalar");
+            println!("binding\trefusal\t{error}");
+            let mut repeated = request.clone();
+            let source = Arc::make_mut(&mut repeated.text.modules)
+                .get_mut(&QuerySourceId("python/ruff/noqa-line-map".into()))
+                .expect("captured import");
+            let text = source
+                .text
+                .replacen("id: node, file: file", "id: node, id: file", 1);
+            assert_ne!(text.as_str(), &*source.text);
+            source.text = text.into();
+            let error = checker
+                .check(repeated)
+                .expect_err("duplicate fragment output column");
+            println!("checking\trefusal\t{error}");
+        }
+        let report = checker.typecheck(request.clone())?;
+        println!(
+            "operation_shapes\t{id}\t{}",
+            report
+                .operators
+                .iter()
+                .map(|op| op.0.as_ref())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        if id == "E902" {
+            let mut shadow = request.clone();
+            shadow.observations.push(BoundObservationInput {
+                name: ObservationBindingName("function".into()),
+                columns: vec![],
+                scope: StepScope::PerFile,
+            });
+            println!(
+                "observation_inputs\t{id}\t{}",
+                checker
+                    .typecheck(shadow)
+                    .expect_err("shadowed catalog relation")
+            );
+            let mut miss = request;
+            miss.text.root.text = bundle
+                .root
+                .text
+                .replace("filesystem.read-failure", "unregistered-capture-source")
+                .into();
+            println!(
+                "validation\t{id}\t{}",
+                checker
+                    .typecheck(miss)
+                    .expect_err("absent catalog relation")
+            );
+            let cutoff = bundle
+                .root
+                .text
+                .find('=')
+                .ok_or("missing first assignment")?
+                + 1;
+            println!(
+                "program_text\t{id}\t{}",
+                parser
+                    .read(QueryView(&bundle.root.text[..cutoff]))
+                    .expect_err("truncated declaration")
+            );
+        }
+    }
+    Ok(())
+}

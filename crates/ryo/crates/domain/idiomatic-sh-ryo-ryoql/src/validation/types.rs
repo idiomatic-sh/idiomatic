@@ -1,0 +1,20 @@
+//! The types of the `validation` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+
+use crate::query_tokens::types::StepName;
+
+/// What a program's checks need to know about its inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Known<'a> {
+    /// Whether step references must already carry linker-assigned identities.
+    pub linking: crate::query_tokens::types::Linking,
+    /// The names of the steps defined so far.
+    pub steps: Vec<&'a StepName>,
+    /// Caller-declared typed sources.
+    pub named: &'a [crate::check::types::NamedRelationSchema],
+    /// Whole-root span for conflicting caller-provided declarations.
+    pub span: crate::syntax::types::QuerySpan,
+    /// Language-provided sources, in caller order.
+    pub hosted: &'a [ryo_relations::HostedRelation],
+    /// Exact typed external sources declared by this compilation request, not host tables.
+    pub observations: &'a [crate::check::types::BoundObservationInput],
+}
