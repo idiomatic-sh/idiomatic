@@ -1,0 +1,34 @@
+format = 1
+corpus = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+workload = "Django Ruff gate, 413 selected rules, listed-disk, python-target=3.10"
+source = "django/db/models/query.py"
+source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
+workers = 1
+selection = "Use the gate request with the files list restricted to source. Record the worker's first Index::from_keys and its Index::get calls until the index is dropped; also retain the first 32 Key::of and Table::col calls."
+point = "table.row_lookup.build"
+rows = 1043
+lookups = 7
+starting_state = "First worker index; no retained buffers or maps. Input vector capacity 1043; fill and order capacities zero."
+encoding = "RYOREPL1 magic followed by UTF-8 JSON; row ordinals, words and column kinds are unsigned integers."
+
+[[files]]
+path = "django-index.bin"
+roles = ["input", "expected"]
+sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
+
+[operations]
+"table.row_lookup.build" = 1
+"table.row_lookup.get" = 7
+"table.row_key.from_cells" = 32
+"table.schema.column_number" = 32
+
+[[points]]
+operation = "table.row_lookup.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 1043
+rows_out = 1043

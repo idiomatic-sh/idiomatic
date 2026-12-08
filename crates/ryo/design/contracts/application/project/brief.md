@@ -37,7 +37,7 @@ the `I: Instruments` adapter.
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (90 public lines: 51 USE CASES, 9 PORTS, 30 FACTORIES) your built crate must equal |
 | moves.tsv | every file or range to move, from where, and how it changes (95 rows) |
-| tests.tsv | every test that must pass (95 rows) |
+| tests.tsv | every test that must pass (100 rows) |
 | sheet.md | the evidence: sections 5b-5d (each line, what it needs from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decisions 11 to 23, and the sections "Reconciled with the other crates' needs", "The closed population, read by the run" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M3, M4, M5, M12, M17: the mechanisms this crate carries unchanged |
@@ -68,7 +68,7 @@ Decisions already made (spec.md section 10; build as written):
   store
   from the injected factory. Pass ProjectFileRows to the visit reader, drain_into the fill writer, and pack once per
   file
-  (`Tables::pack`, one `S::Packed` block per (relation, file), as build 139's `Part.rows` keys rows by file); build
+  (`PackTables::pack`, one `S::Packed` block per (relation, file), as build 139's `Part.rows` keys rows by file); build
   `project_population/value.rs` holding those blocks (the owned `ProjectPopulation<K, I>`, Send + Sync), its
   `file_tables`
   writing each
@@ -87,8 +87,8 @@ Decisions already made (spec.md section 10; build as written):
   ClosedPopulations across calls. Match the full authority, inventory, wanted relations and valid evidence before
   gathering notes. On miss collect from every inventory slot, retain failures and evidence, and release transient
   tables after their last reader.
-- 11.14 Borrow sink.numbers(CarrySource) for pack, mapping referenced files and spellings by first encounter, public
-  unknowns by reserved identity and the checked absent ID separately. End the borrow before rows. Finalize only the
+- 11.14 Construct the private WorkerTransfer with the worker packing capability and the source mapper. Map referenced files and spellings by first encounter, public
+  unknowns by reserved identity and the checked absent ID separately. Store the packed block before returning. Finalize only the
   transfer dictionary suffix once per shard. Join blocks once in file order.
 - 11.15: the cross-file run runs `Programs::plan(rule)` (each rule's own load-time plan) from a `FileBuffers` opened per
   job; a `Crossing.step` or `PlanEmit.step` `n` is `PlanNodeId(n)` of that plan; `request_ended` after each request.
@@ -109,8 +109,7 @@ each inventory path with “project
 - 11.22 Reject reversed spans first. For a file subject with a non-null span key, fetch that file’s bytes, try keys
   in order then subject, skip spans ending beyond the bytes and use the first locatable start. Default to (0, 0).
   Keep a Locate clone per file, next_file once.
-- 11.23 Require may_repeat(scope), empty unknowns, incompleteness and skipped lists. Use store-owned same_rows and
-  saturated cells through FileBuffers, including shared handles, file-only and zero-width inputs. Preserve schema,
+- 11.23 Require may_repeat(scope), empty unknowns, incompleteness and skipped lists. Compare with store-owned same_rows. Project repeat admission charges stored dimensions, including shared handles, file-only and zero-width inputs. Preserve schema,
   piece order and owner, the 4096/16384-cell and 32-row limits.
 - Picks: lint holds `ProjectPopulationUseCase` directly (pick 4); closed workers seeded by `Dictionary::share` +
   `Dictionary::seeded`; population.rs 374-673 and `bind_tables` are claimed by outbound/store and inbound/lint; test
@@ -290,8 +289,8 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    | domain/population.rs, interface.rs, types.rs, service_test.rs | 4 new | crate-internal `Population { reach, populate }`; `ProjectReach { PerFile, WholeProject }`; `reach` over a two-file `Programs` |
    | domain/population/service.rs | X/check_session/project.rs:342-582 rewritten | `request_of`, `visit_of`, `collect`: the project's relations read through `LanguagePort::project`, by both reads (11.12) |
    | domain/population/project_population.rs, value.rs, value_test.rs | 1 new; X/check_session/project.rs:21-51, 122-182, 183-275 rewritten; X/check_session/project_test.rs path-only | `Layout` made opaque as the owned `ProjectPopulation<K, I>` (K = the store's `S::Packed`, one block per (relation, file), one layout per relation set); `slice` is the body of `ProjectTables::file_tables` (reads the block in place and calls file_entries with current path/notes, observes, then calls file_rows); `reads_in_visit` becomes `per_file(rule)`; the two population tests |
-   | domain/carry.rs, interface.rs | 2 new | crate-internal `Carry { receive, join }` |
-   | domain/carry/service.rs | X/check_session/frontier.rs:290-300, 304-406, 448-555 rewritten; 1 new | `insert_empty` is the `CutFrontier::Empty` arm of `CrossFileSink::frontier`; `Carry::receive` moves the packed blocks execute made (packed once at `rows` by execute, M3) and finalizes the transfer world’s used suffix at shard end (11.14); `transfer`/`receive` are `Carry::join` (workers' `Handovers` joined in file order, blocks re-numbered once, `Tables::renumber`, M4); `CarryService` and `FileHandover`'s `CrossFileSink` impl |
+   | domain/carry.rs, interface.rs | 2 new | crate-internal `Carry { receive, join }` and private `CarryNumbers { file, word }` used by WorkerTransfer |
+   | domain/carry/service.rs | X/check_session/frontier.rs:290-300, 304-406, 448-555 rewritten; 1 new | `insert_empty` is the `CutFrontier::Empty` arm of `CrossFileSink::frontier`; `WorkerTransfer::new(&mut buffers, &mut mapper)` binds the packing and numbering capabilities. `transfer.pack(&table, home, retained)` translates and submits ordered column descriptors. `Carry::receive` moves the packed blocks execute made (packed once at `rows` by execute, M3) and finalizes the transfer world’s used suffix at shard end (11.14); `transfer`/`receive` are `Carry::join` (workers' `Handovers` joined in file order, blocks re-numbered once, `Tables::renumber`, M4); `CarryService` and `FileHandover`'s `CrossFileSink` impl |
    | domain/carry/types.rs | X/check_session/frontier.rs:186-203 and X/check_session/project.rs:276-282 rewritten | `Part`, `EmptyFrontier`, `FileFrontier` become `FileHandover<'h, S>` (`#[must_use]`, not `Send`) and `Handovers<S>` |
    | domain/carry/handover.rs, value.rs, value_test.rs | 2 new; X/check_session/frontier.rs:204-289, 301-303, 437-447, X/check_session/project.rs:290-299 rewritten | `World` made opaque as `Handover<S>` (`new`, `file`); `Handover::new(seed, absent, vocabularies)` seeds its dictionary per worker with the declared words (M12), not a layer over a frozen base |
    | domain/joined.rs, interface.rs, service_test.rs | 3 new | `Joined { inputs, release }`; a withheld input answers `RuleAnswer::Empty { partial }` with `CrossFileAnswer.skipped` (11.17) |
@@ -314,8 +313,8 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    |---|---|
    | E/.../project/fixtures.rs | gone: built over 133's `FrontierSource` and `FoundRows` |
    | X/check_session/stored_block.rs | nothing carried is stored (DECISIONS.md 11.3) |
-   | X/finish/population.rs:371-373 | outbound/store: the packed column layout of carried rows (`Tables::pack`, `Tables::renumber`, `Population`, M3-M5) |
-   | X/check_session/replay/closed_workers.rs:141-187 | `SharedTable`, `SharedPopulation`: the store's packed form (`Tables::Packed: TableRead + Send + Sync`) |
+   | X/finish/population.rs:371-373 | outbound/store: the packed column layout of carried rows (`PackTables::pack`, `Tables::renumber`, `Population`, M3-M5) |
+   | X/check_session/replay/closed_workers.rs:141-187 | `SharedTable`, `SharedPopulation`: the store's packed form (`PackTables::Packed: StoredRead + Send + Sync`) |
    | X/check_session/frontier.rs:1-9 | application/execute: what one file carries, in the file's lend |
    | X/check_session/source.rs:66-69 | `takes_environment`: the language's `uses_project`, declared at link (perf row 4, outbound/language) |
    | M execution_runtime/src/outbound/facts/interface.rs | no spill adapter (store decision 3); the worker's store holds carried tables |
@@ -392,7 +391,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    `RequestFile::{Read, Unread, Absent}` (computed from data). Swappable parts taken instead: `CrossFileSpread`
    (cohort rule and jobs) and
    `RuleBudget`.
-5. WRITE THE TESTS (tests.tsv, 95 rows)
+5. WRITE THE TESTS (tests.tsv, 100 rows)
    Register each unit test under the destination module (including test.rs as test) followed by the entire
    tests.tsv test_name. Keep same-named source cases in their distinct submodules. In interface.rs mark each
    compile_fail block with a doc line `/// // SOURCE_PATH:SOURCE_LINE` immediately above its fence. Register the
@@ -400,7 +399,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    Register private tests for population routing, final shard transfer and cross-file behavior in their use_case_test
    modules. B3 exercises the project implementations of ProjectTables and CrossFileSink directly.
    B4 checks their harness names. I2 executes them.
-   Counts: 71 restated, 3 carried, 21 new = 95.
+   Counts: 71 restated, 3 carried, 22 new = 96.
    Restate 36 project-phase cases including lineage::succeeds. The ten cutting and rewrites tests go to domain/plan.
    Restate refusal_order/frontiers, core cross_file (rendering goes to execute), project budget, file-analysis
    manifest; project_input; frontier_coverage; project_pass; frontiers; project_source; 8 compile_fail doctests;
@@ -547,7 +546,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    File `src/domain/population/service_test.rs` (new, 1): `populate` asks the language for each project relation once
    per project
       `population_reads_each_relation_once`
-   File `src/domain/carry/service_test.rs` (new, 1): assert joined rows and file identity after FileHandover transfer.
+   File `src/domain/carry/service_test.rs`: assert joined rows and file identity after FileHandover transfer. Move the four named staged cases from the final rows in tests.tsv. Its library-test allocation case uses the test-only DHAT allocator and runs in its own process; preserve that isolation in both the .14 gate and the ordinary package suite.
       `file_handover_keeps_packed_rows`
    File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (new, 2): over two requests of three files
    each, wit...
@@ -664,13 +663,13 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    | 1 the cut computed once when rules load | read from `Programs`, never recomputed here | `CrossFileRequest.programs` |
    | 2, 53, 14 nothing carried crosses the cache; on a full scope hit the phase is not entered | no call writes or restores carried rows (decision 11.3) | nothing in this interface |
 
-   Rules: carried tables packed once at `rows` by execute, re-numbered once at the join, read in place through
+   Rules: one `CrossFileSink::carry` call per source and one block packed by cross_file per distinct yielded crossing, re-numbered once at the join, read in place through
    `population` once per joined input, released after the last reader in any request inside the run; one
    validated collection per scoped inventory and wanted set; equal hand-overs held once; cross-file jobs through
    `SchedulerPort::run`
    only for a
    large cohort; no carried row in the cache.
-   Mechanisms you must not change (mechanisms.md): M3 `pack` runs at `CrossFileSink::rows` (build 139's `World::carry`);
+   Mechanisms you must not change (mechanisms.md): M3 `pack` runs at `CrossFileSink::carry` (build 139's `World::carry`);
    M4 no
    `lend`: the join re-numbers each block once (`Tables::renumber`, build 139's `World::receive`); M5 cross-file kernels
    read the
@@ -765,7 +764,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | H4 | every exported item has a consumer | Run the same Tastemaker check below. Expect zero project findings. B2 checks the built surface against api.txt. | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 "$C"/checks/check-workorders.py "$C"` prints nothing for application/project | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 "$C"/checks/coverage.py "$C"` prints nothing for application/project | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv accounts for all 95 cases, including new registration and behavior cases; direct tests of project implementations (item 5) | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv accounts for all 100 cases, including new registration and behavior cases; direct tests of project implementations (item 5) | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `locked generation from BUILD.md step 3.3` then the locked all-target, all-feature check of the generated project package: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 "$C"/checks/check-quotes.py "$C"` prints nothing for application/project | Builder |

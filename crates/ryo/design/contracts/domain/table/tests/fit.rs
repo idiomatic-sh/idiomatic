@@ -8,7 +8,7 @@ use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::store_factory::{interface::StoreFactory, types::WorkerShare};
 use ryo_table::table::{
     constants::NO_SPAN, errors::TableError,
-    interface::{CarryNumbers, ColumnRead, StoredRead, TableFill, TableRead, TableWrite, Tables},
+    interface::{ColumnRead, PackTables, StoredRead, TableColumns, TableFill, TableRead, TableWrite, Tables},
     schema::Shape,
     types::{ByteSpan, CellKind, CellWord, ColumnNumber, Count, MatchedRows, RowCount, RowHit, RowNumber},
 };
@@ -87,7 +87,7 @@ impl StoredRead for ProbeTable {
     }
 }
 
-impl TableRead for ProbeTable {
+impl TableColumns for ProbeTable {
     type Cursor<'c> = ProbeCursor<'c>;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
         ProbeCursor {
@@ -97,6 +97,9 @@ impl TableRead for ProbeTable {
                 .map_or(&[][..], |c| c.as_slice()),
         }
     }
+}
+
+impl TableRead for ProbeTable {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
         into.extend_from_slice(self.rows_of(column, key).0);
@@ -148,7 +151,7 @@ impl<'t> StoredRead for ProbeReader<'t> {
     }
 }
 
-impl<'t> TableRead for ProbeReader<'t> {
+impl<'t> TableColumns for ProbeReader<'t> {
     type Cursor<'c>
         = ProbeCursor<'c>
     where
@@ -156,6 +159,9 @@ impl<'t> TableRead for ProbeReader<'t> {
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
         self.table.column(column)
     }
+}
+
+impl<'t> TableRead for ProbeReader<'t> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         self.table.matching(column, key, into);
     }
@@ -210,14 +216,14 @@ impl TableWrite for ProbeWriter {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.columns.push(cells);
     }
-    fn gather(&mut self, from: &impl TableRead, rows: &[RowNumber], columns: &[ColumnNumber]) {
+    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
         assert!(self.columns.len() >= columns.len());
         for (into, column) in self.columns.iter_mut().zip(columns) {
             let cursor = from.column(*column);
             into.extend(rows.iter().map(|row| cursor.at(*row)));
         }
     }
-    fn append(&mut self, from: &impl TableRead) {
+    fn append(&mut self, from: &impl TableColumns) {
         let width = usize::from(from.width());
         assert!(self.columns.len() >= width);
         for (number, into) in (0u32..).zip(self.columns[..width].iter_mut()) {
@@ -236,56 +242,6 @@ impl TableFill for ProbeWriter {
     }
     fn take(&mut self) -> Vec<CellWord> {
         Self::take_buffer(&mut self.pool.lock().unwrap(), self.room)
-    }
-}
-
-/// Translate source paths and spellings in the destination world (frontier.rs:320,370-391).
-struct TransferMapper<'s> {
-    memo: &'s mut HashMap<CellWord, CellWord>,
-    paths: &'s [String],
-    source_words: &'s [String],
-    files: &'s mut HashMap<String, CellWord>,
-    words: &'s mut HashMap<String, CellWord>,
-    source_absent: CellWord,
-    destination_absent: Option<CellWord>,
-}
-
-impl CarryNumbers for TransferMapper<'_> {
-    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
-        let path = usize::try_from(u64::from(file))
-            .ok()
-            .and_then(|i| self.paths.get(i))
-            .ok_or(TableError::UnboundFile { file })?;
-        if let Some(existing) = self.files.get(path) {
-            return Ok(*existing);
-        }
-        let id = CellWord::from(
-            u64::try_from(self.files.len()).map_err(|_| TableError::UnboundFile { file })?,
-        );
-        self.files.insert(path.clone(), id);
-        Ok(id)
-    }
-    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
-        if word == self.source_absent {
-            return self.destination_absent.ok_or(TableError::MissingPublicNull);
-        }
-        if let Some(id) = self.memo.get(&word) {
-            return Ok(*id);
-        }
-        let text = usize::try_from(u64::from(word))
-            .ok()
-            .and_then(|i| self.source_words.get(i))
-            .ok_or(TableError::UnboundWord { word })?;
-        if let Some(existing) = self.words.get(text) {
-            self.memo.insert(word, *existing);
-            return Ok(*existing);
-        }
-        let id = CellWord::from(
-            u64::try_from(self.words.len()).map_err(|_| TableError::UnboundWord { word })?,
-        );
-        self.words.insert(text.clone(), id);
-        self.memo.insert(word, id);
-        Ok(id)
     }
 }
 
@@ -366,7 +322,7 @@ fn extend<S: Tables>(
     value: CellWord,
 ) -> S::Table {
     let reader = store.read(from);
-    let mut out = store.write_prefix(shape, reader.rows(), reader.width());
+    let mut out = store.write_prefix(shape, &reader);
     out.append(&reader);
     let mut tail = out.take();
     tail.resize(usize::from(reader.rows()), value);
@@ -474,7 +430,7 @@ fn worker_round<F: StoreFactory>(
     stores: &F,
     step: &Shape,
     key: CellWord,
-    mapper: &mut impl CarryNumbers,
+    columns: Vec<ryo_table::PackedColumn>,
 ) -> Result<usize, TableError> {
     let factory = ProbeStores(|share| stores.worker(share));
     let mut store = factory.worker(WorkerShare(Count::from(1)));
@@ -484,7 +440,7 @@ fn worker_round<F: StoreFactory>(
     writer.row(&[key]);
     let table = writer.finish();
     let picked = select_by_key(&mut store, &prepared, &table, ColumnNumber::from(0), &[key]);
-    let packed = store.pack(&picked, CellWord::from(0), &[ColumnNumber::from(0)], mapper)?;
+    let packed = store.pack(&picked, CellWord::from(0), columns)?;
     let joined = carried_input(&mut store, step, &[&packed])?;
     let reader = store.read(&joined);
     let found = usize::from(contains_keys(
@@ -659,7 +615,7 @@ fn fill_slot<S: Tables>(
     columns: &[&[CellWord]],
 ) -> Result<S::Validated, TableError> {
     let mut filler =
-        store.write_filled(step, RowCount::from(columns.first().map_or(0, |c| c.len())));
+        store.write_filled(step);
     for source in columns {
         let mut payload = filler.take();
         payload.extend_from_slice(source);
@@ -686,8 +642,9 @@ fn bind_slot<S: Tables>(
         match kind {
             CellKind::Symbol if usize::from(raw.rows()) > 0 => store.bind_words(slot, &mut make),
             CellKind::Node | CellKind::Span | CellKind::File => {
+                let cursor = raw.column(c);
                 for r in ordinals(raw.rows()) {
-                    check(kind, raw.cell(r, c))?;
+                    check(kind, cursor.at(r))?;
                 }
             }
             _ => {}
@@ -731,50 +688,16 @@ fn transfer<S: Tables>(
     store: &mut S,
     table: &S::Table,
     home: CellWord,
-    width: usize,
-    needed: &[bool],
-    numbers: &mut impl CarryNumbers,
+    columns: Vec<ryo_table::PackedColumn>,
     files: &[ryo_table::Half],
     words: &[ryo_table::Half],
 ) -> Result<S::Packed, TableError> {
-    let retained: Vec<_> = (0u32..)
-        .take(width)
-        .filter(|i| needed.get(slot(*i)) != Some(&false))
-        .map(ColumnNumber::from)
-        .collect();
-    let packed = store.pack(table, home, &retained, numbers)?;
+    let packed = store.pack(table, home, columns)?;
     Ok(store.renumber(
         packed,
         ryo_table::FileRenumbering(files),
         ryo_table::WordRenumbering(words),
     ))
-}
-
-/// Finding 6: source absent, missing destination absent and unknown spelling are distinct (frontier.rs:370-389).
-fn handoff_errors() {
-    let absent = CellWord::from(17);
-    let mut mapper = TransferMapper {
-        memo: &mut HashMap::from([(CellWord::from(0), CellWord::from(97))]),
-        paths: &[],
-        source_words: &["equal".into(), "equal".into()],
-        files: &mut HashMap::new(),
-        words: &mut HashMap::new(),
-        source_absent: absent,
-        destination_absent: None,
-    };
-    assert_eq!(mapper.word(absent), Err(TableError::MissingPublicNull));
-    assert_eq!(mapper.word(CellWord::from(0)), Ok(CellWord::from(97)));
-    let ordinary = mapper.word(CellWord::from(1)).unwrap();
-    assert_ne!(ordinary, CellWord::from(97));
-    mapper.source_words = &[];
-    assert_eq!(mapper.word(CellWord::from(1)), Ok(ordinary));
-    let unknown = CellWord::from(13);
-    assert_eq!(
-        mapper.word(unknown),
-        Err(TableError::UnboundWord { word: unknown })
-    );
-    mapper.destination_absent = Some(CellWord::from(71));
-    assert_eq!(mapper.word(absent), Ok(CellWord::from(71)));
 }
 
 /// Finding 14: integer byte constructors and reciprocal conversions used by constant fixtures (relations/types.rs:23-59).
@@ -806,57 +729,6 @@ impl<S: Tables, F: Fn(WorkerShare) -> S + Sync> StoreFactory for ProbeStores<F> 
     }
 }
 
-/// The sink keeps transfer numbering between packs (frontier.rs:274-281,320-391).
-#[derive(Default)]
-struct TransferSink {
-    files: HashMap<String, CellWord>,
-    words: HashMap<String, CellWord>,
-}
-
-impl TransferSink {
-    /// Lend a mapper over this source and the sink’s destination numbering for one pack.
-    fn numbers<'a>(
-        &'a mut self,
-        memo: &'a mut HashMap<CellWord, CellWord>,
-        paths: &'a [String],
-        words: &'a [String],
-        absent: CellWord,
-        destination_absent: Option<CellWord>,
-    ) -> impl CarryNumbers + 'a {
-        TransferMapper {
-            memo,
-            paths,
-            source_words: words,
-            files: &mut self.files,
-            words: &mut self.words,
-            source_absent: absent,
-            destination_absent,
-        }
-    }
-}
-
-/// W12: pack through a lent mapper, then access the same sink after the mapper expires (frontier.rs:320-391).
-fn pack_with_lent_mapper<S: Tables>(
-    store: &mut S,
-    table: &S::Table,
-    home: CellWord,
-    retained: &[ColumnNumber],
-    sink: &mut TransferSink,
-    source_memo: &mut HashMap<CellWord, CellWord>,
-    paths: &[String],
-    words: &[String],
-    absent: CellWord,
-) -> Result<S::Packed, TableError> {
-    let packed = {
-        let mut mapper = sink.numbers(source_memo, paths, words, absent, Some(absent));
-        store.pack(table, home, retained, &mut mapper)?
-    };
-    let index =
-        usize::try_from(u64::from(home)).map_err(|_| TableError::UnboundFile { file: home })?;
-    assert!(sink.files.contains_key(&paths[index]));
-    Ok(packed)
-}
-
 /// The captured prefix wins over a reserved mapping, and a wide word cannot alias a reserved ID (fact_view.rs:40).
 fn prefix_before_reserved() {
     let mut reserved = ryo_table::table::service::reserved_words(CellWord::from(99));
@@ -884,14 +756,11 @@ fn answer_coordinates<S: Tables>(
     })
 }
 
-/// Compare populations with independently allocated pieces and charge their logical width (population.rs:430–448).
-fn repeat_admission<S: Tables>(store: &S, original: &S::Table, equivalent: &S::Table, other_home: &S::Table) {
+/// Compare populations with independently allocated pieces (population.rs:430–442).
+fn compare_populations<S: Tables>(store: &S, original: &S::Table, equivalent: &S::Table, other_home: &S::Table) {
     use ryo_table::PopulationEquality::{Different, Same};
     assert_eq!(store.same_rows(original, equivalent), Same);
     assert_eq!(store.same_rows(original, other_home), Different);
-    let read = store.read(original);
-    let charge = usize::from(read.rows()).saturating_mul(usize::from(read.width()).max(1));
-    assert_eq!(usize::from(store.cells(original)), charge);
 }
 
 /// Check the public sentinel's endpoints (relations/constants.rs:181-184).

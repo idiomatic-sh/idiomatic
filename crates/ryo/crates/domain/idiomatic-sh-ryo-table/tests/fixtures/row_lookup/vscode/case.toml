@@ -1,0 +1,35 @@
+format = 1
+corpus_matrix = true
+corpus = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec_ts"
+image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
+workload = "VSCode Oxlint gate, 96 selected rules, isolated"
+source = "src/vs/editor/common/model/textModel.ts"
+source_sha256 = "2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c"
+workers = 1
+selection = "Use the gate request with the files list restricted to source. Record the worker's first Index::from_keys and its Index::get calls until the index is dropped; also retain the first 32 Key::of and Table::col calls."
+point = "table.row_lookup.build"
+rows = 120
+lookups = 2
+starting_state = "First worker index; no retained buffers or maps. Input vector capacity 120; fill and order capacities zero."
+encoding = "RYOREPL1 magic followed by UTF-8 JSON; row ordinals, words and column kinds are unsigned integers."
+
+[[files]]
+path = "index.bin"
+roles = ["input", "expected"]
+sha256 = "b3b6cb1a6209cce1c23b69201dc61638248e464ce756a142168ebe751eea2375"
+
+[operations]
+"table.row_lookup.build" = 1
+"table.row_lookup.get" = 2
+"table.row_key.from_cells" = 32
+"table.schema.column_number" = 32
+
+[[points]]
+operation = "table.row_lookup.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 120
+rows_out = 120

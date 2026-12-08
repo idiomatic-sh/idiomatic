@@ -66,23 +66,24 @@ pub use ryo_table::table::types::Offset
 pub use ryo_table::table::types::Position
 
 # PORTS
-pub trait ryo_table::table::interface::Tables
-pub type ryo_table::table::interface::Tables::Table: Clone
+pub trait ryo_table::table::interface::PackTables
+pub trait ryo_table::table::interface::Tables: ryo_table::PackTables
+pub type ryo_table::table::interface::PackTables::Table: Clone
 pub type ryo_table::table::interface::Tables::Reader<'t>: ryo_table::TableRead + Copy where Self: 't
 pub type ryo_table::table::interface::Tables::Prepared
 pub type ryo_table::table::interface::Tables::Writer: ryo_table::TableWrite<Table = Self::Table> + ryo_table::TableFill
 pub type ryo_table::table::interface::Tables::Filler: ryo_table::TableFill
-pub type ryo_table::table::interface::Tables::Packed: ryo_table::StoredRead + Send + Sync + 'static
+pub type ryo_table::table::interface::PackTables::Packed: ryo_table::StoredRead + Send + Sync + 'static
 pub fn ryo_table::table::interface::Tables::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared
 pub fn ryo_table::table::interface::Tables::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't
-# Withdraw full width at write or only source width at write_prefix, in one pool borrow.
+# Open full-width writes in one pool borrow. A prefix write reads room and width from the source metadata.
 pub fn ryo_table::table::interface::Tables::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
-pub fn ryo_table::table::interface::Tables::write_prefix(&mut self, &Self::Prepared, ryo_table::RowCount, ryo_table::Count) -> Self::Writer
+pub fn ryo_table::table::interface::Tables::write_prefix(&mut self, &Self::Prepared, &impl ryo_table::StoredRead) -> Self::Writer
 pub fn ryo_table::table::interface::Tables::write_retained(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
-pub fn ryo_table::table::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Filler
+pub fn ryo_table::table::interface::Tables::write_filled(&mut self, &Self::Prepared) -> Self::Filler
 pub type ryo_table::table::interface::Tables::Validated: Clone
 pub fn ryo_table::table::interface::Tables::filled(&mut self, Self::Filler) -> Result<Self::Validated, ryo_table::TableError>
-pub fn ryo_table::table::interface::Tables::raw<'t>(&self, &'t Self::Validated) -> Self::Reader<'t> where Self: 't
+pub fn ryo_table::table::interface::Tables::raw<'t>(&self, &'t Self::Validated) -> impl ryo_table::TableColumns + Copy + 't + use<'t, Self> where Self: 't
 pub fn ryo_table::table::interface::Tables::bind_words(&mut self, &Self::Validated, impl FnOnce() -> ryo_table::WordMap)
 pub fn ryo_table::table::interface::Tables::bound(&self, &Self::Validated) -> Self::Table
 # Retain the seen set for one column, otherwise sort retained row indices by all columns then ordinal.
@@ -91,13 +92,13 @@ pub type ryo_table::table::interface::Tables::DistinctKeys: ExactSizeIterator<It
 pub fn ryo_table::table::interface::Tables::each_key(&self, &Self::Table, ryo_table::ColumnNumber) -> Self::DistinctKeys
 pub fn ryo_table::table::interface::Tables::release(&mut self, Self::Table)
 # The supplied ordinals are the complete normalized read set.
-pub fn ryo_table::table::interface::Tables::pack<N: ryo_table::CarryNumbers>(&mut self, &Self::Table, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<Self::Packed, ryo_table::TableError>
+pub fn ryo_table::table::interface::PackTables::columns<'t>(&self, &'t Self::Table) -> impl ryo_table::TableColumns + Copy + 't + use<'t, Self> where Self: 't
+pub fn ryo_table::table::interface::PackTables::pack(&mut self, &Self::Table, ryo_table::CellWord, impl IntoIterator<Item = ryo_table::PackedColumn, IntoIter: ExactSizeIterator>) -> Result<Self::Packed, ryo_table::TableError>
 pub fn ryo_table::table::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed
 # Compare each provider (including empty) to the first, then compare the established schema to the prepared step.
 # Checked usize addition alone can overflow; zero providers answer the prepared shape with zero rows.
 pub fn ryo_table::table::interface::Tables::population(&mut self, &Self::Prepared, &[&Self::Packed]) -> Result<Self::Table, ryo_table::TableError>
 pub fn ryo_table::table::interface::Tables::same_rows(&self, &Self::Table, &Self::Table) -> ryo_table::PopulationEquality
-pub fn ryo_table::table::interface::Tables::cells(&self, &Self::Table) -> ryo_table::Count
 pub type ryo_table::table::interface::Tables::Pieces<'t>: core::iter::Iterator<Item = Self::Reader<'t>> where Self: 't
 # `pieces`: the key's file's pieces when `reach` answers `FilePieces` and the key is not the absent word, else every piece
 # (population.rs:499, :519-525); a table that is not a population is its one piece.
@@ -107,10 +108,11 @@ pub type ryo_table::table::interface::Tables::Answers: ryo_table::StoredRead + S
 pub type ryo_table::table::interface::Tables::AnswerWriter: ryo_table::AnswerWrite<Table = Self::Answers>
 pub fn ryo_table::table::interface::Tables::write_answers(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::AnswerWriter
 pub trait ryo_table::table::interface::StoredRead
-pub trait ryo_table::table::interface::TableRead: ryo_table::StoredRead
+pub trait ryo_table::table::interface::TableColumns: ryo_table::StoredRead
+pub trait ryo_table::table::interface::TableRead: ryo_table::TableColumns
 pub fn ryo_table::table::interface::StoredRead::width(&self) -> ryo_table::Count
-pub type ryo_table::table::interface::TableRead::Cursor<'c>: ryo_table::ColumnRead where Self: 'c
-pub fn ryo_table::table::interface::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>
+pub type ryo_table::table::interface::TableColumns::Cursor<'c>: ryo_table::ColumnRead where Self: 'c
+pub fn ryo_table::table::interface::TableColumns::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>
 pub fn ryo_table::table::interface::StoredRead::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind
 pub fn ryo_table::table::interface::StoredRead::rows(&self) -> ryo_table::RowCount
 pub fn ryo_table::table::interface::StoredRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord
@@ -128,22 +130,19 @@ pub type ryo_table::table::interface::TableWrite::Table
 pub fn ryo_table::table::interface::TableWrite::row(&mut self, &[ryo_table::CellWord])
 # M16, mechanisms.md:455–457. Move the Vec into the writer as in finish.rs:2263.
 pub fn ryo_table::table::interface::TableWrite::column(&mut self, Vec<ryo_table::CellWord>)
-pub fn ryo_table::table::interface::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
-pub fn ryo_table::table::interface::TableWrite::append(&mut self, &impl ryo_table::TableRead)
+pub fn ryo_table::table::interface::TableWrite::gather(&mut self, &impl ryo_table::TableColumns, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
+pub fn ryo_table::table::interface::TableWrite::append(&mut self, &impl ryo_table::TableColumns)
 pub fn ryo_table::table::interface::TableWrite::finish(self) -> Self::Table
-pub trait ryo_table::table::interface::AnswerWrite: ryo_table::TableWrite
+pub trait ryo_table::table::interface::AnswerWrite
+pub type ryo_table::table::interface::AnswerWrite::Table
 # M1, mechanisms.md:229–232 and :238–241. Row.words retains the box produced when execute types the row.
 pub fn ryo_table::table::interface::AnswerWrite::answer(&mut self, Box<[ryo_table::CellWord]>, ryo_table::AnswerLocation)
+pub fn ryo_table::table::interface::AnswerWrite::finish(self) -> Self::Table
 pub trait ryo_table::table::interface::TableFill
 pub fn ryo_table::table::interface::TableFill::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_table::table::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>
 # Each written column crosses twice: one take, one submission.
 # No `TableFill::row`: held as `&mut dyn TableFill` it would be a `dyn` call per row (sheet 5c).
-# `FileHandover::numbers` lends the mapper for the duration of pack. Execute's CrossFileSink::numbers returns
-# impl CarryNumbers tied to the source and mutable sink borrow; execute's fit probe names the mapper Transfer<'_>.
-pub trait ryo_table::table::interface::CarryNumbers
-pub fn ryo_table::table::interface::CarryNumbers::file(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>
-pub fn ryo_table::table::interface::CarryNumbers::word(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>
 pub trait ryo_table::store_factory::interface::StoreFactory: Sync
 pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables
 pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store
@@ -195,6 +194,10 @@ pub enum ryo_table::table::errors::TableError::UnboundNode { node: ryo_table::Ce
 pub enum ryo_table::table::errors::TableError::UnboundWord { word: ryo_table::CellWord }
 impl core::fmt::Display for ryo_table::table::errors::TableError
 impl core::error::Error for ryo_table::table::errors::TableError
+pub enum ryo_table::table::types::PackedColumn  [derives: Debug, PartialEq, Eq]
+pub enum ryo_table::table::types::PackedColumn::Original
+pub enum ryo_table::table::types::PackedColumn::Constant(ryo_table::CellWord)
+pub enum ryo_table::table::types::PackedColumn::Translated(Vec<ryo_table::CellWord>)
 pub enum ryo_table::table::types::KeyReach  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_table::table::types::KeyReach::FilePieces
 pub enum ryo_table::table::types::KeyReach::EveryPiece
@@ -242,12 +245,14 @@ pub use ryo_table::table::interface::AnswerWrite
 pub use ryo_table::table::types::AnswerLocation
 pub use ryo_table::table::types::PopulationEquality
 pub use ryo_table::table::interface::Tables
+pub use ryo_table::table::interface::TableColumns
 pub use ryo_table::table::interface::TableRead
 pub use ryo_table::table::interface::StoredRead
 pub use ryo_table::table::interface::ColumnRead
 pub use ryo_table::table::interface::TableWrite
 pub use ryo_table::table::interface::TableFill
-pub use ryo_table::table::interface::CarryNumbers
+pub use ryo_table::table::interface::PackTables
+pub use ryo_table::table::types::PackedColumn
 pub use ryo_table::table::schema::Shape
 pub use ryo_table::table::types::WordMap
 pub use ryo_table::table::types::ReservedWords

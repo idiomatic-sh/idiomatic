@@ -1,0 +1,18 @@
+[package]
+name = "ryo-worker-transfer-contract"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+autotests = false
+
+[workspace]
+resolver = "3"
+
+[[test]]
+name = "worker_transfer"
+path = "tests/worker_transfer_cases.rs"
+
+[dev-dependencies]
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../../../crates/domain/idiomatic-sh-ryo-table" }
+dhat = "=0.3.3"

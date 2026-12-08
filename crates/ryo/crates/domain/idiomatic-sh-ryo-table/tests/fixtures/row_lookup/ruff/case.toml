@@ -1,0 +1,35 @@
+format = 1
+corpus_matrix = true
+corpus = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec_rust"
+image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
+workload = "Ruff Clippy gate, 70 selected rules, isolated"
+source = "crates/ruff_python_parser/src/parser/expression.rs"
+source_sha256 = "823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7"
+workers = 1
+selection = "Use the gate request with the files list restricted to source. Record the worker's first Index::from_keys and its Index::get calls until the index is dropped; also retain the first 32 Key::of and Table::col calls."
+point = "table.row_lookup.build"
+rows = 5
+lookups = 5
+starting_state = "First worker index; no retained buffers or maps. Input vector capacity 5; fill and order capacities zero."
+encoding = "RYOREPL1 magic followed by UTF-8 JSON; row ordinals, words and column kinds are unsigned integers."
+
+[[files]]
+path = "index.bin"
+roles = ["input", "expected"]
+sha256 = "b86000efbdaf55d01bb147c8a75c7b3a5c37a68d7a975b827fd3cfbe414ea944"
+
+[operations]
+"table.row_lookup.build" = 1
+"table.row_lookup.get" = 5
+"table.row_key.from_cells" = 32
+"table.schema.column_number" = 32
+
+[[points]]
+operation = "table.row_lookup.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 5
+rows_out = 5

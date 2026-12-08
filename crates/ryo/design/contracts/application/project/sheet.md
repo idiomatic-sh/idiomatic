@@ -242,7 +242,7 @@ let value = shared.as_mut().expect("project output was bound").contribute(b, &mu
 world.insert_empty(slot, &source.path, b, &mut run, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1166
 /// Build 139's per-worker hand-over store; made opaque as `Handover`.
 pub struct World {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:204
-/// Build 139's packing of one carried table into the worker's blocks (M3); now `Tables::pack` at `CrossFileSink::rows`.
+/// Build 139's packing of one carried table into the worker's blocks (M3); now `PackTables::pack` at `CrossFileSink::carry`.
 pub fn carry(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:304
 /// Build 139's record that a file handed nothing for an input; the `CutFrontier::Empty` arm of `CrossFileSink::frontier`.
 pub fn insert_empty(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:290
@@ -444,8 +444,7 @@ execute and programs sheets drafted (`CrossFileSink`, `PartialRead`, `RuleAnswer
   The key includes root, authority/base, scope and ordered roots, inventory and selected relations (batch.rs:293).
   Retain the request, aliases, packed blocks and words. Borrow corpus and observer only for the current operation.
 - `receive(&mut handover)` finalizes the used transfer-world suffix after all scans in the shard (frontier.rs:449).
-  The sink lends its mapper the current paths, dictionary, reserved IDs and absent identity. Drop the mapper
-  before handing over the packed block. Rows, empty frontiers, syntax rejection and refusal remain distinct.
+  The sink binds a private mapper over the current paths, dictionary, reserved IDs and absent identity to its WorkerTransfer. The transfer packs each yielded table and publishes its block before polling again. A refusal retains earlier blocks and stops the source stream. Rows, empty frontiers, syntax rejection and refusal remain distinct.
 - `cross_file(run, handovers, &mut closed_populations)` executes after the last file. Each request supplies its load,
   original place, closed bindings with row policy, actual host tables, listed subjects and full inventory slots.
   Reuse a validated collection before gathering notes (batch.rs:498,702). On a miss preserve provider refusals,
@@ -475,8 +474,7 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
   The key includes root, authority/base, scope and ordered roots, inventory and selected relations (batch.rs:293).
   Retain the request, aliases, packed blocks and words. Borrow corpus and observer only for the current operation.
 - `receive(&mut handover)` finalizes the used transfer-world suffix after all scans in the shard (frontier.rs:449).
-  The sink lends its mapper the current paths, dictionary, reserved IDs and absent identity. Drop the mapper
-  before handing over the packed block. Rows, empty frontiers, syntax rejection and refusal remain distinct.
+  The sink binds a private mapper over the current paths, dictionary, reserved IDs and absent identity to its WorkerTransfer. The transfer packs each yielded table and publishes its block before polling again. A refusal retains earlier blocks and stops the source stream. Rows, empty frontiers, syntax rejection and refusal remain distinct.
 - `cross_file(run, handovers, &mut closed_populations)` executes after the last file. Each request supplies its load,
   original place, closed bindings with row policy, actual host tables, listed subjects and full inventory slots.
   Reuse a validated collection before gathering notes (batch.rs:498,702). On a miss preserve provider refusals,
@@ -521,7 +519,7 @@ finish::Ty::Sym if cell != finish::NULL => u64::from(run.sym(&self.words[cell as
   of the two is renamed.
 - **R3 domain/table and outbound/store.** Pack each crossing on its worker. Join the packed pieces through
   `FileBuffers::population(&prepared, &pieces)`. The store owns postings and lazy materialization. Use
-  `same_rows(&left, &right)` and `cells(&table)` through FileBuffers for repeat checks.
+  `same_rows(&left, &right)` for equality. Project repeat admission reads row count and width from each reader.
 
 ```text
 columns.push(Words::Constant(finish::NULL));  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:329
@@ -582,8 +580,8 @@ ClosedPopulations across calls. Match the full authority, inventory, wanted rela
 gathering notes. On miss collect from every inventory slot, retain failures and evidence, and release transient
 tables after their last reader.
 
-Borrow sink.numbers(CarrySource) for pack, mapping referenced files and spellings by first encounter, public
-unknowns by reserved identity and the checked absent ID separately. End the borrow before rows. Finalize only the
+Construct the private WorkerTransfer with the worker packing capability and the source mapper. Map referenced files and spellings by first encounter, public
+unknowns by reserved identity and the checked absent ID separately. Store the packed block before returning. Finalize only the
 transfer dictionary suffix once per shard. Join blocks once in file order.
 
 each rule's own load-time plan, `Programs::plan(rule)`, from a `FileBuffers` opened per job; a `Crossing.step` or
@@ -665,8 +663,8 @@ Owner: "every time that you find an optional tease it apart fo more specific met
 
 ### 5s. System review
 
-- **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `Tables::Packed: StoredRead + Send + Sync`.
-  `pack` runs at `CrossFileSink::rows` (M3); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; each
+- **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `PackTables::Packed: StoredRead + Send + Sync`.
+  `pack` runs at `CrossFileSink::carry` (M3); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; each
   cross-file job opens its own store from the injected factory; the join re-numbers each block once with
   `Tables::renumber` (M4) and the joined blocks are read in place through `Tables::population` (M5); no `lend`.
   Decision 2 is answered in the packed form.
@@ -679,7 +677,7 @@ Owner: "every time that you find an optional tease it apart fo more specific met
   run-time plan walk (`subject_scope.rs`) is not carried.
 - **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers
   `RunPhase::AfterLastFile(AdmittedSubjects)`.
-- Source-aware packing borrows the sink mapper only for pack. Execute passes path, observer and notes at file_tables.
+- WorkerTransfer binds its private mapper and the worker packing capability for that source. Execute passes path, observer and notes at file_tables.
 
 ### 5t. Tastemaker (, bead ryo-fmx3.1.13.23.4.104)
 
@@ -835,8 +833,7 @@ its old text.
   The key includes root, authority/base, scope and ordered roots, inventory and selected relations (batch.rs:293).
   Retain the request, aliases, packed blocks and words. Borrow corpus and observer only for the current operation.
 - `receive(&mut handover)` finalizes the used transfer-world suffix after all scans in the shard (frontier.rs:449).
-  The sink lends its mapper the current paths, dictionary, reserved IDs and absent identity. Drop the mapper
-  before handing over the packed block. Rows, empty frontiers, syntax rejection and refusal remain distinct.
+  The sink binds a private mapper over the current paths, dictionary, reserved IDs and absent identity to its WorkerTransfer. The transfer packs each yielded table and publishes its block before polling again. A refusal retains earlier blocks and stops the source stream. Rows, empty frontiers, syntax rejection and refusal remain distinct.
 - `cross_file(run, handovers, &mut closed_populations)` executes after the last file. Each request supplies its load,
   original place, closed bindings with row policy, actual host tables, listed subjects and full inventory slots.
   Reuse a validated collection before gathering notes (batch.rs:498,702). On a miss preserve provider refusals,
@@ -885,14 +882,14 @@ actually be implemented like that". PATTERN.md section 8 gives the five layers. 
 **The fixture.** Construct the closed use case with language, stores, run, locate, spread, budget and kit.
 The test spread uses LocalScheduler. Each worker opens a project-local counting store.
 ReceiveUseCaseImpl::new takes the kit. Four files each hand over one relation of N rows. Each relation is packed
-once, when `CrossFileSink::rows` takes it (M3).
+once, when `CrossFileSink::carry` takes it (M3).
 One cross-file rule joins the four on a key column and keeps the rows whose subject is admitted. The test binary installs
 `dhat::Alloc` as its global allocator.
 
 | Test | What it asserts | Why |
 |---|---|---|
 | `cross_file_allocates_nothing_per_cell` | one warm-up run at N = 100,000 per file; then the allocations of `receive` for the four files, and of `cross_file`, are equal at 1,000 and 4,000 per file. Run a separate 100,000-row stress case. The answer equals a plain expected table | a hand-over is packed by the store and lent back by the store; neither the phase nor its kernels copy a cell into anything project owns |
-| `cross_file_crossings_equal_the_cells_read` | per run: `owned_cell == 0`; `fact_cell + fact_at == 4 * N` (the key column of each lent table, each cell read once); `pack == 4` at the four files' `CrossFileSink::rows`, `renumber` once per block at the join and `population` once per joined input, no `lend`; `read`, `write`, `distinct` and the cursors are equal at both N | the table spike C's counters (domain/table/spec.md section 8): a lent table is read in place, and set calls never scale with rows |
+| `cross_file_crossings_equal_the_cells_read` | per run: `owned_cell == 0`; `fact_cell + fact_at == 4 * N` (the key column of each lent table, each cell read once); `pack == 4` at the four files' `CrossFileSink::carry`, `renumber` once per block at the join and `population` once per joined input, no `lend`; `read`, `write`, `distinct` and the cursors are equal at both N | the table spike C's counters (domain/table/spec.md section 8): a lent table is read in place, and set calls never scale with rows |
 | `project_tables_allocate_nothing_per_cell` | after one warm-up file, the allocations of `ProjectTables::file_tables` for one file are equal at 1,000 and 4,000 project rows of that file; repeat the workload at 100,000 for stress; `owned_cell == 0` | the file's slice of the project is written into the worker's store once per file, never through a cell list of this crate's F3: `file_tables` touches hot data once per file and had no test |
 
 `PlanInputs::Input<'a>` is `TableRead + Copy` (operators listing, ). Project's inputs therefore give the reader of a
@@ -915,7 +912,7 @@ Rows of `perf-gains.tsv` whose crate column names project, and what in the draft
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|
 | 4 | project environment only for files whose language uses the project (without it: +25% CPU, +70 MiB on a workspace with no Python file) | the decision is the language's, at link (`uses_project`, `walk/interface.rs:80`), and the environment moves to outbound/corpus (decision 4); this crate never builds an environment, and `cross_file` reads project relations once per (root, full scoped authority, ordered inventory) only for relations a loaded cross-file rule reads (`Programs::plan(rule)`), never per file |
-| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what execute sends through `CrossFileSink`, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload are `Tables::pack`'s constant columns, handed the columns the cut reads (R3c answered, table decision 9) |
+| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what execute sends through `CrossFileSink`, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload are `PackTables::pack`'s constant columns, handed the columns the cut reads (R3c answered, table decision 9) |
 | 23 | shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | the joined input is read by key, pieces in hand (`Tables::pieces(&joined, column, key)`, `Tables::reach`; build 139's `Population::find`, `contains_keys`, `neighbors`, `probe`, population.rs:490-567), `full()` made once for a whole read (R3b); equal producers share one held table across rules (R2's producer identity; main's "held once"); ADV: one closed population per project shared by every request that reads it, retained by lint when reusable; transient tables released after their last reader (decision 12); the joined input is a store table over pieces (R3b), the key read through the carried posting taken only in operators' cross-file frame (R7); "project 29.3 -> 3.6" is the subject restriction (`subject_scope::restrict`), which needs plan's subject column (R9) and operators' node restriction (R7): not inside this crate |
 
 Row 14 (warm store, a full hit answered before preparation) and parked row 53 (findings-only cache) touch this crate
@@ -1018,8 +1015,8 @@ CROSSED: per file
     `cross_file` (package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`); its trait is `CrossFileUseCase`
     (one name per concept; main's own word for this phase was `cross_file`).
 
-2. **How a carried table crosses workers.** Settled. as build 139 carries it: `Tables::pack` at
-    `CrossFileSink::rows`, one re-numbering per block at the join (`Tables::renumber`), kernels read the joined
+2. **How a carried table crosses workers.** Settled. as build 139 carries it: `PackTables::pack` at
+    `CrossFileSink::carry`, one re-numbering per block at the join (`Tables::renumber`), kernels read the joined
     blocks in place; no `lend`, no spill adapter (move today's mechanisms behind the contract (mechanisms.md M3,
     M4)).
 
@@ -1071,9 +1068,8 @@ CROSSED: per file
     (batch.rs:318); the run is lent no `ProjectTables`: it reads the closed population itself (structure: the
     per-file population is not what the closed run reads (project.rs:58 against :403)).
 
-14. **The words a hand-over carries.** Made. Borrow sink.numbers(CarrySource) for pack, mapping referenced files and
-    spellings by first encounter, public unknowns by reserved identity and the checked absent ID separately. End the
-    borrow before rows. Finalize only the transfer dictionary suffix once per shard. Join blocks once in file order.
+14. **The words a hand-over carries.** Made. Construct the private WorkerTransfer with the worker packing capability and the source mapper. Map referenced files and
+    spellings by first encounter, public unknowns by reserved identity and the checked absent ID separately. Store the packed block before returning. Finalize only the transfer dictionary suffix once per shard. Join blocks once in file order.
     (a reading of the code (ledger L38)).
 
 15. **The plan the cross-file run runs.** Made. each rule's own load-time plan, `Programs::plan(rule)`, from a
@@ -1122,7 +1118,7 @@ ClosedPopulations across calls.
     reading of the code (ledger L14)).
 
 23. **How the repeat check compares a remembered entry.** Made. Require may_repeat(scope), empty unknowns,
-    incompleteness and skipped lists. Use store-owned same_rows and saturated cells through FileBuffers, including
+    incompleteness and skipped lists. Compare with store-owned same_rows. Project repeat admission charges stored dimensions, including
     shared handles, file-only and zero-width inputs. Preserve schema, piece order and owner, the 4096/16384-cell and
     32-row limits. (a reading of the code (population.rs:430-446; store review note 12)).
 24. **Who builds the population proof.** Made. Project returns each original ProjectDependency (Present fingerprint or
@@ -1144,8 +1140,7 @@ tables for cross-file rules unverified beyond the vec driver.
   The key includes root, authority/base, scope and ordered roots, inventory and selected relations (batch.rs:293).
   Retain the request, aliases, packed blocks and words. Borrow corpus and observer only for the current operation.
 - `receive(&mut handover)` finalizes the used transfer-world suffix after all scans in the shard (frontier.rs:449).
-  The sink lends its mapper the current paths, dictionary, reserved IDs and absent identity. Drop the mapper
-  before handing over the packed block. Rows, empty frontiers, syntax rejection and refusal remain distinct.
+  The sink binds a private mapper over the current paths, dictionary, reserved IDs and absent identity to its WorkerTransfer. The transfer packs each yielded table and publishes its block before polling again. A refusal retains earlier blocks and stops the source stream. Rows, empty frontiers, syntax rejection and refusal remain distinct.
 - `cross_file(run, handovers, &mut closed_populations)` executes after the last file. Each request supplies its load,
   original place, closed bindings with row policy, actual host tables, listed subjects and full inventory slots.
   Reuse a validated collection before gathering notes (batch.rs:498,702). On a miss preserve provider refusals,

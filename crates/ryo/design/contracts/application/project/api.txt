@@ -17,7 +17,7 @@
 # No layout word appears in any signature: `World`, `Block`, `Words`, `Population`, `Transfer`, `Rc<Table>`,
 # `HashMap<usize, FileFrontier>` and `Vec<u64>` are absent on purpose (sheet section 9).
 # `cross_file` is once per call over every request (lint calls it so); the Send/Sync bounds the scheduler needs are stated.
-# No `Option` in a public line: execute calls `ryo_execute::CrossFileSink<S>` (rows, frontier, notes, manifest), which this crate's
+# No `Option` in a public line: execute calls `ryo_execute::CrossFileSink<S>` (carry, frontier, notes, manifest), which this crate's
 # `FileHandover` implements; a request's files, the project root's check and the project observation are named cases.
 # Types named from other sheets: `ryo_execute::{CrossFileSink, PartialRead, RuleAnswer, ProjectTables, HostTables}`
 # (application/execute), `ryo_programs::Programs` (domain/programs: `plan(rule)`, `cut`, `emit`, `symbols`),
@@ -25,9 +25,9 @@
 # (outbound/language), `ryo_scheduler::{SchedulerPort, WorkerCount}` (outbound/scheduler), `ryo_corpus::FileVersion`
 # (outbound/corpus). What each must hold is section 5c of the sheet.
 # Main had 20 public items plus 5 trait methods for the concept, the tip 187 (sheet section 5f).
-# `pack` runs when `CrossFileSink::rows` takes the table (build 139's `World::carry`), so `FileHandover` and `Handover` hold
+# The worker transfer runs inside `CrossFileSink::carry` (build 139's `World::carry`), so `FileHandover` and `Handover` hold
 # `S::Packed` blocks only; the join re-numbers each block once with `Tables::renumber` (the tip's `World::receive`); no `lend`.
-# Transfer numbering uses sink.numbers(source) at pack. Intern referenced files and words on first encounter,
+# The project handover binds its source and destination numbering before packing. Intern referenced files and words on first encounter,
 # map public unknowns and check the absent identity. Finalize the used suffix once per shard at receive.
 # Cross-file answers are packed; the subject restriction reads plan's `Crossing.subject` and operators' `subject`/`subjects`;
 # `PhaseInputs::phase()` answers `AfterLastFile`.
@@ -50,13 +50,13 @@ pub trait ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase
 pub fn ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase::receive(&self, &mut ryo_cross_file::Handover<S>)
 pub trait ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase: Send + Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::Store: ryo_table::Tables
-pub fn ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::cross_file(&self, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Self::Store>, &mut ryo_cross_file::ClosedPopulations<<Self::Store as ryo_table::Tables>::Packed>) -> Result<ryo_cross_file::CrossFileAnswers<Self::Store>, ryo_cross_file::CrossFileError>
+pub fn ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::cross_file(&self, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Self::Store>, &mut ryo_cross_file::ClosedPopulations<<Self::Store as ryo_table::PackTables>::Packed>) -> Result<ryo_cross_file::CrossFileAnswers<Self::Store>, ryo_cross_file::CrossFileError>
 pub fn ryo_cross_file::Handover::new(&ryo_symbols::FrozenDictionary, ryo_execute::AbsentWord, &[ryo_cross_file::TransferVocabulary<'_>]) -> Self
 pub struct ryo_cross_file::TransferVocabulary<'a> { pub language: ryo_language::LanguageNumber, pub reasons: &'a [ryo_relations::UnknownName] }
 pub fn ryo_cross_file::Handover::file(&mut self) -> ryo_cross_file::FileHandover<'_, S>
 pub struct ryo_cross_file::FileHandover<'h, S: ryo_table::Tables>
 impl<S: ryo_table::Tables> ryo_execute::CrossFileSink<S> for ryo_cross_file::FileHandover<'_, S>
-# The private mapper lent by FileHandover::numbers IMPLEMENTS `ryo_table::CarryNumbers`.
+# The project carry service owns the private file/word numbering interface.
 pub struct ryo_cross_file::ClosedRule { pub binding: ryo_execute::BindingPlace, pub rule: ryo_operators::RuleOrdinal, pub rows: ryo_execute::RowKeeping }
 pub struct ryo_cross_file::CrossFileRequest<'r> { pub programs: &'r ryo_programs::Programs, pub request: ryo_execute::RequestPlace, pub inputs: ryo_cross_file::ProjectInputs<'r>, pub rules: &'r [ryo_cross_file::ClosedRule], pub inventory_files: &'r [ryo_cross_file::RequestFile<'r>], pub files: &'r [ryo_cross_file::RequestFile<'r>], pub hosted: &'r [&'r dyn ryo_execute::HostTables] }
 pub struct ryo_cross_file::CrossFileRun<'r> { pub requests: &'r [ryo_cross_file::CrossFileRequest<'r>], pub bindings: &'r [ryo_execute::ScanBinding], pub registered_work: ryo_table::Count }
@@ -233,7 +233,7 @@ pub struct ryo_core::application::cross_file::service::CrossFile  -- `CrossFileU
 # On the perf tip (2a207464c): 187 public items in the executor are this concept (count by file in sheet 5f). All stop
 # being public where they are. Where each goes:
 pub struct ryo_executor::check_session::frontier::World  -- inside `Handover` (its `run`, `files`, `frontiers`, `empty_blocks`, `unavailable`, `project_words`, `boundaries` fields private)
-pub fn ryo_executor::check_session::frontier::World::{carry, insert_empty}  -- `CrossFileSink::rows` (one packed block per `CarriedBlock`) / `frontier` (`CutFrontier::Empty`) on `FileHandover` (with the `world.unavailable` writes, the ports' `PartialRead`s)
+pub fn ryo_executor::check_session::frontier::World::{carry, insert_empty}  -- `CrossFileSink::carry` (one packed block per `CarriedBlock`) / `frontier` (`CutFrontier::Empty`) on `FileHandover` (with the `world.unavailable` writes, the ports' `PartialRead`s)
 pub fn ryo_executor::check_session::frontier::World::{joined, frontier_parts, productive, file, empty_block}  -- inside `cross_file`
 pub fn ryo_executor::check_session::frontier::World::release  -- inside `cross_file`, after a table's last reader; never a caller's call
 pub fn ryo_executor::check_session::frontier::World::restore_frontier  -- DROPPED with the kept store's frontier blocks: no carried row crosses the cache (decision 3)

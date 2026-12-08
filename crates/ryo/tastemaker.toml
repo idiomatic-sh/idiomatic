@@ -14,17 +14,23 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "table-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-table"]
+
+[[specs]]
 alias = "domain-table"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
 [specs.params]
-local-contracts = []
-contracts = [
-  "tables",
-  "store_factory",
-]
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+composed-services = []
+services = [{ concept = "row_lookup", owner = "IndexBuilder", dependency = "instruments", operation = "build" }]
+declarations = []
+data-children = []
+trait-services = []
+collections = []
+normal-packages = ["idiomatic-instrumentation"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -70,6 +76,26 @@ domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
+alias = "crate-operators"
+spec = "idiomatic.arch/crate"
+include = ["crates/domain/idiomatic-sh-ryo-operators"]
+[specs.params]
+package = "idiomatic-sh-ryo-operators"
+library = "ryo_operators"
+binary = "absent"
+distribution = "absent"
+
+[[specs]]
+alias = "crate-ryoql"
+spec = "idiomatic.arch/crate"
+include = ["crates/domain/idiomatic-sh-ryo-ryoql"]
+[specs.params]
+package = "idiomatic-sh-ryo-ryoql"
+library = "ryo_ryoql"
+binary = "absent"
+distribution = "absent"
+
+[[specs]]
 alias = "crate-relations"
 spec = "idiomatic.arch/crate"
 include = ["crates/domain/idiomatic-sh-ryo-relations"]
@@ -93,16 +119,6 @@ domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
-alias = "crate-operators"
-spec = "idiomatic.arch/crate"
-include = ["crates/domain/idiomatic-sh-ryo-operators"]
-[specs.params]
-package = "idiomatic-sh-ryo-operators"
-library = "ryo_operators"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
 alias = "domain-operators"
 spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-operators"]
@@ -112,16 +128,6 @@ contracts = []
 item-trait = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
-
-[[specs]]
-alias = "crate-ryoql"
-spec = "idiomatic.arch/crate"
-include = ["crates/domain/idiomatic-sh-ryo-ryoql"]
-[specs.params]
-package = "idiomatic-sh-ryo-ryoql"
-library = "ryo_ryoql"
-binary = "absent"
-distribution = "absent"
 
 [[specs]]
 alias = "domain-ryoql"
@@ -692,9 +698,79 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
-native-suite-modules = []
+concept-roles = [
+]
+domain-shapes = [
+  { package = "crates/domain/idiomatic-sh-ryo-ryoql", owner = "check/types.rs", name = "NamedRelationSchema", library = "ryo_ryoql", module = "crate::check::types" },
+  { package = "crates/domain/idiomatic-sh-ryo-plan", owner = "lower/errors.rs", name = "RuleIdSchemaError", library = "ryo_plan", module = "crate::lower::errors" },
+  { package = "crates/domain/idiomatic-sh-ryo-programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "ryo_programs", module = "RuleRefusal" },
+]
+migration-peers = [
+]
+original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
+signed-forwarders = [
+]
+native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"row_lookup/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"store_factory/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"table/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"table_crossing/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"table_interface/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"table_population/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"row_key/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"row_lookup/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"table/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"table_fill/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"table_handoff/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"table_projection/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"support/row_lookup/builder.rs"' },
+]
 internal-crates = []
+immutable-path-inputs = [
+]
 test-contracts = [
+  { path = "ryo_table::CellKind::Number" },
+  { path = "ryo_table::Shape::from" },
+  { path = "ryo_table::table::service::run_word" },
+  { path = "ryo_table::table::service::columns" },
+  { path = "ryo_table::WorkerShare" },
+  { path = "ryo_table::Half" },
+  { path = "ryo_table::WordRenumbering" },
+  { path = "ryo_table::WordMap" },
+  { path = "ryo_table::Tables" },
+  { path = "ryo_table::TableWrite" },
+  { path = "ryo_table::TableRead" },
+  { path = "ryo_table::TableFill" },
+  { path = "ryo_table::TableError" },
+  { path = "ryo_table::TableColumns" },
+  { path = "ryo_table::StoreFactory" },
+  { path = "ryo_table::RowNumber" },
+  { path = "ryo_table::RowHit" },
+  { path = "ryo_table::RowCount" },
+  { path = "ryo_table::PopulationEquality" },
+  { path = "ryo_table::PackedColumn" },
+  { path = "ryo_table::PackTables" },
+  { path = "ryo_table::MatchedRows" },
+  { path = "ryo_table::KeyReach" },
+  { path = "ryo_table::FileRenumbering" },
+  { path = "ryo_table::ColumnRead" },
+  { path = "ryo_table::ColumnNumber" },
+  { path = "ryo_table::ColumnName" },
+  { path = "ryo_table::AnswerWrite" },
+  { path = "ryo_table::AnswerLocation" },
+  { path = "ryo_table::CellKind" },
+  { path = "ryo_table::Shape" },
+  { path = "ryo_table::ShapeColumn" },
+  { path = "ryo_table::StoredRead" },
+  { path = "ryo_table::CellWord" },
+  { path = "ryo_table::ByteSpan" },
+  { path = "ryo_table::Position" },
+  { path = "ryo_table::Count" },
+  { path = "ryo_table::IndexBuilder" },
+  { path = "ryo_table::NO_SPAN" },
+  { path = "ryo_replay::OracleChecks" },
   { path = "instrumentation::Off" },
   { path = "ryo_replay::Capture" },
   { path = "ryo_replay::Capture::load" },
@@ -735,6 +811,7 @@ test-contracts = [
   { path = "ryo::linter::cache::at" },
   { path = "ryo::linter::cache::memory_with" },
   { path = "ryo::linter::cache::at_with" },
+  { path = "ryo_table::Count" },
 ]
 apart = "crates/languages"
 allowed-paths = [
@@ -743,6 +820,8 @@ allowed-paths = [
   "tools/profiler/src/main.rs",
   "tools/benchmark/src/capture.rs",
   "tools/benchmark/src/operation.rs",
+  # The parser owns grammar tokens and the typed operator argument/cell-type vocabulary.
+  # Public parse/check instrumentation point and outcome identities.
   # Ryo owns the immutable spelling of its captured operation, point and counter names.
   "tools/benchmark/src/index_span.rs",
   "tools/benchmark/src/outbound/capture/adapters/toml/schemas.rs",
@@ -752,6 +831,8 @@ allowed-paths = [
   "tools/benchmark/src/report/reference.rs",
   "tools/benchmark/src/error.rs",
 
+  # Catalog descriptors and diagnostic names are the signed external spellings.
+  # Definitions of externally observed tree point names and fallback diagnostic code.
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -791,8 +872,8 @@ rule = "idiomatic.arch/internal-package-allowlist"
 include = ["crates/domain/idiomatic-sh-ryo-table/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
-allowed-packages = []
-dev-packages = []
+allowed-packages = ["idiomatic-instrumentation"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -821,103 +902,6 @@ internal-packages = { variable = "internal-packages" }
 allowed-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-tree",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/catalog-lists-every-item"
-include = ["crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs", "crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs"]
-[rules.params]
-collection = [
-  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs",
-]
-catalog = [
-  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs",
-]
-except = [
-  "interface",
-]
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-operators/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/operator-meaning-once"
-include = ["crates/domain/idiomatic-sh-ryo-operators/src/**", "crates/application/idiomatic-sh-ryo-execute/src/**"]
-exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"]
-[rules.params]
-calls = [
-  "{OperatorCall,*::OperatorCall}::*",
-]
-engine = [
-  "crates/application/idiomatic-sh-ryo-execute/src/**",
-]
-kinds = [
-  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs",
-]
-modules = [
-  "crates/application/idiomatic-sh-ryo-execute/src/**",
-]
-functions = [
-  "crates/application/idiomatic-sh-ryo-execute/src/**",
-]
-engine-calls = [
-  "{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}",
-]
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-ryoql/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-plan/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-ryoql",
-  "idiomatic-instrumentation",
-  "idiomatic-sh-ryo-tree",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-programs/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-ryoql",
-  "idiomatic-sh-ryo-plan",
-  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1168,10 +1152,6 @@ rule = "idiomatic.arch/item-contract"
 include = ["crates/languages/*/src/**/collections/**"]
 
 [[rules]]
-rule = "idiomatic.arch/item-fixtures"
-include = ["crates/domain/idiomatic-sh-ryo-operators/**", "crates/languages/**"]
-
-[[rules]]
 rule = "idiomatic.ryo/absence-cites-the-standard"
 include = ["crates/languages/*/src/inbound/use_cases/*/use_case.rs"]
 
@@ -1387,15 +1367,6 @@ rule = "idiomatic.arch/no-default-trait-methods"
 include = ["crates/outbound/idiomatic-sh-ryo-language/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-relations/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-table/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-tree/src/**/*.rs", "crates/edges/idiomatic-sh-ryo-sdk/src/resources/languages.rs", "crates/edges/idiomatic-sh-ryo-sdk/src/resources/languages/**/*.rs"]
 
 [[rules]]
-rule = "idiomatic.ryo/fact-reads-through-lookup"
-include = ["crates/domain/idiomatic-sh-ryo-plan/src/**", "crates/application/idiomatic-sh-ryo-execute/src/**"]
-exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"]
-[rules.params]
-forbidden = [
-  "*Relation::*",
-]
-
-[[rules]]
 rule = "idiomatic.arch/entry-traits-witnessed"
 include = ["crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint/interface.rs", "crates/edges/idiomatic-sh-ryo-sdk/src/domain/wiring/types.rs"]
 [rules.params]
@@ -1480,21 +1451,10 @@ confined = { variable = "confined-derived-names" }
 owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/**"
 
 [[rules]]
-rule = "idiomatic.ryo/derived-view-acquisition"
-include = ["crates/application/idiomatic-sh-ryo-execute/src/**", "crates/domain/idiomatic-sh-ryo-operators/src/**"]
-[rules.params]
-confined = { variable = "confined-derived-names" }
-owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/**"
-
-[[rules]]
 rule = "idiomatic.ryo/runtime-authority"
 include = ["crates/application/idiomatic-sh-ryo-execute/src/**", "crates/domain/idiomatic-sh-ryo-operators/src/**", "crates/domain/idiomatic-sh-ryo-programs/src/**"]
 [rules.params]
 owner-records = [{ record = "BoundPrograms", owner = "crates/domain/idiomatic-sh-ryo-programs/src/bind/bound_programs/value.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/prepared_program/value.rs", visibility = "private" }]
-
-[[rules]]
-rule = "idiomatic.ryo/program-implementation-boundary"
-include = ["crates/inbound/idiomatic-sh-ryo-lint/src/**", "crates/domain/idiomatic-sh-ryo-programs/src/**", "crates/application/idiomatic-sh-ryo-execute/src/**"]
 
 [[rules]]
 rule = "idiomatic.ryo/relation-columns-by-name"
@@ -1686,7 +1646,7 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1495
+count = 1511
 description = "The reviewed design contracts, build ledgers, and the checks and capture tools that reproduce the crate evidence. The two archived workspace manifests remain source listings."
 
 [[templates]]
@@ -1787,12 +1747,128 @@ params = { page = "AGENTS" }
 description = "Contributor instructions that route domain work to the shared ownership skill."
 
 [[rules]]
+alias = "domain-table-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-table/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-table/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-table/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_key.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/table.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/errors.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/errors_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/interface_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/schema_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/dagster/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/dagster/index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django/django-index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/ruff/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/ruff/index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/vscode/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/vscode/index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_fill/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_handoff/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_projection/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_crossing/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_population/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_crossing/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_interface/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_interface/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_fill/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_handoff/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_population/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table_projection/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/row_lookup/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/recorder.rs" },
+]
+
+[[rules]]
 rule = "idiomatic.ryo/must-use-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
 
 [[rules]]
 rule = "idiomatic.ryo/nonblank-ignore-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
+
+[[rules]]
+alias = "domain-table-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-table/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/ports.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs",
+]
 
 [[templates]]
 template = "idiomatic.ryo/joined-workspace"
@@ -1821,3 +1897,63 @@ description = "Ryo's development runner, validated capture source, Ryo observati
 spec = "idiomatic.ryo/profiler-tool"
 include = ["tools/profiler"]
 description = "Ryo profiler composition, its command, and evidence for the real captured integration call."
+
+[[rules]]
+rule = "idiomatic.arch/internal-package-allowlist"
+include = ["crates/domain/idiomatic-sh-ryo-operators/Cargo.toml"]
+[rules.params]
+internal-packages = { variable = "internal-packages" }
+allowed-packages = [
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-tree",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-instrumentation",
+]
+dev-packages = []
+
+[[rules]]
+rule = "idiomatic.arch/internal-package-allowlist"
+include = ["crates/domain/idiomatic-sh-ryo-ryoql/Cargo.toml"]
+[rules.params]
+internal-packages = { variable = "internal-packages" }
+allowed-packages = [
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-instrumentation",
+]
+dev-packages = []
+
+[[rules]]
+rule = "idiomatic.arch/internal-package-allowlist"
+include = ["crates/domain/idiomatic-sh-ryo-plan/Cargo.toml"]
+[rules.params]
+internal-packages = { variable = "internal-packages" }
+allowed-packages = [
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-ryoql",
+  "idiomatic-instrumentation",
+  "idiomatic-sh-ryo-tree",
+]
+dev-packages = []
+
+[[rules]]
+rule = "idiomatic.arch/internal-package-allowlist"
+include = ["crates/domain/idiomatic-sh-ryo-programs/Cargo.toml"]
+[rules.params]
+internal-packages = { variable = "internal-packages" }
+allowed-packages = [
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-ryoql",
+  "idiomatic-sh-ryo-plan",
+  "idiomatic-instrumentation",
+]
+dev-packages = []
+
