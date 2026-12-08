@@ -44,7 +44,7 @@ named tests, budgets and native harnesses below into the updated inventory. The
 | C/domain/operators/spec.md | what the crate is: contract, requirements, behaviour |
 | C/domain/operators/api.txt | the exact public interface your built crate must equal: 493 public lines (385 USE CASES, 84 PORTS, 24 FACTORIES), then NO LONGER PUBLIC with its reasons |
 | C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (883 rows) |
-| C/domain/operators/tests.tsv | every test that must pass (270 rows) |
+| C/domain/operators/tests.tsv | every test that must pass (339 rows) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2, 4 and 6; they are part of this build, not later. |
@@ -64,7 +64,7 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (section 5); against stubs |
 | S2 | Public interface equals api.txt | prints nothing (493 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_operators` | Builder (section 5); against stubs |
-| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile | the 270 rows of tests.tsv, `cargo test` | Builder; Integrator for the repeat run at join |
+| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile | the 339 rows of tests.tsv, `cargo test` | Builder; Integrator for the repeat run at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row; before done; at join |
 | S5 | Findings identical to build 139 | equal: Ruff 412/413 on three benches and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged; cases 12,770/13,167 | I8 matched price-line workloads; BUILD.md section 2 full parity gate | Integrator (section 5), gate; at join, gate |
 | S6 | Instructions in ryo_operators (G1) | no more than +0.2% at ≥1% non-std reference share against build 139 (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, section 5); gate |
@@ -209,7 +209,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | main run/interface.rs; X/finish.rs | interface.rs | signature, rewritten | `Run<S>::run(plan, node, buffers, inputs, resources)`; `PlanInputs<S>` (`facts`, `fill(.., &mut FileBuffers<S>, &mut Dictionary)`, `frontier`, `hosted`, `observation`, `tree`, `phase`), `Resources` (`path`, `capture_path`, `absent_word`, `renderer`, `source`, `symbols`), `RenderRows::render` |
    | X/finish.rs:1685-2046 (build 139's driver) and three more ranges; main run use_case.rs, kernels/service.rs, run/{minted, pipeline, pipeline/sources}/service.rs | service.rs | rewritten (12) | `RunService<K, T, I>`: `run` evaluates as `Exec::eval` (M7: `make_`'s order; a kernel pulls a producer when it reads it through `KernelRun`; the keyed antijoin probes by its keys; F/keyed.rs is the driver's keyed read); F/known.rs and F/emptyprop.rs reach it through `Stops` |
    | X/finish.rs (two ranges); main fact_rows, held_rows values; (new) | types.rs | rewritten (5) | `NodeRows`, `FactRows`, `HeldRows`, `RunCounts`, `StepCount`, the render types, `OperatorsPoint` (the `KernelRun` that was here is public in kernels/) |
-   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | types.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `table`, `protect`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, crate-private `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `ryo_table::table::service::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
+   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | types.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `table`, `protect`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, crate-private `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `PackTables::columns`, `PackTables::pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `ryo_table::table::service::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
    | main file_buffers, keyed_rows, node_counters, row_set, shared_index, stream_scratch, ... value_test.rs (9); table_scratch service_test (4) | service_test.rs | rewritten (9), restored-main (4) | the counters' rows keep counts only; stream scratch becomes build 139's row-number pool |
    | F/inline_key.rs | types.rs | rewritten | the grouping index with no cell copies (sheet 5x); plus `groups.rs` and `service_test.rs` |
    | main run fixtures.rs and fixtures/{allocating, cases, counting, demands, edges, graph_workloads, held, kernel_programs, relational, stream_programs, streams, texts, trees, unshared}.rs; physical_plan fixtures.rs (as plans.rs), fixtures/ordered.rs | tests/support/run.rs, tests/support/run/ | restored-main (17) | private test and bench inputs |
@@ -282,7 +282,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | X/finish.rs:1-35 (`sw!` switches), :36-41 (`step_clock`, `VEC_STEP_TIME`), :293-296, :297-298/:355-356/:382-385, :409-489/:498-519, :805-1058/:1069-1117, :1153-1159, :2433-2437, :2491-2544 (old antijoin, `VEC_OLD_ANTIJOIN`), :3757 (row distinct), :4279-4283 | 11 | one path; the store, table, tree, plan, programs and symbols take the rest |
    | F/select_kernel.rs:444-446 (`VEC_OLD_SELECT`), F/frame.rs:1-23 (text `Op`), F/plan_load.rs:96-213 (`visit_slots`), :214-274 (`PNode` op/args), :275-558 (`parameters`), F/plan_args.rs, F/empty_why.rs (`VEC_EMPTY_WHY`) | 7 | text dispatch and switches go; typed arguments replace them |
 
-   The extend kernel calls write_prefix(shape, source.rows(), source.width()) for the known prefix.
+   The extend kernel calls write_prefix(shape, source) for the known prefix.
    Warm constant and computed tails separately. Validate filled dimensions first, lend raw words in catalog order,
    install bind_words on the first eligible nonempty whole Symbol column, and obtain bound only after success.
    Use backing identity for the ordinary and fixed base prefix. request_ended retains the group's prepared records.
@@ -410,8 +410,8 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    d) Measuring: twelve points (below), each `OperatorsPoint` in run/types.rs with its stable name; no point inside a
       per-cell, per-row, per-element or per-token loop. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 270 rows)
-   Counts: 54 carried + 167 restated + 48 new + 1 dropped = 270. Tests whose source is left behind are not carried;
+5. WRITE THE TESTS (tests.tsv, 339 rows)
+   Counts: 69 carried + 211 restated + 55 new + 4 dropped = 339. Tests whose source is left behind are not carried;
       moves.tsv
    gives each file's reason. Test groups follow the one rule `<x>_test/<group>/test.rs`.
 
@@ -425,7 +425,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | The operator catalog | `inbound::use_cases::metadata::use_case_test::*`, metadata contract cases, `schema::succeeds`, `schema::refuses`, `every_name_round_trips`, `shape_from_inputs_only` (operator_catalog/service_test.rs); `domain::descriptions::service_test::*` | 1 carried, 3 restated, 2 new, 1 dropped |
    | Prepare | prepare/service_test.rs (17 restated: admission order, the physical plan, preparation, dispatch, the places, the extent test, plan use case, two request rows) and service_test/{catalog, flows, growth}; logical_program and prepared_program value tests; `prepared_program_is_send_sync` (the four rewrites' item tests are restated against build 139's semijoin, keyed read, marked axis and view read, in the select and axis items and run/service_test.rs, decision 17) | restated (21), new (1) |
    | Run | run/service_test.rs (19 restated: binding schema, conformance, contract timing, kinds, provider, fact and held rows, build/run/view use cases, payload rows) and the `service_test/<group>/test.rs` case tables (main's streaming, feeds and `kept_room` rows restated over the whole run); run/file_buffers value tests (the counters' rows counts only) | carried, restated |
-   | The run's promises | `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `keyed_read_matches_whole`, `view_lent_unmade_then_made_once`, `closure_read_through_its_adjacency`, `fill_once_per_relation_per_file`, `file_buffers_keep_their_tables_on_the_worker`, `crossings_per_kernel_run`, `one_path`, `run_enters_its_points` (run/service_test.rs); `groups_answer_as_the_tip`, `groups_hold_no_cell`, `groups_read_each_key_cell_once_per_insert_and_compare` (run/service_test.rs); the stops leaves (`stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `stops_leaf_order`, stops/service_test.rs); `kernel_refuses_a_step_it_did_not_prepare` (kernels/service_test.rs); `inputs_in_written_order` (operator_catalog/service_test.rs), `text_maker_refused_as_a_test` (compare/service_test.rs), `first_ask_records_as_build_139`, `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `cross_file_phase_makes_no_view_and_marks_constants`, `kind_and_field_words_come_from_plan_inputs` (run/service_test.rs), `request_ended_clears_the_constant_memo` (run/service_test.rs), `empty_prepared_program_reads_empty` (prepare/service_test.rs), `unsupported_render_keeps_its_reason` (render_syntax/item_test.rs) | new (30) |
+   | The run's promises | `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `keyed_read_matches_whole`, `view_lent_unmade_then_made_once`, `closure_read_through_its_adjacency`, `fill_once_per_relation_per_file`, `file_buffers_keep_their_tables_on_the_worker`, `crossings_per_kernel_run`, `one_path`, `run_enters_its_points` (run/service_test.rs); `groups_answer_as_the_tip`, `groups_hold_no_cell`, `groups_read_each_key_cell_once_per_insert_and_compare` (run/service_test.rs); the stops leaves (`stops_kinds_absent`, `file_path_mismatch_stops_only_the_open_file`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `stops_leaf_order`, stops/service_test.rs); `kernel_refuses_a_step_it_did_not_prepare` (kernels/service_test.rs); `inputs_in_written_order` (operator_catalog/service_test.rs), `text_maker_refused_as_a_test` (compare/service_test.rs), `first_ask_records_as_build_139`, `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `cross_file_phase_makes_no_view_and_marks_constants`, `kind_and_field_words_come_from_plan_inputs` (run/service_test.rs), `request_ended_clears_the_constant_memo` (run/service_test.rs), `empty_prepared_program_reads_empty` (prepare/service_test.rs), `unsupported_render_keeps_its_reason` (render_syntax/item_test.rs) | new (30) |
    | Run with local inputs and resources | `run_reads_input_rows`, `run_renders_in_order` (run/service_test.rs) | new (2) |
    | Swapped parts | `swapped_kernel_answers_its_operator` (kernels/service_test.rs), `proceeding_stops_keep_findings` (stops/service_test.rs) | new (2) |
    | Points | `operators_enters_every_point` (tests/suites/run/contract.rs, the services over `LocalInstruments`) | new |
@@ -581,7 +581,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | Entry | What it holds |
    |---|---|
    | `crate-operators` | `idiomatic.arch/crate`, package idiomatic-sh-ryo-operators, library ryo_operators; tm-entries.md:116 |
-   | `domain-operators` | `idiomatic.arch/domain@0.2.2`; tm-entries.md:117 |
+   | `domain-operators` | `idiomatic.arch/domain@0.2.6`; tm-entries.md:117 |
    | `internal-package-allowlist` | for operators' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-measure"]` (tm-entries.md:60) |
    | `operator-meaning-once` | re-point of line 69: calls `OperatorCall::*`; tm-entries.md:61 |
    | `item-fixtures` | re-point of line 62 |
@@ -633,7 +633,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 | H4 | Minimal surface | Check the signature and moved-consumer inventory in qa.md against api.txt. Each retained declaration has a caller or forms part of a used signature or port case. | Builder |
 | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/operators` prints nothing | Builder |
 | I2 | moves.tsv covers every file; sources real | every one of the 883 rows done as step 2 | Builder |
-| I3 | tests.tsv carries every old test or says why; direct tests for this crate's implementations | step 5: 270 rows; `run_reads_input_rows`, `run_renders_in_order` | Builder |
+| I3 | tests.tsv carries every old test or says why; direct tests for this crate's implementations | step 5: 339 rows; `run_reads_input_rows`, `run_renders_in_order` | Builder |
 | I4 | every DONE WHEN command runs as written with its expected result | section 5: values and absolute paths, no `REV` or `OUTDIR` | Builder |
 | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` | Builder |
 | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
@@ -766,10 +766,10 @@ cargo public-api --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-opera
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row whose destination is in the crate passes against the real crates | see I1 below | reconcile cargo test -- --list with each destination and case table in tests.tsv; fail on a missing case before running every row by name (270 rows: 54 carried, 167 restated, 48 new, 1 dropped); none ignored; the 11 compile_fail doctests fail to compile |
+| I1 | every tests.tsv row whose destination is in the crate passes against the real crates | see I1 below | reconcile cargo test -- --list with each destination and case table in tests.tsv; fail on a missing case before running every row by name (339 rows: 69 carried, 211 restated, 55 new, 4 dropped); none ignored; the 11 compile_fail doctests fail to compile |
 | I2 | allocations do not grow with the cell count N | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocations -- --test-threads=1` | exact warm dhat counts equal at N and 4N; 1,000 and 100,000 cases pass |
 | I3 | the bench builds against the listing | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --bench performance --no-run` | exits 0 |
-| I4 | the crate imports exactly what its sheet says | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints the six package names prefixed with idiomatic-sh-ryo- in sorted order |
+| I4 | the crate imports exactly what its sheet says | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --edges normal --depth 1 --prefix none \| awk '/^idiomatic-/{print $1}' \| sort -u` | prints idiomatic-instrumentation and idiomatic-sh-ryo-{operators,relations,symbols,table,tree} |
 | I5 | no switch, text dispatch or old fallback is left | see I5 below | prints nothing |
 | I6 | no domain trait is held as `dyn` | see I6 below | prints nothing |
 | I7 | Tastemaker passes on the crate | `tm check crates/ryo` | passes the step 8 entries with no new violation |

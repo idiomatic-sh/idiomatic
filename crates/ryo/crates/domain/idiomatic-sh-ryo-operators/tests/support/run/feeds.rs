@@ -1,0 +1,357 @@
+//! Logical programs and physical rows of the original fed and combined cases.
+#![cfg(test)]
+use crate::test_streams::{capture, equals, extend, join, node, number, project, relation};
+use crate::test_tables::TestTable;
+use crate::test_worker::{self, Work};
+use crate::{OperatorCall as Call, PlanConstant, PlanInput};
+use instrumentation::recording::Recorder;
+use ryo_symbols::Intern as _;
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
+fn name(value: &str) -> ColumnName {
+    value.to_owned().into()
+}
+pub(crate) fn names(columns: &[&str]) -> Vec<ColumnName> {
+    columns.iter().map(|x| name(x)).collect()
+}
+fn fields(columns: &[(&str, CellKind)]) -> Shape {
+    Shape::from(
+        columns
+            .iter()
+            .map(|&(n, kind)| ShapeColumn {
+                name: name(n),
+                kind,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+pub(crate) fn one(call: Call) -> (Call, Vec<PlanInput<'static>>) {
+    (call, vec![relation()])
+}
+fn from(call: Call, n: u32) -> (Call, Vec<PlanInput<'static>>) {
+    (call, vec![node(n)])
+}
+fn union() -> Call {
+    Call::Union(crate::UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+    })
+}
+fn anti(keys: &[&str]) -> Call {
+    Call::Antijoin(crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: names(keys),
+        right_on: names(keys),
+    })
+}
+/// The second join of the original case program filters the right-hand kind.
+fn filtered_join() -> Call {
+    let Call::Select(mut args) = join(
+        "name",
+        "name",
+        &[("name", "l", "name"), ("right", "r", "id")],
+    ) else {
+        panic!("expected the registered operator shape")
+    };
+    let crate::RowCondition::Tested(pair) = args.condition else {
+        panic!("expected the registered operator shape")
+    };
+    let predicate = crate::PlanExpression::Compare(crate::RowComparison {
+        comparator: crate::Comparator::Equal,
+        left: Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
+            alias: crate::SourceAlias::Written("r".to_owned().into()),
+            column: name("refinement"),
+        })),
+        right: Box::new(crate::test_streams::literal("other")),
+    });
+    args.condition = crate::RowCondition::Tested(
+        crate::PlanExpression::And(crate::ExpressionPair {
+            left: Box::new(crate::compare::service::expression(&pair).clone()),
+            right: Box::new(predicate),
+        })
+        .into(),
+    );
+    Call::Select(args)
+}
+/// Thirty operations of the archived text program, including the two readers of one node.
+/// Build 139 represents joins as two-source selects and resolves whole-kernel bindings by name.
+pub(crate) fn text_program() -> Steps {
+    let mut steps = relational_steps();
+    steps.extend(text_steps());
+    steps
+}
+
+fn relational_steps() -> Steps {
+    let set = || crate::SetArguments {
+        left: 0.into(),
+        right: 1.into(),
+        written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
+    };
+    let group = |keys: &[&str], distinct| {
+        Call::GroupCount(crate::GroupCountArguments {
+            from: 0.into(),
+            keys: names(keys),
+            count: name("count"),
+            distinct,
+        })
+    };
+    vec![
+        one(equals("name", "alpha")),
+        one(equals("name", "beta")),
+        from(project(&["name"]), 0),
+        from(project(&["name"]), 1),
+        (union(), vec![node(2), node(3)]),
+        (Call::Intersection(set()), vec![node(2), node(4)]),
+        (Call::Difference(set()), vec![node(4), node(2)]),
+        (anti(&["name"]), vec![relation(), node(1)]),
+        from(extend(vec![("seven", number(7))]), 2),
+        (
+            join("name", "name", &[("left", "l", "id"), ("right", "r", "id")]),
+            vec![node(0), relation()],
+        ),
+        (filtered_join(), vec![node(4), relation()]),
+        one(group(&["name"], crate::CountedRows::Every)),
+        one(group(&[], crate::CountedRows::Distinct(name("refinement")))),
+        one(Call::GroupDigest(crate::GroupDigestArguments {
+            from: 0.into(),
+            keys: names(&["name"]),
+            distinct: name("refinement"),
+            digest: name("digest"),
+            count: name("count"),
+        })),
+        one(Call::Closure(crate::EdgeArguments {
+            edges: 0.into(),
+            source: name("id"),
+            destination: name("kind"),
+            keys: crate::EdgeKeys::Unwritten,
+        })),
+        (
+            join("id", "id", &[("left", "l", "id"), ("right", "r", "kind")]),
+            vec![node(0), node(14)],
+        ),
+        (
+            Call::Axis(crate::AxisArguments {
+                from: 0.into(),
+                relation: 1.into(),
+                domain: 2.into(),
+                direction: crate::Direction::Parent,
+                exists: crate::ExistsMark::Unmarked,
+            }),
+            vec![node(0), relation(), relation()],
+        ),
+        (
+            Call::OrderedDfs(crate::OrderedDfsArguments {
+                from: 0.into(),
+                root: name("name"),
+                edges: 1.into(),
+                source: name("name"),
+                destination: name("name"),
+                order: name("count"),
+                edge: name("count"),
+                keys: vec![],
+                output: name("out"),
+            }),
+            vec![node(11), node(11)],
+        ),
+        one(Call::Cycles(crate::CyclesArguments {
+            edges: 0.into(),
+            source: name("id"),
+            destination: name("kind"),
+        })),
+        (equals("kind", "word"), vec![PlanInput::Relation(1.into())]),
+    ]
+}
+
+fn text_steps() -> Steps {
+    let Call::Capture(mut captures) = capture() else {
+        panic!("expected the registered operator shape")
+    };
+    captures.pattern = "{x}".to_owned().into();
+    captures.captures = names(&["x"]);
+    vec![
+        one(Call::Capture(captures)),
+        one(Call::Rank(crate::RankArguments {
+            from: 0.into(),
+            column: name("name"),
+            sets: PlanConstant::Absent,
+            output: name("rank"),
+        })),
+        one(Call::Replace(crate::ReplaceArguments {
+            from: 0.into(),
+            text: name("name"),
+            pattern: "a".to_owned().into(),
+            replacement: "b".to_owned().into(),
+            output: name("replaced"),
+        })),
+        (
+            Call::OrderedMatch(crate::OrderedMatchArguments {
+                left: 0.into(),
+                right: 1.into(),
+                left_on: names(&["name"]),
+                right_on: names(&["name"]),
+                left_order: name("id"),
+                right_order: name("id"),
+                output: vec![],
+            }),
+            vec![relation(), relation()],
+        ),
+        one(Call::Words(crate::WordsArguments {
+            from: 0.into(),
+            text: name("name"),
+            word: name("word"),
+        })),
+        one(crate::test_streams::between()),
+        one(Call::SourceMatches(crate::SourceMatchesArguments {
+            from: 0.into(),
+            span: name("span"),
+            base_line: crate::OptionalColumn::Unwritten,
+            pattern: "a".to_owned().into(),
+            output: name("at"),
+            line_output: crate::OptionalColumn::Unwritten,
+            capture: crate::OptionalColumn::Unwritten,
+            capture_output: crate::OptionalColumn::Unwritten,
+            capture_text_output: crate::OptionalColumn::Unwritten,
+            capture_line_output: crate::OptionalColumn::Unwritten,
+            capture_texts: vec![],
+        })),
+        one(Call::RenderSyntax(crate::RenderSyntaxArguments {
+            from: 0.into(),
+            node: name("id"),
+            context: "positional-argument".to_owned().into(),
+            output: name("rendered"),
+        })),
+        one(Call::FitsRendered(crate::FitsRenderedArguments {
+            from: 0.into(),
+            texts: names(&["name"]),
+            literals: vec![String::new().into(), String::new().into()],
+            span: name("span"),
+            max_line: 80.into(),
+            tab_width: 4.into(),
+        })),
+        one(Call::SpanBounds(crate::SpanBoundsArguments {
+            from: 0.into(),
+            span: name("span"),
+            start_output: name("start"),
+            end_output: name("end"),
+        })),
+    ]
+}
+/// Physical byte/cell fixtures from the three-row fed case or six-row combined case, with small tree and ordered edges.
+pub(crate) fn prepared(steps: &Steps, spellings: &[&str], recorder: Recorder) -> Work<Recorder> {
+    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut id = |word: &str| u64::from(u32::from(dict.intern(word.as_bytes().into())));
+    let defs = spellings
+        .iter()
+        .enumerate()
+        .map(|(idx, spelling)| {
+            let i = u64::try_from(idx).unwrap();
+            let w = id(spelling);
+            [i, w, w, w, i, 0, 1]
+        })
+        .collect::<Vec<_>>();
+    let shapes = [
+        fields(&[
+            ("id", CellKind::Node),
+            ("kind", CellKind::Symbol),
+            ("refinement", CellKind::Symbol),
+            ("name", CellKind::Symbol),
+            ("owner", CellKind::Node),
+            ("file", CellKind::File),
+            ("span", CellKind::Span),
+        ]),
+        fields(&[
+            ("id", CellKind::Node),
+            ("kind", CellKind::Symbol),
+            ("name", CellKind::Symbol),
+            ("file", CellKind::File),
+            ("span", CellKind::Span),
+        ]),
+        fields(&[
+            ("parent", CellKind::Node),
+            ("child", CellKind::Node),
+            ("ordinal", CellKind::Number),
+            ("field", CellKind::Symbol),
+            ("file", CellKind::File),
+        ]),
+    ];
+    let empty = id("");
+    let field = id("kind");
+    let tree = [
+        [0, id("file"), empty, 0, 3],
+        [1, id("word"), id("a"), 0, 1],
+        [2, id("other"), id("b"), 0, (1_u64 << 32_u32) | 2],
+        [3, id("word"), id("c"), 0, (2_u64 << 32_u32) | 3],
+    ];
+    let edges: Vec<[u64; 5]> = if spellings.len() == 3 {
+        vec![
+            [0, 1, 0, field, 0],
+            [0, 2, 1, field, 0],
+            [0, 3, 2, field, 0],
+        ]
+    } else {
+        [
+            (1, 2, 0),
+            (1, 3, 2),
+            (1, 4, 2),
+            (1, 5, 1),
+            (6, 7, 5),
+            (8, 9, 3),
+            (8, 10, 3),
+            (8, 11, 4),
+        ]
+        .map(|(parent, child, ordinal)| [parent, child, ordinal, field, 0])
+        .to_vec()
+    };
+    let tables = vec![
+        TestTable::from_rows(
+            &shapes[0],
+            &defs.iter().map(<[_; 7]>::as_slice).collect::<Vec<_>>(),
+        ),
+        TestTable::from_rows(&shapes[1], &tree.each_ref().map(<[_; 5]>::as_slice)),
+        TestTable::from_rows(
+            &shapes[2],
+            &edges.iter().map(<[_; 5]>::as_slice).collect::<Vec<_>>(),
+        ),
+    ];
+    let refs = steps
+        .iter()
+        .map(|(call, inputs)| (call, inputs.as_slice()))
+        .collect::<Vec<_>>();
+    let mut work = test_worker::using_dictionary(&refs, &shapes, tables, recorder, dict).unwrap();
+    work.context.bytes = b"abc".to_vec();
+    work
+}
+pub(crate) fn ordered(first: u32, greater: bool, edges: PlanInput<'static>) -> Steps {
+    use crate::test_streams::{column, select};
+    let pred = crate::PlanExpression::Compare(crate::RowComparison {
+        comparator: if greater {
+            crate::Comparator::Greater
+        } else {
+            crate::Comparator::Less
+        },
+        left: Box::new(column("ordinal")),
+        right: Box::new(column("other")),
+    });
+    vec![
+        (
+            join(
+                "parent",
+                "parent",
+                &[
+                    ("parent", "l", "parent"),
+                    ("child", "l", "child"),
+                    ("ordinal", "l", "ordinal"),
+                    ("other", "r", "ordinal"),
+                ],
+            ),
+            vec![edges, edges],
+        ),
+        from(select(pred), first),
+        from(project(&["parent", "child", "ordinal"]), first + 1),
+        (
+            anti(&["parent", "child", "ordinal"]),
+            vec![edges, node(first + 2)],
+        ),
+    ]
+}

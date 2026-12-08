@@ -1,0 +1,96 @@
+corpus_matrix = true
+project = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+file = "src/vs/editor/common/model/textModel.ts"
+file_sha256 = "2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image = "vec_ts"
+reference_image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
+reference_findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
+selected_rules = 96
+workers = 1
+workload = "Certified VS Code Oxlint request restricted to src/vs/editor/common/model/textModel.ts, with the pack's default query modules."
+producer = "The build-139 executor emits selected column names, zero-based source column ordinals, raw column-major u64 words and distinct outputs after executing project and union."
+projection = "Build 139 nonempty projection dropping id and deduplicating file rows (5 id/file inputs -> 1 distinct file row)."
+union = "Build 139 two-input union over parent/child edges (112 + 4 inputs -> 116 distinct rows in first-encounter order)."
+schema = "Each JSON object has project and union members. Project has one source and its output projection. Union has an ordered list of sources with a projection per source. Expected contains the original output names, columns and logical row count for each operation."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "35010d1342e3963fcb66fca4f549e9e88e3bed30f43cc19c431abbcf33a99939"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
+
+[operations]
+catalog-project-shape = 1
+prepare-union = 1
+stop-project = 1
+project = 1
+union = 1
+
+[[points]]
+operation = "project"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "project"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "project"
+point = "operators.kernel.project"
+calls = 1
+counts = { rows_in = 5, rows_out = 1 }
+
+[[points]]
+operation = "union"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 116 }
+
+[[points]]
+operation = "union"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "union"
+point = "operators.kernel.union"
+calls = 1
+counts = { rows_in = 116, rows_out = 116 }
+
+[[points]]
+operation = "catalog-project-shape"
+point = "operators.catalog.shape"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "prepare-union"
+point = "operators.prepare"
+calls = 1
+counts = { rows_in = 1, rows_out = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "operators.prepare.union"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "stop-project"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }

@@ -1,0 +1,96 @@
+corpus_matrix = true
+project = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+file = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+file_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image = "vec"
+reference_image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+reference_findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
+selected_rules = 413
+workers = 1
+workload = "Certified Dagster Ruff request restricted to sql_event_log.py, with the pack's default query modules."
+producer = "The build-139 executor emits selected column names, zero-based source column ordinals, raw column-major u64 words and distinct outputs after executing project and union."
+projection = "Build 139 nonempty projection dropping a column and merging duplicate rows (18 loop/file/element inputs -> 9 distinct loop/file rows)."
+union = "Build 139 two-input union over binding/file (3 + 4 inputs -> 5 distinct rows in first-encounter order)."
+schema = "Each JSON object has project and union members. Project has one source and its output projection. Union has an ordered list of sources with a projection per source. Expected contains the original output names, columns and logical row count for each operation."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "f87fe71550b482d54ddf8f6cb57986416e0f3c866fb83eaeaf876cfe9dd38d87"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
+
+[operations]
+catalog-project-shape = 1
+prepare-union = 1
+stop-project = 1
+project = 1
+union = 1
+
+[[points]]
+operation = "project"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 9 }
+
+[[points]]
+operation = "project"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "project"
+point = "operators.kernel.project"
+calls = 1
+counts = { rows_in = 18, rows_out = 9 }
+
+[[points]]
+operation = "union"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 5 }
+
+[[points]]
+operation = "union"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "union"
+point = "operators.kernel.union"
+calls = 1
+counts = { rows_in = 7, rows_out = 5 }
+
+[[points]]
+operation = "catalog-project-shape"
+point = "operators.catalog.shape"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "prepare-union"
+point = "operators.prepare"
+calls = 1
+counts = { rows_in = 1, rows_out = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "operators.prepare.union"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "stop-project"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }

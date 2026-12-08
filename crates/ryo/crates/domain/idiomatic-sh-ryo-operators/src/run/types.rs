@@ -1,0 +1,225 @@
+//! Input refusal and rendering details returned by the worker.
+
+pub use crate::operator_catalog::errors::{
+    FillMessage, RenderContext, RenderReason, WithheldInput,
+};
+
+/// Worker counters across operator evaluations.
+#[derive(Clone, Copy, Debug)]
+pub struct RunCounts {
+    /// Number of step executions.
+    pub step_runs: StepCount,
+    /// Number of node tables made.
+    pub nodes_made: StepCount,
+}
+
+/// Storage responsibility of a materialized result in the worker.
+#[derive(Debug)]
+pub(crate) enum TableHandle<T> {
+    /// The worker may return its table to the store.
+    Owned(T),
+    /// A provider or another node retains the original table.
+    Lent(T),
+}
+
+/// Number of step runs or completed node materializations observed by a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StepCount(u64);
+impl From<u64> for StepCount {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+impl From<StepCount> for u64 {
+    fn from(value: StepCount) -> Self {
+        value.0
+    }
+}
+
+/// A node's rows in a file's buffers.
+pub enum NodeRows<'b, S: ryo_table::Tables + 'b> {
+    /// The node was not run in this file, or its rows were released.
+    Absent,
+    /// The node was determined to have no rows.
+    Empty,
+    /// The node was run and its rows are held.
+    Materialized(S::Reader<'b>),
+}
+
+/// Ownership state of a worker result table.
+#[derive(Debug)]
+pub enum NodeTable<T> {
+    /// No result is retained for this node.
+    Absent,
+    /// The node was determined to have no rows.
+    Empty,
+    /// The store owns a completed result table.
+    Materialized(T),
+}
+
+/// Distinguishes the per-file and cross-file phases.
+#[derive(Debug)]
+pub enum RunPhase<'a> {
+    /// The worker is evaluating rows for this open file.
+    File(ryo_table::CellWord),
+    /// All file handoffs are available.
+    AfterLastFile(AdmittedSubjects<'a>),
+}
+
+/// Subjects admitted by the cross-file owner.
+#[derive(Debug)]
+pub struct AdmittedSubjects<'a>(pub &'a [ryo_table::CellWord]);
+
+/// Field words supplied for the current traversal.
+#[derive(Debug)]
+pub enum FieldWords<'a> {
+    /// Words common to all files.
+    Fixed(&'a [ryo_table::CellWord]),
+    /// Field words allocated in the current file dictionary.
+    File(&'a [ryo_table::CellWord]),
+}
+
+/// Native coverage of a catalog relation.
+#[derive(Clone, Copy, Debug)]
+pub enum NativeExtent {
+    /// The caller supplies an ordinary filled table.
+    Filled,
+    /// Only elements owned by this file.
+    Own,
+    /// All elements in the tree.
+    Whole,
+}
+
+/// Whether this node kind carries source text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub enum TextCarriage {
+    /// The node retains its text.
+    Carries,
+    /// The node omits text.
+    Omitted,
+}
+
+/// Result of asking the engine for a fact table.
+#[derive(Debug)]
+pub enum FactRows<R> {
+    /// Borrowed fact rows.
+    Lent(R),
+    /// Original error from the relation provider.
+    Refused(crate::operator_catalog::errors::OperatorFault),
+}
+
+/// Result of reading a held cross-file input.
+#[derive(Debug)]
+pub enum HeldRows<R> {
+    /// The caller supplied the table.
+    Held(R),
+    /// The caller withheld this input.
+    Withheld(WithheldInput),
+}
+
+/// One worker's tables, request memo and retained per-node shape preparation.
+pub struct FileBuffers<S: ryo_table::Tables>(WorkerStorage<S>);
+
+/// Whether this request requires a complete result for the node.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Retention {
+    /// A single consumer may read only selected rows.
+    Unrestricted,
+    /// The node must retain its whole output for another consumer.
+    Complete,
+}
+
+/// Whether this worker has counted this node before, including earlier files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Materialization {
+    /// No prior evaluation counted this node.
+    Unseen,
+    /// A previous evaluation counted its first materialization.
+    Counted,
+}
+
+/// Temporary copy when source bytes and dictionary need overlapping access to one resource.
+#[derive(Default)]
+pub(crate) struct SourceSpelling(pub Vec<u8>);
+
+/// A source projection whose physical schema is fixed by the prepared plan.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SourceSlot {
+    /// Logical consumer that declares this source.
+    pub node: crate::prepare::concepts::steps::types::PlanNodeId,
+    /// Ordinal in the consumer's ordered source list.
+    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+}
+
+/// Output and input projections may have different names, kinds and column counts.
+#[derive(Clone, Copy)]
+pub(crate) enum WriterSlot {
+    /// A node's declared output, also used by a Base forwarding its native source.
+    Output(crate::prepare::concepts::steps::types::PlanNodeId),
+    /// A projection in the consumer's declared input list.
+    Source(SourceSlot),
+}
+
+/// Table representation and scratch lent to the active worker operation.
+pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
+    /// Worker-owned representation and reusable table memory.
+    pub store: S,
+    /// Published tables for the open file.
+    pub frame: Vec<NodeTable<TableHandle<S::Table>>>,
+    /// Cached row-free stop answers by plan node.
+    pub known: Vec<Option<crate::stops::types::StopAnswer>>,
+    /// Relations populated for this file.
+    pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
+    /// Request-lifetime results kept across file transitions.
+    pub constants: Vec<NodeTable<TableHandle<S::Table>>>,
+    /// Nodes whose consumers require a full materialized result.
+    pub protected: Vec<Retention>,
+    /// Observable node and kernel execution totals.
+    pub counts: RunCounts,
+    /// Nodes counted as produced by this worker, across files.
+    pub made: Vec<Materialization>,
+    /// Worker-local forks of prepared matchers, retained between files.
+    pub steps: Vec<Option<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>>>,
+    /// Lazy byte offsets of physical line starts in this file.
+    pub lines: Vec<ryo_table::Count>,
+    /// Reusable physical source bytes for native text extraction.
+    pub spelling: SourceSpelling,
+    /// Project compares its column keys against the original rows.
+    pub projected: crate::run::concepts::row_groups::schema::DistinctRows,
+    /// Scratch row ordinals for indexed gathers.
+    pub numbers: Vec<ryo_table::RowNumber>,
+    /// Reusable finite-lattice evaluation scratch.
+    pub worklist: crate::operator_catalog::collections::operators::worklist::item::WorkQueue,
+    /// Reusable depth-first traversal scratch.
+    pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::item::Walk,
+    /// Worker-local adjacency and reachability scratch.
+    pub graph: crate::kernels::schema::GraphScratch,
+    /// Store-specific prepared writer schemas by plan node.
+    pub prepared: Vec<Option<S::Prepared>>,
+    /// Prepared input projections for this worker, retained across files.
+    pub sources: rustc_hash::FxHashMap<SourceSlot, S::Prepared>,
+    /// Kernel-owned input materializations awaiting release when their readers leave scope.
+    pub temporaries: Vec<S::Table>,
+}
+
+impl<S: ryo_table::Tables> From<WorkerStorage<S>> for FileBuffers<S> {
+    fn from(value: WorkerStorage<S>) -> Self {
+        Self(value)
+    }
+}
+
+impl<S: ryo_table::Tables> AsRef<WorkerStorage<S>> for FileBuffers<S> {
+    fn as_ref(&self) -> &WorkerStorage<S> {
+        &self.0
+    }
+}
+
+impl<S: ryo_table::Tables> AsMut<WorkerStorage<S>> for FileBuffers<S> {
+    fn as_mut(&mut self) -> &mut WorkerStorage<S> {
+        &mut self.0
+    }
+}
+
+pub use crate::run::concepts::resources::types::{
+    CapturePath, OpenFileBytes, RenderOutcome, RenderRequest,
+};

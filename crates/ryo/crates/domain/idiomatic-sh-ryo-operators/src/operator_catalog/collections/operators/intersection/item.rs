@@ -1,0 +1,19 @@
+//! Operations for intersection calls.
+use super::super::difference::item::SetArguments;
+use crate::operator_catalog::concepts::arguments::types::StepInputs;
+
+/// The input steps read by this call, in written order.
+pub(crate) fn inputs(arguments: &SetArguments) -> StepInputs {
+    StepInputs(arguments.written_inputs.0.clone())
+}
+
+use crate::OperatorFault;
+use crate::operator_catalog::concepts::columns::service::by_step;
+use ryo_table::Shape;
+/// Derive this operator’s output columns without reading any rows.
+pub(crate) fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
+}
+
+use crate::operator_catalog::collections::operators::difference::item::bind_recipe;
+item!(Intersection, SetArguments, bind_recipe);

@@ -1,0 +1,59 @@
+//! Historical scalar inputs retained against the selected build-139 executor.
+use crate::compare::service::{CompareService, holds};
+use crate::{Compare as _, Function, PredicateOutcome};
+use instrumentation::Off;
+
+#[test]
+fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
+    let compare = CompareService::new(Off);
+    for (label, left, right, expected) in [
+        (
+            "a_whole_number_precedes_its_text_successor",
+            "-1",
+            "0",
+            PredicateOutcome::Holds,
+        ),
+        (
+            "text_integers_beyond_float_precision_have_a_successor",
+            "9007199254740992",
+            "9007199254740993",
+            PredicateOutcome::Holds,
+        ),
+        (
+            "a_float_left_has_no_successor",
+            "1.0",
+            "2",
+            PredicateOutcome::Fails,
+        ),
+        (
+            "a_float_right_is_no_successor",
+            "1",
+            "2.0",
+            PredicateOutcome::Fails,
+        ),
+        (
+            "a_source_language_spelling_has_no_successor",
+            "0xff",
+            "256",
+            PredicateOutcome::Fails,
+        ),
+        (
+            "a_flag_has_no_successor",
+            "true",
+            "2",
+            PredicateOutcome::Fails,
+        ),
+        ("nan_is_no_successor", "1", "NaN", PredicateOutcome::Fails),
+    ] {
+        let bound = compare
+            .bind(Function::IntegerSuccessor, right.as_bytes().into())
+            .expect("captured literal binds");
+        let actual = holds(&bound, left.as_bytes().into());
+        crate::cases::check(
+            "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs",
+            label,
+            &expected,
+            &actual,
+        );
+    }
+}

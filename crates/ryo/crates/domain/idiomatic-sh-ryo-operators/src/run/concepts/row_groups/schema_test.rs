@@ -1,0 +1,157 @@
+//! The original equality and key cases, through stored postings and borrowed row keys.
+#![cfg(test)]
+use super::schema::{DistinctRows, Occurrence, clear, first, row_hash};
+use crate::{
+    OperatorFault, PlanInput, test_dispatch, test_streams, test_tables::TestTable, test_worker,
+};
+use instrumentation::Off;
+use ryo_table::{TableColumns as _, TableRead as _};
+use std::hash::Hasher as _;
+
+const EQUALITY: &str = "crates/ryo/crates/derived/src/domain/equality/service_test.rs";
+const KEYS: &str = "crates/ryo/crates/derived/src/domain/key/service_test.rs";
+#[test]
+fn posting_rows() {
+    let shape = test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[5], &[6], &[5]]);
+    let reader = table.reader();
+    let first_key = reader.rows_of(0.into(), 5.into()).0;
+    let second_key = reader.rows_of(0.into(), 6.into()).0;
+    let found = [first_key, second_key]
+        .map(|items| items.iter().copied().map(u32::from).collect::<Vec<_>>());
+    crate::cases::check(
+        EQUALITY,
+        "every_row_is_indexed_and_chained",
+        &[vec![0, 2], vec![1]],
+        &found,
+    );
+    let cols = [reader.column(0.into())];
+    let hashes = [0, 1, 2].map(|at| row_hash(&cols, at.into()).0);
+    assert_eq!(hashes[0], hashes[2]);
+    crate::cases::check(
+        EQUALITY,
+        "equal_keys_share_one_hash",
+        &2,
+        &hashes
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+    );
+    let grown = TestTable::from_rows(&shape, &[&[1], &[2], &[3], &[4]]);
+    let grown_reader = grown.reader();
+    let distinct_cols = [grown_reader.column(0.into())];
+    let mut scratch = DistinctRows::default();
+    for row in 0_u32..4 {
+        assert!(first(&mut scratch, &distinct_cols, row.into()) == Occurrence::First);
+    }
+    let capacity = scratch.0.capacity();
+    assert!(capacity >= 4);
+    clear(&mut scratch);
+    assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
+    crate::cases::check(
+        EQUALITY,
+        "a_recycled_index_keeps_the_capacity_it_grew",
+        &capacity,
+        &scratch.0.capacity(),
+    );
+}
+
+#[test]
+fn absent_column_is_refused() {
+    let shape = test_dispatch::numeric_shape(1);
+    let projection = test_streams::project(&["4"]);
+    let mut work = test_worker::restore(
+        &projection,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape),
+        vec![TestTable::from_rows(&shape, &[&[1]])],
+        Off,
+    )
+    .unwrap();
+    let Err(OperatorFault::NoColumnNamed { name, .. }) = test_worker::execute(&mut work) else {
+        panic!("missing column must refuse before scanning")
+    };
+    crate::cases::check(
+        EQUALITY,
+        "a_column_the_rows_lack_is_refused",
+        &"4",
+        &name.as_ref(),
+    );
+}
+
+#[test]
+fn word_keys() -> Result<(), OperatorFault> {
+    use ryo_table::ColumnRead as _;
+    let shape = test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[1]]);
+    let mut worker = test_worker::restore(
+        &test_streams::extend(vec![("signed", test_streams::number(-1))]),
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        vec![table],
+        Off,
+    )?;
+    let crate::NodeTable::Materialized(output) = test_worker::execute(&mut worker)? else {
+        panic!("expected extended table")
+    };
+    let extended = output.reader();
+    let signed = extended.column(1.into()).at(0.into());
+    crate::cases::check(
+        KEYS,
+        "a_negative_number_is_its_twos_complement_word",
+        &u64::MAX,
+        &u64::from(signed),
+    );
+    let one = || crate::compare::types::Scalar::Value(ryo_table::CellKind::Number, 1.into());
+    let equal = crate::compare::types::Scalar::Compare(
+        crate::Comparator::Equal,
+        Box::new(one()),
+        Box::new(one()),
+    );
+    let raised = crate::compare::schema::projected(
+        &equal,
+        &[vec![extended.column(0.into())]],
+        &[0.into()],
+        &mut worker.context,
+        &crate::CompareService::new(Off),
+    )?;
+    crate::cases::check(
+        KEYS,
+        "a_raised_flag_is_the_word_one",
+        &1,
+        &u64::from(raised),
+    );
+    let row = TestTable::from_rows(&test_dispatch::numeric_shape(2), &[&[4, u64::from(raised)]]);
+    let view = row.reader();
+    let number = view.column(0.into());
+    let flag = view.column(1.into());
+    let mut standard = rustc_hash::FxHasher::default();
+    standard.write_u64(1);
+    crate::cases::check(
+        KEYS,
+        "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
+        &standard.finish(),
+        &row_hash(&[flag], 0.into()).0,
+    );
+    let all = crate::kernels::concepts::columns::schema::all_columns(&view)?;
+    crate::cases::check(
+        KEYS,
+        "a_whole_row_hashes_as_all_of_its_columns",
+        &row_hash(&all, 0.into()).0,
+        &row_hash(&[number, flag], 0.into()).0,
+    );
+    // A zero-width key has no words. A present all-ones word remains distinct from zero.
+    let empty = &all[..0];
+    let zero = ryo_table::row_lookup::service::key_of(std::iter::empty());
+    assert_ne!(
+        u64::from(zero),
+        u64::from(ryo_table::row_lookup::service::key_of([signed].into_iter()))
+    );
+    crate::cases::check(
+        KEYS,
+        "an_absent_cell_hashes_as_the_zero_word",
+        &0,
+        &row_hash(empty, 0.into()).0,
+    );
+    Ok(())
+}

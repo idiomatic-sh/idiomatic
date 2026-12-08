@@ -1,0 +1,88 @@
+//! Arguments of the group-count operator.
+use crate::operator_catalog::concepts::arguments::types::CountedRows;
+use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::prepare::concepts::steps::types::StepNumber;
+use crate::run::concepts::row_groups::schema as groups;
+
+/// `group-count`: one row per key, with how many rows (or distinct values of a column) it has.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GroupCountArguments {
+    /// The rows counted.
+    pub from: StepNumber,
+    /// The key columns.
+    pub keys: Vec<ryo_table::ColumnName>,
+    /// The column the count is written to.
+    pub count: ryo_table::ColumnName,
+    /// What is counted.
+    pub distinct: CountedRows,
+}
+
+/// The input steps read by this call, in written order.
+pub(crate) fn inputs(arguments: &GroupCountArguments) -> StepInputs {
+    StepInputs(vec![arguments.from])
+}
+
+use crate::operator_catalog::concepts::columns::service::{field, first, pick};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::row_groups::schema::Groups;
+use ryo_table::{CellKind, Shape};
+/// Derive this operator’s output columns without reading any rows.
+pub(crate) fn shape(
+    arguments: &GroupCountArguments,
+    shapes: &[&Shape],
+) -> Result<Shape, OperatorFault> {
+    let mut output = pick(first(shapes)?, &arguments.keys)?;
+    output.push(field(&arguments.count, CellKind::Number));
+    Ok(output.into())
+}
+
+/// Count in first-encounter group order, optionally counting distinct raw values.
+pub(crate) fn run(
+    source: &impl ryo_table::TableColumns,
+    shape: &Shape,
+    arguments: &GroupCountArguments,
+    writer: &mut impl ryo_table::TableWrite,
+) -> Result<(), OperatorFault> {
+    use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+    let columns = ordinals(shape, &arguments.keys)?;
+    let keys = cursors(source, &columns);
+    let distinct = match &arguments.distinct {
+        CountedRows::Every => None,
+        CountedRows::Distinct(name) => Some(source.column(ordinal(shape, name)?)),
+    };
+    let mut groups = Groups::<usize>::default();
+    let mut distinct_rows = Groups::<()>::default();
+    let mut distinct_keys = keys.clone();
+    if let Some(value) = distinct {
+        distinct_keys.push(value);
+    }
+    let mut distinct_count = 0;
+    for index in row_numbers(source.rows())? {
+        if distinct.is_some() {
+            let group = groups::position(&mut distinct_rows, &distinct_keys, index);
+            if group.0 < distinct_count {
+                continue;
+            }
+            distinct_count += 1;
+        }
+        let group = groups::position(&mut groups, &keys, index);
+        *groups::data(&mut groups, group)? += 1;
+    }
+    for groups::Group {
+        first,
+        value: count,
+    } in groups::ordered(groups)
+    {
+        groups::write_numbers(
+            source,
+            first,
+            &columns,
+            &keys,
+            &[groups::count_word(count.into())],
+            writer,
+        );
+    }
+    Ok(())
+}
+
+item!(GroupCount, GroupCountArguments);

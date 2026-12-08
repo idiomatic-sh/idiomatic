@@ -1,0 +1,16 @@
+//! Complete-row membership with repeated keys and encounter-order output.
+#[test]
+fn difference_case_table() -> Result<(), crate::OperatorFault> {
+    let call = crate::OperatorCall::Difference(crate::SetArguments {
+        left: 0.into(),
+        right: 1.into(),
+        written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
+    });
+    let input: &[&[u64]] = &[&[2, 0], &[1, 0], &[1, 0], &[1, 3], &[2, 3], &[2, 0]];
+    let members: &[&[u64]] = &[&[2, 3], &[1, 0], &[1, 0]];
+    assert_eq!(
+        crate::test_dispatch::hosted_rowset(&call, &[(2, input), (2, members)])?,
+        vec![vec![2, 0], vec![1, 3]]
+    );
+    Ok(())
+}

@@ -1,0 +1,242 @@
+//! The original six admission operations with independently declared schemas and real worker inputs.
+#![cfg(test)]
+use crate::{builder as test_worker, tables::TestTable};
+use instrumentation::Off;
+use ryo_operators::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _};
+use ryo_relations::catalog::types::Relation;
+use ryo_table::{CellKind, Shape, table::service::columns};
+
+pub(crate) const ORIGINAL: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/admission_order/test.rs";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Select,
+    Project,
+    Join,
+    Union,
+    Intersection,
+    Difference,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Supply {
+    Present,
+    MissingLeft,
+    MissingRight,
+}
+
+pub(crate) fn call(kind: Kind, invalid: bool) -> OperatorCall {
+    let source = |step: usize, word: &str| ops::SelectSource {
+        step: step.into(),
+        alias: ops::SourceAlias::Written(word.to_owned().into()),
+    };
+    let col = |alias: &str, name: &str| ops::SelectItem {
+        name: alias.to_owned().into(),
+        value: ops::PlanExpression::Column(ops::ExpressionColumn {
+            alias: ops::SourceAlias::Written(alias.to_owned().into()),
+            column: name.to_owned().into(),
+        }),
+    };
+    let name = if invalid { "99" } else { "id" };
+    match kind {
+        Kind::Project => OperatorCall::Project(ops::ProjectArguments {
+            from: 0.into(),
+            columns: vec![name.to_owned().into()],
+        }),
+        Kind::Join | Kind::Select => {
+            let mut sources = vec![source(0, "lhs")];
+            let mut items = vec![col("lhs", name)];
+            if kind == Kind::Join {
+                sources.push(source(1, "rhs"));
+                items.push(col("rhs", "occurrence"));
+            }
+            OperatorCall::Select(ops::SelectArguments {
+                sources,
+                columns: ops::SelectedColumns::Items(items.into()),
+                condition: ops::RowCondition::Every,
+                probe: ops::ProbeMark::Unmarked,
+                count: ops::CountMark::Unmarked,
+            })
+        }
+        Kind::Union => OperatorCall::Union(ops::UnionArguments {
+            left: 0.into(),
+            right: 1.into(),
+        }),
+        Kind::Intersection | Kind::Difference => {
+            let args = ops::SetArguments {
+                left: 0.into(),
+                right: 1.into(),
+                written_inputs: ops::StepInputs(vec![0.into(), 1.into()]),
+            };
+            if kind == Kind::Intersection {
+                OperatorCall::Intersection(args)
+            } else {
+                OperatorCall::Difference(args)
+            }
+        }
+    }
+}
+pub(crate) fn relations(kind: Kind, invalid: bool) -> Vec<Relation> {
+    let mut result = vec![Relation::Function];
+    if !matches!(kind, Kind::Select | Kind::Project) {
+        result.push(if invalid || kind == Kind::Join {
+            Relation::Resolves
+        } else {
+            Relation::Function
+        });
+    }
+    result
+}
+fn sources(relations: &[Relation]) -> Vec<PlanInput<'static>> {
+    relations
+        .iter()
+        .map(|relation| PlanInput::Relation(u32::from(*relation == Relation::Resolves).into()))
+        .collect()
+}
+
+pub(crate) fn admit(
+    operation: &OperatorCall,
+    relations: &[Relation],
+    supply: Supply,
+    shape: impl Fn(Relation) -> Shape,
+) -> Result<ops::PreparedProgram, OperatorFault> {
+    use ops::prepare::service;
+    let mut logical = service::logical_program();
+    let inputs = sources(relations);
+    for (relation, &input) in relations.iter().zip(&inputs) {
+        if !matches!(
+            (relation, supply),
+            (Relation::Function, Supply::MissingLeft) | (Relation::Resolves, Supply::MissingRight)
+        ) {
+            service::input(&mut logical, input, shape(*relation));
+        }
+    }
+    let node = service::node(
+        &mut logical,
+        ops::LogicalNode {
+            call: operation,
+            inputs: ops::PlanInputList(&inputs),
+            scope: ops::StepScope::PerFile,
+        },
+    );
+    service::emit(&mut logical, 7.into(), node, 0.into());
+    service::PrepareService::new(test_worker::kernels(Off), Off).prepare(
+        &logical,
+        &[],
+        &mut ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+    )
+}
+
+pub(crate) fn held_rows(
+    kind: Kind,
+    shape: impl Fn(Relation) -> Shape,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
+    let relations = relations(kind, false);
+    let operation = call(kind, false);
+    let plan = admit(&operation, &relations, Supply::Present, &shape)?;
+    assert!(ops::prepare::service::refused(&plan).is_empty());
+    let shapes = [shape(Relation::Function), shape(Relation::Resolves)];
+    let tables = shapes
+        .iter()
+        .map(|schema| {
+            let rows = [1, 2].map(|position| {
+                columns(schema)
+                    .iter()
+                    .map(|field| u64::from(field.kind == CellKind::Node) * position)
+                    .collect::<Vec<_>>()
+            });
+            TestTable::from_rows(schema, &rows.each_ref().map(Vec::as_slice))
+        })
+        .collect();
+    let inputs = sources(&relations);
+    let mut work = test_worker::restore_graph(&[(&operation, &inputs)], &shapes, tables, Off)?;
+    let result = test_worker::execute(&mut work)?;
+    match result {
+        ops::NodeTable::Materialized(table) => Ok(table.rows_as_words()),
+        ops::NodeTable::Empty => Ok(Vec::new()),
+        ops::NodeTable::Absent => Err(OperatorFault::NotRun),
+    }
+}
+
+/// Each original competing failure paired with the source availability which caused it.
+pub(crate) const REFUSALS: &[(&str, Kind, Supply)] = &[
+    (
+        "all_six_schema_first_layout_faults_precede_malformed_physical_populations",
+        Kind::Select,
+        Supply::Present,
+    ),
+    (
+        "a_projection_layout_fault_precedes_its_malformed_population",
+        Kind::Project,
+        Supply::Present,
+    ),
+    (
+        "a_join_layout_fault_precedes_its_malformed_populations",
+        Kind::Join,
+        Supply::Present,
+    ),
+    (
+        "a_union_shape_fault_precedes_its_malformed_populations",
+        Kind::Union,
+        Supply::Present,
+    ),
+    (
+        "an_intersection_shape_fault_precedes_its_malformed_populations",
+        Kind::Intersection,
+        Supply::Present,
+    ),
+    (
+        "a_difference_shape_fault_precedes_its_malformed_populations",
+        Kind::Difference,
+        Supply::Present,
+    ),
+    (
+        "actual_source_availability_faults_precede_local_static_layout",
+        Kind::Select,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_missing_left_source_precedes_a_projection_layout_fault",
+        Kind::Project,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_missing_left_source_precedes_a_join_layout_fault",
+        Kind::Join,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_missing_left_source_precedes_a_union_shape_fault",
+        Kind::Union,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_missing_left_source_precedes_an_intersection_shape_fault",
+        Kind::Intersection,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_missing_left_source_precedes_a_difference_shape_fault",
+        Kind::Difference,
+        Supply::MissingLeft,
+    ),
+    (
+        "a_declared_later_join_source_remains_authoritative",
+        Kind::Join,
+        Supply::MissingRight,
+    ),
+    (
+        "a_declared_later_union_source_remains_authoritative",
+        Kind::Union,
+        Supply::MissingRight,
+    ),
+    (
+        "a_declared_later_intersection_source_remains_authoritative",
+        Kind::Intersection,
+        Supply::MissingRight,
+    ),
+    (
+        "a_declared_later_difference_source_remains_authoritative",
+        Kind::Difference,
+        Supply::MissingRight,
+    ),
+];

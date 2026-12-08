@@ -97,8 +97,15 @@ include = ["crates/domain/idiomatic-sh-ryo-operators"]
 [specs.params]
 package = "idiomatic-sh-ryo-operators"
 library = "ryo_operators"
+folder = "domain"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
+
+[[specs]]
+alias = "operators-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-operators"]
 
 [[specs]]
 alias = "crate-ryoql"
@@ -161,14 +168,53 @@ file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabular
 description = "Declare the six term vocabularies and their shared interface."
 
 [[specs]]
+alias = "operator-items"
+spec = "idiomatic.arch/concept"
+include = ["crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators"]
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators.rs"
+description = "Declare the members and contract of this operator collection."
+
+[[specs]]
+alias = "function-items"
+spec = "idiomatic.arch/concept"
+include = ["crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions"]
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions.rs"
+description = "Declare the members and contract of this operator collection."
+
+[[specs]]
 alias = "domain-operators"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-operators"]
 [specs.params]
-local-contracts = []
-contracts = []
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+composed-services = [
+  { concept = "operator_catalog", owner = "OperatorCatalogService", contract = "OperatorCatalog", dependency = "instruments", environment = "", factory = "" },
+  { concept = "compare", owner = "CompareService", contract = "Compare", dependency = "instruments", environment = "", factory = "" },
+  { concept = "prepare", owner = "PrepareService", contract = "Prepare", dependency = "kernels", environment = "", factory = "" },
+  { concept = "prepare", owner = "PrepareService", contract = "Prepare", dependency = "instruments", environment = "", factory = "" },
+  { concept = "run", owner = "RunService", contract = "Run", dependency = "kernels", environment = "", factory = "" },
+  { concept = "run", owner = "RunService", contract = "Run", dependency = "stops", environment = "", factory = "" },
+  { concept = "run", owner = "RunService", contract = "Run", dependency = "instruments", environment = "", factory = "" },
+  { concept = "stops", owner = "StopsService", contract = "Stops", dependency = "instruments", environment = "", factory = "" },
+  { concept = "kernels", owner = "KernelsService", contract = "KernelPrepare", dependency = "compare", environment = "", factory = "with" },
+  { concept = "kernels", owner = "KernelsService", contract = "KernelPrepare", dependency = "instruments", environment = "", factory = "with" },
+  { concept = "kernels", owner = "KernelsService", contract = "Kernels", dependency = "compare", environment = "", factory = "with" },
+  { concept = "kernels", owner = "KernelsService", contract = "Kernels", dependency = "instruments", environment = "", factory = "with" },
+]
+services = []
+declarations = [
+  {concept = "operator_catalog", owner = "types", source = "collection", callback = "call_types", output = "OperatorCall"},
+]
+data-children = []
+trait-services = []
+collections = ["operators", "functions"]
+normal-packages = ["idiomatic-instrumentation", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -741,6 +787,20 @@ spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
 concept-roles = [
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/run/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs" },
 ]
 domain-shapes = [
   { package = "crates/domain/idiomatic-sh-ryo-ryoql", owner = "check/types.rs", name = "NamedRelationSchema", library = "ryo_ryoql", module = "crate::check::types" },
@@ -748,10 +808,89 @@ domain-shapes = [
   { package = "crates/domain/idiomatic-sh-ryo-programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "ryo_programs", module = "RuleRefusal" },
 ]
 migration-peers = [
+  { original = "crates/values/src/domain", replacement = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators" },
   { original = "crates/relations/src/domain", replacement = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies" },
 ]
 original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
 signed-forwarders = [
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/schema.rs", target = "collection", binding = "collection" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::errors::OperatorFault", binding = "OperatorFault" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", target = "crate::prepare::concepts::steps::types::StepNumber", binding = "StepNumber" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", target = "crate::prepare::concepts::steps::types::PlanNodeId", binding = "PlanNodeId" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", target = "crate::prepare::concepts::steps::types::RelationInput", binding = "RelationInput" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/interface.rs", target = "crate::kernels::concepts::binding::interface::KernelPrepare", binding = "KernelPrepare" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/types.rs", target = "crate::kernels::concepts::recipe::types::PreparedStep", binding = "PreparedStep" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/interface.rs", target = "crate::run::concepts::resources::interface::Resources", binding = "Resources" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/interface.rs", target = "crate::run::concepts::resources::interface::RenderRows", binding = "RenderRows" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::run::concepts::resources::types::CapturePath", binding = "CapturePath" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::run::concepts::resources::types::RenderRequest", binding = "RenderRequest" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::run::concepts::resources::types::RenderOutcome", binding = "RenderOutcome" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::run::concepts::resources::types::OpenFileBytes", binding = "OpenFileBytes" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs", target = "crate::run::concepts::resources::service::bytes", binding = "bytes" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs", target = "crate::run::concepts::resources::service::capture_path", binding = "capture_path" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::tokens::types::RegexReason", binding = "RegexReason" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::tokens::types::SourceOrdinal", binding = "SourceOrdinal" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::name::types::OperatorName", binding = "OperatorName" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::AsOfBound", binding = "AsOfBound" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::CaptureSeparator", binding = "CaptureSeparator" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::CapturedText", binding = "CapturedText" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::ConstantRow", binding = "ConstantRow" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::CountMark", binding = "CountMark" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::CountedRows", binding = "CountedRows" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::Direction", binding = "Direction" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::EdgeKeys", binding = "EdgeKeys" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::ExistsMark", binding = "ExistsMark" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::ExtendedValue", binding = "ExtendedValue" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::OptionalColumn", binding = "OptionalColumn" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::OrderComparison", binding = "OrderComparison" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::OrderKind", binding = "OrderKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::OutputColumn", binding = "OutputColumn" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::ParameterName", binding = "ParameterName" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::ProbeMark", binding = "ProbeMark" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::RowCondition", binding = "RowCondition" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::SelectItem", binding = "SelectItem" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::SelectSource", binding = "SelectSource" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::SelectedColumns", binding = "SelectedColumns" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::SharedItems", binding = "SharedItems" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::Side", binding = "Side" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::SortDirection", binding = "SortDirection" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "crate::operator_catalog::concepts::arguments::types::StepInputs", binding = "StepInputs" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::errors::RenderRefusal", binding = "RenderRefusal" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::operator_catalog::errors::FillMessage", binding = "FillMessage" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::operator_catalog::errors::RenderContext", binding = "RenderContext" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::operator_catalog::errors::RenderReason", binding = "RenderReason" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs", target = "crate::operator_catalog::errors::WithheldInput", binding = "WithheldInput" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::antijoin::item::AntijoinArguments", binding = "AntijoinArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::as_of::item::AsOfArguments", binding = "AsOfArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::axis::item::AxisArguments", binding = "AxisArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::capture::item::CaptureArguments", binding = "CaptureArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::closure::item::EdgeArguments", binding = "EdgeArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::cycles::item::CyclesArguments", binding = "CyclesArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::difference::item::SetArguments", binding = "SetArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::extend::item::ExtendArguments", binding = "ExtendArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::fits_rendered::item::FitsRenderedArguments", binding = "FitsRenderedArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::group_count::item::GroupCountArguments", binding = "GroupCountArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::group_digest::item::GroupDigestArguments", binding = "GroupDigestArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::group_min::item::GroupOrderArguments", binding = "GroupOrderArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::group_ordinal::item::GroupOrdinalArguments", binding = "GroupOrdinalArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::order::item::OrderArguments", binding = "OrderArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::ordered_dfs::item::OrderedDfsArguments", binding = "OrderedDfsArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::ordered_match::item::OrderedMatchArguments", binding = "OrderedMatchArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::prefixes::item::PrefixesArguments", binding = "PrefixesArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::project::item::ProjectArguments", binding = "ProjectArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::rank::item::RankArguments", binding = "RankArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::render_syntax::item::RenderSyntaxArguments", binding = "RenderSyntaxArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::replace::item::ReplaceArguments", binding = "ReplaceArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::rows::item::RowsArguments", binding = "RowsArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::rows::item::SharedRows", binding = "SharedRows" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::select::types::SelectArguments", binding = "SelectArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::source_matches::item::SourceMatchesArguments", binding = "SourceMatchesArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::span_between::item::SpanBetweenArguments", binding = "SpanBetweenArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::span_bounds::item::SpanBoundsArguments", binding = "SpanBoundsArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::subtree_class::item::SubtreeClassArguments", binding = "SubtreeClassArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::union::item::UnionArguments", binding = "UnionArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::words::item::WordsArguments", binding = "WordsArguments" },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs", target = "super::collections::operators::worklist::item::WorklistArguments", binding = "WorklistArguments" },
   { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::declaration_kind::item::DeclarationKind", binding = "DeclarationKind" },
   { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::declaration_kind::item::DeclarationKindIter", binding = "DeclarationKindIter" },
   { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::dependency_kind::item::DependencyKind", binding = "DependencyKind" },
@@ -768,6 +907,59 @@ signed-forwarders = [
   { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/interface.rs", target = "super::collections::vocabularies::interface::Term", binding = "Term" },
 ]
 native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/tables/fake.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/feeds.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/observed.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/dispatch.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/operations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/probes.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/streams.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"../tests/support/run/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"archive/sources/ordered-current.rs.in"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"archive/sources/ordered-study.rs.in"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"../tests/support/run/operations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"../tests/support/tables/fake.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/compare.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/kernels.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/operator_catalog.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/prepare.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/run.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/stops.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/program_demands.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/catalog_columns.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/worker_resources.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/glob_matching.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/glob_pattern.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/scalar_binding.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/program_binding.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/ordered_match_groups.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/select_execution.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/kernel_ordered_sets.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/kernel_select.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/kernel_traversal.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/kernel_unary.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/table_writers.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/run_evaluate.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/run_inputs.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/run_keyed.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/native_tables.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs", arguments = '"suites/native_keyed.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs", arguments = '"../../tests/support/run/admission.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs", arguments = '"support/run/graph_allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs", arguments = '"support/run/row_allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/suites/allocations.rs", arguments = '"run/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs", arguments = '"support/run/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs", arguments = '"support/tables/fake.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/suites/contracts.rs", arguments = '"run/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"support/run/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"support/tables/fake.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"support/run/operations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/bdd.rs", arguments = '"support/tables/fake.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-operators/tests/bdd.rs", arguments = '"support/run/builder.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/contracts.rs", arguments = '"catalog/contracts_suite.rs"' },
@@ -805,7 +997,9 @@ native-suite-modules = [
   { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"support/row_lookup/builder.rs"' },
 ]
 internal-crates = []
+immutable-path-files = ["crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/types.rs"]
 immutable-path-inputs = [
+  { source = "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/service.rs", types = "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/types.rs", factory = "capture_path", wrapper = "CapturePath", storage = "PathStorage" },
 ]
 test-contracts = [
   { path = "ryo_table::CellKind::Number" },
@@ -856,6 +1050,7 @@ test-contracts = [
   { path = "ryo_table::ShapeColumn" },
   { path = "ryo_table::StoredRead" },
   { path = "ryo_symbols::intern::service::layer" },
+  { path = "ryo_operators::operator_catalog::service::OperatorCatalogService" },
   { path = "ryo_relations::CatalogService" },
   { path = "ryo_table::CellWord" },
   { path = "ryo_table::ByteSpan" },
@@ -904,9 +1099,19 @@ test-contracts = [
   { path = "ryo::linter::cache::at" },
   { path = "ryo::linter::cache::memory_with" },
   { path = "ryo::linter::cache::at_with" },
+  { path = "ryo_operators::LogicalProgram" },
+  { path = "ryo_operators::OperatorFault" },
+  { path = "ryo_operators::PlanNodeId" },
+  { path = "ryo_operators::Prepare" },
+  { path = "ryo_operators::PreparedProgram" },
+  { path = "ryo_operators::RuleOrdinal" },
+  { path = "ryo_operators::StepNumber" },
+  { path = "ryo_operators::prepare::service::logical_program" },
   { path = "ryo_relations::KindVocabularies" },
   { path = "ryo_relations::TermsService" },
   { path = "ryo_symbols::intern::service::seeded" },
+  { path = "ryo_operators::CompareService" },
+  { path = "ryo_operators::OperatorCatalogService" },
   { path = "ryo_relations::CatalogService" },
   { path = "ryo_relations::DescriptionService" },
   { path = "ryo_relations::KindVocabulary" },
@@ -939,6 +1144,14 @@ allowed-paths = [
   "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/constants.rs",
   # Definitions of externally observed tree point names and fallback diagnostic code.
   "crates/domain/idiomatic-sh-ryo-tree/src/locate/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/cases.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/schema.rs", # The 34 operator spellings in the closed declaration.
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/constants.rs",
   "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/constants.rs",
   "crates/domain/idiomatic-sh-ryo-tree/src/cases.rs",
   "crates/domain/idiomatic-sh-ryo-relations/src/cases.rs",
@@ -1027,6 +1240,30 @@ catalog = [
 ]
 except = [
   "interface",
+]
+
+[[rules]]
+rule = "idiomatic.arch/operator-meaning-once"
+include = ["crates/domain/idiomatic-sh-ryo-operators/src/**", "crates/application/idiomatic-sh-ryo-execute/src/**"]
+exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"]
+[rules.params]
+calls = [
+  "{OperatorCall,*::OperatorCall}::*",
+]
+engine = [
+  "crates/application/idiomatic-sh-ryo-execute/src/**",
+]
+kinds = [
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs",
+]
+modules = [
+  "crates/application/idiomatic-sh-ryo-execute/src/**",
+]
+functions = [
+  "crates/application/idiomatic-sh-ryo-execute/src/**",
+]
+engine-calls = [
+  "{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}",
 ]
 
 [[rules]]
@@ -1276,6 +1513,10 @@ rule = "idiomatic.arch/item-contract"
 include = ["crates/languages/*/src/**/collections/**"]
 
 [[rules]]
+rule = "idiomatic.arch/item-fixtures"
+include = ["crates/domain/idiomatic-sh-ryo-operators/**", "crates/languages/**"]
+
+[[rules]]
 rule = "idiomatic.ryo/absence-cites-the-standard"
 include = ["crates/languages/*/src/inbound/use_cases/*/use_case.rs"]
 
@@ -1295,6 +1536,7 @@ rule = "idiomatic.arch/no-cell-copies"
 include = ["crates/**/src/**/*.rs", "crates/**/tests/**/*.rs", "crates/**/benches/**/*.rs"]
 exclude = ["crates/domain/idiomatic-sh-ryo-table/**", "crates/outbound/idiomatic-sh-ryo-store/**"]
 [rules.params]
+test-table-stores = ["**/crates/domain/idiomatic-sh-ryo-operators", "crates/domain/idiomatic-sh-ryo-operators"]
 cell-types = [
   "CellWord",
   "*::CellWord",
@@ -1577,10 +1819,17 @@ confined = { variable = "confined-derived-names" }
 owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/**"
 
 [[rules]]
+rule = "idiomatic.ryo/derived-view-acquisition"
+include = ["crates/application/idiomatic-sh-ryo-execute/src/**", "crates/domain/idiomatic-sh-ryo-operators/src/**"]
+[rules.params]
+confined = { variable = "confined-derived-names" }
+owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/**"
+
+[[rules]]
 rule = "idiomatic.ryo/runtime-authority"
 include = ["crates/application/idiomatic-sh-ryo-execute/src/**", "crates/domain/idiomatic-sh-ryo-operators/src/**", "crates/domain/idiomatic-sh-ryo-programs/src/**"]
 [rules.params]
-owner-records = [{ record = "BoundPrograms", owner = "crates/domain/idiomatic-sh-ryo-programs/src/bind/bound_programs/value.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/prepared_program/value.rs", visibility = "private" }]
+owner-records = [{ record = "BoundPrograms", owner = "crates/domain/idiomatic-sh-ryo-programs/src/bind/bound_programs/value.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", visibility = "private" }]
 
 [[rules]]
 rule = "idiomatic.ryo/relation-columns-by-name"
@@ -2111,6 +2360,511 @@ include = [
   "crates/domain/idiomatic-sh-ryo-tree/benches/suites.rs",
   "crates/domain/idiomatic-sh-ryo-tree/tests/suites/allocations.rs",
   "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs",
+]
+
+[[rules]]
+alias = "domain-operators-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-operators/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-operators/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  "crates/domain/idiomatic-sh-ryo-operators/Cargo.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/LICENSE",
+  "crates/domain/idiomatic-sh-ryo-operators/README.md",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/Cargo.toml.in",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/django-operators.patch",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/growth_reference.rs.in",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-current.rs.in",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-frozen.rs.in",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-study.rs.in",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/compare.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/kernels.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/operator_catalog.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/prepare.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/run.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/benches/suites/stops.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/cases.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/camel.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/camel/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/camel/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/concat.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/concat/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/concat/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/ends_with.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/ends_with/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/ends_with/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/float_text_gte.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/float_text_gte/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/float_text_gte/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/glob_any.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/glob_any/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/glob_any/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/integer_successor.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/integer_successor/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/integer_successor/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/kebab.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/kebab/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/kebab/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/lower.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/lower/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/lower/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/matches.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/matches/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/matches/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/natural_lt.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/natural_lt/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/natural_lt/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/numeric_gte.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/numeric_gte/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/numeric_gte/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/pascal.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/pascal/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/pascal/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/snake.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/snake/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/snake/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/starts_with.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/starts_with/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/starts_with/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/binding.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/binding/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/binding/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/binding/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_matching.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_matching/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_matching/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_pattern.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_pattern/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_pattern/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/concepts/glob_pattern/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/bindings.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/bindings/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/fixtures.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/prepared.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/prepared/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/worker.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/worker/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/matching.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/matching/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/numbers.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/numbers/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/types/conversions.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/compare/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/binding.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/binding/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/columns.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/columns/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/columns/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/ordered_sets.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/ordered_sets/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/ordered_sets/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/partitions.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/partitions/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/partitions/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/recipe.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/recipe/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/recipe/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/select.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/select/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/select/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/storage.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/storage/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/storage/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/traversal.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/traversal/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/traversal/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/unary.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/unary/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/concepts/unary/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema_test/adjacency.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema_test/adjacency/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test/derived.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test/derived/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/kernels/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/lib.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/antijoin.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/antijoin/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/antijoin/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/as_of.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/as_of/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/as_of/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item_test/graph.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item_test/graph/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/base.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/base/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/base/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/capture.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/capture/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/capture/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/capture/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/closure.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/closure/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/closure/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/cycles.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/cycles/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/cycles/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/difference.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/difference/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/difference/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/fits_rendered.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/fits_rendered/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/fits_rendered/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/follow.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/follow/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/follow/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_count.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_count/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_count/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_max.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_max/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_max/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_min.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_min/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_min/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_ordinal.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_ordinal/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_ordinal/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/intersection.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/intersection/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/intersection/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/order.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/order/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/order/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/order/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_dfs.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_dfs/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_dfs/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_dfs/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item_test/dispatch.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item_test/dispatch/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/prefixes.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/prefixes/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/prefixes/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/project.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/project/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/project/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rank.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rank/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rank/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rank/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/render_syntax.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/render_syntax/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/render_syntax/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/replace.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/replace/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/replace/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rows.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rows/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rows/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item_test/native.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item_test/native/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/source_matches.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/source_matches/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/source_matches/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/source_matches/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_between.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_between/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_between/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_bounds.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_bounds/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/span_bounds/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/subtree_class.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/subtree_class/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/subtree_class/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/union.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/union/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/union/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/words.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/words/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/words/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/worklist.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/worklist/item.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/worklist/item_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/arguments.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/arguments/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/arguments/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/columns.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/columns/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/columns/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/name.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/name/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_groups.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_groups/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_groups/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_keys.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_keys/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/ordered_match_keys/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/select_execution.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/select_execution/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/select_execution/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/tokens.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/tokens/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/tokens/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_lattice.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_lattice/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_lattice/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_traversal.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_traversal/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/concepts/worklist_traversal/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/errors.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/errors_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test/schema/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/binding.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/binding/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/binding/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/demands.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/demands/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/demands/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/predicates.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/predicates/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/predicates/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/steps.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/steps/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/concepts/steps/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/flows.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/flows/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/growth.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/growth/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types/conversions.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/evaluate.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/evaluate/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/evaluate/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/inputs.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/inputs/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/inputs/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/keyed.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/keyed/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/keyed/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service_test/recognition.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service_test/recognition/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_tables.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_tables/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_tables/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/resources/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/row_groups.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/row_groups/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/row_groups/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/writers.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/writers/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/writers/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/schema_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis_layout.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis_layout/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/binding_schema.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/binding_schema/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/closure.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/closure/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/conformance.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/conformance/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/contract_timing.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/contract_timing/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/cross_kind.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/cross_kind/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/counters.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/counters/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/cycles.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/cycles/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/engine_uses.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/engine_uses/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/retained.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/retained/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/graph.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/graph/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_existence.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_existence/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_match.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_match/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/prepared_matching.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/prepared_matching/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/provider.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/provider/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/relational.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/relational/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/render.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/render/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/rewrites.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/rewrites/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/rows_index.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/rows_index/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/accounting.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/accounting/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/indexes.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/indexes/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/combined.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/combined/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/faults.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/faults/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/held.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/held/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/probes.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/probes/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/stages.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/stages/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/text_map.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/text_map/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/tree_rows.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/tree_rows/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/graph_reads.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/graph_reads/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/run/types_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/interface.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/service.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/service_test.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/src/stops/types.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/bdd.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/features/prepare.feature",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/features/run.feature",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/compare/affix/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/compare/affix/expected.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/compare/affix/input.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/function-file/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/function-file/files/function/input.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/function-file/points",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/function-file/query.ryoql",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/function-file/stops.json",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/profile/inventory",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/dagster/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/dagster/expected.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/dagster/input.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/django/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/django/expected.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/django/input.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/ruff/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/ruff/expected.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/ruff/input.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/vscode/case.toml",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/vscode/expected.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/vscode/input.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/word-splits.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/worklist-cycles.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/fixtures/run/worklist.capture",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/contract.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/instruments/recorder.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/admission.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/builder.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/dispatch.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/feeds.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/graph_allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/observed.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/operations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/probes.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/row_allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/streams.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/builder.rs",
+  "crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
 ]
 
 [[rules]]
@@ -2742,19 +3496,1041 @@ template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/reference-catalog.rs.in"
 description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
 
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/Cargo.toml.in"
+description = "The original captured operator row-kernel reference client."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/growth_reference.rs.in"
+description = "The original captured operator row-kernel reference client."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/django-operators.patch"
+description = "The original captured operator row-kernel reference client."
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs"
+description = "Exercise the archived admission and catalog lookup cases through Prepare."
+[templates.params]
+kind = "concept"
+part = "prepare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog/test.rs"
+description = "Exercise the archived admission and catalog lookup cases through Prepare."
+[templates.params]
+kind = "concept"
+part = "prepare"
+
 [[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-operators/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
+rule = "idiomatic.arch/interface-shape"
+include = ["crates/domain/idiomatic-sh-ryo-operators/src/compare/schema/interface.rs"]
+description = "The scalar evaluator consumes one worker capability."
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/types.rs"
+description = "Retain the bound projections, predicate and row access path."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/rank/types.rs"
+description = "Hold rank-layer spellings and immutable lookups."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/capture/types.rs"
+description = "Represent the captured input path, expression and capture slots."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/order/types.rs"
+description = "Cache typed sort operands without storing per-character allocations."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/source_matches/types.rs"
+description = "Represent byte windows and relative match coordinates."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis/test.rs"
+description = "Exercise the axis worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis.rs"
+description = "Declare tests for axis worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/test.rs"
+description = "Exercise the kinds worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds.rs"
+description = "Declare tests for kinds worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/relational/test.rs"
+description = "Exercise the relational worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/relational.rs"
+description = "Declare tests for relational worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/test.rs"
+description = "Exercise the shared index worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index.rs"
+description = "Declare tests for shared index worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/probes/test.rs"
+description = "Exercise the streaming probes worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/probes.rs"
+description = "Declare tests for streaming probes worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming.rs"
+description = "Declare tests for streaming worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/tree_rows/test.rs"
+description = "Exercise the tree rows worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/tree_rows.rs"
+description = "Declare tests for tree rows worker behavior."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/counters/test.rs"
+description = "Restore the original fed counters outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/counters.rs"
+description = "Prepare and declare the fed counters worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed/test.rs"
+description = "Restore the original fed outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/fed.rs"
+description = "Prepare and declare the fed worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/combined/test.rs"
+description = "Restore the original streaming combined outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/combined.rs"
+description = "Prepare and declare the streaming combined worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/faults/test.rs"
+description = "Restore the original streaming faults outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/faults.rs"
+description = "Prepare and declare the streaming faults worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/held/test.rs"
+description = "Restore the original streaming held outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/held.rs"
+description = "Prepare and declare the streaming held worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/stages/test.rs"
+description = "Restore the original streaming stages outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/stages.rs"
+description = "Prepare and declare the streaming stages worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/streaming/test.rs"
+description = "Restore the original streaming outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/text_map.rs"
+description = "Declare the native text-mapping worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/text_map/test.rs"
+description = "Restore complete worker text output and error traces."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators.rs"
+description = "Perform scalar evaluation against the real mutable dictionary."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/test.rs"
+description = "Check original scalar values and historical refusal identities."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/matching/test.rs"
+description = "Check original matcher answers."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/numbers/test.rs"
+description = "Check ordered numeric comparisons on boundary values."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/growth/test.rs"
+description = "Measure admission scaling for real accepted rules."
+[templates.params]
+kind = "concept"
+part = "prepare"
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/matching.rs"
+description = "Own the matching tests."
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/numbers.rs"
+description = "Own the number tests."
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/growth.rs"
+description = "Own the preparation growth test."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/features/prepare.feature"
+description = "Cucumber parses this feature, executes every scenario and verifies scenario discovery in the BDD Cargo target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/features/run.feature"
+description = "Cucumber parses this feature, executes every scenario and verifies scenario discovery in the BDD Cargo target."
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item_test/dispatch.rs"
+description = "Observe physical ordered-match versus projection dispatch through a worker."
+[templates.params]
+kind = "concept"
+part = "ordered_match"
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/feeds.rs"
+description = "Build actual held and refused worker input fixtures."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/streams.rs"
+description = "Build the source, sink and worker fixtures used by the streaming replay tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/operations.rs"
+description = "Prepare typed operator calls and input shapes shared by the catalog test and its performance target."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/probes.rs"
+description = "Prepare historical row and posting observations at the actual worker boundary."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/observed.rs"
+description = "Record real provider order and the selected plan inputs."
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/contract_timing.rs"
+description = "Declare the original worker timing cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/contract_timing/test.rs"
+description = "Exercise fault order at each actual worker boundary."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/provider.rs"
+description = "Declare the historical provider tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/provider/test.rs"
+description = "Check borrowed provider results and source request order."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test/schema.rs"
+description = "Verify the original operator_catalog cases against the actual worker and typed catalog."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test/derived.rs"
+description = "Verify the original kernels cases against the actual worker and typed catalog."
+[templates.params]
+kind = "concept"
+part = "kernels"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/conformance.rs"
+description = "Verify the original run cases against the actual worker and typed catalog."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/conformance/test.rs"
+description = "Verify archived behavior through the run worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/binding_schema.rs"
+description = "Verify archived behavior through the run worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/binding_schema/test.rs"
+description = "Verify archived behavior through the run worker tests."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service_test/derived/test.rs"
+description = "Verify archived behavior through the kernels worker tests."
+[templates.params]
+kind = "concept"
+part = "kernels"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service_test/schema/test.rs"
+description = "Verify archived behavior through the operator_catalog worker tests."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item_test/native.rs"
+description = "Verify archived behavior through the select worker tests."
+[templates.params]
+kind = "concept"
+part = "select"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item_test/native/test.rs"
+description = "Verify archived behavior through the select worker tests."
+[templates.params]
+kind = "concept"
+part = "select"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/item_test/dispatch/test.rs"
+description = "Verify archived behavior through the ordered_match worker tests."
+[templates.params]
+kind = "concept"
+part = "ordered_match"
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/dispatch.rs"
+description = "Observe which physical operator processes the restored inputs."
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/flows.rs"
+description = "Declare archived prepare worker cases."
+[templates.params]
+kind = "concept"
+part = "prepare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/flows/test.rs"
+description = "Verify archived prepare worker cases."
+[templates.params]
+kind = "concept"
+part = "prepare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis_layout.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/axis_layout/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/closure.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/closure/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/cross_kind.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/cross_kind/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/cycles.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/cycles/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/graphs/worklist/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/engine_uses.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/engine_uses/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/retained.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/retained/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/held_rows/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_match.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_match/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/render.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/prepared_matching.rs"
+description = "Cover original worker preparation and matching outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/rewrites.rs"
+description = "Verify the original whole-worker rewrite cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/render/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/prepared_matching/test.rs"
+description = "Cover original worker preparation and matching outcomes."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/rewrites/test.rs"
+description = "Verify the original whole-worker rewrite cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/rows_index.rs"
+description = "Declare archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/shared_index/rows_index/test.rs"
+description = "Verify archived run worker cases."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item_test/graph/test.rs"
+description = "Exercise the archived axis obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "axis"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item_test/graph.rs"
+description = "Exercise the archived axis obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "axis"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/graph/test.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/kinds/graph.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/accounting/test.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/accounting.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/indexes/test.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/indexes.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage/test.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/storage.rs"
+description = "Exercise the archived run obligations in the physical worker."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract.rs"
+description = "Verify worker initialization, retained handles, and stopped or empty inputs."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/test.rs"
+description = "Verify worker initialization, retained handles, and stopped or empty inputs."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_existence.rs"
+description = "Reproduce the archived ordered existence outputs on whole worker graphs."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/ordered_existence/test.rs"
+description = "Reproduce the archived ordered existence outputs on whole worker graphs."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_dfs/types.rs"
+description = "Typed partition hashes and contiguous edge ranges."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/types"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/ordered_match/types.rs"
+description = "Typed borrowed grouping keys for ordered matching."
+[templates.params]
+kind = "concept"
+part = "operator_catalog"
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-study.rs.in"
+description = "Generate shared ordered inputs and verify complete expected outputs."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-current.rs.in"
+description = "Measure the current worker against the shared ordered input and result oracle."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-operators/benches/archive/sources/ordered-frozen.rs.in"
+description = "Measure the original worker against the shared ordered input and result oracle."
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/allocations_suite.rs"
+description = "Register the run allocations suite."
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/contracts_suite.rs"
+description = "Register the run contracts suite."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/admission.rs"
+description = "Prepare the original admission inputs and measure the real three-sample planner workload."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/graph_allocations.rs"
+description = "Measure the complete and seeded graph workers over identical nonempty inputs."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-operators/tests/support/run/row_allocations.rs"
+description = "Measure the warmed rowset and posting operations using the real worker and store."
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/fixtures.rs"
+description = "Shared worker fixture for comparator unit tests."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/bindings.rs"
+description = "Declare comparator binding and refusal cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/bindings/test.rs"
+description = "Verify comparator binding and refusal cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/prepared.rs"
+description = "Declare comparator shared-literal lifecycle cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/prepared/test.rs"
+description = "Verify comparator shared-literal lifecycle cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/worker.rs"
+description = "Declare comparator worker-caching cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/compare/service_test/comparators/worker/test.rs"
+description = "Verify comparator worker-caching cases."
+[templates.params]
+kind = "concept"
+part = "compare"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema_test/adjacency.rs"
+description = "Declare adjacency and walk-scratch proofs."
+[templates.params]
+kind = "concept"
+part = "kernels"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/kernels/schema_test/adjacency/test.rs"
+description = "Verify adjacency and walk-scratch proofs."
+[templates.params]
+kind = "concept"
+part = "kernels"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service_test/recognition.rs"
+description = "Declare native keyed recognition proofs."
+[templates.params]
+kind = "concept"
+part = "native_keyed"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/concepts/native_keyed/service_test/recognition/test.rs"
+description = "Verify native keyed recognition proofs."
+[templates.params]
+kind = "concept"
+part = "native_keyed"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/graph_reads.rs"
+description = "Declare worker contract graph read proofs."
+[templates.params]
+kind = "concept"
+part = "run"
+
+[[templates]]
+template = "idiomatic.arch/service-test"
+file = "crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/worker_contract/graph_reads/test.rs"
+description = "Verify worker contract graph read proofs."
+[templates.params]
+kind = "concept"
+part = "run"
+
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"

@@ -1,0 +1,757 @@
+{
+  "native_findings": [
+    {
+      "column": 24,
+      "fingerprint": "f65aa5fcb70c4bbe",
+      "line": 273,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 20,
+      "fingerprint": "8e901ef86d868a44",
+      "line": 274,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 20,
+      "fingerprint": "b7b7a61d28ce83d7",
+      "line": 275,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 17,
+      "fingerprint": "af08cdcfade87b24",
+      "line": 277,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 17,
+      "fingerprint": "aaadefe09ff6933d",
+      "line": 101,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/select.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 13,
+      "fingerprint": "82c18ecaf73f529d",
+      "line": 137,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/select.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 13,
+      "fingerprint": "f2cfea3dca32eed2",
+      "line": 177,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/select.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 26,
+      "fingerprint": "098b45cf3d95b22f",
+      "line": 52,
+      "message": "`ok` drops this error",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/sets.rs",
+      "rule": "idiomatic.arch/no-ok-on-result"
+    },
+    {
+      "column": 13,
+      "fingerprint": "a10c4f4079ec861a",
+      "line": 168,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/sets.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 74,
+      "fingerprint": "4d9806067568299d",
+      "line": 251,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/service/unary.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 18,
+      "fingerprint": "2403afccef882088",
+      "line": 28,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/types.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 23,
+      "fingerprint": "1925aa646dd398cb",
+      "line": 54,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/kernels/types/recipe.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 32,
+      "fingerprint": "13e8a74a5c154116",
+      "line": 39,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 17,
+      "fingerprint": "71ee6e529776d0d5",
+      "line": 53,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 25,
+      "fingerprint": "e972087f0b8ff82b",
+      "line": 81,
+      "message": "this is a bare text type",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-text"
+    },
+    {
+      "column": 23,
+      "fingerprint": "c4a9a6a5524dc0bf",
+      "line": 84,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 22,
+      "fingerprint": "f6c010701d28013d",
+      "line": 85,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 9,
+      "fingerprint": "d15c6e598a5c0222",
+      "line": 92,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 33,
+      "fingerprint": "9491a4b1ecdb2d94",
+      "line": 158,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 77,
+      "fingerprint": "92497a01ce7c2aff",
+      "line": 218,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 37,
+      "fingerprint": "1ce2fc97af50ca47",
+      "line": 236,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 29,
+      "fingerprint": "850dc3d597c97751",
+      "line": 300,
+      "message": "this if-expr sits under 5 levels of control flow, over the limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/deep-nesting"
+    },
+    {
+      "column": 33,
+      "fingerprint": "9c1bb1bb072cb22d",
+      "line": 302,
+      "message": "this if-expr sits under 6 levels of control flow, over the limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/deep-nesting"
+    },
+    {
+      "column": 29,
+      "fingerprint": "20f1b08e7acc6e7b",
+      "line": 306,
+      "message": "this if-expr sits under 5 levels of control flow, over the limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/axis/item.rs",
+      "rule": "idiomatic.arch/deep-nesting"
+    },
+    {
+      "column": 18,
+      "fingerprint": "c2ba6ae061029953",
+      "line": 80,
+      "message": "`ok` drops this error",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/difference/item.rs",
+      "rule": "idiomatic.arch/no-ok-on-result"
+    },
+    {
+      "column": 73,
+      "fingerprint": "891bff94c87a671b",
+      "line": 36,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 82,
+      "fingerprint": "9cab84a1e283d5dc",
+      "line": 36,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 17,
+      "fingerprint": "a3252935eb293215",
+      "line": 60,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 17,
+      "fingerprint": "ce6b654be18b9efe",
+      "line": 61,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/extend/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 43,
+      "fingerprint": "66fbc3cef8c66dd6",
+      "line": 63,
+      "message": "this map or set is keyed by a bare type",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-keys"
+    },
+    {
+      "column": 13,
+      "fingerprint": "a419ee4deb179530",
+      "line": 118,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 12,
+      "fingerprint": "c6e044db79751492",
+      "line": 119,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_digest/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "fingerprint": "7910bc6b368b5f4d",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_max/item_test.rs` names nothing the module beside it declares",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_max/item_test.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/test-names-nothing-beside"
+    },
+    {
+      "column": 14,
+      "fingerprint": "a87acd470f2f50f2",
+      "line": 35,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/group_min/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 23,
+      "fingerprint": "077e8cece9891dbe",
+      "line": 98,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/interface.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 69,
+      "fingerprint": "c5061a9d83fe832d",
+      "line": 98,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/interface.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "fingerprint": "b65ecd525fb798a6",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/intersection/item_test.rs` names nothing the module beside it declares",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/intersection/item_test.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/test-names-nothing-beside"
+    },
+    {
+      "column": 55,
+      "fingerprint": "5fb655b374165c38",
+      "line": 33,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 54,
+      "fingerprint": "32bf9dbe2a223598",
+      "line": 142,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 74,
+      "fingerprint": "084a2abc42e0ceee",
+      "line": 176,
+      "message": "this is a bare tuple",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-tuples"
+    },
+    {
+      "column": 75,
+      "fingerprint": "d9307fe87981b4fa",
+      "line": 176,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 53,
+      "fingerprint": "5e938e4463d11a62",
+      "line": 187,
+      "message": "`ok` drops this error",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/no-ok-on-result"
+    },
+    {
+      "column": 58,
+      "fingerprint": "f015ae783cbe30df",
+      "line": 191,
+      "message": "this is a bare tuple",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-tuples"
+    },
+    {
+      "column": 59,
+      "fingerprint": "794ca237a0e6b3f1",
+      "line": 191,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 51,
+      "fingerprint": "473501b5c274897b",
+      "line": 12,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/scan.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 51,
+      "fingerprint": "255137c3a0120264",
+      "line": 56,
+      "message": "this is a bare tuple",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/select/seed.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-tuples"
+    },
+    {
+      "column": 11,
+      "fingerprint": "63aa41049b5d732a",
+      "line": 88,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/subtree_class/item.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 5,
+      "fingerprint": "7b6dfe1fac6644ea",
+      "line": 253,
+      "message": "this item in the data module does more than construct or project its representation from its inputs",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types/arguments.rs",
+      "rule": "idiomatic.arch/domain/transparent-types"
+    },
+    {
+      "column": 5,
+      "fingerprint": "9bc41b4fcd7ca791",
+      "line": 259,
+      "message": "this item in the data module does more than construct or project its representation from its inputs",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/types/arguments.rs",
+      "rule": "idiomatic.arch/domain/transparent-types"
+    },
+    {
+      "column": 76,
+      "fingerprint": "cf011d14c6fc2b1f",
+      "line": 12,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/schema.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "fingerprint": "01df97e957f51dca",
+      "help": "The limit is a target, not a law: never split a file just to pass it. Look first for the pattern this kind of file splits along: no split is named for this kind of file, so examine it for one: sections, concepts or repeated items that could each be a file of their own, and split along that. If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code.",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service/bind.rs` has 406 lines, over the file-length limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service/bind.rs",
+      "rule": "idiomatic.arch/file-length"
+    },
+    {
+      "column": 24,
+      "fingerprint": "fe3833c222ed2364",
+      "line": 11,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 30,
+      "fingerprint": "602b2d9546b9be1b",
+      "line": 46,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 25,
+      "fingerprint": "7bca38229b3b11be",
+      "line": 47,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 39,
+      "fingerprint": "c00162ae44dc5cda",
+      "line": 47,
+      "message": "this is a bare text type",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-text"
+    },
+    {
+      "column": 24,
+      "fingerprint": "b41105f2e4fd1a56",
+      "line": 51,
+      "message": "this is a bare text type",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-text"
+    },
+    {
+      "column": 36,
+      "fingerprint": "89538e5f6e96bd81",
+      "line": 51,
+      "message": "this is a bare text type",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-text"
+    },
+    {
+      "column": 29,
+      "fingerprint": "d604a3537c6cb2dd",
+      "line": 58,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 43,
+      "fingerprint": "04a4dceaa7756b71",
+      "line": 58,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 46,
+      "fingerprint": "145f99593d1be3b3",
+      "line": 65,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 38,
+      "fingerprint": "7bacd9bbae6c0589",
+      "line": 66,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 40,
+      "fingerprint": "5763b39f4ba516fd",
+      "line": 68,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 32,
+      "fingerprint": "f03ecef5e4c95680",
+      "line": 69,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 39,
+      "fingerprint": "8fe27adb7180072c",
+      "line": 69,
+      "message": "this string literal is text inside the engine",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-string-literals"
+    },
+    {
+      "column": 35,
+      "fingerprint": "36799f662e253e7c",
+      "line": 97,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 44,
+      "fingerprint": "8e8268cef446005b",
+      "line": 147,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "fingerprint": "196483f0ce29774d",
+      "help": "The limit is a target, not a law: never split a file just to pass it. Look first for the pattern this kind of file splits along: no split is named for this kind of file, so examine it for one: sections, concepts or repeated items that could each be a file of their own, and split along that. If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code.",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog/test.rs` has 407 lines, over the file-length limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/catalog/test.rs",
+      "rule": "idiomatic.arch/file-length"
+    },
+    {
+      "column": 27,
+      "fingerprint": "c5a2746c450714d2",
+      "line": 11,
+      "message": "Use the injected contract at this crossing.",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service_test/growth/test.rs",
+      "rule": "idiomatic.ryo/no-path-to"
+    },
+    {
+      "fingerprint": "c25819387412f054",
+      "help": "The limit is a target, not a law: never split a file just to pass it. Look first for the pattern this kind of file splits along: the domain holds more than one concept: map them first, then split it into more hexes, one per concept, each with its own types, interface and errors. If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code.",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs` has 422 lines, over the file-length limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs",
+      "rule": "idiomatic.arch/file-length"
+    },
+    {
+      "column": 22,
+      "fingerprint": "3c5e62dca1bf0b37",
+      "line": 312,
+      "message": "this is a bare tuple",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-tuples"
+    },
+    {
+      "column": 20,
+      "fingerprint": "82dcc849e9e1c8ed",
+      "line": 314,
+      "message": "this is a bare tuple",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-tuples"
+    },
+    {
+      "column": 1,
+      "fingerprint": "952a6787b92f15fa",
+      "line": 339,
+      "message": "The prepared and bound program records keep private fields in their declaring concepts.",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs",
+      "rule": "idiomatic.ryo/runtime-authority"
+    },
+    {
+      "column": 14,
+      "fingerprint": "ff72f0715564821c",
+      "line": 204,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/evaluate.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 14,
+      "fingerprint": "c0eaabd5b1616b2c",
+      "line": 221,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/evaluate.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 83,
+      "fingerprint": "852211ab4a040c6f",
+      "line": 25,
+      "message": "this is a bare bool",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/keyed.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-bool"
+    },
+    {
+      "column": 13,
+      "fingerprint": "3d7b3223f5790ddd",
+      "line": 118,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/keyed.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 14,
+      "fingerprint": "40b26e19496ff903",
+      "line": 26,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/native.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 52,
+      "fingerprint": "eea09b0c3630bb35",
+      "line": 53,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/native.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 59,
+      "fingerprint": "11ab98d83a47faf4",
+      "line": 100,
+      "message": "this is a bare integer",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service/native.rs",
+      "rule": "idiomatic.arch/idiomatic-rust/no-bare-integers"
+    },
+    {
+      "column": 5,
+      "fingerprint": "d489872ddb64db15",
+      "line": 271,
+      "message": "this is a local cell list that never reaches the store: hand it to a store sink in this function, or read the cells where they stand",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service_test.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 9,
+      "fingerprint": "e3a62024e4b1b136",
+      "line": 262,
+      "message": "this is a local cell list that never reaches the store: hand it to a store sink in this function, or read the cells where they stand",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/service_test/cross_kind/test.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 1,
+      "fingerprint": "4d5866fd9b5ebf2f",
+      "line": 111,
+      "message": "fn `stops_file_test_fails` uses `fails` outside `fails_when_<dependency>_fails`: `fails` names a dependency's error propagating",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/stops/service_test.rs",
+      "rule": "idiomatic.arch/case-vocabulary"
+    },
+    {
+      "fingerprint": "4fdf4cedb2e5f004",
+      "help": "The limit is a target, not a law: never split a file just to pass it. Look first for the pattern this kind of file splits along: no split is named for this kind of file, so examine it for one: sections, concepts or repeated items that could each be a file of their own, and split along that. If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code.",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/allocations.rs` has 783 lines, over the file-length limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/suites/run/allocations.rs",
+      "rule": "idiomatic.arch/file-length"
+    },
+    {
+      "fingerprint": "e513c832a3ec9081",
+      "help": "The limit is a target, not a law: never split a file just to pass it. Look first for the pattern this kind of file splits along: no split is named for this kind of file, so examine it for one: sections, concepts or repeated items that could each be a file of their own, and split along that. If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code.",
+      "message": "`crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs` has 413 lines, over the file-length limit",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/file-length"
+    },
+    {
+      "column": 18,
+      "fingerprint": "ba183b1532c14820",
+      "line": 57,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 33,
+      "fingerprint": "3c13d6e945e9c0fe",
+      "line": 63,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 18,
+      "fingerprint": "2a17350f90b6e94b",
+      "line": 219,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 33,
+      "fingerprint": "cff5e4d7b66ca283",
+      "line": 252,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 25,
+      "fingerprint": "72fe12112421cc47",
+      "line": 258,
+      "message": "this gathers the cells a reader lends into a list: iterate the rows and read each cell where it stands",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 25,
+      "fingerprint": "f09c0c6baff66754",
+      "line": 268,
+      "message": "this gathers the cells a reader lends into a list: iterate the rows and read each cell where it stands",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 27,
+      "fingerprint": "f1e31ab3b58b0f44",
+      "line": 297,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 33,
+      "fingerprint": "1e123cc9ee715a9e",
+      "line": 300,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 33,
+      "fingerprint": "6d4fad87b6f5f25a",
+      "line": 364,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    },
+    {
+      "column": 13,
+      "fingerprint": "d301659626ac19ba",
+      "line": 397,
+      "message": "this is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells",
+      "path": "crates/ryo/crates/domain/idiomatic-sh-ryo-operators/tests/support/tables/fake.rs",
+      "rule": "idiomatic.arch/no-cell-copies"
+    }
+  ],
+  "native_suppressed": [],
+  "source": "d1c254bb1dbf87b7a297318f7fa3bfe89c847fff",
+  "test_results": [
+    "test result: ok. 399 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+    "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.26s",
+    "2 scenarios (2 passed)",
+    "2 scenarios (2 passed)",
+    "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s"
+  ]
+}

@@ -1,0 +1,54 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-operators"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Typed relational operators and worker-local query evaluation for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autobenches = false
+
+[lib]
+name = "ryo_operators"
+
+[dependencies]
+thiserror.workspace = true
+hashbrown.workspace = true
+rustc-hash.workspace = true
+ryo_tree = { package = "idiomatic-sh-ryo-tree", version = "0.2.0", path = "../idiomatic-sh-ryo-tree" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", version = "0.2.0", path = "../idiomatic-sh-ryo-relations" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../idiomatic-sh-ryo-symbols", version = "0.2.0" }
+regex.workspace = true
+heck.workspace = true
+unicode-width.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/instrumentation", version = "0.1.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", version = "0.2.0", path = "../idiomatic-sh-ryo-table" }
+
+[dev-dependencies]
+dhat.workspace = true
+serde.workspace = true
+divan.workspace = true
+ryo_replay = { package="idiomatic-sh-ryo-replay", path="../../../tools/benchmark", features=["paired-inputs"] }
+cucumber.workspace = true
+tokio.workspace = true
+num-bigint.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"

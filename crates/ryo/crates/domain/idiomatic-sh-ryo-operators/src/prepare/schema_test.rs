@@ -1,0 +1,136 @@
+//! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
+use super::schema::describe;
+use crate::{
+    CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
+    PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,
+    SelectedColumns, SourceAlias, StepScope,
+};
+use ryo_symbols::Lookup as _;
+use ryo_table::{CellKind, Shape, ShapeColumn};
+fn glob(column: &str, pattern: &str) -> PlanExpression {
+    PlanExpression::Call(FunctionCall {
+        function: Function::GlobAny,
+        arguments: vec![
+            PlanExpression::Column(ExpressionColumn {
+                column: column.to_owned().into(),
+                alias: SourceAlias::Unwritten,
+            }),
+            PlanExpression::Literal(PlanConstant::Text(pattern.to_owned().into())),
+        ],
+    })
+}
+#[test]
+fn same_column_glob_disjunction_retains_the_original_literals() {
+    let shape = Shape::from(
+        ["file", "name"]
+            .map(|name| ShapeColumn {
+                name: name.to_owned().into(),
+                kind: CellKind::Symbol,
+            })
+            .to_vec(),
+    );
+    for (rhs, pattern, expected) in [
+        ("file", "*.pyi".to_owned(), true),
+        ("name", "*.pyi".to_owned(), false),
+        ("file", "x".repeat(16 * 1024), false),
+    ] {
+        let select = OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                alias: SourceAlias::Unwritten,
+                step: 0.into(),
+            }],
+            columns: SelectedColumns::All,
+            condition: RowCondition::Tested(
+                PlanExpression::Or(ExpressionPair {
+                    left: Box::new(glob("file", "*.py")),
+                    right: Box::new(glob(rhs, &pattern)),
+                })
+                .into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        });
+        let mut symbols =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let summary = describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
+        if expected {
+            let [test] = &*summary.tests else {
+                panic!("expected one scoped disjunction")
+            };
+            assert_eq!(usize::from(test.input), 0);
+            assert_eq!(u32::from(test.column), 0);
+            assert_eq!(test.function, Function::GlobAny);
+            let reads = test
+                .literals
+                .iter()
+                .map(|id| <&[u8]>::from(symbols.text(*id)))
+                .collect::<Vec<_>>();
+            assert_eq!(reads, [b"*.py".as_slice(), b"*.pyi".as_slice()]);
+        } else {
+            assert!(summary.tests.is_empty());
+        }
+    }
+}
+
+#[test]
+fn projection_and_exclusion_keep_only_proven_column_origins() {
+    use crate::{
+        AntijoinArguments, ColumnOrigin, Gate, OperatorCatalog as _, OperatorCatalogService,
+        ProjectArguments, UnionArguments,
+    };
+    let shape = Shape::from(
+        ["first", "second"]
+            .map(|name| ShapeColumn {
+                name: name.to_owned().into(),
+                kind: CellKind::Number,
+            })
+            .to_vec(),
+    );
+    let catalog = OperatorCatalogService::new(instrumentation::Off);
+    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["second".to_owned().into(), "first".to_owned().into()],
+    });
+    let output = catalog.shape(&project, &[&shape]).unwrap();
+    let fact = describe(&project, &[&shape], &output, StepScope::PerFile, &mut words);
+    assert!(
+        matches!(&*fact.columns,[ColumnOrigin::Input{input,column},ColumnOrigin::Input{input:next,column:last}] if usize::from(*input)==0 && u32::from(*column)==1 && usize::from(*next)==0 && u32::from(*last)==0)
+    );
+    let inter = OperatorCall::Antijoin(AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec![],
+        right_on: vec![],
+    });
+    let exclusion = describe(
+        &inter,
+        &[&shape, &shape],
+        &shape,
+        StepScope::PerFile,
+        &mut words,
+    );
+    assert!(
+        matches!(exclusion.gate,Gate::AllOf(required) if required.0.iter().map(|input|usize::from(*input)).eq([0]))
+    );
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+    });
+    let union = describe(
+        &union,
+        &[&shape, &shape],
+        &shape,
+        StepScope::PerFile,
+        &mut words,
+    );
+    assert!(
+        union
+            .columns
+            .iter()
+            .all(|column| matches!(column, ColumnOrigin::Made))
+    );
+    assert!(
+        matches!(union.gate,Gate::AnyOf(required) if required.0.iter().map(|input|usize::from(*input)).eq([0,1]))
+    );
+}

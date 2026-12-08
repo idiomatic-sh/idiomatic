@@ -1,0 +1,32 @@
+//! Signed group order with stable ties, repeated rows and independent partitions.
+use crate::{GroupOrderArguments, OperatorCall};
+#[test]
+fn maximum_keeps_all_signed_ties_in_input_order() {
+    let neg = (-3_i64).cast_unsigned();
+    let arguments = GroupOrderArguments {
+        from: 0.into(),
+        keys: vec!["0".to_owned().into()],
+        order: "1".to_owned().into(),
+    };
+    assert_eq!(
+        super::item::inputs(&arguments),
+        crate::StepInputs(vec![0.into()])
+    );
+    let call = OperatorCall::GroupMax(arguments);
+    let rows: &[&[u64]] = &[
+        &[1, 5, 50],
+        &[1, neg, 51],
+        &[2, 3, 70],
+        &[1, neg, 52],
+        &[1, neg, 51],
+        &[1, 5, 53],
+        &[2, 8, 71],
+        &[2, 8, 72],
+    ];
+    let actual = crate::test_dispatch::hosted_rowset(&call, &[(3, rows)]).unwrap();
+    assert_eq!(actual, [[1, 5, 50], [1, 5, 53], [2, 8, 71], [2, 8, 72]]);
+    assert_eq!(
+        crate::test_dispatch::hosted_rowset(&call, &[(3, &[])]).unwrap(),
+        Vec::<Vec<u64>>::new()
+    );
+}

@@ -1,0 +1,319 @@
+//! Match all original native query forms and run projected joins against physical tree data.
+#[cfg(test)]
+mod recognition;
+use crate::test_tables::TestTable;
+use crate::{Comparator, TreeForm};
+use ryo_table::{CellKind, Shape, ShapeColumn};
+
+const TREE_PROBE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs";
+
+fn shape(columns: &[(&str, CellKind)]) -> Shape {
+    columns
+        .iter()
+        .map(|&(name, kind)| ShapeColumn {
+            name: name.to_owned().into(),
+            kind,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+fn test_equal(left: &str, right: &str) -> crate::PlanExpression {
+    let named = |name: &str| {
+        Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
+            column: name.to_owned().into(),
+            alias: crate::SourceAlias::Unwritten,
+        }))
+    };
+    crate::PlanExpression::Compare(crate::RowComparison {
+        comparator: Comparator::Equal,
+        left: named(left),
+        right: named(right),
+    })
+}
+fn native_select(condition: crate::PlanExpression, probe: crate::ProbeMark) -> crate::OperatorCall {
+    crate::OperatorCall::Select(crate::SelectArguments {
+        sources: [0, 1]
+            .map(|number| crate::SelectSource {
+                step: number.into(),
+                alias: crate::SourceAlias::Unwritten,
+            })
+            .to_vec(),
+        columns: crate::SelectedColumns::All,
+        condition: crate::RowCondition::Tested(condition.into()),
+        count: crate::CountMark::Unmarked,
+        probe,
+    })
+}
+
+#[test]
+fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_tree::TreeWrite as _;
+    let driver = shape(&[
+        ("requested_file", CellKind::File),
+        ("requested_span", CellKind::Span),
+    ]);
+    let projected = shape(&[
+        ("span", CellKind::Span),
+        ("id", CellKind::Node),
+        ("file", CellKind::File),
+    ]);
+    let spans = [4.into(), 0.into(), 3.into()];
+    let table = TestTable::from_rows(&driver, &[&[0, 2], &[0, 2], &[7, 2], &[0, 1], &[0, 6]]);
+    let fallback = TestTable::from_rows(&projected, &[&[3, 0, 0], &[1, 1, 0], &[2, 2, 0]]);
+    let call = native_select(
+        crate::PlanExpression::And(crate::ExpressionPair {
+            left: Box::new(test_equal("requested_span", "span")),
+            right: Box::new(test_equal("requested_file", "file")),
+        }),
+        crate::ProbeMark::Unmarked,
+    );
+    let physical = TreeInput {
+        catalog: ryo_relations::Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        relation: 1.into(),
+        slot: 0.into(),
+        columns: &spans,
+    };
+    for (source, input_count) in [
+        (PlanInput::Tree(physical), 7),
+        (PlanInput::Supplied(1.into()), 8),
+    ] {
+        let recorder = instrumentation::recording::Recorder::default();
+        let mut work = builder::restore_graph(
+            &[(&call, &[PlanInput::Supplied(0.into()), source])],
+            &[driver.clone(), projected.clone()],
+            vec![table.clone(), fallback.clone()],
+            recorder.clone(),
+        )
+        .expect("declared tree projection");
+        let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        writer.enter_node(0.into(), 0.into(), 0.into());
+        writer.token(0.into(), 0.into(), 0.into(), 1.into());
+        writer.token(0.into(), 0.into(), 0.into(), 2.into());
+        writer.leave_node(3.into());
+        let _tree = ryo_tree::tree_write::service::finished(&mut writer);
+        work.input.extent = crate::NativeExtent::Whole;
+        let crate::NodeTable::Materialized(answer) =
+            crate::test_dispatch::execute_with_driver_cursors(work).expect("joined")
+        else {
+            panic!("no result")
+        };
+        crate::cases::check(
+            TREE_PROBE,
+            "two_key_columns_keep_their_index",
+            &vec![
+                vec![0, 2, 2, 2, 0],
+                vec![0, 2, 2, 2, 0],
+                vec![0, 1, 1, 1, 0],
+            ],
+            &answer.rows_as_words(),
+        );
+        let snapshot = recorder.snapshot().expect("instrumented select");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        assert_eq!(
+            points["operators.kernel.select"].counts["rows_in"],
+            input_count
+        );
+    }
+}
+
+/// Execute the same join through either the direct native key or a full native materialization.
+/// The conjunction repeats the equality solely to exercise the unoptimized public path.
+fn native_join(
+    form: TreeForm,
+    projected: &Shape,
+    physical: &[ryo_table::ColumnNumber],
+    requests: (&str, &[&[u64]]),
+    extent: crate::NativeExtent,
+    repeat: bool,
+    probe: crate::ProbeMark,
+) -> Result<Vec<Vec<u64>>, crate::OperatorFault> {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeWrite as _};
+    let (key, wanted) = requests;
+    let driver = shape(&[("wanted", CellKind::Node)]);
+    let condition = if repeat {
+        crate::PlanExpression::And(crate::ExpressionPair {
+            left: Box::new(test_equal("wanted", key)),
+            right: Box::new(test_equal("wanted", key)),
+        })
+    } else {
+        test_equal("wanted", key)
+    };
+    let call = native_select(condition, probe);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: if form == TreeForm::Edges {
+            ryo_relations::Relation::SyntaxChild
+        } else {
+            ryo_relations::Relation::SyntaxTree
+        },
+        form,
+        relation: 1.into(),
+        slot: 0.into(),
+        columns: physical,
+    });
+    let driving = TestTable::from_rows(&driver, wanted);
+    let mut work = builder::restore_graph(
+        &[(&call, &[PlanInput::Supplied(0.into()), source])],
+        &[driver, projected.clone()],
+        vec![driving],
+        instrumentation::Off,
+    )?;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "discarded".into());
+    writer.leave_node(1.into());
+    let attached = writer.embed(
+        0.into(),
+        EmbeddedText {
+            text: "X".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    assert_eq!(u32::from(attached.0), 2);
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "selected".into());
+    writer.leave_node(1.into());
+    let _completed = ryo_tree::tree_write::service::finished(&mut writer);
+    work.input.extent = extent;
+    work.input.text_policy = vec![
+        crate::TextCarriage::Omitted,
+        crate::TextCarriage::Omitted,
+        crate::TextCarriage::Carries,
+    ];
+    match builder::execute(&mut work)? {
+        crate::NodeTable::Materialized(result) => Ok(result.rows_as_words()),
+        crate::NodeTable::Empty => Ok(Vec::new()),
+        crate::NodeTable::Absent => panic!("requested result was absent"),
+    }
+}
+
+#[test]
+fn native_edge_keys_match_full_reads_for_file_and_embedded_children() {
+    let projected = shape(&[("child", CellKind::Node), ("parent", CellKind::Node)]);
+    let physical = [1.into(), 0.into()];
+    let wanted: &[&[u64]] = &[
+        &[0],
+        &[0],
+        &[2],
+        &[1],
+        &[u64::MAX],
+        &[u64::from(u32::MAX) + 1],
+    ];
+    for (extent, key, expected) in [
+        (
+            crate::NativeExtent::Own,
+            "parent",
+            vec![vec![0, 1, 0], vec![0, 1, 0]],
+        ),
+        (
+            crate::NativeExtent::Whole,
+            "parent",
+            vec![
+                vec![0, 1, 0],
+                vec![0, 2, 0],
+                vec![0, 1, 0],
+                vec![0, 2, 0],
+                vec![2, 3, 2],
+            ],
+        ),
+        (crate::NativeExtent::Own, "child", vec![vec![1, 1, 0]]),
+        (
+            crate::NativeExtent::Whole,
+            "child",
+            vec![vec![2, 2, 0], vec![1, 1, 0]],
+        ),
+    ] {
+        for mark in [
+            crate::ProbeMark::Unmarked,
+            crate::ProbeMark::Probed(1.into()),
+        ] {
+            let full = native_join(
+                TreeForm::Edges,
+                &projected,
+                &physical,
+                (key, wanted),
+                extent,
+                true,
+                mark.clone(),
+            )
+            .expect("full native rows");
+            if matches!(mark, crate::ProbeMark::Unmarked) {
+                assert_eq!(full, expected);
+            }
+            let indexed = native_join(
+                TreeForm::Edges,
+                &projected,
+                &physical,
+                (key, wanted),
+                extent,
+                false,
+                mark,
+            )
+            .expect("indexed native rows");
+            crate::cases::check(
+                TREE_PROBE,
+                if key == "parent" {
+                    "syntax_child_by_parent_reads_the_tree"
+                } else {
+                    "syntax_child_by_child_reads_the_tree"
+                },
+                &full,
+                &indexed,
+            );
+        }
+    }
+}
+
+#[test]
+fn no_match_preserves_projection_and_grammar_refusals() {
+    let projected = shape(&[("id", CellKind::Node), ("payload", CellKind::Symbol)]);
+    for (columns, fault) in [
+        ([0.into(), 9.into()], crate::OperatorFault::ShapeMismatch),
+        ([0.into(), 1.into()], crate::OperatorFault::Unbound),
+    ] {
+        for repeat in [false, true] {
+            let result = native_join(
+                TreeForm::Elements,
+                &projected,
+                &columns,
+                ("id", &[&[99]]),
+                crate::NativeExtent::Whole,
+                repeat,
+                crate::ProbeMark::Unmarked,
+            );
+            assert_eq!(result, Err(fault.clone()));
+        }
+    }
+}
+
+#[test]
+fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), crate::OperatorFault>
+{
+    use ryo_symbols::Intern as _;
+    let mut expected =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let _root = expected.intern(b"".as_slice().into());
+    let _discarded = expected.intern(b"discarded".as_slice().into());
+    let selected = u64::from(u32::from(expected.intern(b"selected".as_slice().into())));
+    let projection = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
+    for full in [false, true] {
+        let rows = native_join(
+            TreeForm::Elements,
+            &projection,
+            &[0.into(), 2.into()],
+            ("id", &[&[3]]),
+            crate::NativeExtent::Whole,
+            full,
+            crate::ProbeMark::Unmarked,
+        )?;
+        crate::cases::check(
+            TREE_PROBE,
+            "syntax_tree_by_id_reads_the_tree",
+            &vec![vec![3, 3, selected]],
+            &rows,
+        );
+    }
+    Ok(())
+}

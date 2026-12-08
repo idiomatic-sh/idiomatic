@@ -1,0 +1,202 @@
+//! Query vocabulary and source-order schema contracts.
+use super::service::OperatorCatalogService;
+use crate::{
+    OperatorCall, OperatorCatalog as _, OperatorLookup, OperatorName, SetArguments, StepInputs,
+    WorklistArguments,
+};
+use instrumentation::Off;
+use ryo_table::table::service::columns;
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+
+fn column(spelling: &str) -> ColumnName {
+    spelling.to_owned().into()
+}
+fn schema(names: &[(&str, CellKind)]) -> Shape {
+    names
+        .iter()
+        .map(|(name, kind)| ShapeColumn {
+            name: column(name),
+            kind: *kind,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+#[test]
+fn every_name_round_trips() {
+    let catalog = OperatorCatalogService::new(Off);
+    let names = catalog.operators();
+    assert_eq!(names.len(), 34);
+    assert_eq!(names.first(), Some(&OperatorName::SpanBetween));
+    assert_eq!(names.last(), Some(&OperatorName::SubtreeClass));
+    for name in names {
+        assert!(
+            matches!(catalog.find(catalog.word(*name)),OperatorLookup::Named(found) if found==*name)
+        );
+    }
+    assert!(matches!(
+        catalog.find("join".into()),
+        OperatorLookup::Named(OperatorName::Join)
+    ));
+    assert!(matches!(
+        catalog.find("base".into()),
+        OperatorLookup::Unknown
+    ));
+}
+#[test]
+fn inputs_in_written_order() {
+    let catalog = OperatorCatalogService::new(Off);
+    let left = 1.into();
+    let right = 2.into();
+    let call = OperatorCall::Difference(SetArguments {
+        left,
+        right,
+        written_inputs: StepInputs(vec![right, left]),
+    });
+    let lhs = schema(&[("lhs", CellKind::Span)]);
+    let rhs = schema(&[("rhs", CellKind::Symbol)]);
+    assert_eq!(catalog.inputs(&call), StepInputs(vec![right, left]));
+    assert_eq!(catalog.shape(&call, &[&rhs, &lhs]), Ok(lhs.clone()));
+    let duplicate = OperatorCall::Intersection(SetArguments {
+        left,
+        right: left,
+        written_inputs: StepInputs(vec![left, left]),
+    });
+    assert_eq!(catalog.inputs(&duplicate), StepInputs(vec![left, left]));
+}
+
+#[test]
+fn shape_from_inputs_only() {
+    use CellKind::{File, Node, Number};
+    let catalog = OperatorCatalogService::new(Off);
+    let roots = schema(&[("root", Node), ("file", File), ("state", Number)]);
+    let edges = schema(&[
+        ("source", Node),
+        ("destination", Node),
+        ("file", File),
+        ("position", Number),
+        ("before", Number),
+        ("after", Number),
+    ]);
+    let lattice = schema(&[("lower", Number), ("upper", Number)]);
+    let from = 0.into();
+    let edge_step = 1.into();
+    let lattice_step = 2.into();
+    let call = OperatorCall::Worklist(WorklistArguments {
+        from,
+        edges: edge_step,
+        lattice: lattice_step,
+        root: column("root"),
+        state: column("state"),
+        source: column("source"),
+        destination: column("destination"),
+        order: column("position"),
+        before: column("before"),
+        after: column("after"),
+        lower: column("lower"),
+        upper: column("upper"),
+        output: column("reached"),
+        root_keys: vec![column("file")],
+        edge_keys: vec![column("file")],
+        written_inputs: StepInputs(vec![lattice_step, from, edge_step]),
+    });
+    let actual = catalog
+        .shape(&call, &[&lattice, &roots, &edges])
+        .expect("build 139 worklist schema");
+    let expected = schema(&[
+        ("file", File),
+        ("root", Node),
+        ("source", Node),
+        ("destination", Node),
+        ("position", Number),
+        ("before", Number),
+        ("reached", Number),
+    ]);
+    assert_eq!(columns(&actual), columns(&expected));
+    assert!(matches!(
+        catalog.shape(&call, &[&lattice, &roots]),
+        Err(crate::OperatorFault::MissingInput)
+    ));
+}
+
+/// Keep the public text printed before moving the messages onto the error vocabulary.
+#[test]
+fn fault_messages_preserve_external_diagnostics() {
+    use super::errors::OperatorFault;
+    let cases = [
+        (OperatorFault::SourceNotText, "a source that is no text"),
+        (OperatorFault::LiteralRowWidth, "literal row width"),
+        (
+            OperatorFault::DuplicateDfsOrder,
+            "duplicate ordered-dfs order",
+        ),
+        (OperatorFault::DuplicateOrder, "duplicate order"),
+        (OperatorFault::Interrupted, "interrupted"),
+        (
+            OperatorFault::InvalidSourceMatchSpan,
+            "invalid source-match span",
+        ),
+        (OperatorFault::InvalidSpan, "invalid span"),
+        (OperatorFault::InvalidSpanBounds, "invalid span bounds"),
+        (OperatorFault::MissingInput, "missing input"),
+        (OperatorFault::NotALattice, "not a lattice"),
+        (OperatorFault::NotRun, "not run"),
+        (OperatorFault::ShapeMismatch, "shape mismatch"),
+        (OperatorFault::Unbound, "unbound"),
+        (OperatorFault::UnboundCaptureFile, "unbound capture file"),
+        (OperatorFault::UnboundCaptureText, "unbound capture text"),
+        (OperatorFault::UnboundKey, "unbound key"),
+        (OperatorFault::WrongBinding, "wrong binding"),
+        (OperatorFault::WrongOperation, "wrong operation"),
+        (OperatorFault::WrongTest, "wrong test"),
+        (
+            OperatorFault::NoColumnNamed {
+                name: "missing".to_owned().into(),
+                shape: schema(&[("second", CellKind::File), ("first", CellKind::Number)]),
+            },
+            "no column missing in [\"second\", \"first\"]",
+        ),
+        (
+            OperatorFault::InvalidPattern {
+                pattern: "[".to_owned().into(),
+                reason: "unclosed class".to_owned().into(),
+            },
+            "regex [: unclosed class",
+        ),
+        (
+            OperatorFault::MissingCapture {
+                capture: "word".to_owned().into(),
+            },
+            "missing capture word",
+        ),
+        (
+            OperatorFault::NoSuchColumn { index: 98.into() },
+            "no column 98",
+        ),
+        (
+            OperatorFault::UnsupportedRender {
+                context: "annotation".to_owned().into(),
+                reason: 7.into(),
+            },
+            "unresolved render in annotation: 7",
+        ),
+        (
+            OperatorFault::RenderRefused {
+                refusal: "no renderer for statement".to_owned().into(),
+            },
+            "no renderer for statement",
+        ),
+        (
+            OperatorFault::Fill("provider detail".to_owned().into()),
+            "provider detail",
+        ),
+        (OperatorFault::Withheld(7.into()), "withheld input 7"),
+    ];
+    for (fault, expected) in cases {
+        let diagnostic: &dyn std::error::Error = &fault;
+        assert_eq!(diagnostic.to_string(), expected);
+        assert!(diagnostic.source().is_none());
+    }
+}
+
+mod schema;

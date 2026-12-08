@@ -1,0 +1,336 @@
+//! Original kind masks and the current file's grammar dictionary through Prepare and Run.
+#![cfg(test)]
+use crate::Resources as _;
+use crate::{
+    Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent, NodeTable,
+    OperatorCall, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, TextCarriage,
+    TreeForm, TreeInput, test_worker,
+};
+use instrumentation::Off;
+use ryo_symbols::{Intern as _, Lookup as _};
+use ryo_table::{CellKind, CellWord, Shape, ShapeColumn, StoredRead as _};
+use ryo_tree::TreeWrite as _;
+const ORIGIN: &str =
+    "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/kinds/test.rs";
+
+fn column(name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Unwritten,
+        column: name.to_owned().into(),
+    })
+}
+fn literal(text: &str) -> PlanExpression {
+    PlanExpression::Literal(PlanConstant::Text(text.to_owned().into()))
+}
+fn compared(name: &str, comparator: Comparator, right: &str) -> PlanExpression {
+    PlanExpression::Compare(RowComparison {
+        left: Box::new(column(name)),
+        right: Box::new(literal(right)),
+        comparator,
+    })
+}
+fn called(name: &str, function: Function, right: &str) -> PlanExpression {
+    PlanExpression::Call(FunctionCall {
+        function,
+        arguments: vec![column(name), literal(right)],
+    })
+}
+fn not(expr: PlanExpression) -> PlanExpression {
+    PlanExpression::Not(Box::new(expr))
+}
+fn both(left: PlanExpression, right: PlanExpression) -> PlanExpression {
+    PlanExpression::And(ExpressionPair {
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+/// Compile once for the complete Elements row. Keep the output column order as authored.
+fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> {
+    let fields = [
+        ("id", CellKind::Node),
+        ("kind", CellKind::Symbol),
+        ("text", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+    ];
+    let shape = Shape::from(
+        fields
+            .map(|(name, kind)| ShapeColumn {
+                name: name.to_owned().into(),
+                kind,
+            })
+            .to_vec(),
+    );
+    let select = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            alias: SourceAlias::Unwritten,
+            step: 0.into(),
+        }],
+        columns: SelectedColumns::Items(
+            kept.iter()
+                .map(|&name| SelectItem {
+                    name: name.to_owned().into(),
+                    value: column(name),
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+        condition: RowCondition::Tested(condition.into()),
+        probe: crate::ProbeMark::Unmarked,
+        count: crate::CountMark::Unmarked,
+    });
+    let input = TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    };
+    test_worker::restore(&select, [PlanInput::Tree(input)], &[shape], vec![], Off)
+        .expect("valid Elements filter")
+}
+
+/// Provide the language-specific kind names and the exact original source bytes for a new file.
+fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
+    crate::run::service::ended(&mut work.worker);
+    work.input.extent = NativeExtent::Whole;
+    work.context.bytes = b"abcd".to_vec();
+    work.input.tree = ryo_tree::FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    for (at, &kind) in tokens.iter().enumerate() {
+        let at = u32::try_from(at).expect("original file offset");
+        writer.token(kind.into(), 0.into(), at.into(), (at + 1).into());
+    }
+    writer.leave_node(4.into());
+    let _tree = ryo_tree::tree_write::service::finished(&mut writer);
+    work.input.grammar_kinds =
+        crate::test_tables::TestTable::vocabulary(names.iter().map(|name| {
+            CellWord::from(u64::from(u32::from(
+                work.context.symbols().intern(name.as_bytes().into()),
+            )))
+        }));
+    work.input.text_policy = (0..names.len())
+        .map(|i| {
+            if i < 2 {
+                TextCarriage::Omitted
+            } else {
+                TextCarriage::Carries
+            }
+        })
+        .collect();
+}
+
+fn ids(work: &mut test_worker::Work<Off>) -> Vec<u64> {
+    match test_worker::execute(work).expect("valid kind predicate") {
+        NodeTable::Materialized(table) => table
+            .rows_as_words()
+            .into_iter()
+            .map(|row| *row.first().expect("id column"))
+            .collect(),
+        NodeTable::Empty => Vec::new(),
+        NodeTable::Absent => panic!("Elements filter was not evaluated"),
+    }
+}
+
+#[test]
+fn kinds_succeeds() {
+    let equal = |name| compared("kind", Comparator::Equal, name);
+    let glob = |name| called("kind", Function::GlobAny, name);
+    for (label, condition, found) in [
+        (
+            "prepared_masks_keep_exact_projected_rows",
+            equal("word"),
+            true,
+        ),
+        (
+            "a_notequal_mask_of_file_keeps_exact_projected_rows",
+            compared("kind", Comparator::NotEqual, "file"),
+            true,
+        ),
+        (
+            "a_globany_mask_of_wor_keeps_exact_projected_rows",
+            glob("wor*"),
+            true,
+        ),
+        (
+            "a_notglobany_mask_of_fi_keeps_exact_projected_rows",
+            not(glob("fi*")),
+            true,
+        ),
+        (
+            "a_startswith_mask_of_wo_keeps_exact_projected_rows",
+            called("kind", Function::StartsWith, "wo"),
+            true,
+        ),
+        (
+            "a_endswith_mask_of_rd_keeps_exact_projected_rows",
+            called("kind", Function::EndsWith, "rd"),
+            true,
+        ),
+        (
+            "a_matches_mask_of_word_keeps_exact_projected_rows",
+            called("kind", Function::Matches, "^word$"),
+            true,
+        ),
+        (
+            "a_equal_mask_of_absent_keeps_exact_projected_rows",
+            equal("absent"),
+            false,
+        ),
+    ] {
+        let mut work = prepared(condition, &["id", "kind", "id"]);
+        file(&mut work, &["", "file", "word"], &[2]);
+        let expected_kinds = [CellKind::Node, CellKind::Symbol, CellKind::Node];
+        // Empty results may use the worker's distinguished Empty handle. Its shape remains in the prepared plan.
+        let plan_kinds = ryo_table::table::service::columns(&work.plan.as_ref().nodes[0].shape)
+            .iter()
+            .map(|column| column.kind)
+            .collect::<Vec<_>>();
+        assert_eq!(plan_kinds, expected_kinds);
+        let output = match test_worker::execute(&mut work).expect("kind predicate") {
+            NodeTable::Materialized(table) => {
+                let reader = table.reader();
+                assert_eq!(expected_kinds, [0, 1, 2].map(|i| reader.kind(i.into())));
+                table
+                    .rows_as_words()
+                    .into_iter()
+                    .map(|row| {
+                        let [start, spelling, end] = row.as_slice() else {
+                            panic!("three authored columns")
+                        };
+                        let id = u32::try_from(*spelling).expect("source word");
+                        let text: &[u8] = work.context.symbols().text(id.into()).into();
+                        (*start, text.to_vec(), *end)
+                    })
+                    .collect::<Vec<_>>()
+            }
+            NodeTable::Empty => Vec::new(),
+            NodeTable::Absent => panic!("missing evaluated filter"),
+        };
+        let expected = if found {
+            vec![(1, b"word".to_vec(), 1)]
+        } else {
+            vec![]
+        };
+        crate::cases::check(ORIGIN, label, &expected, &output);
+    }
+}
+
+#[test]
+fn combined_kind_and_text_filters_read_the_original_elements() {
+    let kind = |value| compared("kind", Comparator::Equal, value);
+    let not_kind = |value| compared("kind", Comparator::NotEqual, value);
+    let text = |value| compared("text", Comparator::Equal, value);
+    let glob = |column, pattern| called(column, Function::GlobAny, pattern);
+    let mut actual = Vec::new();
+    for predicate in [
+        text(""),
+        compared("text", Comparator::NotEqual, ""),
+        both(kind("word"), glob("text", "{a,c}")),
+        glob("kind", "{file,other}"),
+        not(glob("kind", "{file,other}")),
+        both(glob("kind", "wo*"), not(glob("kind", "x*"))),
+        kind("word"),
+        both(kind("word"), text("c")),
+        kind("nothing"),
+        not_kind("word"),
+        both(not_kind("word"), not_kind("file")),
+        both(kind("word"), not_kind("file")),
+    ] {
+        let mut work = prepared(predicate, &["id"]);
+        file(&mut work, &["", "file", "word", "other"], &[2, 3, 2]);
+        actual.push(ids(&mut work));
+    }
+    crate::cases::check(
+        ORIGIN,
+        "the_elements_of_a_named_kind_are_found_among_that_kind",
+        &vec![
+            vec![0],
+            vec![1, 2, 3],
+            vec![1, 3],
+            vec![0, 2],
+            vec![1, 3],
+            vec![1, 3],
+            vec![1, 3],
+            vec![3],
+            vec![],
+            vec![0, 2],
+            vec![2],
+            vec![1, 3],
+        ],
+        &actual,
+    );
+}
+
+#[test]
+fn grammar_numbers_belong_to_each_file() {
+    let mut work = prepared(compared("kind", Comparator::Equal, "word"), &["id"]);
+    work.input.extent = NativeExtent::Whole;
+    let empty = ids(&mut work);
+    let mut each = Vec::new();
+    for (names, token) in [
+        (&["", "file", "word"][..], 2),
+        (&["", "file", "other", "word"][..], 3),
+        (&["", "file", "other", "word"][..], 2),
+        (&["", "file", "word"][..], 2),
+    ] {
+        file(&mut work, names, &[token]);
+        each.push(ids(&mut work));
+    }
+    crate::cases::check(
+        ORIGIN,
+        "a_file_with_no_names_teaches_nothing_about_kinds",
+        &[0, 1],
+        &[empty.len(), each[0].len()],
+    );
+    crate::cases::check(
+        ORIGIN,
+        "another_language_does_not_inherit_the_sets_of_the_first",
+        &vec![vec![1], vec![1], vec![], vec![1]],
+        &each,
+    );
+}
+
+#[test]
+fn kind_name_checks_observe_only_supported_native_columns() {
+    use crate::{StopAnswer, Stops as _, StopsService};
+    let mut recognized = Vec::new();
+    for (field, test) in [
+        ("kind", Comparator::Equal),
+        ("text", Comparator::Equal),
+        ("kind", Comparator::Less),
+    ] {
+        let mut work = prepared(compared(field, test, "word"), &["id"]);
+        file(&mut work, &["", "file", "other"], &[2]);
+        recognized.push(matches!(
+            StopsService::new(Off).stopped(
+                &work.plan,
+                work.node,
+                &mut work.worker,
+                &mut work.input,
+                &mut work.context
+            ),
+            StopAnswer::Empty
+        ));
+    }
+    let mut holds = Vec::new();
+    for predicate in [
+        compared("kind", Comparator::Equal, "word"),
+        compared("kind", Comparator::NotEqual, "word"),
+        called("kind", Function::StartsWith, "wo"),
+        called("kind", Function::GlobAny, "{file,word}"),
+    ] {
+        let mut work = prepared(predicate, &["id"]);
+        file(&mut work, &["", "file", "word"], &[2]);
+        holds.push(ids(&mut work).contains(&1));
+    }
+    crate::cases::check(
+        ORIGIN,
+        "a_test_on_the_name_of_a_kind_names_a_kind",
+        &(vec![true, false, false], vec![true, false, true, true]),
+        &(recognized, holds),
+    );
+}

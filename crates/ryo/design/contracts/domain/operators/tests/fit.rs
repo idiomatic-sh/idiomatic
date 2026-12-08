@@ -3,10 +3,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use ryo_operators::{
-    BoundObservationPlace, CapturePath, CompareService, Demand, FactRows, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
-    KernelPrepare, KernelsService, OpenFileBytes, OperatorFault, ParameterName, PlanInputs, PlanNodeId,
+    compare::service::{self as comparisons, CompareService},
+    kernels::service::KernelsService,
+    operator_catalog::service as catalog,
+    prepare::service::{self as planning, PrepareService},
+    run::service::{self as running, RunService},
+    stops::service::StopsService,
+    BoundObservationPlace, CapturePath, Demand, FactRows, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
+    KernelPrepare, OpenFileBytes, OperatorFault, ParameterName, PlanInputs, PlanNodeId,
     PreparedProgram, PreparedStep, RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run, RunPhase,
-    RunService, StopsService, WithheldInput,
+    WithheldInput,
 };
 use ryo_symbols::{Dictionary, Intern, Lookup, TextBytes, TextId};
 use ryo_table::{CellWord, ColumnNumber, Position, Shape, StoredRead, TableRead, TableWrite, Tables};
@@ -77,9 +83,9 @@ fn after_a_fault<S: Tables, X: Run<S>, P: PlanInputs<S>, R: Resources>(
     for node in emits {
         if run.run(plan, *node, buffers, inputs, resources).is_err() {
             faults += 1;
-            buffers.ended();
-            buffers.request_ended();
-            assert!(matches!(buffers.table(*node), ryo_operators::NodeTable::Absent));
+            running::ended(buffers);
+            running::request_ended(buffers);
+            assert!(matches!(running::table(buffers, *node), ryo_operators::NodeTable::Absent));
         }
     }
     faults
@@ -92,8 +98,8 @@ fn population_share<S: Tables>(
     shape: &Shape,
     packed: &[&S::Packed],
 ) -> Result<S::Table, ryo_table::TableError> {
-    let prepared = buffers.prepare(shape);
-    buffers.population(&prepared, packed)
+    let prepared = running::prepare(buffers, shape);
+    running::population(buffers, &prepared, packed)
 }
 
 /// Private word slots for tests that receive the lookup and intern traits.
@@ -187,8 +193,8 @@ impl<S: Tables> PlanInputs<S> for FileInputs<S> {
             self.attempts += 1;
             if let Some(error) = self.refusals.pop_front() { return Err(error); }
             let word = words.intern(TextBytes::from(&b"filled"[..]));
-            let shape = buffers.prepare(&self.shape);
-            let mut writer = buffers.write(&shape, ryo_table::RowCount::from(1));
+            let shape = running::prepare(buffers, &self.shape);
+            let mut writer = running::write(buffers, &shape, ryo_table::RowCount::from(1));
             writer.row(&[CellWord::from(u64::from(u32::from(word)))]);
             self.facts.insert(relation, writer.finish());
         }
@@ -249,7 +255,7 @@ impl Resources for FileResources {
     }
     fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault> {
         let index = usize::try_from(u64::from(file)).map_err(|_| OperatorFault::UnboundCaptureFile)?;
-        self.paths.get(index).cloned().map(CapturePath::new).ok_or(OperatorFault::UnboundCaptureFile)
+        self.paths.get(index).cloned().map(running::capture_path).ok_or(OperatorFault::UnboundCaptureFile)
     }
     fn absent_word(&self) -> TextId { self.absent }
     type Render<'a> = &'a mut FileResources;
@@ -285,7 +291,7 @@ impl RenderRows for &mut FileResources {
 /// `let mut exec = Exec::new(&plan);` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990).
 fn empty_program() {
     let empty = PreparedProgram::default();
-    assert!(empty.demands().is_empty() && empty.refused().is_empty());
+    assert!(planning::demands(&empty).is_empty() && planning::refused(&empty).is_empty());
 }
 
 /// Ledger L81 (owned): a render the language cannot prove keeps its reason (mirrors
@@ -310,17 +316,16 @@ fn unsupported_render(outcome: &ryo_operators::RenderOutcome, context: &ryo_oper
 }
 
 /// Findings 1, 18 and 21, session.rs:48,135. The output handle survives mutable publication, packing and reseeding.
-fn outputs<S: Tables, N: ryo_table::CarryNumbers>(
+fn outputs<S: Tables>(
     run: &impl Run<S>, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources, numbers: &mut N, file: CellWord,
-    columns: &[ColumnNumber], publish: impl FnOnce(&S::Table, &mut FileBuffers<S>),
+    inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources, origin: CellWord,
+    columns: Vec<ryo_table::PackedColumn>, publish: impl FnOnce(&S::Table, &mut FileBuffers<S>),
 ) -> Result<(), Box<dyn std::error::Error>> {
     run.run(plan, node, buffers, inputs, resources)?;
-    if let ryo_operators::NodeTable::Materialized(table) = buffers.table(node) {
+    if let ryo_operators::NodeTable::Materialized(table) = running::table(buffers, node) {
         publish(&table, buffers);
-        let _packed = buffers.pack(&table, file, columns, numbers)?;
-        let _: ryo_table::Count = buffers.cells(&table);
-        buffers.seed(node, table);
+        let _packed = ryo_table::PackTables::pack(buffers, &table, origin, columns)?;
+        running::seed(buffers, node, table);
     }
     Ok(())
 }
@@ -332,30 +337,30 @@ fn restricted_frame<S: Tables>(
 ) -> Result<(), OperatorFault> {
     use ryo_operators::NodeTable;
     // The unrestricted binding has already materialized this nonconstant node on the current file.
-    let NodeTable::Materialized(shared) = buffers.table(node) else { panic!("expected shared rows") };
-    let result = buffers.with_restricted_frame(|private| {
-        assert!(matches!(private.table(node), NodeTable::Absent));
+    let NodeTable::Materialized(shared) = running::table(buffers, node) else { panic!("expected shared rows") };
+    let result = running::with_restricted_frame(buffers, |private| {
+        assert!(matches!(running::table(private, node), NodeTable::Absent));
         run.run(plan, node, private, inputs, resources)
     });
-    let NodeTable::Materialized(restored) = buffers.table(node) else { panic!("expected restored rows") };
-    assert_eq!(buffers.same_rows(&shared, &restored), ryo_table::PopulationEquality::Same);
+    let NodeTable::Materialized(restored) = running::table(buffers, node) else { panic!("expected restored rows") };
+    assert_eq!(running::same_rows(buffers, &shared, &restored), ryo_table::PopulationEquality::Same);
     result
 }
 
 /// Findings 5–6, session.rs:47 and subject_scope.rs:108. Declare distinct emit subjects and protect carried keys.
 fn closed<S: Tables>(logical: &mut ryo_operators::LogicalProgram<'_>, buffers: &mut FileBuffers<S>,
     frontier: PlanNodeId, rule: ryo_operators::RuleOrdinal, columns: [ColumnNumber; 2], table: S::Table) {
-    for column in columns { logical.emit(rule, frontier, column); }
-    logical.subject(frontier, ryo_operators::SubjectScope::AdmittedBy(columns[0]));
-    buffers.protect(&[frontier]);
-    buffers.seed(frontier, table);
+    for column in columns { planning::emit(logical, rule, frontier, column); }
+    planning::subject(logical, frontier, ryo_operators::SubjectScope::AdmittedBy(columns[0]));
+    running::protect(buffers, &[frontier]);
+    running::seed(buffers, frontier, table);
 }
 
 /// Finding 8, pair_summary.rs:1272,1356,1494. Read selected values, tested conditions and literal-row emptiness.
 fn payload(items: &ryo_operators::SharedItems, expr: &ryo_operators::SharedExpression,
     rows: &ryo_operators::SharedRows) -> (usize, bool, bool) {
-    let columns = items.items().iter().filter(|item| matches!(item.value, ryo_operators::PlanExpression::Column(_)));
-    (columns.count(), matches!(expr.expression(), ryo_operators::PlanExpression::Or(_)), rows.arguments().rows.is_empty())
+    let columns = catalog::items(items).iter().filter(|item| matches!(item.value, ryo_operators::PlanExpression::Column(_)));
+    (columns.count(), matches!(comparisons::expression(expr), ryo_operators::PlanExpression::Or(_)), catalog::arguments(rows).rows.is_empty())
 }
 
 /// Findings 9 and 23, finish.rs:2448. Translate through the unique run dictionary and inspect the first filled cell.
@@ -365,7 +370,7 @@ fn fill_word<S: Tables>(inputs: &mut FileInputs<S>, resources: &mut impl Resourc
     match inputs.facts(relation) {
         FactRows::Refused(e) => Err(e),
         FactRows::Lent(table) => {
-            let reader = buffers.read(&table);
+            let reader = running::read(buffers, &table);
             let id = resources.symbols().intern(TextBytes::from(&b"filled"[..]));
             assert_eq!(reader.cell(ryo_table::RowNumber::from(0), ColumnNumber::from(0)),
                 CellWord::from(u64::from(u32::from(id))));
@@ -405,14 +410,14 @@ fn missing_column() {
 fn shared_recipe<K: KernelPrepare>(kernels: K, program: &ryo_operators::LogicalProgram<'_>, kind_words: &[CellWord], words: &mut LocalWords)
     -> Result<PreparedProgram, OperatorFault> {
     use ryo_operators::Prepare;
-    let service = ryo_operators::PrepareService::new(kernels.clone(), LocalOff);
+    let service = PrepareService::new(kernels.clone(), LocalOff);
     service.prepare(program, kind_words, words)
 }
 
 /// Finding 25, pair_summary/regexes.rs:83. A shareable comparison service tests one compiled disjunction.
 fn grouped<C: ryo_operators::Compare + Send + Sync>(compare: &C, patterns: &[ryo_operators::LiteralText],
     text: TextBytes<'_>) -> Result<ryo_operators::PredicateOutcome, OperatorFault> {
-    Ok(compare.bind_globs(patterns)?.holds(text))
+    Ok(comparisons::holds(&compare.bind_globs(patterns)?, text))
 }
 
 /// Unit and benchmark kit for the unmeasured path.
@@ -482,7 +487,7 @@ fn field_policy<S: Tables>(inputs: &impl PlanInputs<S>, kind: usize, field: usiz
 /// Per-file binding, finish.rs:863–898. Compare complete native and supplied rows, including token order.
 fn same_binding_rows<S: Tables>(native: &FileBuffers<S>, supplied: &FileBuffers<S>, node: PlanNodeId) {
     use ryo_operators::NodeRows;
-    match (native.rows(node), supplied.rows(node)) {
+    match (running::rows(native, node), running::rows(supplied, node)) {
         (NodeRows::Empty, NodeRows::Empty) => {}
         (NodeRows::Materialized(left), NodeRows::Materialized(right)) => {
             assert_eq!(left.rows(), right.rows());
@@ -536,7 +541,7 @@ fn render_rows(resources: &mut impl Resources, nodes: &[Position], context: &ryo
 /// Finding 10, capture.rs:185. An owned path keeps the subject readable while slots enter the live dictionary.
 fn checked_path(resources: &mut impl Resources, file: CellWord, output: &mut Vec<TextId>) -> Result<(), OperatorFault> {
     let path = resources.capture_path(file)?;
-    let bytes: &[u8] = path.bytes().into();
+    let bytes: &[u8] = running::bytes(&path).into();
     if let Ok(subject) = std::str::from_utf8(bytes) {
         resources.symbols().intern_all(subject.split('/').map(|slot| Ok(slot.as_bytes())), |id| output.push(id))?;
     }
@@ -557,9 +562,9 @@ fn exclude<S: Tables>(run: &impl Run<S>, plan: &PreparedProgram, emit: PlanNodeI
     buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources)
     -> Result<(), OperatorFault> {
     run.as_of_excluding(plan, emit, files, buffers, inputs, resources)?;
-    match buffers.table(emit) {
+    match running::table(buffers, emit) {
         ryo_operators::NodeTable::Materialized(table) => {
-            let reader = buffers.read(&table);
+            let reader = running::read(buffers, &table);
             assert_eq!(usize::from(reader.rows()), 1);
             assert_eq!(reader.cell(ryo_table::RowNumber::from(0), ColumnNumber::from(0)), expected);
         }
@@ -584,7 +589,7 @@ impl<S: Tables> ryo_operators::Stops<S> for NoRowsLeaf {
             }
         }
         match inputs.facts(self.relation) {
-            FactRows::Lent(table) if usize::from(buffers.read(&table).rows()) == 0 => StopAnswer::Empty,
+            FactRows::Lent(table) if usize::from(running::read(buffers, &table).rows()) == 0 => StopAnswer::Empty,
             _ => StopAnswer::Proceed,
         }
     }
@@ -602,9 +607,9 @@ fn payloads(rows: Arc<ryo_operators::RowsArguments>, items: Arc<[ryo_operators::
     #[derive(Clone, Debug, Eq, PartialEq, Hash)]
     struct Items(Arc<[ryo_operators::SelectItem]>);
     let listed = ryo_operators::SharedRows::from((*rows).clone());
-    assert_eq!(listed.arguments(), rows.as_ref());
+    assert_eq!(catalog::arguments(&listed), rows.as_ref());
     let selected = ryo_operators::SharedItems::from(items.to_vec());
-    assert_eq!(selected.items(), items.as_ref());
+    assert_eq!(catalog::items(&selected), items.as_ref());
     key(Rows(rows));
     key(Items(items));
 }
@@ -612,15 +617,15 @@ fn payloads(rows: Arc<ryo_operators::RowsArguments>, items: Arc<[ryo_operators::
 /// P1.2, packet.rs:90-137. Structural validation precedes extent reads and once-only symbol installation.
 fn validated<S: Tables>(buffers: &mut FileBuffers<S>, filler: S::Filler, make: impl FnOnce() -> ryo_table::WordMap)
     -> Result<S::Table, ryo_table::TableError> {
-    let slot = buffers.filled(filler)?;
-    let raw = buffers.raw(&slot);
-    if usize::from(raw.rows()) != 0 { buffers.bind_words(&slot, make); }
-    Ok(buffers.bound(&slot))
+    let slot = running::filled(buffers, filler)?;
+    let raw = running::raw(buffers, &slot);
+    if usize::from(raw.rows()) != 0 { running::bind_words(buffers, &slot, make); }
+    Ok(running::bound(buffers, &slot))
 }
 
 /// P1.72, finish.rs:2256-2265. Reserve source-width columns even when the output has a computed tail.
 fn extend_writer<S: Tables>(buffers: &mut FileBuffers<S>, shape: &S::Prepared, source: &impl TableRead) -> S::Writer {
-    buffers.write_prefix(shape, source.rows(), source.width())
+    running::write_prefix(buffers, shape, source)
 }
 
 /// P1.16, finish.rs:2379,2403. Distinct evaluation failures reach the original diagnostics.
@@ -629,23 +634,62 @@ fn kernel_faults() {
     assert_eq!(OperatorFault::LiteralRowWidth.to_string(), "literal row width");
 }
 
+/// A public caller can distinguish absent DFS order from duplicate ranks and every other fault.
+#[test]
+fn dfs_failures_remain_distinct_in_an_exhaustive_consumer() {
+    fn original_order_error(fault: &OperatorFault) -> Option<&'static str> {
+        use OperatorFault as Fault;
+        match fault {
+            Fault::MissingDfsOrder => Some("ordered-dfs: an edge with no order"),
+            Fault::DuplicateDfsOrder => Some("duplicate ordered-dfs order"),
+            Fault::SourceNotText | Fault::LiteralRowWidth | Fault::DuplicateOrder | Fault::Interrupted
+            | Fault::NoColumnNamed { .. } | Fault::InvalidPattern { .. } | Fault::InvalidSourceMatchSpan
+            | Fault::InvalidSpan | Fault::InvalidSpanBounds | Fault::MissingCapture { .. } | Fault::MissingInput
+            | Fault::NoSuchColumn { .. } | Fault::NotALattice | Fault::NotRun | Fault::RenderRefused { .. }
+            | Fault::ShapeMismatch | Fault::Unbound | Fault::Fill(_) | Fault::UnboundCaptureFile
+            | Fault::UnboundCaptureText | Fault::UnboundKey | Fault::UnsupportedRender { .. }
+            | Fault::Withheld(_) | Fault::WrongBinding | Fault::WrongOperation | Fault::WrongTest => None,
+        }
+    }
+    for fault in [OperatorFault::MissingDfsOrder, OperatorFault::DuplicateDfsOrder] {
+        assert_eq!(original_order_error(&fault), Some(fault.to_string().as_str()));
+    }
+    assert_eq!(original_order_error(&OperatorFault::DuplicateOrder), None);
+}
+
 /// P1.60, finish.rs:2401. A caller-selected literal fixture publishes its actual rows at node zero.
 fn fixture_literal(rows: ryo_operators::RowsArguments, rule: ryo_operators::RuleOrdinal, words: &mut LocalWords)
     -> Result<(), OperatorFault> {
-    use ryo_operators::{LogicalNode, LogicalProgram, OperatorCall, PlanInputList, Prepare, PrepareService, StepScope};
+    use ryo_operators::{LogicalNode, OperatorCall, PlanInputList, Prepare, StepScope};
     let count = rows.rows.len();
     let call = OperatorCall::Rows(rows.into());
-    let mut program = LogicalProgram::new();
-    let node = program.node(LogicalNode { call: &call, inputs: PlanInputList(&[]), scope: StepScope::PerFile });
-    program.emit(rule, node, ColumnNumber::from(0));
+    let mut program = planning::logical_program();
+    let node = planning::node(&mut program, LogicalNode { call: &call, inputs: PlanInputList(&[]), scope: StepScope::PerFile });
+    planning::emit(&mut program, rule, node, ColumnNumber::from(0));
     let kit = LocalOff;
     let kernels = KernelsService::new(CompareService::new(kit.clone()), kit.clone());
     let graph = PrepareService::new(kernels, kit).prepare(&program, &[], words)?;
-    match graph.call(PlanNodeId::from(0)) {
-        ryo_operators::OperatorCall::Rows(args) => assert_eq!(args.arguments().rows.len(), count),
+    match planning::call(&graph, PlanNodeId::from(0)) {
+        ryo_operators::OperatorCall::Rows(args) => assert_eq!(catalog::arguments(args).rows.len(), count),
         _ => panic!("literal fixture must publish rows"),
     }
     Ok(())
+}
+
+/// The public caller prepares two literal rows through the real configured kernel set.
+#[test]
+fn prepared_literal_retains_the_written_call() -> Result<(), OperatorFault> {
+    let literals = ["first", "second"].map(|text| ryo_operators::ConstantRow {
+        cells: vec![String::from(text).into()],
+    });
+    fixture_literal(
+        ryo_operators::RowsArguments {
+            columns: vec![String::from("word").into()],
+            rows: Vec::from(literals),
+        },
+        0.into(),
+        &mut LocalWords::default(),
+    )
 }
 
 /// A local root and its children supply the tree associated with the operators PlanInputs port.
@@ -760,7 +804,7 @@ fn retry_leaf<S: Tables>(plan: &PreparedProgram, node: PlanNodeId, relation: Rel
 /// P1.36, worker_schemas.rs:155 and select_kernel.rs:394-418. Resolve a native source by canonical fact and slot.
 fn native_columns(plan: &PreparedProgram, node: PlanNodeId, catalog: ryo_relations::Relation,
     slot: ryo_table::Count) -> &[ColumnNumber] {
-    for source in plan.sources(node) {
+    for source in planning::sources(plan, node) {
         if let ryo_operators::BoundSource::Tree { relation, slot: actual, columns, .. } = source {
             if *relation == catalog && *actual == slot { return columns; }
         }

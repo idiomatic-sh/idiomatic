@@ -1,0 +1,360 @@
+//! The original request's finite literals under the signed shared-owner and per-worker lifetime.
+#![cfg(test)]
+use super::super::worker::test::{dictionary, kept, measured, prepared_select, worker};
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::test_tables::TestTable;
+use crate::test_worker;
+use crate::{
+    CountMark, ExpressionColumn, Function, FunctionCall, NodeTable, OperatorCall, PlanConstant,
+    PlanExpression, PlanInput, ProbeMark, Resources as _, RowCondition, SelectArguments,
+    SelectSource, SelectedColumns, SourceAlias,
+};
+use instrumentation::Off;
+use ryo_symbols::Intern as _;
+use ryo_table::{CellKind, Shape, ShapeColumn};
+const PREPARED: &str =
+    "crates/ryo/crates/operators/src/domain/patterns/types/prepared/value_test.rs";
+
+#[test]
+fn joined_filter_keeps_its_owner_pattern_before_workers_start() {
+    let mut work = prepared_select(&["αα", "ordinary"], "α+", Function::Matches, true);
+    assert!(work.plan.as_ref().nodes[0].binding.is_some());
+    assert!(work.worker.as_ref().steps.is_empty());
+    let id = u64::from(u32::from(
+        work.context.symbols().intern("αα".as_bytes().into()),
+    ));
+    let rows = kept(&mut work);
+    crate::cases::check(
+        PREPARED,
+        "join_literals_are_declared_before_any_worker",
+        &vec![vec![1, id]],
+        &rows,
+    );
+}
+
+#[test]
+fn replacement_owns_the_compiled_pattern_before_workers_start() {
+    let (words, ids) = dictionary(&["αα", "unchanged"]);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "text".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let input = TestTable::from_rows(&shape, &[&[ids[0]], &[ids[1]]]);
+    let call = OperatorCall::Replace(crate::ReplaceArguments {
+        from: 0.into(),
+        text: "text".to_owned().into(),
+        pattern: "α+".to_owned().into(),
+        replacement: "$1".to_owned().into(),
+        output: "out".to_owned().into(),
+    });
+    let mut work = test_worker::using_dictionary(
+        &[(&call, &[PlanInput::Relation(0.into())])],
+        &[shape],
+        vec![input],
+        Off,
+        words,
+    )
+    .expect("valid replacement");
+    let bound = work.plan.as_ref().nodes[0]
+        .binding
+        .as_ref()
+        .expect("owner bound before the first worker");
+    let BoundOperation::Pattern(Ok(pattern)) = &bound.as_ref().as_ref().data else {
+        panic!("expected replacement pattern")
+    };
+    assert!(pattern.is_match("αα".as_bytes()));
+    assert!(work.worker.as_ref().steps.is_empty());
+    let literal_replacement = u64::from(u32::from(
+        work.context.symbols().intern(b"$1".as_slice().into()),
+    ));
+    let rows = kept(&mut work);
+    crate::cases::check(
+        PREPARED,
+        "replace_literals_are_declared_before_any_worker",
+        &vec![vec![ids[0], literal_replacement], vec![ids[1], ids[1]]],
+        &rows,
+    );
+}
+
+#[test]
+fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
+    let mut unreached = prepared_select(&[], "[", Function::Matches, false);
+    assert!(matches!(
+        test_worker::execute(&mut unreached),
+        Ok(NodeTable::Empty)
+    ));
+    let mut work = prepared_select(&["1"], "[", Function::Matches, false);
+    let recipe = work.plan.as_ref().nodes[0]
+        .binding
+        .clone()
+        .expect("prepared once");
+    assert!(work.worker.as_ref().steps.is_empty());
+    for _file in 0_u8..2 {
+        let error = test_worker::execute(&mut work).expect_err("invalid reached regex");
+        let crate::OperatorFault::InvalidPattern { pattern, reason } = error else {
+            panic!("invalid regex fault")
+        };
+        assert_eq!(pattern.as_ref(), "[");
+        assert!(reason.as_ref().contains("unclosed character class"));
+        crate::run::service::ended(&mut work.worker);
+    }
+    crate::cases::check(
+        PREPARED,
+        "invalid_literals_stay_lazy_and_fail_once_on_demand",
+        &true,
+        &std::sync::Arc::ptr_eq(
+            &recipe,
+            work.plan.as_ref().nodes[0]
+                .binding
+                .as_ref()
+                .expect("retained refusal"),
+        ),
+    );
+}
+
+#[test]
+fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
+    let mut regex = prepared_select(&["é\u{2003}雪", "a.rs"], r"\s+", Function::Matches, false);
+    let mut glob = worker(&["é\u{2003}雪", "a.rs"], "*.rs");
+    let unicode = u64::from(u32::from(
+        regex
+            .context
+            .symbols()
+            .intern("é\u{2003}雪".as_bytes().into()),
+    ));
+    let path = u64::from(u32::from(
+        glob.context.symbols().intern(b"a.rs".as_slice().into()),
+    ));
+    for _file in 0_u8..3 {
+        assert_eq!(kept(&mut regex), vec![vec![unicode]]);
+        assert_eq!(kept(&mut glob), vec![vec![path]]);
+        crate::run::service::ended(&mut regex.worker);
+        crate::run::service::ended(&mut glob.worker);
+    }
+    crate::cases::check(
+        PREPARED,
+        "literal_regex_replace_and_glob_slots_survive_repeated_users",
+        &(2, 2),
+        &(measured(&regex), measured(&glob)),
+    );
+}
+
+#[test]
+fn separate_requests_have_separate_patterns_and_verdict_storage() {
+    let mut prefix = worker(&["ban", "cat"], "b*");
+    let mut wildcard = worker(&["ban", "cat"], "*");
+    assert_eq!(kept(&mut prefix).len(), 1);
+    assert_eq!(kept(&mut wildcard).len(), 2);
+    crate::cases::check(
+        PREPARED,
+        "undeclared_literals_do_not_enter_another_request",
+        &(2, 2),
+        &(measured(&prefix), measured(&wildcard)),
+    );
+}
+
+#[test]
+fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
+    use crate::compare::service::{CompareService, holds};
+    use crate::{Compare as _, PredicateOutcome};
+    let compare = CompareService::new(Off);
+    let star = compare
+        .bind(Function::GlobAny, b"*".as_slice().into())
+        .unwrap();
+    let letter = compare
+        .bind(Function::GlobAny, "α?".as_bytes().into())
+        .unwrap();
+    let bad = compare.bind(Function::Matches, b"*".as_slice().into());
+    assert!(matches!(
+        bad,
+        Err(crate::OperatorFault::InvalidPattern { .. })
+    ));
+    let positive = holds(&star, "αβ".as_bytes().into());
+    let unicode = holds(&letter, "αβ".as_bytes().into());
+    let (words, ids) = dictionary(&["αβ"]);
+    let text = Shape::from(vec![ShapeColumn {
+        name: "text".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let source = TestTable::from_rows(&text, &[&[ids[0]]]);
+    let negative = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            alias: SourceAlias::Unwritten,
+            step: 0.into(),
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Not(Box::new(PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        alias: SourceAlias::Unwritten,
+                        column: "text".to_owned().into(),
+                    }),
+                    PlanExpression::Literal(PlanConstant::Text("*".to_owned().into())),
+                ],
+            })))
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let mut work = test_worker::using_dictionary(
+        &[(&negative, &[PlanInput::Relation(0.into())])],
+        &[text],
+        vec![source],
+        Off,
+        words,
+    )
+    .unwrap();
+    let absent = match test_worker::execute(&mut work).unwrap() {
+        NodeTable::Empty => true,
+        NodeTable::Materialized(rows) => rows.rows_as_words().is_empty(),
+        NodeTable::Absent => false,
+    };
+    crate::cases::check(
+        PREPARED,
+        "glob_polarity_unicode_and_regex_families_do_not_alias",
+        &(PredicateOutcome::Holds, PredicateOutcome::Holds, true),
+        &(positive, unicode, absent),
+    );
+}
+
+#[test]
+fn concurrent_literal_users_initialize_one_slot() {
+    use crate::Run as _;
+    use std::sync::Arc;
+    let plan = prepared_select(&["αα", "z"], "α+", Function::Matches, false).plan;
+    let shared = plan.as_ref().nodes[0]
+        .binding
+        .as_ref()
+        .expect("one shared owner binding");
+    let locals = std::thread::scope(|scope| {
+        let handles = std::iter::repeat_with(|| {
+            scope.spawn(|| {
+                let mut work = prepared_select(&["αα", "z"], "α+", Function::Matches, false);
+                work.driver
+                    .run(
+                        &plan,
+                        work.node,
+                        &mut work.worker,
+                        &mut work.input,
+                        &mut work.context,
+                    )
+                    .expect("worker reads the published pattern");
+                let NodeTable::Materialized(data) =
+                    crate::run::service::table(&work.worker, work.node)
+                else {
+                    panic!("one actual match")
+                };
+                let id = u64::from(u32::from(
+                    work.context.symbols().intern("αα".as_bytes().into()),
+                ));
+                assert_eq!(data.rows_as_words(), vec![vec![id]]);
+                Arc::clone(work.worker.as_ref().steps[0].as_ref().unwrap())
+            })
+        })
+        .take(4)
+        .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    for (index, local) in locals.iter().enumerate() {
+        assert!(
+            !Arc::ptr_eq(shared, local),
+            "the worker owns its execution state"
+        );
+        assert!(
+            locals[..index]
+                .iter()
+                .all(|earlier| !Arc::ptr_eq(local, earlier)),
+            "all four workers keep independent matcher state"
+        );
+    }
+}
+
+/// Build 139 feeds the axis a domain step; the owning `Select` binds the former `domain_filter`.
+#[test]
+fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
+    let (words, ids) = dictionary(&["αα", "ordinary"]);
+    let shape = |fields: &[(&str, CellKind)]| {
+        Shape::from(
+            fields
+                .iter()
+                .map(|&(name, kind)| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let start = shape(&[("id", CellKind::Node)]);
+    let edges = shape(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
+    let domain = shape(&[("id", CellKind::Node), ("word", CellKind::Symbol)]);
+    let tables = vec![
+        TestTable::from_rows(&start, &[&[1]]),
+        TestTable::from_rows(&edges, &[&[1, 2], &[1, 3]]),
+        TestTable::from_rows(&domain, &[&[2, ids[0]], &[3, ids[1]]]),
+    ];
+    let filter = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: 2.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::Matches,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        column: "word".to_owned().into(),
+                        alias: SourceAlias::Unwritten,
+                    }),
+                    PlanExpression::Literal(PlanConstant::Text("α+".to_owned().into())),
+                ],
+            })
+            .into(),
+        ),
+    });
+    let axis = OperatorCall::Axis(crate::AxisArguments {
+        from: 0.into(),
+        relation: 1.into(),
+        domain: 2.into(),
+        direction: crate::Direction::Child,
+        exists: crate::ExistsMark::Unmarked,
+    });
+    let mut work = test_worker::using_dictionary(
+        &[
+            (&filter, &[PlanInput::Relation(2.into())]),
+            (
+                &axis,
+                &[
+                    PlanInput::Relation(0.into()),
+                    PlanInput::Relation(1.into()),
+                    PlanInput::Node(0.into()),
+                ],
+            ),
+        ],
+        &[start, edges, domain],
+        tables,
+        Off,
+        words,
+    )
+    .expect("valid filtered domain");
+    assert!(
+        work.plan.as_ref().nodes[0].binding.is_some(),
+        "upstream regex bound by the owner"
+    );
+    assert!(work.worker.as_ref().steps.is_empty());
+    let rows = kept(&mut work);
+    crate::cases::check(
+        PREPARED,
+        "axis_literals_are_declared_before_any_worker",
+        &vec![vec![1, 2]],
+        &rows,
+    );
+}

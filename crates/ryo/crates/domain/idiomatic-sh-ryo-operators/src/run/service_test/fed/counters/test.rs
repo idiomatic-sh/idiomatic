@@ -1,0 +1,81 @@
+//! The historical two files with three Defines rows, observed with a recorder and with Off.
+#![cfg(test)]
+use crate::run::service::{counts, ended};
+use crate::test_streams::{equals, node, output, project, relation, with_definitions};
+use instrumentation::{Instruments, Off, recording::Recorder};
+const SOURCE: &str =
+    "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/fed/counters/test.rs";
+fn observed<I>(kit: I) -> ([(u64, u64); 2], Vec<usize>)
+where
+    I: Instruments,
+{
+    use ryo_symbols::Intern as _;
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let [kind, first, second, name_a, name_b, _never] = ["kind", "r1", "r2", "a", "b", "zzz"]
+        .map(|word| u64::from(u32::from(dictionary.intern(word.as_bytes().into()))));
+    let physical = [
+        [0, kind, first, name_a, 0, 0, 0],
+        [1, kind, second, name_b, 1, 0, 0],
+        [2, kind, first, name_a, 2, 0, 0],
+    ];
+    let calls = [
+        (equals("name", "a"), vec![relation()]),
+        (project(&["name"]), vec![node(0)]),
+        (crate::run::service_test::all_selected(), vec![node(1)]),
+        (equals("name", "zzz"), vec![node(0)]),
+    ];
+    let mut w = with_definitions(&calls, &physical, kit, dictionary).unwrap();
+    let mut delivered = Vec::new();
+    let mut per_file = [(0, 0); 2];
+    for (file, total) in per_file.iter_mut().enumerate() {
+        w.input.file = u64::try_from(file).unwrap().into();
+        for ordinal in [0, 1, 2, 3] {
+            delivered.push(output(&mut w, ordinal).unwrap().len());
+        }
+        let observed = counts(&w.worker);
+        *total = (
+            u64::from(observed.step_runs),
+            u64::from(observed.nodes_made),
+        );
+        ended(&mut w.worker);
+    }
+    (per_file, delivered)
+}
+#[test]
+fn succeeds() {
+    let recorder = Recorder::default();
+    let observed_on = observed(recorder.clone());
+    assert_eq!(observed_on.1, [2, 1, 1, 0, 2, 1, 1, 0]);
+    let snapshot = recorder.snapshot().unwrap();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let project = &points["operators.kernel.project"];
+    let select = &points["operators.kernel.select"];
+    assert_eq!(
+        (
+            project.calls,
+            project.counts["rows_in"],
+            project.counts["rows_out"]
+        ),
+        (2, 4, 2)
+    );
+    crate::cases::check(
+        SOURCE,
+        "counters_sum_each_nodes_makings_and_rows_over_the_files",
+        &(6, 12, 6),
+        &(
+            select.calls,
+            select.counts["rows_in"],
+            select.counts["rows_out"],
+        ),
+    );
+    assert_eq!(observed_on.0, [(4, 4), (4, 0)]);
+    let observed_off = observed(Off);
+    // Off has no observation store. Both executions must deliver the same rows and do the same work.
+    crate::cases::check(
+        SOURCE,
+        "counters_off_count_nothing",
+        &observed_on,
+        &observed_off,
+    );
+}

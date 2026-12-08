@@ -1,0 +1,210 @@
+//! Check the compiled selection and interpreter on every historical globbing input.
+use super::service::{bind, holds};
+use crate::PredicateOutcome;
+use crate::compare::concepts::glob_pattern::service::matches;
+use crate::compare::concepts::glob_pattern::types::{GlobMatch, GlobText, Subject};
+/// Original labels, subjects, patterns and expected verdicts.
+const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
+    (
+        "text_that_looks_like_a_parent_path_keeps_its_last_dot",
+        "..",
+        "*.",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_backslash_subject_is_not_a_forward_slash_path",
+        "a\\b",
+        "a/b",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "literal_alternatives_keep_empty_members",
+        "prepost",
+        "pre{,é}post",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "empty_alternatives_match_empty_text",
+        "",
+        "{a,}",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "nested_empty_alternatives_match_empty_text",
+        "",
+        "{a,{b,}}",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_single_alternative_does_not_invent_an_empty_member",
+        "prepost",
+        "pre{é}post",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "nested_alternatives_do_not_invent_an_empty_member",
+        "",
+        "{a,{b}}",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "ordinary_stars_keep_unicode_subjects",
+        "aé/b",
+        "a*b",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "ordinary_stars_cross_newlines",
+        "a\nb",
+        "a*b",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "malformed_braces_retain_literal_matching",
+        "{a",
+        "{a",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "question_marks_take_unicode_characters",
+        "aéc",
+        "a?c",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_star_crosses_directories",
+        "src/a/b.rs",
+        "src/*.rs",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_double_star_slash_may_be_no_directory",
+        "src/lib.rs",
+        "src/**/lib.rs",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_double_star_slash_keeps_the_names_whole",
+        "src/xlib.rs",
+        "src/**/lib.rs",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "a_question_mark_is_one_character",
+        "abc",
+        "a?c",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_class_takes_one_of_its_range",
+        "bx",
+        "[a-c]x",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_negated_class_refuses_its_range",
+        "bx",
+        "[!a-c]x",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "a_bracket_right_after_the_opening_is_a_member",
+        "]",
+        "[]]",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_backslash_makes_a_star_itself",
+        "a*",
+        "a\\*",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "an_escaped_star_matches_no_run",
+        "ab",
+        "a\\*",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "one_alternative_of_a_group_matches",
+        "src/b.rs",
+        "src/{a,b}.rs",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "no_alternative_of_a_group_differs",
+        "src/c.rs",
+        "src/{a,b}.rs",
+        PredicateOutcome::Fails,
+    ),
+    (
+        "groups_may_follow_one_another",
+        "bd",
+        "{a,b}{c,d}",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "groups_may_nest",
+        "cx",
+        "{a,{b,c}}x",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_brace_inside_a_class_is_a_member",
+        "{x",
+        "[{]x",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_literal_between_classes_is_required_but_class_members_vary",
+        "éxpart7",
+        "*[]x]part[!a-z]*",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "an_optional_directory_and_class_can_start_at_the_root",
+        "bfile",
+        "**/[ab]file",
+        PredicateOutcome::Holds,
+    ),
+    (
+        "a_comma_inside_a_class_splits_no_alternative",
+        ",a",
+        "{[,]a,b}",
+        PredicateOutcome::Holds,
+    ),
+];
+#[test]
+fn domain_globbing_service_test_rows() {
+    for &(label, left, right, expected) in CASES {
+        let bound = bind([GlobText(right)]);
+        let interpreted = matches(GlobText(right), Subject(left)) == GlobMatch::Matches;
+        let actual = holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds;
+        assert_eq!(interpreted, actual, "{label}");
+        let actual = if actual {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
+        };
+        crate::cases::check(
+            "crates/ryo/crates/matching/src/domain/globbing/service_test.rs",
+            label,
+            &expected,
+            &actual,
+        );
+    }
+}
+#[test]
+fn deep_braces_and_empty_sets_preserve_fallbacks() {
+    let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
+    let compiled = bind([GlobText(nested.as_str())]);
+    assert!(!compiled.interpreted.is_empty());
+    assert_eq!(
+        holds(&compiled, b"a".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        holds(&bind([]), b"a".as_slice().into()),
+        PredicateOutcome::Fails
+    );
+}

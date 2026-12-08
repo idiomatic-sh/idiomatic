@@ -1,0 +1,262 @@
+//! Shared by the two actual executor clients. All input generation and oracle work precede timing.
+use std::io;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The ordered operator requested by the diagnostic.
+pub(super) enum Operation {
+    /// Traverse outgoing edges depth first.
+    Dfs,
+    /// Consume the next strictly later right row.
+    Match,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The source row order and grouping declared by the caller.
+pub(super) enum Layout {
+    /// Registered natural row order and one numeric key.
+    Ascending,
+    /// The same rows permuted before both consumers read them.
+    Shuffled,
+    /// Shuffled rows with two varying numeric partition columns.
+    Composite,
+    /// Groups ordered by bytes, with spelling IDs assigned in reverse lexical order.
+    Spellings,
+    /// The original 500 ten-node, twenty-edge chorded rings.
+    Rings,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The call boundary measured identically for each runtime.
+pub(super) enum Phase {
+    /// A prepared worker executes and releases a file.
+    Execute,
+    /// Bind the supplied graph, execute it and release its file and worker.
+    PrepareAndExecute,
+}
+/// One explicit size, population and timing boundary.
+pub(super) struct Study {
+    /// The registered operation.
+    pub operation: Operation,
+    /// The deterministic source population.
+    pub layout: Layout,
+    /// The entry boundary being measured.
+    pub phase: Phase,
+    /// Number of source rows on each input.
+    pub size: u32,
+}
+/// Original stored bytes in deterministic insertion order.
+pub(super) const SPELLINGS: [&[u8]; 3] = [b"django/ModelQuery", b"zeta", b"alpha"];
+impl Study {
+    /// Validate every diagnostic operand before measuring.
+    pub(super) fn parse(args: &[String]) -> io::Result<Self> {
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected --ordered-study dfs|match 256|1024 ascending|shuffled|composite|spellings execute|prepare (or dfs 10000 rings)",
+            )
+        };
+        let [_, method, size, layout, phase] = args else {
+            return Err(invalid());
+        };
+        let operation = match method.as_str() {
+            "dfs" => Operation::Dfs,
+            "match" => Operation::Match,
+            _ => return Err(invalid()),
+        };
+        let layout = match layout.as_str() {
+            "ascending" => Layout::Ascending,
+            "shuffled" => Layout::Shuffled,
+            "composite" => Layout::Composite,
+            "spellings" => Layout::Spellings,
+            "rings" => Layout::Rings,
+            _ => return Err(invalid()),
+        };
+        let phase = match phase.as_str() {
+            "execute" => Phase::Execute,
+            "prepare" => Phase::PrepareAndExecute,
+            _ => return Err(invalid()),
+        };
+        let size = size
+            .parse()
+            .map_err(|_invalid_size: std::num::ParseIntError| invalid())?;
+        if !(matches!(
+            (layout, operation, size),
+            (Layout::Rings, Operation::Dfs, 10_000)
+        ) || (layout != Layout::Rings && matches!(size, 256 | 1_024)))
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            operation,
+            layout,
+            phase,
+            size,
+        })
+    }
+    /// Key columns used by both typed plans.
+    pub(super) fn keys(&self) -> &'static [&'static str] {
+        match self.layout {
+            Layout::Composite => &["state", "key"],
+            Layout::Spellings => &["text"],
+            Layout::Rings => &[],
+            Layout::Ascending | Layout::Shuffled => &["key"],
+        }
+    }
+    /// Shuffled DFS edges carry their distinct source-row identities, making sibling order observable.
+    pub(super) const fn edge_column(&self) -> &'static str {
+        match self.layout {
+            Layout::Shuffled | Layout::Composite | Layout::Spellings => "node",
+            Layout::Ascending | Layout::Rings => "key",
+        }
+    }
+    /// Permutation of every input row exactly once at the registered power-of-two sizes.
+    fn index(&self, at: u32) -> u32 {
+        if matches!(
+            self.layout,
+            Layout::Shuffled | Layout::Composite | Layout::Spellings
+        ) {
+            (at * 157 + 31) % self.size
+        } else {
+            at
+        }
+    }
+    /// The ten physical cells of an original input row.
+    pub(super) fn row(&self, at: u32, symbols: [u64; 3]) -> [u64; 10] {
+        let id = u64::from(self.index(at));
+        if self.layout == Layout::Rings {
+            let ring = id / 20;
+            let slot = (id % 20) / 2;
+            let source = 10 * ring + slot;
+            let target = 10 * ring + (slot + if id % 2 == 0 { 1 } else { 3 }) % 10;
+            return [source, source, target, id, id, symbols[0], 7, id % 2, 0, id];
+        }
+        let base = id - id % 2;
+        let mut row = [id, base, base + 1, id / 2, id, symbols[0], 7, id % 2, 0, id];
+        if self.layout == Layout::Composite {
+            row[3] = (id / 2) / 8;
+            row[8] = (id / 2) % 8;
+        }
+        if self.layout == Layout::Spellings {
+            row[5] = if (id / 2) % 2 == 0 {
+                symbols[1]
+            } else {
+                symbols[2]
+            };
+        }
+        row
+    }
+    /// Compute the result from the specified graph topology, independently of either worker's algorithm.
+    pub(super) fn expected(&self, symbols: [u64; 3]) -> Vec<Vec<u64>> {
+        if self.layout == Layout::Rings {
+            return rings();
+        }
+        if self.operation == Operation::Dfs {
+            let mut expected = Vec::new();
+            for at in 0..self.size {
+                let row = self.row(at, symbols);
+                let root = row[0];
+                if root % 2 == 1 {
+                    continue;
+                }
+                let group = match self.layout {
+                    Layout::Composite => vec![row[8], row[3]],
+                    Layout::Spellings => vec![row[5]],
+                    Layout::Ascending | Layout::Shuffled | Layout::Rings => vec![row[3]],
+                };
+                for ordinal in [0, 1] {
+                    let mut answer = group.clone();
+                    let edge = match self.layout {
+                        Layout::Shuffled | Layout::Composite | Layout::Spellings => root + ordinal,
+                        Layout::Ascending | Layout::Rings => row[3],
+                    };
+                    answer.extend([root, root, root + 1, edge, ordinal]);
+                    expected.push(answer);
+                }
+            }
+            return expected;
+        }
+        // Identical tables and unique ranks yield every adjacent pair within each ordered group.
+        let mut groups = std::collections::BTreeMap::<(u64, u64), Vec<u64>>::new();
+        for id in 0..u64::from(self.size) {
+            let group = match self.layout {
+                Layout::Composite => ((id / 2) % 8, (id / 2) / 8),
+                Layout::Spellings => (u64::from((id / 2) % 2 == 0), 0),
+                Layout::Ascending | Layout::Shuffled | Layout::Rings => (id / 2, 0),
+            };
+            groups.entry(group).or_default().push(id);
+        }
+        groups
+            .values()
+            .flat_map(|group| group.windows(2).map(<[u64]>::to_vec))
+            .collect()
+    }
+    /// Time one operation and its returned-table disposal; validate the aggregate row count.
+    pub(super) fn measure(
+        &self,
+        expected: usize,
+        mut run: impl FnMut() -> io::Result<usize>,
+    ) -> io::Result<()> {
+        use std::io::Write as _;
+        let repetitions = 32_768 / self.size;
+        for _ in 0..4_u32 {
+            assert_eq!(run()?, expected, "warmup output count changed");
+        }
+        let start = Instant::now();
+        let mut rows = 0;
+        for _ in 0..repetitions {
+            rows += std::hint::black_box(run()?);
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(
+            rows,
+            expected * usize::try_from(repetitions).map_err(io::Error::other)?,
+            "timed output count changed"
+        );
+        writeln!(
+            io::stdout().lock(),
+            "{}\t{repetitions}\t{}\t{rows}",
+            self.size,
+            elapsed.as_nanos()
+        )
+    }
+}
+
+/// The archived 500 chorded rings each have ten roots reaching all twenty ordered edges.
+fn rings() -> Vec<Vec<u64>> {
+    /// Walk a ten-vertex ring following each independently authored successor.
+    fn visit(
+        base: u64,
+        root: u64,
+        at: u64,
+        seen: &mut u16,
+        sequence: &mut u64,
+        answers: &mut Vec<Vec<u64>>,
+    ) {
+        *seen |= 1_u16 << at;
+        for (offset, step) in [(0, 1), (1, 3)] {
+            let next = (at + step) % 10;
+            answers.push(vec![
+                root,
+                base + at,
+                base + next,
+                2 * (base + at) + offset,
+                *sequence,
+            ]);
+            *sequence += 1;
+            if *seen & (1_u16 << next) == 0 {
+                visit(base, root, next, seen, sequence, answers);
+            }
+        }
+    }
+    let mut answers = Vec::with_capacity(100_000);
+    for root in 0..5_000 {
+        visit(
+            root - root % 10,
+            root,
+            root % 10,
+            &mut 0_u16,
+            &mut 0,
+            &mut answers,
+        );
+    }
+    answers
+}

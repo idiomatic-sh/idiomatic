@@ -541,7 +541,7 @@ pub(crate) trait OperatorsItem {                                       @new
 whose calls the kernel makes to pull an input when it reads it; a reader is made once per input read. It is generic over
 all three: `PlanInputs` has a generic associated type and cannot be `dyn`, and a `dyn` reader would cost about +0.7% on
 dagster (spike, planted bug). The table spike's lesson binds every kernel: no `TableRead::cell` inside a row loop or a
-sort comparator (a column cursor, spike D1, `TableRead::column`, once per run; `column_into` is gone, so no kernel
+sort comparator (a column cursor, spike D1, `TableColumns::column`, once per run; `column_into` is gone, so no kernel
 copies a column out of the store; dedup is the store's `distinct`), no reader built per cell (F8), no shape copied per
 output table (D2: `Tables::prepare` per node, once per worker, kept in `FileBuffers`; `write(&S::Prepared, RowCount)`).
 The table listing took D1, D2 and F8 in its own adversarial revision. and the directory holds the kernel's file(s) and
@@ -632,7 +632,7 @@ and stop on first error.
   there (`pool: KeptPool<Table>`, `types.rs:45`). It is opaque (review section C: "one worker's
   internals"): public are `open`, `rows(node)` (the emitted node's rows, which execute reads), `ended()` (the file is
   done), `seed`, `counts`, and the calls that do the store's work for their owner (`prepare`, `write`, crate-private `write_retained`,
-  `write_filled`, `filled`, `read`, `write_answers`, `pack`, `population`, `release`; `filled`, `pack` and `population`
+  `write_filled`, `filled`, `read`, `write_answers`, `PackTables::columns`, `PackTables::pack`, `population`, `release`; `filled`, `pack` and `population`
   answer `Result<_, TableError>`, the caller's to answer); `store()` is `pub(crate)`. Main's `fed`, `used`, `unread`,
   `release`, `retain`, `empty_as`, `count_nodes`, `take_counters` and the five counter types (`NodeCounters`,
   `NodeWork`, `CountedNode`, `Makings`, `NodeFed`) become crate-internal. Nodes stay until `ended()`, as the tip's
@@ -1242,7 +1242,7 @@ The dagster Variant C observation is −0.294% G1. S1 reprices the store-owned b
   :257); `rank`'s `sets` reaches the run as the bound value (`ranked` reads `args["sets"]` as the list of sets,
   `finish/populations.rs:36-42`). The listing's `GroupDigestArguments` now has `distinct`, `digest`, `count` (was
   `over`), `RankArguments` has `output` and `sets: PlanConstant` (was `ParameterName`). The other five match build 139's
-  written fields (`cycles`, `order`, `words`, `union`/`difference`; `worklist` is main's only). The 37 tip types move as
+  written fields (`cycles`, `order`, `words`, `union`/`difference`; `worklist` takes the required output spelling (the original fixture writes `output=reached`, as read by build 139’s `executor/src/finish/worklist.rs::schema`)). The 37 tip types move as
   build 139 has them (mechanisms.md: move, never redesign), so a field-by-field match with main's `Operation` decides
   nothing.
 - Dropping `LogicalNode.bindings` loses nothing: build 139 substitutes every parameter at lowering, its value a

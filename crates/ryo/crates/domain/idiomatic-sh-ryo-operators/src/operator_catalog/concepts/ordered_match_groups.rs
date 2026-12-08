@@ -1,0 +1,4 @@
+//! Group ordered-match inputs by numeric pair or interned spelling identity.
+pub(crate) mod service;
+#[cfg(test)]
+mod service_test;

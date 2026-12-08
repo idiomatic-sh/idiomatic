@@ -1,0 +1,36 @@
+//! Historical scalar inputs retained against the selected build-139 executor.
+use super::item::FloatTextGreaterOrEqualItem;
+use crate::compare::collections::functions::interface::FunctionsItem as _;
+use crate::compare::service::{CompareService, holds};
+use crate::{Compare as _, PredicateOutcome};
+use instrumentation::Off;
+
+#[test]
+fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
+    let compare = CompareService::new(Off);
+    for (label, left, right, expected) in [
+        (
+            "numbers_written_as_text_compare_as_numbers",
+            "10.5",
+            "9",
+            PredicateOutcome::Holds,
+        ),
+        (
+            "text_that_is_not_a_number_never_holds",
+            "ten",
+            "9",
+            PredicateOutcome::Fails,
+        ),
+    ] {
+        let bound = compare
+            .bind(FloatTextGreaterOrEqualItem::NAME, right.as_bytes().into())
+            .expect("captured literal binds");
+        let actual = holds(&bound, left.as_bytes().into());
+        crate::cases::check(
+            "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/float_text/item_test.rs",
+            label,
+            &expected,
+            &actual,
+        );
+    }
+}
