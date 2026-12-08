@@ -147,7 +147,7 @@ impl core::convert::AsRef<std::path::Path> for ryo_relations::catalog::types::Fo
 pub struct ryo_relations::catalog::types::NameRef<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl<'a> core::convert::From<&'a str> for ryo_relations::catalog::types::NameRef<'a>
 impl<'a> core::convert::From<ryo_relations::catalog::types::NameRef<'a>> for &'a str
-pub const fn ryo_relations::catalog::service::name_ref_literal<'a, const N: usize>(&'a [u8; N]) -> ryo_relations::NameRef<'a>
+pub const fn ryo_relations::catalog::service::name_ref_literal<const N: usize>(&[u8; N]) -> ryo_relations::NameRef<'_>
 impl core::fmt::Display for ryo_relations::catalog::types::NameRef<'_>
 # `relation_row!` and the item macros generate, for each of the 78 relations (`indent_region` and `mention` are declared by their languages), a unit type, a row struct
 # with one pub field
@@ -398,7 +398,7 @@ pub const ryo_relations::terms::constants::NO_SYMBOL: ryo_relations::Symbol
 # at the tip `from_bits` has one caller, a language test fixture; `to_bits` none (inside, `relation_row!` builds each row's `words` from it).
 pub trait ryo_relations::cells::interface::Cells
 pub fn ryo_relations::cells::interface::Cells::diagnostic_id(&self, ryo_relations::FileId, ryo_tree::ChildOrdinal) -> ryo_relations::NodeId
-pub fn ryo_relations::cells::interface::Cells::from_bits(&self, ryo_table::CellKind, ryo_table::CellWord) -> ryo_relations::Value
+pub fn ryo_relations::cells::interface::Cells::decode(&self, ryo_table::CellKind, ryo_table::CellWord) -> ryo_relations::Value
 pub fn ryo_relations::cells::interface::Cells::location(&self, ryo_table::ByteSpan) -> ryo_relations::Locatedness
 pub fn ryo_relations::cells::interface::Cells::node_file(&self, ryo_relations::NodeId) -> ryo_relations::FileId
 pub fn ryo_relations::cells::interface::Cells::node_id(&self, ryo_relations::FileId, ryo_table::Position) -> ryo_relations::NodeId
@@ -754,7 +754,7 @@ pub fn ryo_relations::owner_of  -- `ryo_relations::Terms::owner_of` on `TermsSer
 pub fn ryo_relations::reason_name  -- `ryo_relations::Terms::reason_name` on `TermsService` (`src/terms/interface.rs`)
 pub fn ryo_relations::unknown_symbol  -- `ryo_relations::Terms::unknown_symbol` on `TermsService` (`src/terms/interface.rs`)
 pub fn ryo_relations::to_bits  -- `ryo_relations::Cells::to_bits` on `CellsService` (`src/cells/interface.rs`)
-pub fn ryo_relations::from_bits  -- `ryo_relations::Cells::from_bits` on `CellsService` (`src/cells/interface.rs`)
+pub fn ryo_relations::from_bits  -- `ryo_relations::Cells::decode` on `CellsService` (`src/cells/interface.rs`)
 pub fn ryo_relations::node_id  -- `ryo_relations::Cells::node_id` on `CellsService` (`src/cells/interface.rs`)
 pub fn ryo_relations::node_file  -- `ryo_relations::Cells::node_file` on `CellsService` (`src/cells/interface.rs`)
 pub fn ryo_relations::node_position  -- `ryo_relations::Cells::node_position` on `CellsService` (`src/cells/interface.rs`)

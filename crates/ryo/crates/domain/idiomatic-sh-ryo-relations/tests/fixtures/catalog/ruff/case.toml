@@ -1,0 +1,69 @@
+corpus_matrix = true
+project = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+file = "crates/ruff_python_parser/src/parser/expression.rs"
+file_sha256 = "823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
+selected_rules = 70
+workers = 1
+workload = "Build-139 Rust Clippy pack (70 rules) on Ruff expression.rs, 1 worker"
+producer = "Observe the first 193 completed relations::service::columns calls for catalog members retained by the signed contract during build-139 single-file lint execution. Omit language-owned mention and indent-region."
+schema = "requests.capture has one UTF-8 relation name per line; columns.capture has its ordered comma-separated column names. The two files contain 193 requests across 7 relations."
+derived = "For the recorded catalog requests, obtain relation class and scope from the original build-139 Rust catalog. Independently project the first 1024 ordered tree edges with actual child spans, and the first 844 ordinary intern-result IDs of the same file. Run build 139 on those inputs to record the encoded span words, five syntax-child row words with case-local file 13, and the ordinary symbol classifications."
+closed_vocabulary = "Supplementary catalog oracle emitted by build 139 declared_terms() across all six vocabularies."
+tree_capture_sha256 = "ae8ed15935ba475c3832288d0b1280b18cc84f37167abd1f7323a4583b8de84b"
+symbols_capture_sha256 = "dfcc5e16e8b2196b1e4cf1a98c11182398cbbcb486559ac853a50a622ad0facf"
+
+[operations]
+"relations.catalog" = 193
+"relations.cells" = 1024
+"relations.row_writer" = 1024
+"relations.terms" = 844
+"relations.description" = 193
+"relations.form" = 193
+
+[[files]]
+path = "requests.capture"
+roles = ["input"]
+sha256 = "37f82f48e1d78155589a69f013650b8522b574f73162b5f04e7793aa30e40b25"
+
+[[files]]
+path = "columns.capture"
+roles = ["expected"]
+sha256 = "b7445f7d981bcc4c325e8564e4ec86fc6645e45450bb829fee980c5b02cac56e"
+
+[[files]]
+path = "descriptors.capture"
+roles = ["expected"]
+sha256 = "209a67954a85ca084e1221d1ae0cdd6563a1fdf9fccc7ed6b2a6854bfeb635ac"
+
+[[files]]
+path = "nodes.capture"
+roles = ["input"]
+sha256 = "b16ecb6cc8e2b2a3f3d92c153f197c57ab59d0f80c55d2b8007367270b69a7d4"
+
+[[files]]
+path = "symbols.capture"
+roles = ["input"]
+sha256 = "594793f4c509807abaee079461786cbca6473ab927a16614c649e9ecf8bc9787"
+
+[[files]]
+path = "row-words.capture"
+roles = ["expected"]
+sha256 = "2998d622682f41ef547124572fe2bc125c150d3eda11687d6fca99ae79f46b77"
+
+[[files]]
+path = "span-words.capture"
+roles = ["expected"]
+sha256 = "a8b91a50e16eba499048f817dde95a8150813a77432f279fad9a83ac630eab8c"
+
+[[files]]
+path = "symbol-meanings.capture"
+roles = ["expected"]
+sha256 = "77cd16777f59d54a537df38e7a0426332b8a1dbaeb94eb579314bef587ed7e70"
+
+[[files]]
+path = "declared-terms.capture"
+roles = ["expected"]
+sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"

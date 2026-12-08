@@ -1,0 +1,186 @@
+//! Divan counterpart for the actual build-139 operations behind the public relation services.
+use ryo_relations::domain::{
+    self,
+    answers::{service::reason_name, types::AbsenceCause},
+    catalog::service as form,
+    labels::types::NameRef,
+    relations::{constants::NO_SPAN, service as catalog, types::*},
+    terms::{
+        service as terms,
+        types::{ChildOrdinal, Symbol, UnknownReason, WordBlock, Wordness},
+    },
+};
+use ryo_values::domain::hosted::{service::kind_of, types::HostKind};
+use std::{hint::black_box, io};
+use strum::IntoEnumIterator;
+const SIZE: u16 = 554;
+
+fn admitted() -> Vec<Relation> {
+    catalog::all()
+        .iter()
+        .copied()
+        .filter(|r| !matches!(r, Relation::Mention | Relation::IndentRegion))
+        .collect()
+}
+fn columns() -> Vec<Column> {
+    admitted().into_iter().flat_map(catalog::columns).collect()
+}
+fn named_columns() -> Vec<(Relation, NameRef<'static>)> {
+    admitted()
+        .into_iter()
+        .flat_map(|relation| {
+            catalog::columns(relation)
+                .into_iter()
+                .map(move |column| (relation, catalog::column_name(column)))
+                .chain(std::iter::once((relation, NameRef("missing column"))))
+        })
+        .collect()
+}
+fn symbols() -> Vec<Symbol> {
+    terms::declared_terms()
+        .map(|(symbol, _)| symbol)
+        .chain([Symbol(7), Symbol(0xffff05ff), Symbol(0xffff07ff)])
+        .collect()
+}
+fn blocks() -> [WordBlock; 7] {
+    use WordBlock::*;
+    [
+        Declaration,
+        Parameter,
+        Value,
+        Mapping,
+        Origin,
+        Dependency,
+        Unknown,
+    ]
+}
+type Meaning = (
+    Wordness,
+    Option<domain::terms::types::NameText<'static>>,
+    Option<UnknownReason>,
+);
+fn classify(symbol: Symbol) -> Meaning {
+    let category = terms::is_term(symbol);
+    if category == Wordness::Name {
+        return (category, None, None);
+    }
+    if let Some(text) = terms::term_text(symbol) {
+        return (category, Some(text), None);
+    }
+    (category, None, terms::unknown_reason(symbol))
+}
+use domain::{
+    declaration_kind::types::DeclarationKind, dependency_kind::types::DependencyKind,
+    dependency_origin::types::DependencyOrigin, mapping_kind::types::MappingKind,
+    parameter_kind::types::ParameterKind, value_kind::types::ValueKind,
+};
+#[derive(Clone, Copy)]
+enum ClosedTerm {
+    Declaration(DeclarationKind),
+    Dependency(DependencyKind),
+    Origin(DependencyOrigin),
+    Mapping(MappingKind),
+    Parameter(ParameterKind),
+    Value(ValueKind),
+}
+fn closed() -> Vec<ClosedTerm> {
+    DeclarationKind::iter()
+        .map(ClosedTerm::Declaration)
+        .chain(DependencyKind::iter().map(ClosedTerm::Dependency))
+        .chain(DependencyOrigin::iter().map(ClosedTerm::Origin))
+        .chain(MappingKind::iter().map(ClosedTerm::Mapping))
+        .chain(ParameterKind::iter().map(ClosedTerm::Parameter))
+        .chain(ValueKind::iter().map(ClosedTerm::Value))
+        .collect()
+}
+fn term_symbol(t: ClosedTerm) -> Symbol {
+    match t {
+        ClosedTerm::Declaration(x) => terms::term_symbol(x),
+        ClosedTerm::Dependency(x) => terms::term_symbol(x),
+        ClosedTerm::Origin(x) => terms::term_symbol(x),
+        ClosedTerm::Mapping(x) => terms::term_symbol(x),
+        ClosedTerm::Parameter(x) => terms::term_symbol(x),
+        ClosedTerm::Value(x) => terms::term_symbol(x),
+    }
+}
+/// One immutable block traversed once at N and four times at 4N.
+struct Scheduled<T> {
+    /// All ordered requests for one native block.
+    block: Vec<T>,
+    /// Number of complete traversals at the selected size.
+    repetitions: std::ops::Range<u32>,
+}
+impl<T> Scheduled<T> {
+    /// Walk one precomputed input sequence without generating inputs in the measured loop.
+    fn inputs(&self) -> impl Iterator<Item = &T> {
+        self.repetitions.clone().flat_map(move |_| self.block.iter())
+    }
+}
+/// Construct the smallest complete block before the timer starts.
+fn scheduled<T>(values: &[T], count: u32) -> Scheduled<T>
+where
+    T: Copy,
+{
+    let width = usize::from(SIZE);
+    assert!(!values.is_empty() && values.len() <= width, "a base block must cover every input");
+    assert!(count > 0 && count.is_multiple_of(u32::from(SIZE)), "a measurement must contain complete blocks");
+    Scheduled {
+        block: values.iter().copied().cycle().take(width).collect(),
+        repetitions: 0..count / u32::from(SIZE),
+    }
+}
+
+macro_rules! register {
+    ($($name:ident => ($inputs:expr, |$x:ident| $call:expr)),+ $(,)?) => {
+        const OPERATIONS:&[&str]=&[$(stringify!($name)),+];
+        $(#[divan::bench(args=[u32::from(SIZE),4*u32::from(SIZE)])]
+        fn $name(bench:divan::Bencher<'_, '_>,size:u32) {
+            let inputs=$inputs;
+            let workload=scheduled(inputs.as_ref(),size);
+            bench.bench_local(||{for $x in workload.inputs() {
+                let $x=black_box($x);
+                let _answer=black_box($call);
+            }});
+        })+
+    };
+}
+register! {
+    catalog_name => (admitted(),|x| catalog::name(*x)),
+    catalog_columns => (admitted(),|x| catalog::columns(*x)),
+    catalog_kinds => (admitted(),|x| catalog::kinds(*x)),
+    catalog_number_of => (admitted(),|x| catalog::number_of(*x)),
+    catalog_all => ([()],|_x|catalog::all().len()),
+    catalog_column_name => (columns(),|x|catalog::column_name(*x)),
+    catalog_relation_of => (columns(),|x|catalog::relation_of(*x)),
+    catalog_kind => (columns(),|x|catalog::kind(*x)),
+    catalog_relation_named => (admitted().into_iter().map(catalog::name).chain(std::iter::once(NameRef("missing relation"))).collect::<Vec<_>>(),|x|catalog::relation_named(*x)),
+    catalog_column_named => (named_columns(),|x|catalog::column_named(x.0,x.1)),
+    catalog_host_cell_kind => ([HostKind::File,HostKind::Number,HostKind::Text],|x|kind_of(*x)),
+    form_scope_of => (admitted(),|x|form::scope_of(*x)),
+    form_key_columns => (admitted(),|x|form::key_columns(*x)),
+    form_fact_form => (admitted(),|x|form::fact_form(*x)),
+    form_is_key => (columns(),|x|catalog::is_key(*x)),
+    form_effective_extent => ([(Relation::SyntaxTree,true),(Relation::SyntaxTree,false),(Relation::SemanticSyntax,true),(Relation::SemanticSyntax,false)],|x|form::effective_extent(x.0,x.1)),
+    form_covers_own_tree_for => (admitted().into_iter().flat_map(|r|[(r,true),(r,false)]).collect::<Vec<_>>(),|x|form::covers_own_tree_for(x.0,x.1)),
+    description_class_of => (admitted(),|x|catalog::class_of(*x)),
+    description_folder_of => (admitted(),|x|catalog::folder_of(*x)),
+    description_needs_notes => (admitted(),|x|form::needs_notes(*x)),
+    description_promise_of => (admitted(),|x|catalog::optional_capability(*x)),
+    description_provenance_of => (admitted(),|x|catalog::provenance_of(*x)),
+    description_vocabulary_of => (columns(),|x|catalog::vocabulary_of(*x)),
+    cells_to_bits => ([Value::File(FileId(7)),Value::Flag(Flag::Raised),Value::Flag(Flag::Lowered),Value::Number(Integer(-5)),Value::Span(NO_SPAN),Value::Node(NodeId(13)),Value::Symbol(Symbol(11)),Value::Name(Name{hash:TextHash(17),place:PlaceNumber(19)})],|x|catalog::to_bits(*x)),
+    cells_from_bits => ([CellKind::File,CellKind::Flag,CellKind::Number,CellKind::Span,CellKind::Node,CellKind::Symbol],|x|catalog::from_bits(*x,Bits(black_box(7)))),
+    cells_node_id => ([0,19],|x|catalog::node_id(FileId(7),Position(*x))),
+    cells_diagnostic_id => ([0,19],|x|catalog::diagnostic_id(FileId(7),ChildOrdinal(*x))),
+    cells_node_file => ([NodeId(0),NodeId(0x0001_0000_0003)],|x|catalog::node_file(*x)),
+    cells_node_position => ([NodeId(0),NodeId(0x0001_0000_0003)],|x|catalog::node_position(*x)),
+    cells_location => ([NO_SPAN,Span{start:Offset(0),end:Offset(13)}],|x|catalog::location(*x)),
+    terms_words_of => (blocks(),|x|terms::words_of(*x)),
+    terms_owner_of => (blocks(),|x|terms::owner_of(*x)),
+    terms_symbol_meaning => (symbols(),|x|classify(*x)),
+    terms_is_term => (symbols(),|x|terms::is_term(*x)),
+    terms_unknown_symbol => ((0..=u8::MAX).map(UnknownReason).collect::<Vec<_>>(),|x|terms::unknown_symbol(*x)),
+    terms_term_symbol => (closed(),|x|term_symbol(*x)),
+    terms_reason_name => ([AbsenceCause::NoSuchConstruct,AbsenceCause::NotCode,AbsenceCause::NotAKeyedDocument,AbsenceCause::NotADocument,AbsenceCause::NotYetRead,AbsenceCause::NoManifests],|x|reason_name(*x)),
+    terms_declared_terms => ([()],|_x|terms::declared_terms().map(black_box).count()),
+}

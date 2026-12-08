@@ -1,0 +1,18 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::ConstantKeyColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("constant-key");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: ConstantKeyColumn) -> NameRef<'static> {
+    match column {
+        ConstantKeyColumn::Id => constants::ID,
+        ConstantKeyColumn::Key => constants::KEY,
+        ConstantKeyColumn::File => constants::FILE,
+        ConstantKeyColumn::Span => constants::SPAN,
+    }
+}

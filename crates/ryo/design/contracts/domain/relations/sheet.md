@@ -541,7 +541,7 @@ No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, 
 ### 5g. Domain pattern
 
 Applied from the domain pattern and `PATTERN.md`; enforced by the `domain-relations` entry
-(`idiomatic.arch/domain@0.2.2`,
+(`idiomatic.arch/domain@0.2.6`,
 `contracts = ["row_writer"]`, `item-trait = []`; tm-entries.md section 5). Every type on the listing is kept; nothing is
 renamed.
 
@@ -553,7 +553,7 @@ renamed.
   tree.
 - The 18 Catalog and six Description methods follow api.txt. Terms has eight methods: `term_symbol`,
   `symbol_meaning`, `is_term`, `declared_terms`,
-  `words_of`, `owner_of`, `reason_name`, `unknown_symbol`), `Cells` (7: `to_bits`, `from_bits`, `node_id`, `node_file`,
+  `words_of`, `owner_of`, `reason_name`, `unknown_symbol`), `Cells` (7: `to_bits`, `decode`, `node_id`, `node_file`,
   `node_position`, `diagnostic_id`, `location`). Why: `service.rs` exports nothing but impls (concept 0.2.0
   `service-shape`),
   so plan and ryoql can test against a local two-relation catalog. The full catalog has 78 relations.
@@ -1112,7 +1112,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `Description::needs_notes`: none: per-element
 - `Terms::is_term`, `symbol_meaning` (a Symbol cell's meaning): none: per-cell
 - `Terms::term_symbol`, `unknown_symbol`, `owner_of`, `reason_name`: none: per-element
-- `Cells::to_bits`, `from_bits` (a typed cell to its word and back): none: per-cell
+- `Cells::to_bits`, `decode` (a typed cell to its word and back): none: per-cell
 - `Cells::node_id`, `node_file`, `node_position`, `diagnostic_id`: none: per-cell
 - `Cells::location`: none: per-cell
 - `RowWriter` / `Rows<Row>` (the typed row sink a language writes): none: per-row

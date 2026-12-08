@@ -1,0 +1,102 @@
+//! Read the catalogue, or emit the frozen implementation's answers to derived inputs.
+use original::domain::{
+    catalog::service::scope_of,
+    relations::{
+        collections::relations::{
+            interface::RelationsItem as _,
+            syntax_child::item::{SyntaxChild, SyntaxChildRow},
+        },
+        service::{all, class_of, column_name, columns, name, node_id, to_bits},
+        types::{FileId, Integer, Offset, Position, Span, Value},
+    },
+    terms::{
+        service::{declared_terms, is_term, term_text, unknown_reason},
+        types::{Symbol, Wordness},
+    },
+};
+use std::{error::Error, fmt::Write as _, fs, path::Path};
+
+fn derived(directory: &Path) -> Result<(), Box<dyn Error>> {
+    let mut spans = String::new();
+    let mut rows = String::new();
+    let mut meanings = String::new();
+    let nodes = fs::read_to_string(directory.join("nodes.capture"))?;
+    let symbols = fs::read_to_string(directory.join("symbols.capture"))?;
+    if nodes.lines().count() != 1024 || symbols.lines().count() != 1024 {
+        return Err("incomplete projected input".into());
+    }
+    for edge in nodes.lines() {
+        let values = edge
+            .split('\t')
+            .map(str::parse::<u32>)
+            .collect::<Result<Vec<_>, _>>()?;
+        let [parent, child, ordinal, field, start, end] = *values.as_slice() else {
+            return Err("invalid edge".into());
+        };
+        writeln!(
+            spans,
+            "{}",
+            to_bits(Value::Span(Span {
+                start: Offset(start),
+                end: Offset(end)
+            }))
+            .0
+        )?;
+        // A nonzero case-local file checks both the file cell and the high half of each node.
+        let file = FileId(13);
+        let words = SyntaxChild::words(SyntaxChildRow {
+            parent: node_id(file, Position(parent)),
+            child: node_id(file, Position(child)),
+            ordinal: Integer(i64::from(ordinal)),
+            field: Symbol(field),
+            file,
+        });
+        let [parent, child, ordinal, field, file] = words.map(|word| word.0);
+        writeln!(rows, "{parent}\t{child}\t{ordinal}\t{field}\t{file}")?;
+    }
+    for id in symbols.lines() {
+        let id = Symbol(id.parse()?);
+        let meaning = if is_term(id) == Wordness::Name {
+            "Name"
+        } else if term_text(id).is_some() {
+            "Word"
+        } else if unknown_reason(id).is_some() {
+            "Unknown"
+        } else {
+            "Unassigned"
+        };
+        writeln!(meanings, "{meaning}")?;
+    }
+    let mut vocabulary = String::new();
+    for (symbol, text) in declared_terms() {
+        writeln!(vocabulary, "{}\t{}", symbol.0, text.0)?;
+    }
+    fs::write(directory.join("declared-terms.capture"), vocabulary)?;
+    fs::write(directory.join("span-words.capture"), spans)?;
+    fs::write(directory.join("row-words.capture"), rows)?;
+    fs::write(directory.join("symbol-meanings.capture"), meanings)?;
+    Ok(())
+}
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    match args.as_slice() {
+        [] => {
+            for &relation in all() {
+                let result: Vec<_> = columns(relation)
+                    .into_iter()
+                    .map(|c| column_name(c).0)
+                    .collect();
+                println!(
+                    "{}\t{}\t{:?}\t{:?}",
+                    name(relation).0,
+                    result.join(","),
+                    class_of(relation),
+                    scope_of(relation)
+                );
+            }
+        }
+        [directory] => derived(Path::new(directory))?,
+        _ => return Err("usage: reference-catalog [CASE_DIRECTORY]".into()),
+    }
+    Ok(())
+}

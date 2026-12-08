@@ -1,0 +1,64 @@
+//! The steps of the basic blocks of a file's functions, in order: the statements, exits and tests that pass control.
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+
+/// `flow-step`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_relations::{flow_step::FlowStep, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+///
+/// assert_eq!(DescriptionService.promise_of(FlowStep::relation()), RelationPromise::Optional(OptionalCapability::FlowStep));
+/// ```
+///
+/// ```
+/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+///
+/// assert_eq!(CatalogService.relation_named("flow-step".into()), RelationLookup::Found(Relation::FlowStep));
+/// ```
+///
+/// ```
+/// use ryo_relations::{flow_step::FlowStepColumn, Catalog, CatalogService, Column};
+///
+/// assert_eq!(CatalogService.column_name(Column::FlowStep(FlowStepColumn::StepKind)), "step-kind".into());
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct FlowStep;
+
+/// The declaration of `flow-step`.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! flow_step {
+    ($callback:path $(, $($extra:tt)*)?) => {
+        $callback! {
+            $( $($extra)* )?
+            item FlowStep,
+            row { /// One row of `flow-step`.
+                FlowStepRow },
+            column { /// The columns of `flow-step`.
+                FlowStepColumn },
+            expected { /// One expected row of `flow-step`.
+                FlowStepExpectedRow },
+            class Code,
+            scope File,
+            notes Unneeded,
+            form Filled(Whole),
+            size PerElement,
+            keys [],
+            columns {
+                /// The block the step is in, by its number in the file.
+                block Block: Integer => Number;
+                /// The step's place in its block, from zero, steps with no element counted.
+                ordinal Ordinal: Integer => Number;
+                /// What the step does: statement, return, return-undefined, break, break-labeled, continue, continue-labeled, throw, condition, iteration-of or iteration-in.
+                step_kind StepKind: Symbol => Symbol;
+                /// The element the step is.
+                node Node: NodeId => Node;
+                /// The file it is in.
+                file File: FileId => File;
+            }
+        }
+    };
+}
+flow_step!(row_types);

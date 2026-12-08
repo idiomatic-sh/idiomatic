@@ -117,21 +117,48 @@ include = ["crates/domain/idiomatic-sh-ryo-relations"]
 [specs.params]
 package = "idiomatic-sh-ryo-relations"
 library = "ryo_relations"
+folder = "domain"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "relations-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-relations"]
+
+[[specs]]
 alias = "domain-relations"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-relations"]
 [specs.params]
-local-contracts = []
-contracts = [
-  "row_writer",
+composed-services = []
+services = []
+declarations = [
+  { concept = "catalog", owner = "types", source = "each_relation", callback = "catalog_types", output = "Relation" },
+  { concept = "catalog", owner = "types", source = "each_relation", callback = "catalog_types", output = "Column" },
 ]
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+data-children = []
+trait-services = []
+collections = ["relations", "vocabularies"]
+normal-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree"]
+dev-packages = ["idiomatic-instrumentation", "idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
+
+[[specs]]
+alias = "relations-catalog"
+spec = "idiomatic.ryo/relation-catalog"
+include = ["crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations"]
+
+[[specs]]
+alias = "relations-term-vocabularies"
+spec = "idiomatic.arch/concept"
+include = ["crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies"]
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies.rs"
+description = "Declare the six term vocabularies and their shared interface."
 
 [[specs]]
 alias = "domain-operators"
@@ -721,11 +748,30 @@ domain-shapes = [
   { package = "crates/domain/idiomatic-sh-ryo-programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "ryo_programs", module = "RuleRefusal" },
 ]
 migration-peers = [
+  { original = "crates/relations/src/domain", replacement = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies" },
 ]
 original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
 signed-forwarders = [
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::declaration_kind::item::DeclarationKind", binding = "DeclarationKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::declaration_kind::item::DeclarationKindIter", binding = "DeclarationKindIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::dependency_kind::item::DependencyKind", binding = "DependencyKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::dependency_kind::item::DependencyKindIter", binding = "DependencyKindIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::dependency_origin::item::DependencyOrigin", binding = "DependencyOrigin" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::dependency_origin::item::DependencyOriginIter", binding = "DependencyOriginIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::mapping_kind::item::MappingKind", binding = "MappingKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::mapping_kind::item::MappingKindIter", binding = "MappingKindIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::parameter_kind::item::ParameterKind", binding = "ParameterKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::parameter_kind::item::ParameterKindIter", binding = "ParameterKindIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::value_kind::item::ValueKind", binding = "ValueKind" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::value_kind::item::ValueKindIter", binding = "ValueKindIter" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs", target = "super::collections::vocabularies::interface::WordBlock", binding = "WordBlock" },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/src/terms/interface.rs", target = "super::collections::vocabularies::interface::Term", binding = "Term" },
 ]
 native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-relations/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/contracts.rs", arguments = '"catalog/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/allocations.rs", arguments = '"catalog/allocations_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-tree/benches/performance.rs", arguments = '"../tests/support/tree_write/builder.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-tree/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-tree/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
@@ -764,6 +810,7 @@ immutable-path-inputs = [
 test-contracts = [
   { path = "ryo_table::CellKind::Number" },
   { path = "ryo_table::Shape::from" },
+  { path = "ryo_relations::Relation::SyntaxChild" },
   { path = "ryo_tree::tree_write::service::writer" },
   { path = "ryo_tree::tree_write::service::finished" },
   { path = "ryo_tree::FileTree::default" },
@@ -809,6 +856,7 @@ test-contracts = [
   { path = "ryo_table::ShapeColumn" },
   { path = "ryo_table::StoredRead" },
   { path = "ryo_symbols::intern::service::layer" },
+  { path = "ryo_relations::CatalogService" },
   { path = "ryo_table::CellWord" },
   { path = "ryo_table::ByteSpan" },
   { path = "ryo_table::Position" },
@@ -856,7 +904,14 @@ test-contracts = [
   { path = "ryo::linter::cache::at" },
   { path = "ryo::linter::cache::memory_with" },
   { path = "ryo::linter::cache::at_with" },
+  { path = "ryo_relations::KindVocabularies" },
+  { path = "ryo_relations::TermsService" },
   { path = "ryo_symbols::intern::service::seeded" },
+  { path = "ryo_relations::CatalogService" },
+  { path = "ryo_relations::DescriptionService" },
+  { path = "ryo_relations::KindVocabulary" },
+  { path = "ryo_relations::KindWord" },
+  { path = "ryo_relations::LanguageName" },
   { path = "ryo_table::Count" },
 ]
 apart = "crates/languages"
@@ -878,10 +933,15 @@ allowed-paths = [
   "tools/benchmark/src/error.rs",
 
   # Catalog descriptors and diagnostic names are the signed external spellings.
+  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/*/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/terms/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/constants.rs",
   # Definitions of externally observed tree point names and fallback diagnostic code.
   "crates/domain/idiomatic-sh-ryo-tree/src/locate/constants.rs",
   "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/constants.rs",
   "crates/domain/idiomatic-sh-ryo-tree/src/cases.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/cases.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -952,7 +1012,22 @@ allowed-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-tree",
 ]
-dev-packages = []
+dev-packages = ["idiomatic-instrumentation", "idiomatic-sh-ryo-replay"]
+
+[[rules]]
+rule = "idiomatic.arch/catalog-lists-every-item"
+include = ["crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs", "crates/domain/idiomatic-sh-ryo-relations/src/catalog/schema.rs"]
+[rules.params]
+collection = [
+  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies.rs",
+]
+catalog = [
+  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/schema.rs",
+]
+except = [
+  "interface",
+]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1449,6 +1524,8 @@ description = "An item gated by `cfg(test)` is named only by test code: a produc
 [[rules]]
 rule = "idiomatic.arch/interface-present-unless-item-trait"
 include = ["**/src/**/collections/*/interface.rs", "**/src/**/collections/*/*/item.rs"]
+# The sealed catalog generates every implementation through one checked declaration.
+exclude = ["crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/**"]
 description = "A collection has an interface.rs exactly when its items import it: a collection whose items implement a trait of another crate (its pair in `item-trait`) has none. Held here, over the workspace: a collection spec's rules cannot see the files of the item instances nested in it."
 
 [[rules]]
@@ -2037,6 +2114,504 @@ include = [
 ]
 
 [[rules]]
+alias = "domain-relations-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-relations/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-relations/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-relations/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/Cargo.toml.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/compare-columns.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/growth_reference.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/operations.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/reference-catalog.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/catalog.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/cells.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/description.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/form.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/row_writer.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites/terms.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/benches/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cases.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/analyzed_source/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/analyzed_source/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/analyzed_source/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/analyzed_source.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotates/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotates/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotates/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotates.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotation_evaluation/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotation_evaluation/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotation_evaluation/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/annotation_evaluation.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/assigns/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/assigns/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/assigns/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/assigns.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/attribute_path/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/attribute_path/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/attribute_path/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/attribute_path.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_event/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_event/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_event/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_event.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_read/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_read/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_read/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_read.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_resolution/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_resolution/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_resolution/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_resolution.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_shadow/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_shadow/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_shadow/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_shadow.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_use/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_use/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_use/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/binding_use.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_field/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_field/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_field/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_field.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_parse/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_parse/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_parse/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/brace_format_parse.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/bytes_literal/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/bytes_literal/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/bytes_literal/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/bytes_literal.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/call_argument/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/call_argument/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/call_argument/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/call_argument.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/comment/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/comment/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/comment/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/comment.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/compiler_feature/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/compiler_feature/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/compiler_feature/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/compiler_feature.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/constant_key/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/constant_key/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/constant_key/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/constant_key.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/decorates/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/decorates/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/decorates/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/decorates.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/defines/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/defines/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/defines/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/defines.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/directive/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/directive/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/directive/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/directive.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/embedded_expression/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/embedded_expression/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/embedded_expression/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/embedded_expression.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/entry/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/entry/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/entry/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/entry.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_shape/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_shape/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_shape/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_shape.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_type/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_type/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_type/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/expression_type.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/file_package/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/file_package/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/file_package/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/file_package.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_executable/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_executable/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_executable/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_executable.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_file/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_file/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_file/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_file.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_line_count/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_line_count/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_line_count/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_line_count.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_read_failure/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_read_failure/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_read_failure/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/filesystem_read_failure.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_block/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_block/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_block/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_block.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_edge/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_edge/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_edge/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_edge.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_member/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_member/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_member/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_member.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_step/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_step/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_step/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/flow_step.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_field/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_field/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_field/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_field.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_parse/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_parse/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_parse/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_parse.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_specification/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_specification/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_specification/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/format_specification.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function_terminal/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function_terminal/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function_terminal/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/function_terminal.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/identifier/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/identifier/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/identifier/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/identifier.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/implicit_symbol/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/implicit_symbol/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/implicit_symbol/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/implicit_symbol.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/inherits/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/inherits/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/inherits/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/inherits.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interpolated_string_literal/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interpolated_string_literal/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interpolated_string_literal/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interpolated_string_literal.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/language_target/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/language_target/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/language_target/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/language_target.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_expression_parse/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_expression_parse/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_expression_parse/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_expression_parse.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_properties/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_properties/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_properties/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/literal_properties.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/lookup_scope/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/lookup_scope/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/lookup_scope/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/lookup_scope.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/manifest_diagnostic/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/manifest_diagnostic/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/manifest_diagnostic/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/manifest_diagnostic.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/mapping/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/mapping/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/mapping/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/mapping.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/module_identity/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/module_identity/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/module_identity/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/module_identity.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/numeric_literal/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/numeric_literal/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/numeric_literal/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/numeric_literal.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/package_dependency/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/package_dependency/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/package_dependency/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/package_dependency.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/parameter/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/parameter/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/parameter/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/parameter.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_child/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_child/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_child/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_child.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_parse/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_parse/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_parse/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_parse.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_syntax/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_syntax/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_syntax/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/pattern_syntax.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/project_namespace_membership/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/project_namespace_membership/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/project_namespace_membership/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/project_namespace_membership.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/prose/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/prose/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/prose/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/prose.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/qualified_name/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/qualified_name/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/qualified_name/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/qualified_name.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_field/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_field/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_field/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_field.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_segment/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_segment/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_segment/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/raw_format_segment.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/reference/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/reference/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/reference/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/reference.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/resolves/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/resolves/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/resolves/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/resolves.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/scope/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/scope/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/scope/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/scope.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_child/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_child/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_child/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_child.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_syntax/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_syntax/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_syntax/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/semantic_syntax.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/sequence_element/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/sequence_element/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/sequence_element/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/sequence_element.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_dependency/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_dependency/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_dependency/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_dependency.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_location/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_location/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_location/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/source_location.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/standard_library_import/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/standard_library_import/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/standard_library_import/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/standard_library_import.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_call/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_call/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_call/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_call.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_import/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_import/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_import/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/static_import.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/string_literal/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/string_literal/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/string_literal/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/string_literal.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_error/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_error/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_error/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_error.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_tree/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_tree/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_tree/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_tree.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/token_link/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/token_link/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/token_link/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/token_link.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/visibility/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/visibility/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/visibility/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/visibility.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/workspace_member/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/workspace_member/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/workspace_member/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/workspace_member.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/catalog.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/cells.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/description.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/form/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/form/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/form/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/form.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/interface_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/row_writer.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/declaration_kind/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/declaration_kind/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/declaration_kind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_kind/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_kind/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_kind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_origin/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_origin/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/dependency_origin.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/mapping_kind/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/mapping_kind/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/mapping_kind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/parameter_kind/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/parameter_kind/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/parameter_kind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/value_kind/item.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/value_kind/item_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies/value_kind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/src/terms.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/compile_fail.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fit.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/columns.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/declared-terms.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/descriptors.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/nodes.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/requests.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/row-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/span-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/symbol-meanings.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/dagster/symbols.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/declared-terms.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/columns.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/descriptors.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/nodes.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/requests.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/row-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/span-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/symbol-meanings.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/django/symbols.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/columns.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/declared-terms.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/descriptors.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/nodes.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/requests.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/row-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/span-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/symbol-meanings.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/ruff/symbols.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/columns.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/declared-terms.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/descriptors.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/nodes.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/requests.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/row-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/span-words.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/symbol-meanings.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/fixtures/catalog/vscode/symbols.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/ui/fail_relation_defined_by_a_language.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-relations/tests/ui/fail_relation_defined_by_a_language.stderr" },
+]
+
+[[templates]]
+template = "idiomatic.arch/part-module"
+file = "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs"
+description = "Declare the 78 sealed catalog entries and their shared trait."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/tests/fit.rs"
+description = "Run typed external callers against the production crate."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/tests/compile_fail.rs"
+description = "Reject external membership of the relation catalog."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/tests/ui/fail_relation_defined_by_a_language.rs"
+description = "Compile a real external attempt to implement RelationsItem."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/tests/ui/fail_relation_defined_by_a_language.stderr"
+description = "Require the checked compiler diagnostic for the sealed trait."
+
+[[rules]]
+alias = "domain-relations-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-relations/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/tests/suites/catalog/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations.rs",
+  "crates/domain/idiomatic-sh-ryo-relations/src/terms/collections/vocabularies.rs",
+]
+
+[[rules]]
+rule = "idiomatic.ryo/registered-relation-trait"
+include = ["crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations/interface.rs", "crates/domain/idiomatic-sh-ryo-relations/src/form/service.rs"]
+description = "The catalog owns its sealed relation interface. The form service implements that exact interface for each declared row."
+
+[[rules]]
 alias = "domain-tree-files"
 rule = "idiomatic.ryo/domain-package-files"
 include = ["crates/domain/idiomatic-sh-ryo-tree/**"]
@@ -2141,6 +2716,31 @@ description = "Compiled archive benchmark source, exercised by the domain refere
 template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/operations.rs.in"
 description = "Compiled archive benchmark input or process boundary."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/Cargo.toml.in"
+description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/compare-columns.rs.in"
+description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/growth_reference.rs.in"
+description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/operations.rs.in"
+description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-relations/benches/archive/sources/reference-catalog.rs.in"
+description = "Frozen catalog reference source, compiled inside the authenticated original workspace."
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"

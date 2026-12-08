@@ -1,0 +1,33 @@
+//! The `inherits` relation's cases.
+
+use super::super::interface::RelationsItem as _;
+use super::item::{Inherits, InheritsRow};
+use crate::Symbol;
+use crate::{FileId, NodeId};
+use ryo_table::{ByteSpan, CellWord, Offset};
+
+fn row() -> InheritsRow {
+    InheritsRow {
+        occurrence: NodeId::from(3_u64),
+        declaration: NodeId::from(5_u64),
+        target: Symbol::from(7_u32),
+        file: FileId::from(11_u32),
+        span: ByteSpan {
+            start: Offset::from(13_u32),
+            end: Offset::from(17_u32),
+        },
+    }
+}
+
+#[test]
+fn a_row_is_5_numbers_in_column_order() {
+    let expected = [
+        CellWord::from(3_u64),
+        CellWord::from(5_u64),
+        CellWord::from(7_u64),
+        CellWord::from(11_u64),
+        CellWord::from(55_834_574_865_u64),
+    ];
+    let actual = Inherits::words(row());
+    crate::cases::words(&actual, &expected);
+}

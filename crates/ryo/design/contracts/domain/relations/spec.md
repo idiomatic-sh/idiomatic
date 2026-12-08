@@ -3,7 +3,7 @@
 ## Relations crate directory structure
 
 Target package layout derived from the [move inventory](moves.tsv), [test inventory](tests.tsv) and [build
-brief](brief.md). The Django capture filenames below are proposed deliverables.
+brief](brief.md). The Django fixture inputs and their digests are recorded in the [capture notes](build-notes.md).
 
 ```text
 idiomatic-sh-ryo-relations/
@@ -411,22 +411,26 @@ idiomatic-sh-ryo-relations/
 │   │   │           └── item_test.rs
 │   │   ├── constants.rs
 │   │   ├── interface.rs
+│   │   ├── schema.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── cells.rs
 │   ├── cells/
 │   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── description.rs
 │   ├── description/
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── form.rs
 │   ├── form/
 │   │   ├── interface.rs
@@ -438,36 +442,123 @@ idiomatic-sh-ryo-relations/
 │   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── interface_test.rs
-│   │   └── types.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── terms.rs
 │   └── terms/
+│       ├── collections.rs
+│       ├── collections/
+│       │   ├── vocabularies.rs
+│       │   └── vocabularies/
+│       │       ├── declaration_kind.rs
+│       │       ├── declaration_kind/
+│       │       │   ├── item.rs
+│       │       │   └── item_test.rs
+│       │       ├── dependency_kind.rs
+│       │       ├── dependency_kind/
+│       │       │   ├── item.rs
+│       │       │   └── item_test.rs
+│       │       ├── dependency_origin.rs
+│       │       ├── dependency_origin/
+│       │       │   ├── item.rs
+│       │       │   └── item_test.rs
+│       │       ├── interface.rs
+│       │       ├── mapping_kind.rs
+│       │       ├── mapping_kind/
+│       │       │   ├── item.rs
+│       │       │   └── item_test.rs
+│       │       ├── parameter_kind.rs
+│       │       ├── parameter_kind/
+│       │       │   ├── item.rs
+│       │       │   └── item_test.rs
+│       │       ├── value_kind.rs
+│       │       └── value_kind/
+│       │           ├── item.rs
+│       │           └── item_test.rs
 │       ├── constants.rs
 │       ├── interface.rs
 │       ├── service.rs
 │       ├── service_test.rs
-│       └── types.rs
+│       ├── types.rs
+│       └── types_test.rs
 ├── benches/
+│   ├── archive/
+│   │   └── sources/
+│   │       ├── Cargo.toml.in
+│   │       ├── compare-columns.rs.in
+│   │       ├── growth_reference.rs.in
+│   │       ├── operations.rs.in
+│   │       └── reference-catalog.rs.in
 │   ├── performance.rs
+│   ├── suites.rs
 │   └── suites/
 │       ├── catalog.rs
 │       ├── cells.rs
 │       ├── description.rs
 │       ├── form.rs
+│       ├── row_writer.rs
 │       └── terms.rs
 └── tests/
     ├── allocations.rs
     ├── compile_fail.rs
     ├── contracts.rs
+    ├── fit.rs
     ├── fixtures/
     │   └── catalog/
-    │       └── django/
+    │       ├── dagster/
+    │       │   ├── case.toml
+    │       │   ├── columns.capture
+    │       │   ├── declared-terms.capture
+    │       │   ├── descriptors.capture
+    │       │   ├── nodes.capture
+    │       │   ├── requests.capture
+    │       │   ├── row-words.capture
+    │       │   ├── span-words.capture
+    │       │   ├── symbol-meanings.capture
+    │       │   └── symbols.capture
+    │       ├── django/
+    │       │   ├── case.toml
+    │       │   ├── columns.capture
+    │       │   ├── descriptors.capture
+    │       │   ├── nodes.capture
+    │       │   ├── requests.capture
+    │       │   ├── row-words.capture
+    │       │   ├── span-words.capture
+    │       │   ├── declared-terms.capture
+    │       │   ├── symbol-meanings.capture
+    │       │   └── symbols.capture
+    │       ├── ruff/
+    │       │   ├── case.toml
+    │       │   ├── columns.capture
+    │       │   ├── declared-terms.capture
+    │       │   ├── descriptors.capture
+    │       │   ├── nodes.capture
+    │       │   ├── requests.capture
+    │       │   ├── row-words.capture
+    │       │   ├── span-words.capture
+    │       │   ├── symbol-meanings.capture
+    │       │   └── symbols.capture
+    │       └── vscode/
     │           ├── case.toml
     │           ├── columns.capture
-    │           └── requests.capture
+    │           ├── declared-terms.capture
+    │           ├── descriptors.capture
+    │           ├── nodes.capture
+    │           ├── requests.capture
+    │           ├── row-words.capture
+    │           ├── span-words.capture
+    │           ├── symbol-meanings.capture
+    │           └── symbols.capture
     ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
     │   └── catalog/
     │       ├── allocations.rs
-    │       └── contract.rs
+    │       ├── allocations_suite.rs
+    │       ├── contract.rs
+    │       └── contracts_suite.rs
     └── ui/
         ├── fail_relation_defined_by_a_language.rs
         └── fail_relation_defined_by_a_language.stderr
@@ -484,7 +575,7 @@ idiomatic-sh-ryo-relations/
 | `terms` | ReasonName, Symbol and UnknownReason represent term identities. | Interpret terms and resolve reason and symbol names. |
 
 The 20 wrappers above share five concept type files. Each named relation in the catalog still has its own
-collection entry, module, `item.rs` implementation and listed proof. Catalog lookup stays in the catalog service.
+collection entry, module, `item.rs` implementation and listed proof. Catalog lookup stays in the catalog service. The six closed term vocabularies each own their ordered declarations and `Term` implementation in `terms/collections/vocabularies/<name>/item.rs`. The private declaration macro next to the vocabularies’ shared `Term` interface uses each member’s single ordinal declaration to emit its encoder and its reverse spelling lookup. Both use the existing enum spelling. Their public paths remain available through `terms::types` and the crate root. The unknown-reason block carries an open numeric reason and has no closed vocabulary.
 
 The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
 for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
@@ -503,8 +594,10 @@ when an older ledger row or command names the previous target. The named predica
 
 The Django case records its catalog requests and expected column sequence. Keep package-local service tests,
 including the six tree relations. Run `contracts`, `allocations` and `compile_fail` independently and retain
-the trybuild diagnostic comparison. The public `row_writer` interface has no service implementation in this
-crate and creates no matching replay suite.
+the trybuild diagnostic comparison. The row-writer service constructs a stable row-kind literal for concrete
+language writers. Its derived replay sends captured syntax-child rows through a typed writer and checks
+all five encoded cells and the independently expected `Missing::Kind` spelling. Each row uses the same
+fixed cell encoding as the public `Cells::to_bits` call. Concrete writers are supplied by the caller.
 
 The suite roots register ordinary `#[test]` functions. CI verifies that the expected test names actually pass. Run
 the allocation target alone with `-- --test-threads=1` and reset the profiler for each test. TM checks the domain
@@ -613,8 +706,8 @@ pub trait Catalog {
     /// The table cell kind a host-declared column of kind `k` is stored as.
     fn host_cell_kind(&self, k: HostKind) -> ryo_table::CellKind;
 }
-// macro ryo_relations::each_relation! (#[macro_export], defined in catalog/service.rs): expands once per relation
-// macro ryo_relations::relation_names! (#[macro_export], #[doc(hidden)], catalog/service.rs) and one
+// macro ryo_relations::each_relation! (#[macro_export], defined in catalog/schema.rs): expands once per relation
+// macro ryo_relations::relation_names! (#[macro_export], #[doc(hidden)], catalog/schema.rs) and one
 // ryo_relations::<relation>! per item (#[macro_export], #[doc(hidden)], its item.rs): exported, hidden, because
 // `each_relation!` callers and the language's generated code expand them by path (build 139 service.rs:103-105)
 
@@ -684,7 +777,7 @@ pub trait Cells {
     /// Encode a typed cell. Value::Name stores only its hash, discarding the place.
     fn to_bits(&self, v: Value) -> ryo_table::CellWord;
     /// Decode by the supplied one of six stored kinds. The word cannot recover a name’s place.
-    fn from_bits(&self, k: ryo_table::CellKind, w: ryo_table::CellWord) -> Value;
+    fn decode(&self, k: ryo_table::CellKind, w: ryo_table::CellWord) -> Value;
     /// The node id of the node at `at` in file `f` (file and position, 32/32).
     fn node_id(&self, f: FileId, at: ryo_table::Position) -> NodeId;
     /// The file half of a node id.
@@ -799,7 +892,7 @@ pub struct CellsService;
 ```
 
 `CatalogService` answers `fact_form`, `scope_of`, `key_columns`, `is_key`, `effective_extent`, `covers_own_tree_for` and
-`tree_reading` by calling the crate-private `form::service::FormService` (`#[inline]`, static). The `const fn` forms of
+`tree_reading` through its own crate-private `Form` implementation in `form/service.rs` (static dispatch). The `const fn` forms of
 `number_of`, `capability_relation`, `provenance_of`, `owner_of` and `unknown_symbol` stay private in service.rs (a trait
 method cannot be `const`; no caller builds a constant from them). This crate implements `RowWriter` (the blanket impl
 over every writer of all the catalog's rows, listed under PORTS), `Term` (the six closed sets, listed) and

@@ -1,0 +1,69 @@
+corpus_matrix = true
+project = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+file = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+file_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+selected_rules = 413
+workers = 1
+workload = "Build-139 Python Ruff pack (413 rules) on Dagster sql_event_log.py, 1 worker"
+producer = "Observe the first 1024 completed relations::service::columns calls for catalog members retained by the signed contract during build-139 single-file lint execution. Omit language-owned mention and indent-region."
+schema = "requests.capture has one UTF-8 relation name per line; columns.capture has its ordered comma-separated column names. The two files contain 1024 requests across 48 relations."
+derived = "For the recorded catalog requests, obtain relation class and scope from the original build-139 Rust catalog. Independently project the first 1024 ordered tree edges with actual child spans, and the first 1024 ordinary intern-result IDs of the same file. Run build 139 on those inputs to record the encoded span words, five syntax-child row words with case-local file 13, and the ordinary symbol classifications."
+closed_vocabulary = "Supplementary catalog oracle emitted by build 139 declared_terms() across all six vocabularies."
+tree_capture_sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
+symbols_capture_sha256 = "3540a7fce73bd1dbcaa054fcc64c27f70856b40aba8b5e35dd238823394d4664"
+
+[operations]
+"relations.catalog" = 1024
+"relations.cells" = 1024
+"relations.row_writer" = 1024
+"relations.terms" = 1024
+"relations.description" = 1024
+"relations.form" = 1024
+
+[[files]]
+path = "requests.capture"
+roles = ["input"]
+sha256 = "0c92be37f83397572b558d430d6a89d574095e43695f57ee64714ddc70fb2359"
+
+[[files]]
+path = "columns.capture"
+roles = ["expected"]
+sha256 = "eb55601442e31b18e852edc9c4a7aa09e2be2c20d182c7e279b7906766a67035"
+
+[[files]]
+path = "descriptors.capture"
+roles = ["expected"]
+sha256 = "5486f5dfcd7a5dc837a055a81d7084a2c58a0b552183f398760d64300adf8ab9"
+
+[[files]]
+path = "nodes.capture"
+roles = ["input"]
+sha256 = "60fd594440595f0a91410211aac711a48d71392ebf30b6a7f3c5b1ebd3fda435"
+
+[[files]]
+path = "symbols.capture"
+roles = ["input"]
+sha256 = "5a0deee5704ceefba83f4e3bf2d32ee0f85f59b614e8d34b632ad8b92666ccf1"
+
+[[files]]
+path = "row-words.capture"
+roles = ["expected"]
+sha256 = "8977001a2701d5311886baefc18462aca7902ed4b0a445c1c16bed0532d48900"
+
+[[files]]
+path = "span-words.capture"
+roles = ["expected"]
+sha256 = "61973b95b6a3c9c75bc848d325cafe780fa8dba099959103779879de8630ae09"
+
+[[files]]
+path = "symbol-meanings.capture"
+roles = ["expected"]
+sha256 = "83baf34697716465bcb964de4f3da3f2aa49b5ca85f51d1ce5cebe367ed1e3f4"
+
+[[files]]
+path = "declared-terms.capture"
+roles = ["expected"]
+sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"

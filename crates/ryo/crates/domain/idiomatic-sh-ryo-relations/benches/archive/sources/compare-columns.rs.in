@@ -1,0 +1,92 @@
+//! Isolated catalogue-column control on the original Django request sequence.
+use std::{error::Error, fs, hint::black_box, path::Path, time::Instant};
+
+#[cfg(feature = "original")]
+mod arm {
+    pub use dictionary::domain::relations::types::Relation;
+    use dictionary::domain::{labels::types::NameRef, relations::service};
+
+    pub fn resolve(name: &str) -> Option<Relation> {
+        service::relation_named(NameRef(name))
+    }
+    pub fn check(relation: Relation, expected: &str) -> bool {
+        service::columns(relation)
+            .iter()
+            .map(|&column| service::column_name(column).0)
+            .eq(expected.split(','))
+    }
+    pub fn consume(relation: Relation) {
+        drop(std::hint::black_box(service::columns(relation)));
+    }
+}
+
+#[cfg(not(feature = "original"))]
+mod arm {
+    pub use dictionary::Relation;
+    use dictionary::{Catalog, CatalogService, RelationLookup};
+
+    pub fn resolve(name: &str) -> Option<Relation> {
+        match CatalogService.relation_named(name.into()) {
+            RelationLookup::Found(relation) => Some(relation),
+            RelationLookup::NotARelation => None,
+        }
+    }
+    pub fn check(relation: Relation, expected: &str) -> bool {
+        CatalogService
+            .columns(relation)
+            .iter()
+            .map(|&column| {
+                let spelling: &'static str = CatalogService.column_name(column).into();
+                spelling
+            })
+            .eq(expected.split(','))
+    }
+    pub fn consume(relation: Relation) {
+        let _slice = std::hint::black_box(CatalogService.columns(relation));
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let [dir, scope, count]: [String; 3] = std::env::args()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| "usage: column-control CAPTURE common|all COUNT")?;
+    let count = count.parse::<usize>()?;
+    let requests = fs::read_to_string(Path::new(&dir).join("requests.capture"))?;
+    let answers = fs::read_to_string(Path::new(&dir).join("columns.capture"))?;
+    assert_eq!(requests.lines().count(), 1024);
+    assert_eq!(answers.lines().count(), 1024);
+    let mut relations = Vec::new();
+    for (name, columns) in requests.lines().zip(answers.lines()) {
+        if scope == "common" && name == "annotation-evaluation" {
+            continue;
+        }
+        let relation =
+            arm::resolve(name).ok_or_else(|| format!("missing original relation {name}"))?;
+        if !arm::check(relation, columns) {
+            return Err(format!("{name}: wrong original columns").into());
+        }
+        relations.push(relation);
+    }
+    if !matches!(scope.as_str(), "common" | "all") || count > relations.len() || count == 0 {
+        return Err("invalid workload length or scope".into());
+    }
+    let (prefix, repeats) = (&relations[..count], 8192);
+    let run = || {
+        for &relation in black_box(prefix) {
+            arm::consume(black_box(relation));
+        }
+    };
+    run();
+    let start = Instant::now();
+    for _ in 0..repeats {
+        run();
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!(
+        "{scope}\t{}\t{count}\t{repeats}\t{elapsed}",
+        relations.len()
+    );
+    Ok(())
+}

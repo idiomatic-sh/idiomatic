@@ -1,0 +1,105 @@
+//! The catalog contract.
+
+use crate::catalog::types::{
+    Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
+    RelationLookup, RowScope, TreeCoverage, TreeReading,
+};
+use crate::description::types::HostKind;
+
+/// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
+/// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
+pub trait Catalog {
+    /// Every relation of the catalog, in declaration order (78).
+    fn all(&self) -> &'static [Relation];
+    /// The relation's name as rule text writes it.
+    fn name(&self, relation: Relation) -> NameRef<'static>;
+    /// The relation `text` names, or `NotARelation` when no relation has that name.
+    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;
+    /// The relation a column belongs to.
+    fn relation_of(&self, column: Column) -> Relation;
+    /// The relation's number, its index in `all()`.
+    fn number_of(&self, relation: Relation) -> ryo_table::Count;
+    /// The relation's columns in row order; a static slice, so no allocation per call.
+    fn columns(&self, relation: Relation) -> &'static [Column];
+    /// The column's name as rule text writes it.
+    fn column_name(&self, column: Column) -> NameRef<'static>;
+    /// The column of `r` that `text` names, or `NotAColumn`.
+    fn column_named(&self, relation: Relation, text: NameRef<'_>) -> ColumnLookup;
+    /// The cell kind a column holds.
+    fn kind(&self, column: Column) -> ryo_table::CellKind;
+    /// The cell kinds of the relation's columns, in row order.
+    fn kinds(&self, relation: Relation) -> &'static [ryo_table::CellKind];
+    /// How the relation's rows come about: read from the tree with its extent, or filled with its key and size.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+    ///
+    /// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
+    /// ```
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+    ///
+    /// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
+    /// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
+    /// ```
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, FactForm, Relation, RelationSize};
+    ///
+    /// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
+    /// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
+    /// ```
+    fn fact_form(&self, relation: Relation) -> FactForm;
+    /// Whether the relation's rows are per file or need the whole project.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, Relation, RowScope};
+    ///
+    /// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
+    /// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);
+    /// ```
+    fn scope_of(&self, relation: Relation) -> RowScope;
+    /// The columns a fill by key is promised on (the item's `KEYS`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, Relation};
+    ///
+    /// let keys = CatalogService.key_columns(Relation::TokenLink);
+    /// let names = keys.iter().map(|&c| CatalogService.column_name(c)).collect::<Vec<_>>();
+    /// assert_eq!(names, ["source".into(), "target".into()]);
+    /// ```
+    fn key_columns(&self, relation: Relation) -> &'static [Column];
+    /// Whether no two rows share the column; derived from the item's form, never from `KEYS`.
+    fn is_key(&self, column: Column) -> ColumnKeyness;
+    /// The extent a node table covers once the language's macro expansions are counted or not.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, Expansions, NodeExtent};
+    ///
+    /// assert_eq!(CatalogService.effective_extent(NodeExtent::Embedded, Expansions::Excluded), NodeExtent::Own);
+    /// ```
+    fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent;
+    /// Whether the relation's rows cover the file's own tree (effective extent `Own`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ryo_relations::{Catalog, CatalogService, Expansions, Relation, TreeCoverage};
+    ///
+    /// assert_eq!(CatalogService.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included), TreeCoverage::NotOwnTree);
+    /// ```
+    fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage;
+    /// Static native eligibility for the plan. The file binding selects the provider.
+    fn tree_reading(&self, relation: Relation) -> TreeReading;
+    /// The table cell kind a host-declared column of kind `k` is stored as.
+    fn host_cell_kind(&self, kind: HostKind) -> ryo_table::CellKind;
+}

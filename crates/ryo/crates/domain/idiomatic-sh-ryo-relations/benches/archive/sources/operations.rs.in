@@ -1,0 +1,19 @@
+fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args()
+        .skip(1)
+        .filter(|x| x != "--bench")
+        .collect();
+    match args.as_slice() {
+        [flag] if flag == "--stock-worker" => ryo_replay::benches::worker::run(
+            OPERATIONS,
+            u32::from(SIZE),
+            env!("CARGO_CRATE_NAME"),
+            io::stdin().lock(),
+        )?,
+        [flag, count] if flag == "--divan-samples" => divan::Divan::default()
+            .sample_count(count.parse().map_err(io::Error::other)?)
+            .run_benches(),
+        _ => divan::main(),
+    }
+    Ok(())
+}

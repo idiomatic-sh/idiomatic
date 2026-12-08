@@ -1,7 +1,7 @@
 //! External trybuild input. The declaration is complete and lacks only the catalog's membership conversion.
 use ryo_relations::syntax_child::{SyntaxChild, SyntaxChildColumn, SyntaxChildRow};
 use ryo_relations::{Class, Column, FactForm, Relation, RelationNotes, RelationsItem, RowScope, TreeColumn};
-use ryo_table::{CellKind, CellWord};
+use ryo_table::CellKind;
 
 /// Represents an item that the external crate owns.
 struct Local;
@@ -9,7 +9,7 @@ struct Local;
 impl RelationsItem for Local {
     type Column = SyntaxChildColumn;
     type Row = SyntaxChildRow;
-    type Words = [CellWord; 5];
+    type Words = <SyntaxChild as RelationsItem>::Words;
 
     const CLASS: Class = SyntaxChild::CLASS;
     const FORM: FactForm = FactForm::NodeTable(ryo_relations::NodeExtent::Own);
@@ -22,7 +22,7 @@ impl RelationsItem for Local {
     fn kinds() -> &'static [CellKind] { SyntaxChild::kinds() }
     fn kind(column: SyntaxChildColumn) -> CellKind { SyntaxChild::kind(column) }
     fn relation() -> Relation { SyntaxChild::relation() }
-    fn words(row: SyntaxChildRow) -> [CellWord; 5] { SyntaxChild::words(row) }
+    fn words(row: SyntaxChildRow) -> <SyntaxChild as RelationsItem>::Words { SyntaxChild::words(row) }
 }
 
 fn main() {}

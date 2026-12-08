@@ -1,0 +1,69 @@
+corpus_matrix = true
+project = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+file = "src/vs/editor/common/model/textModel.ts"
+file_sha256 = "2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
+selected_rules = 96
+workers = 1
+workload = "Build-139 TypeScript Oxlint pack (96 rules) on VSCode textModel.ts, 1 worker"
+producer = "Observe the first 292 completed relations::service::columns calls for catalog members retained by the signed contract during build-139 single-file lint execution. Omit language-owned mention and indent-region."
+schema = "requests.capture has one UTF-8 relation name per line; columns.capture has its ordered comma-separated column names. The two files contain 292 requests across 18 relations."
+derived = "For the recorded catalog requests, obtain relation class and scope from the original build-139 Rust catalog. Independently project the first 1024 ordered tree edges with actual child spans, and the first 1024 ordinary intern-result IDs of the same file. Run build 139 on those inputs to record the encoded span words, five syntax-child row words with case-local file 13, and the ordinary symbol classifications."
+closed_vocabulary = "Supplementary catalog oracle emitted by build 139 declared_terms() across all six vocabularies."
+tree_capture_sha256 = "3f66adf0e184683e4f00cd8ee77689f968122c881ab8db395fc2206d26de7570"
+symbols_capture_sha256 = "b946972745b16d3973a262102a7b79d324a9af9717e5fe4bbd22f61b7b508b96"
+
+[operations]
+"relations.catalog" = 292
+"relations.cells" = 1024
+"relations.row_writer" = 1024
+"relations.terms" = 1024
+"relations.description" = 292
+"relations.form" = 292
+
+[[files]]
+path = "requests.capture"
+roles = ["input"]
+sha256 = "bd503bdaa4cb662eab60b3e156bb4e94a80a2260932e805f3b57b098274867a6"
+
+[[files]]
+path = "columns.capture"
+roles = ["expected"]
+sha256 = "181cf1a7146301cfaa9e01adf513315dc13c7055f0c82a14d0c9171682f9c2cd"
+
+[[files]]
+path = "descriptors.capture"
+roles = ["expected"]
+sha256 = "fe9f785b3f6bd3a703fd72a9f8302e4f50dcc3e1382f5231086f1ce5d088fea6"
+
+[[files]]
+path = "nodes.capture"
+roles = ["input"]
+sha256 = "539819479d3b3758eb4b33b1353fdc788ac3b3d9bd91e493daab2477f0f85aa6"
+
+[[files]]
+path = "symbols.capture"
+roles = ["input"]
+sha256 = "6ae03849e620720f1df4769145f7296feebd2f1f2887752423d4b36fbc350aa3"
+
+[[files]]
+path = "row-words.capture"
+roles = ["expected"]
+sha256 = "57c0e353b41ea551edb3ed4a545dcf56eb60a74584fbd020720ec9cc08ada9be"
+
+[[files]]
+path = "span-words.capture"
+roles = ["expected"]
+sha256 = "2020974920bfdc90c429e40c4d101259723f77440545c65e402860e5112f5e19"
+
+[[files]]
+path = "symbol-meanings.capture"
+roles = ["expected"]
+sha256 = "83baf34697716465bcb964de4f3da3f2aa49b5ca85f51d1ce5cebe367ed1e3f4"
+
+[[files]]
+path = "declared-terms.capture"
+roles = ["expected"]
+sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"

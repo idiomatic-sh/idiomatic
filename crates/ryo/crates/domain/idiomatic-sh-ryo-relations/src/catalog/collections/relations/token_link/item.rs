@@ -1,0 +1,45 @@
+//! Optional edges over existing physical native lexer-token identities.
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::ByteSpan;
+
+/// One physical lexical successor, matched delimiter, or enclosing delimiter edge.
+#[derive(Clone, Copy, Debug)]
+pub struct TokenLink;
+
+/// Declare optional token metadata without a second token population.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! token_link {
+    ($callback:path $(, $($extra:tt)*)?) => {
+        $callback! {
+            $( $($extra)* )?
+            item TokenLink,
+            row { /// One directed lexical edge.
+                TokenLinkRow },
+            column { /// Typed token-link columns.
+                TokenLinkColumn },
+            expected { /// Independently expected token links.
+                TokenLinkExpectedRow },
+            class Lexical,
+            scope File,
+            notes Unneeded,
+            form Filled(Many(Source)),
+            size PerElement,
+            keys [Source, Target],
+            columns {
+                /// Existing native source token identity.
+                source Source: NodeId => Node;
+                /// Existing native target token identity; absent edges have no row.
+                target Target: NodeId => Node;
+                /// next-token, matching-delimiter (opener to closer), or enclosing-delimiter (token to opener).
+                link_kind LinkKind: Symbol => Symbol;
+                /// Containing file.
+                file File: FileId => File;
+                /// Source-token span, not a synthesized combined interval.
+                span Span: ByteSpan => Span;
+            }
+        }
+    };
+}
+token_link!(row_types);

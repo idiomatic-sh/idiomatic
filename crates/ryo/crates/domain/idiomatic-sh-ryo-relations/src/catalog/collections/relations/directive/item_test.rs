@@ -1,0 +1,31 @@
+//! The `directive` relation's cases.
+
+use super::super::interface::RelationsItem as _;
+use super::item::{Directive, DirectiveRow};
+use crate::FileId;
+use crate::Symbol;
+use ryo_table::{ByteSpan, CellWord, Offset};
+
+fn row() -> DirectiveRow {
+    DirectiveRow {
+        file: FileId::from(7_u32),
+        span: ByteSpan {
+            start: Offset::from(11_u32),
+            end: Offset::from(15_u32),
+        },
+        kind: Symbol::from(5_u32),
+        text: Symbol::from(9_u32),
+    }
+}
+
+#[test]
+fn a_row_is_4_numbers_in_column_order() {
+    let expected = [
+        CellWord::from(7_u64),
+        CellWord::from(47_244_640_271_u64),
+        CellWord::from(5_u64),
+        CellWord::from(9_u64),
+    ];
+    let actual = Directive::words(row());
+    crate::cases::words(&actual, &expected);
+}

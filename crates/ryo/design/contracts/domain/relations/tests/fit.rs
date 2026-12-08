@@ -203,7 +203,7 @@ where
 }
 
 /// Relations' Integer constructor is usable in a constant (parse/fixtures/expected.rs:231-232).
-const EXPECTED_INTEGER: Integer = Integer::from_le_bytes(7_i64.to_le_bytes());
+const EXPECTED_INTEGER: Integer = ryo_relations::cells::service::integer_from_le_bytes(7_i64.to_le_bytes());
 
 /// M1.25. The vocabulary holder supports the clone used by callers (values/descriptions/types.rs:175).
 fn copied_vocabulary() -> ryo_relations::KindVocabularies {
@@ -295,11 +295,11 @@ impl ryo_table::TableWrite for ExpectedRow<'_> {
         panic!("expected a row")
     }
 
-    fn gather(&mut self, _: &impl ryo_table::TableRead, _: &[ryo_table::RowNumber], _: &[ryo_table::ColumnNumber]) {
+    fn gather(&mut self, _: &impl ryo_table::TableColumns, _: &[ryo_table::RowNumber], _: &[ryo_table::ColumnNumber]) {
         panic!("expected a row")
     }
 
-    fn append(&mut self, _: &impl ryo_table::TableRead) {
+    fn append(&mut self, _: &impl ryo_table::TableColumns) {
         panic!("expected a row")
     }
 

@@ -1,0 +1,52 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-relations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Typed relation catalog and row encodings for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo_relations"
+
+[dependencies]
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../idiomatic-sh-ryo-table", version = "0.2.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../idiomatic-sh-ryo-tree", version = "0.2.0" }
+strum.workspace = true
+
+[dev-dependencies]
+trybuild = "=1.0.120"
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/instrumentation", version = "0.1.0" }
+dhat.workspace = true
+divan.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../tools/benchmark", features = ["paired-inputs"] }
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[[test]]
+name = "compile_fail"
+path = "tests/compile_fail.rs"
+
+[[test]]
+name = "fit"
+path = "tests/fit.rs"
+
+[lints]
+workspace = true

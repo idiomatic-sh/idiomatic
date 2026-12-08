@@ -13,9 +13,9 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
-def registered(package):
+def registered(package, manifest):
     data = json.loads(output("cargo", "nextest", "list", "-p", package,
-                             "--message-format", "json"))
+                             "--manifest-path", str(manifest), "--message-format", "json"))
     return {suite["binary-name"]: {name for name, case in suite["testcases"].items() if not case["ignored"]}
             for suite in data["rust-suites"].values()}
 
@@ -32,7 +32,9 @@ def check_transfers():
 
 
 def check(root):
-    suites = registered(PACKAGE)
+    root = root.resolve()
+    manifest = root / "Cargo.toml"
+    suites = registered(PACKAGE, manifest)
     library = suites["ryo_relations"]
     rows = (HERE / "tests.tsv").read_text().splitlines()[2:]
     for line in rows:
@@ -43,7 +45,7 @@ def check(root):
             # Decision 6. The refusal is unreachable through the compiled, infallible Catalog.
             continue
         if label.startswith("the doctests"):
-            tests = output("cargo", "test", "--doc", "-p", PACKAGE, "--", "--list")
+            tests = output("cargo", "test", "--manifest-path", str(manifest), "--doc", "-p", PACKAGE, "--", "--list")
             expected = {name: 1 for name in (
                 "RowScope", "RelationNotes", "FactForm", "FilledKey", "NodeExtent", "RelationSize",
                 "scope_of", "key_columns", "needs_notes", "effective_extent", "covers_own_tree_for",
@@ -68,7 +70,17 @@ def check(root):
         if label == "succeeds":
             label = ("catalog_fake_contract" if source.endswith("fake_test.rs")
                      else "the_catalog_lists_the_function_relation")
+        # Historical labels include prose and punctuation; each migrated Rust case
+        # has a separate native function instead of a shared CASES-table runner.
+        label = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
         text = path.read_text()
+        if path.is_relative_to(root / "tests/suites"):
+            subject, leaf = path.relative_to(root / "tests/suites").with_suffix("").parts
+            binary = {"contract": "contracts", "allocations": "allocations"}[leaf]
+            name = f"suites::{subject}::{leaf}::{label}"
+            if name not in suites.get(binary, set()):
+                raise ValueError(f"{path}: missing registered {binary}::{name}")
+            continue
         if path.parent == root / "tests":
             if label not in suites.get(path.stem, set()):
                 raise ValueError(f"{path}: missing registered {label}")

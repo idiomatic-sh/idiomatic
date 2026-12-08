@@ -1,0 +1,19 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::InterpolatedStringLiteralColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("interpolated-string-literal");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: InterpolatedStringLiteralColumn) -> NameRef<'static> {
+    match column {
+        InterpolatedStringLiteralColumn::Id => constants::ID,
+        InterpolatedStringLiteralColumn::Owner => constants::OWNER,
+        InterpolatedStringLiteralColumn::Value => constants::VALUE,
+        InterpolatedStringLiteralColumn::File => constants::FILE,
+        InterpolatedStringLiteralColumn::Span => constants::SPAN,
+    }
+}
