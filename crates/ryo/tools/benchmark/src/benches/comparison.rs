@@ -85,11 +85,16 @@ fn inventory<'name>(
         .filter(|_| small > 0)
         .ok_or_else(|| io::Error::other("invalid workload size"))?;
     let mut found = BTreeMap::new();
+    let mut order = Vec::new();
     let mut active = None;
     for line in text.lines().skip(1).filter(|line| !line.trim().is_empty()) {
         let row = content(line);
         let first = row.split('│').next().unwrap_or_default().trim();
         if let Some(name) = names.iter().find(|name| **name == first) {
+            if order.contains(name) {
+                return Err(io::Error::other("duplicate native registration"));
+            }
+            order.push(*name);
             active = Some(*name);
             continue;
         }
@@ -118,9 +123,12 @@ fn inventory<'name>(
             repeats: 7,
         })
     };
-    names
-        .iter()
-        .map(|&name| Ok([window(name, small)?, window(name, large)?]))
+    if order.len() != names.len() {
+        return Err(io::Error::other("missing native registration"));
+    }
+    order
+        .into_iter()
+        .map(|name| Ok([window(name, small)?, window(name, large)?]))
         .collect()
 }
 
@@ -378,3 +386,6 @@ pub fn qualify(
         &mut io::stdout(),
     )
 }
+
+#[cfg(test)]
+mod tests;

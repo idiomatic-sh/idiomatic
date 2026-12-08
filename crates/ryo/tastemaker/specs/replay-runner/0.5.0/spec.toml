@@ -26,6 +26,7 @@ templates = [
   { alias = "stock-entry", template = "role", file = "src/benches.rs", description = "Expose paired native qualification and its worker.", params = { declaration = "pub mod worker;" } },
   { alias = "stock-comparison", template = "role", file = "src/benches/comparison.rs", description = "Preserve resident input sizes and check matched native measurements.", params = { declaration = "pub fn receipt_directory() -> io::Result<PathBuf> {}" } },
   { alias = "stock-worker", template = "role", file = "src/benches/worker.rs", description = "Run registered native workloads at verified stack positions.", params = { declaration = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}" } },
+  { alias = "stock-evidence-proof", template = "role", file = "src/benches/comparison/tests.rs", description = "Require complete native evidence and preserve frozen residence and registration order.", params = { declaration = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}" } },
   { alias = "stock-worker-proof", template = "role", file = "tests/stock_worker.rs", description = "Exercise the original registered workloads and reject invalid requests.", params = { declaration = "#[test] fn invalid_requests_do_not_launch_registrations() {}" } },
   { alias = "report", template = "role", file = "src/report.rs", description = "Validate and format paired Divan observations.", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" } },
   { alias = "checks", template = "role", file = "src/report/checks.rs", description = "Encode each independently evaluated replay and performance requirement.", params = { declaration = "pub struct OracleChecks {}" } },
@@ -69,6 +70,7 @@ given.files."runner/src/benches.rs" = "pub mod worker;"
 given.files."runner/src/benches/comparison.rs" = "pub fn receipt_directory() -> io::Result<PathBuf> {}"
 given.files."runner/src/benches/worker.rs" = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}"
 given.files."runner/tests/stock_worker.rs" = "#[test] fn invalid_requests_do_not_launch_registrations() {}"
+given.files."runner/src/benches/comparison/tests.rs" = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}"
 given.files."runner/src/report.rs" = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
 given.files."runner/src/report/checks.rs" = "pub struct OracleChecks {}"
 given.files."runner/src/report/reference.rs" = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}"
