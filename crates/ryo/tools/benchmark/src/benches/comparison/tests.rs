@@ -38,7 +38,7 @@ fn native_window_must_match_the_requested_subject_size_batch_and_stack() -> io::
     };
     let requested = "item\t8\t2\t7\t16";
     let capture = format!(
-        "GROWTH_NATIVE\t{requested}\nperformance fastest │ slowest │ median │ mean │ samples │ iters\n╰─ item │\n   ╰─ 8 1 ns │ 4 ns │ 2 ns │ 3 ns │ 7 │ 14\nGROWTH_FINISHED\t231"
+        "GROWTH_NATIVE\t{requested}\nperformance fastest │ slowest │ median │ mean │ samples │ iters\n╰─ item │\n   ╰─ 8 1 ns │ 4 ns │ 2 ns │ 3 ns │ 7 │ 14\nGROWTH_FINISHED\t231\t16\t17"
     );
     assert_eq!(
         parse(&capture, requested, &[window])?
@@ -55,6 +55,8 @@ fn native_window_must_match_the_requested_subject_size_batch_and_stack() -> io::
         capture.replace("7 │ 14", "7 │ 7"),
         capture.replace("3 ns", "NaN s"),
         capture.replace("GROWTH_FINISHED", "interrupted"),
+        capture.replace("231\t16", "231\t32"),
+        capture.replace("16\t17", "16\tunknown"),
         format!("{capture}\n{capture}"),
     ] {
         assert!(parse(&damaged, requested, &[window]).is_err());

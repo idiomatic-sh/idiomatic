@@ -202,12 +202,24 @@ fn parse(raw: &str, schedule: &str, windows: &[Window<'_>]) -> io::Result<Vec<Ob
                 "mismatched native window {expected}"
             )));
         }
-        let wall = lines
+        let mut completed = lines
             .next()
             .and_then(|line| line.strip_prefix("GROWTH_FINISHED\t"))
-            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or_default()
+            .split('\t');
+        let wall = completed
+            .next()
+            .and_then(|field| field.parse::<u64>().ok())
             .filter(|n| *n > 0)
             .ok_or_else(|| io::Error::other("missing completed native window"))?;
+        if completed.next() != expected.rsplit('\t').next()
+            || !matches!(completed.next(), Some("17" | "33"))
+            || completed.next().is_some()
+        {
+            return Err(io::Error::other(
+                "wrong immediate native caller position or invalid stack-frame receipt",
+            ));
+        }
         if lines.next().is_some() {
             return Err(io::Error::other("extra native duration row"));
         }
@@ -247,6 +259,7 @@ fn calibrate(
     let [reference, candidate] = programs;
     let control = observe(reference, directory, "reference-pilot", &windows, offset)?;
     let trial = observe(candidate, directory, "candidate-pilot", &windows, offset)?;
+    let mut expected_arm_ns = 0_u64;
     for ((pair, left), right) in plan
         .iter_mut()
         .zip(control.as_chunks::<2>().0)
@@ -266,9 +279,16 @@ fn calibrate(
         while timed * f64::from(repeats) < 100_000.0_f64 && u64::from(repeats) <= 8_000_000 / wall {
             repeats *= 2;
         }
+        expected_arm_ns = expected_arm_ns
+            .saturating_add(wall.saturating_mul(u64::from(repeats)).saturating_mul(62));
         for window in pair {
             window.repeats = repeats;
         }
+    }
+    if expected_arm_ns > 300_000_000_000 {
+        return Err(io::Error::other(
+            "pilot forecasts more than the 300-second worker budget",
+        ));
     }
     Ok(())
 }

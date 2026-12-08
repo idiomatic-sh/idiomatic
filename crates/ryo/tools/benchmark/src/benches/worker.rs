@@ -9,29 +9,55 @@ struct Pad<const BYTES: usize>([u8; BYTES]);
 
 /// Keep each recursive frame alive until the stock registration returns.
 #[inline(never)]
-fn positioned<const BYTES: usize>(depth: u8, action: &mut dyn FnMut(usize)) {
+fn positioned<const BYTES: usize>(depth: u8, action: &mut dyn FnMut()) {
     let pad = std::hint::black_box(Pad([0_u8; BYTES]));
     if depth == 0 {
-        let address = std::ptr::from_ref(std::hint::black_box(&pad.0)).addr();
-        std::hint::black_box(action)(address % WINDOW);
+        std::hint::black_box(action)();
     } else {
         positioned::<BYTES>(depth - 1, action);
     }
     let _kept = std::hint::black_box(&pad);
 }
 
-/// Probe two depths, require all aligned residues to be reachable, then verify the actual frame.
+/// Observe the live marker in the frame immediately calling native Divan, in both probe and run modes.
 #[inline(never)]
-fn reach<const BYTES: usize>(
-    target: usize,
-    action: &mut impl FnMut(usize) -> io::Result<()>,
-) -> io::Result<bool> {
-    let mut initial = 0;
-    positioned::<BYTES>(0, &mut |observed| initial = observed);
-    let mut next = 0;
-    positioned::<BYTES>(1, &mut |observed| next = observed);
+fn invoke(divan: &divan::Divan, target: Option<usize>) -> io::Result<usize> {
+    let marker = Pad([0_u8; 16]);
+    let address = std::ptr::from_ref(std::hint::black_box(&marker.0)).addr() % WINDOW;
+    if let Some(expected) = target {
+        if address != expected {
+            return Err(io::Error::other(
+                "native caller did not reach the calibrated stack position",
+            ));
+        }
+        divan.run_benches();
+    }
+    let _kept = std::hint::black_box(&marker);
+    Ok(address)
+}
+
+/// Probe and run through the identical stack and clock call paths.
+#[inline(never)]
+fn run_at<const BYTES: usize>(
+    depth: u8,
+    target: Option<usize>,
+    divan: &divan::Divan,
+) -> io::Result<(usize, u128)> {
+    let mut result = Err(io::Error::other("native stack callback missing"));
+    positioned::<BYTES>(depth, &mut || {
+        let sample = super::sample(|| invoke(divan, target));
+        result = sample
+            .output
+            .map(|address| (address, sample.elapsed.wall.as_nanos()));
+    });
+    result
+}
+
+/// Require all aligned residues to be reachable and attest the actual invocation and stack stride.
+fn reach<const BYTES: usize>(target: usize, divan: &divan::Divan) -> io::Result<bool> {
+    let initial = run_at::<BYTES>(0, None, divan)?.0;
+    let next = run_at::<BYTES>(1, None, divan)?.0;
     let stride = (next + WINDOW - initial) % WINDOW;
-    // A stride of an odd number of 16-byte words visits all 256 positions.
     if stride % 32 != 16 {
         return Ok(false);
     }
@@ -40,13 +66,10 @@ fn reach<const BYTES: usize>(
     else {
         return Ok(false);
     };
-    let mut result = Ok(false);
-    positioned::<BYTES>(depth, &mut |observed| {
-        if observed == target {
-            result = action(observed).map(|()| true);
-        }
-    });
-    result
+    let (observed, wall) = run_at::<BYTES>(depth, Some(target), divan)?;
+    writeln!(io::stdout(), "GROWTH_FINISHED\t{wall}\t{observed}\t{BYTES}")?;
+    io::stdout().flush()?;
+    Ok(true)
 }
 
 /// Run the native subject/size/iterations/samples/position requests until the explicit end marker.
@@ -99,30 +122,21 @@ pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) ->
                 "invalid stock workload dimensions or position",
             ));
         }
-        let mut measure = |observed| {
-            let mut divan = divan::Divan::default()
-                .sample_count(samples)
-                .sample_size(batch);
-            for other in subjects {
-                for other_size in [size, large] {
-                    if (*other, other_size) != (name, requested) {
-                        divan = divan.skip_exact(format!("{root}::{other}::{other_size}"));
-                    }
+        let mut divan = divan::Divan::default()
+            .sample_count(samples)
+            .sample_size(batch);
+        for other in subjects {
+            for other_size in [size, large] {
+                if (*other, other_size) != (name, requested) {
+                    divan = divan.skip_exact(format!("{root}::{other}::{other_size}"));
                 }
             }
-            writeln!(
-                io::stdout(),
-                "GROWTH_NATIVE\t{name}\t{requested}\t{batch}\t{samples}\t{observed}"
-            )?;
-            let cost = super::sample(|| divan.run_benches());
-            writeln!(
-                io::stdout(),
-                "GROWTH_FINISHED\t{}",
-                cost.elapsed.wall.as_nanos()
-            )?;
-            io::stdout().flush()
-        };
-        if !reach::<17>(position, &mut measure)? && !reach::<33>(position, &mut measure)? {
+        }
+        writeln!(
+            io::stdout(),
+            "GROWTH_NATIVE\t{name}\t{requested}\t{batch}\t{samples}\t{position}"
+        )?;
+        if !reach::<17>(position, &divan)? && !reach::<33>(position, &divan)? {
             return Err(io::Error::other("unsupported native stack frame alignment"));
         }
     }
