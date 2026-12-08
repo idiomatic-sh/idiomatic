@@ -309,18 +309,47 @@ description = "The owner binds and prepares once per call and language before sp
 [specs.params]
 package = "idiomatic-sh-ryo-programs"
 library = "ryo_programs"
+folder = "domain"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "programs-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-programs"]
+
+[[specs]]
 alias = "domain-programs"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-programs"]
 [specs.params]
-local-contracts = []
-contracts = []
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+composed-services = [
+  { concept = "load", owner = "LoadService", contract = "Load", dependency = "parse", environment = "LoadEnv", factory = "" },
+  { concept = "load", owner = "LoadService", contract = "Load", dependency = "lower", environment = "LoadEnv", factory = "" },
+  { concept = "load", owner = "LoadService", contract = "Load", dependency = "prepare", environment = "LoadEnv", factory = "" },
+  { concept = "load", owner = "LoadService", contract = "Load", dependency = "terms", environment = "LoadEnv", factory = "" },
+  { concept = "load", owner = "LoadService", contract = "Load", dependency = "instruments", environment = "LoadEnv", factory = "" },
+  { concept = "bind", owner = "BindService", contract = "Bind", dependency = "lower", environment = "BindEnv", factory = "" },
+  { concept = "bind", owner = "BindService", contract = "Bind", dependency = "prepare", environment = "BindEnv", factory = "" },
+  { concept = "bind", owner = "BindService", contract = "Bind", dependency = "catalog", environment = "BindEnv", factory = "" },
+  { concept = "bind", owner = "BindService", contract = "Bind", dependency = "instruments", environment = "BindEnv", factory = "" },
+]
+services = []
+declarations = []
+data-children = []
+trait-services = []
+collections = []
+normal-packages = [
+  "idiomatic-instrumentation",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-plan",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-ryoql",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-table",
+]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -867,7 +896,9 @@ migration-peers = [
   { original = "crates/query_language/src/domain", replacement = "crates/domain/idiomatic-sh-ryo-ryoql/src" },
 ]
 original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
+replacement-sources = ["crates/domain/idiomatic-sh-ryo-relations/**", "crates/domain/idiomatic-sh-ryo-operators/**", "crates/domain/idiomatic-sh-ryo-ryoql/**", "crates/domain/idiomatic-sh-ryo-plan/**", "crates/domain/idiomatic-sh-ryo-programs/**"]
 signed-forwarders = [
+  { file = "crates/domain/idiomatic-sh-ryo-programs/src/load/types.rs", target = "crate::load::errors::RuleRefusal", binding = "RuleRefusal" },
   { file = "crates/domain/idiomatic-sh-ryo-plan/src/lower/types.rs", target = "crate::lower::concepts::refusal::types::PackAlias", binding = "PackAlias" },
   { file = "crates/domain/idiomatic-sh-ryo-plan/src/lower/types.rs", target = "crate::lower::concepts::refusal::types::PlanLoweringError", binding = "PlanLoweringError" },
   { file = "crates/domain/idiomatic-sh-ryo-plan/src/lower/types.rs", target = "crate::lower::concepts::refusal::types::UnknownKind", binding = "UnknownKind" },
@@ -1084,6 +1115,10 @@ native-suite-modules = [
   { file = "crates/domain/idiomatic-sh-ryo-operators/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-operators/tests/bdd.rs", arguments = '"support/tables/fake.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-operators/tests/bdd.rs", arguments = '"support/run/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-programs/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-programs/tests/contracts.rs", arguments = '"support/instruments/fixtures.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-programs/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-programs/tests/suites/contracts.rs", arguments = '"instruments/contracts_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-relations/tests/suites/contracts.rs", arguments = '"catalog/contracts_suite.rs"' },
@@ -1325,6 +1360,9 @@ allowed-paths = [
   "crates/domain/idiomatic-sh-ryo-operators/src/run/constants.rs",
   "crates/domain/idiomatic-sh-ryo-operators/src/stops/constants.rs",
   "crates/domain/idiomatic-sh-ryo-operators/src/kernels/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-programs/src/bind/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-programs/src/cases.rs",
+  "crates/domain/idiomatic-sh-ryo-programs/src/load/constants.rs",
   "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/constants.rs",
   "crates/domain/idiomatic-sh-ryo-ryoql/src/cases.rs",
   "crates/domain/idiomatic-sh-ryo-plan/src/cases.rs",
@@ -2018,7 +2056,11 @@ owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning
 rule = "idiomatic.ryo/runtime-authority"
 include = ["crates/application/idiomatic-sh-ryo-execute/src/**", "crates/domain/idiomatic-sh-ryo-operators/src/**", "crates/domain/idiomatic-sh-ryo-programs/src/**"]
 [rules.params]
-owner-records = [{ record = "BoundPrograms", owner = "crates/domain/idiomatic-sh-ryo-programs/src/bind/bound_programs/value.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", visibility = "private" }]
+owner-records = [{ record = "BoundPrograms", owner = "crates/domain/idiomatic-sh-ryo-programs/src/bind/types.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/domain/idiomatic-sh-ryo-operators/src/prepare/types.rs", visibility = "private" }]
+
+[[rules]]
+rule = "idiomatic.ryo/program-implementation-boundary"
+include = ["crates/inbound/idiomatic-sh-ryo-lint/src/**", "crates/domain/idiomatic-sh-ryo-programs/src/**", "crates/application/idiomatic-sh-ryo-execute/src/**"]
 
 [[rules]]
 rule = "idiomatic.ryo/relation-columns-by-name"
@@ -3268,6 +3310,137 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/ruff/front.capture" },
   { path = "crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/ruff/roots.list" },
   { path = "crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check/ruff/rule.ryoql" },
+]
+
+[[rules]]
+alias = "domain-programs-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-programs/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-programs/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-programs/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/benches/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/benches/suites/bind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/benches/suites/load.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/classification.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/classification/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/classification/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/classification/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/merge.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/merge/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/merge/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/concepts/merge/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/bind/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/cases.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/admission.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/admission/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/admission/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/assembly.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/assembly/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/assembly/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/assembly/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/catalog_parse.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/catalog_parse/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/catalog_parse/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/concepts/catalog_parse/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/errors.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/src/load/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/controls/RUF200.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/expected.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/calls.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/candidate-locations.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/directive-active-file.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/directive-comment-seed.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-blankets.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-codes.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-directive-index.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-heads.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-line-map.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-probe.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/noqa-ranges.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/suppress-matches.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/suppression-catalog.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/fragments/suppression-code-aliases.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/kinds.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/named-schema.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/roots.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/dagster/rule.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/controls/E902.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/expected.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/directive-active-file.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/directive-comment-seed.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-blankets.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-codes.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-directive-index.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-heads.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-line-map.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-probe.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/noqa-ranges.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/suppress-matches.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/suppression-catalog.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/fragments/suppression-code-aliases.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/kinds.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/named-schema.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/roots.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/django/rule.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/controls/deprecated_cfg_attr.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/controls/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/expected.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/attribute-items.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/binary-operands.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/eq-expr-value.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/lint-attributes.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/numeric-constants.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/path-names.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/side-effects.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/fragments/spanless-eq.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/kinds.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/roots.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/ruff/rule.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/controls/eslint.no-debugger.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/controls/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/expected.capture" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments/constant-values.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments/eslint-directives.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments/parenthesized.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments/regexp-without-global.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/fragments/unique-bindings.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/kinds.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/roots.list" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/fixtures/load/vscode/rule.ryoql" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/suites/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/suites/instruments/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/suites/instruments/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/support/instruments/fixtures.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-programs/tests/support/instruments/recorder.rs" },
 ]
 
 [[rules]]
@@ -4985,6 +5158,11 @@ kind = "concept"
 part = "run"
 
 
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-programs/tests/support/instruments/fixtures.rs"
+description = "Local collaborator doubles and session runner shared by the instrumentation contract suite."
+
 [[rules]]
 alias = "domain-plan-files"
 rule = "idiomatic.ryo/domain-package-files"
@@ -5261,20 +5439,4 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-plan/tests/support/instruments/fixtures.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-plan/tests/support/instruments/recorder.rs" },
 ]
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-programs/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-ryoql",
-  "idiomatic-sh-ryo-plan",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
 

@@ -1,0 +1,397 @@
+//! Unit tests for load-time admission flags, reverse coverage, and lowering refusal propagation.
+
+use super::service::{compute_admission, compute_coverage};
+use crate::cases::{
+    base, catalog_rel, file_span_shape, load_plan, make_plan, plan_rel, sample_language,
+    simple_emit, simple_rule,
+};
+use crate::load::types::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
+use ryo_operators::{
+    AntijoinArguments, ColumnSet, GroupCountArguments, HostedNumber, OperatorCall, OperatorFault,
+    RuleOrdinal, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepNumber,
+    StepScope,
+};
+use ryo_plan::{
+    Crossing, CrossingBound, Cut, FileSlice, PlanError, PlanLoweringError, PlannedRule,
+    RelationSource, RuleCut, RuleEmit, RuleSlice, UnknownKind, UnplannedRule, WrittenText,
+};
+use ryo_relations::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
+    LanguageName, Relation, RelationName,
+};
+use ryo_ryoql::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+};
+use ryo_table::ColumnName;
+
+/// Construct an [`Admission`] from its four flags.
+fn adm(
+    file_cells: HostFiles,
+    sliced_host: HostSlicing,
+    file_inventory: InventoryNeed,
+    layout: LayoutUse,
+) -> Admission {
+    Admission {
+        file_cells,
+        sliced_host,
+        file_inventory,
+        layout,
+    }
+}
+
+/// Construct an [`UnplannedRule`] naming an unknown kind for language `alpha`.
+fn unknown_kind(rule: RuleOrdinal, word: &str) -> UnplannedRule {
+    UnplannedRule {
+        rule,
+        reason: PlanError::UnknownKind(UnknownKind {
+            word: KindWord::from(word.to_owned()),
+            languages: vec![LanguageName::from("alpha".to_owned())],
+        }),
+    }
+}
+
+/// Build the multi-step split/sliced keyed rule exercised by `admission_flags_as_build_139`.
+fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
+    let emit5 = simple_emit(StepNumber::from(5_usize));
+    let (pf, cf) = (StepScope::PerFile, StepScope::CrossFile);
+    let scopes = vec![pf, pf, cf, cf, pf, cf];
+    PlannedRule {
+        rule,
+        steps: vec![
+            base(0),
+            base(1),
+            base(2),
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(0_usize),
+                right: StepNumber::from(2_usize),
+                left_on: vec![ColumnName::from("file".to_owned())],
+                right_on: vec![ColumnName::from("file".to_owned())],
+            }),
+            OperatorCall::GroupCount(GroupCountArguments {
+                from: StepNumber::from(1_usize),
+                keys: vec![ColumnName::from("file".to_owned())],
+                count: ColumnName::from("n".to_owned()),
+                distinct: ryo_operators::CountedRows::Every,
+            }),
+            OperatorCall::Select(SelectArguments {
+                sources: vec![
+                    SelectSource {
+                        step: StepNumber::from(3_usize),
+                        alias: SourceAlias::Unwritten,
+                    },
+                    SelectSource {
+                        step: StepNumber::from(4_usize),
+                        alias: SourceAlias::Unwritten,
+                    },
+                ],
+                columns: SelectedColumns::All,
+                condition: ryo_operators::RowCondition::Every,
+                probe: ryo_operators::ProbeMark::Unmarked,
+                count: ryo_operators::CountMark::Unmarked,
+            }),
+        ],
+        emit: RuleEmit::Written(emit5),
+        cut: RuleCut::Split(Cut {
+            steps: scopes.clone(),
+            crossing: vec![Crossing {
+                step: StepNumber::from(0_usize),
+                columns: ColumnSet(Box::new([])),
+                keys: Vec::new(),
+                bound: CrossingBound::All,
+                subject: ryo_operators::SubjectScope::AllRows,
+                shape: file_span_shape(),
+            }],
+            emit: StepScope::CrossFile,
+        }),
+        slice: RuleSlice::Sliced(FileSlice {
+            relations: vec![Relation::PackageDependency],
+            steps: vec![StepScope::PerFile; 6],
+        }),
+        scopes,
+    }
+}
+
+/// Verify all five admission flag rows for the synthetic admission matrix plan.
+fn assert_admission_matrix(plan_data: &ryo_plan::Plan, hosted_decls: &[HostedRelation]) {
+    let h0 = [HostedNumber::from(0_u32)];
+    let expected_flags = [
+        (
+            0_usize,
+            &h0[..],
+            adm(
+                HostFiles::Keyed,
+                HostSlicing::Sliced,
+                InventoryNeed::Needed,
+                LayoutUse::Proved,
+            ),
+        ),
+        (
+            1,
+            &h0[..],
+            adm(
+                HostFiles::Keyed,
+                HostSlicing::Unsliced,
+                InventoryNeed::Unneeded,
+                LayoutUse::Unproved,
+            ),
+        ),
+        (
+            2,
+            &[][..],
+            adm(
+                HostFiles::Unkeyed,
+                HostSlicing::Unsliced,
+                InventoryNeed::Unneeded,
+                LayoutUse::Unproved,
+            ),
+        ),
+        (
+            3,
+            &h0[..],
+            adm(
+                HostFiles::Keyed,
+                HostSlicing::Sliced,
+                InventoryNeed::Unneeded,
+                LayoutUse::Unproved,
+            ),
+        ),
+        (
+            4,
+            &h0[..],
+            adm(
+                HostFiles::Keyed,
+                HostSlicing::Unsliced,
+                InventoryNeed::Unneeded,
+                LayoutUse::Unproved,
+            ),
+        ),
+    ];
+    for (idx, hosts, expected) in expected_flags {
+        assert_eq!(
+            compute_admission(plan_data, &plan_data.rules[idx], hosts, hosted_decls),
+            expected
+        );
+    }
+}
+
+#[test]
+fn admission_flags_as_build_139() {
+    let [ord0, ord1, ord2, ord3, ord4] = [0_u32, 1, 2, 3, 4].map(RuleOrdinal::from);
+    let hosted_decls = [HostedRelation {
+        name: HostRelationName::from("keyed-host".to_owned()),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from("file".to_owned()),
+            kind: HostKind::File,
+        }],
+    }];
+    let emit5 = simple_emit(StepNumber::from(5_usize));
+    let mixed_keyed = PlannedRule {
+        rule: ord1,
+        steps: vec![base(0), base(0)],
+        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
+        cut: RuleCut::FileLocal,
+        slice: RuleSlice::Unsliced,
+        scopes: vec![StepScope::PerFile, StepScope::CrossFile],
+    };
+    let mut proj_local = simple_rule(ord3, 0, RuleCut::ProjectOnly);
+    proj_local.scopes = vec![StepScope::PerFile];
+    let plan_data = make_plan(
+        vec![
+            plan_rel(
+                "keyed-host",
+                RelationSource::Hosted(HostedNumber::from(0_u32)),
+            ),
+            catalog_rel(Relation::FilesystemFile),
+            catalog_rel(Relation::PackageDependency),
+            catalog_rel(Relation::Function),
+        ],
+        vec![
+            keyed_split_rule(ord0),
+            mixed_keyed,
+            simple_rule(ord2, 3, RuleCut::FileLocal),
+            proj_local,
+            simple_rule(ord4, 0, RuleCut::ProjectOnly),
+        ],
+        Vec::new(),
+    );
+    assert_admission_matrix(&plan_data, &hosted_decls);
+    let ord_cov = compute_coverage(
+        &plan_data,
+        &plan_data.rules[0],
+        &emit5,
+        &plan_data.rules[0].scopes,
+    );
+    let slice_cov = compute_coverage(
+        &plan_data,
+        &plan_data.rules[0],
+        &emit5,
+        &[StepScope::PerFile; 6],
+    );
+    assert_eq!(
+        (ord_cov.emit, slice_cov.emit),
+        (StepScope::CrossFile, StepScope::PerFile)
+    );
+    assert_eq!(
+        ord_cov.frontiers.as_ref(),
+        &[StepNumber::from(0_usize), StepNumber::from(4_usize)]
+    );
+    assert!(slice_cov.frontiers.is_empty() && slice_cov.negative_project.is_empty());
+    assert_eq!(
+        ord_cov.negative_file.as_ref(),
+        &[RelationName::from("filesystem.file".to_owned())]
+    );
+    assert_eq!(
+        ord_cov.negative_project.as_ref(),
+        &[RelationName::from("package-dependency".to_owned())]
+    );
+    assert_eq!(
+        slice_cov.negative_file.as_ref(),
+        &[
+            RelationName::from("filesystem.file".to_owned()),
+            RelationName::from("package-dependency".to_owned())
+        ]
+    );
+    let emit0 = simple_emit(StepNumber::from(0_usize));
+    let proj_emits = (
+        compute_coverage(
+            &plan_data,
+            &plan_data.rules[3],
+            &emit0,
+            &plan_data.rules[3].scopes,
+        )
+        .emit,
+        compute_coverage(
+            &plan_data,
+            &plan_data.rules[4],
+            &emit0,
+            &plan_data.rules[4].scopes,
+        )
+        .emit,
+    );
+    assert_eq!(proj_emits, (StepScope::PerFile, StepScope::CrossFile));
+}
+
+#[test]
+fn a_parameter_nothing_is_bound_to_is_refused_by_name() {
+    let ord = RuleOrdinal::from(0_u32);
+    let loaded = load_plan(
+        make_plan(
+            Vec::new(),
+            Vec::new(),
+            vec![UnplannedRule {
+                rule: ord,
+                reason: PlanError::Unplanned(PlanLoweringError::NotGiven(WrittenText::from(
+                    "word".to_owned(),
+                ))),
+            }],
+        ),
+        &[ord],
+        &[],
+    );
+    assert_eq!(
+        loaded.refused[0].refusal.to_string(),
+        "unplanned query no caller gives word"
+    );
+}
+
+/// Assert that a single-rule load with an unknown kind returns the expected refusal sentence.
+fn assert_unknown_kind(word: &str, expected: &str) {
+    let ord = RuleOrdinal::from(0_u32);
+    let plan_data = make_plan(Vec::new(), Vec::new(), vec![unknown_kind(ord, word)]);
+    let loaded = load_plan(plan_data, &[ord], &[sample_language()]);
+    assert_eq!(loaded.refused[0].refusal.to_string(), expected);
+}
+
+#[test]
+fn a_word_for_a_kind_no_linked_language_has_is_refused_before_any_file() {
+    assert_unknown_kind("no-such-kind", "kind `no-such-kind` names no kind of alpha");
+}
+
+#[test]
+fn a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked_in() {
+    assert_unknown_kind("no-such-kind", "kind `no-such-kind` names no kind of alpha");
+}
+
+#[test]
+fn a_word_that_names_a_kind_is_not_refused() {
+    let ord = RuleOrdinal::from(0_u32);
+    let loaded = load_plan(
+        make_plan(
+            vec![catalog_rel(Relation::SyntaxTree)],
+            vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+            Vec::new(),
+        ),
+        &[ord],
+        &[sample_language()],
+    );
+    assert!(loaded.refused.is_empty());
+}
+
+#[test]
+fn a_pattern_is_checked_against_the_kinds_and_not_as_a_kind() {
+    let [ord_ok, ord_bad] = [0_u32, 1].map(RuleOrdinal::from);
+    let loaded = load_plan(
+        make_plan(
+            vec![catalog_rel(Relation::SyntaxTree)],
+            vec![simple_rule(ord_ok, 0, RuleCut::FileLocal)],
+            vec![unknown_kind(ord_bad, "zzz*")],
+        ),
+        &[ord_ok, ord_bad],
+        &[sample_language()],
+    );
+    assert_eq!((loaded.refused.len(), loaded.refused[0].rule), (1, ord_bad));
+    assert_eq!(
+        loaded.refused[0].refusal.to_string(),
+        "kind `zzz*` names no kind of alpha"
+    );
+}
+
+#[test]
+fn a_query_that_writes_no_kind_asks_no_language() {
+    let ord = RuleOrdinal::from(0_u32);
+    let loaded = load_plan(
+        make_plan(
+            vec![catalog_rel(Relation::Comment)],
+            vec![simple_rule(ord, 0, RuleCut::FileLocal)],
+            Vec::new(),
+        ),
+        &[ord],
+        &[],
+    );
+    assert!(loaded.refused.is_empty());
+}
+
+#[test]
+fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
+    let ord = RuleOrdinal::from(9_u32);
+    let span = QuerySpan {
+        start: ByteOffset::from(0_usize),
+        end: ByteOffset::from(10_usize),
+    };
+    let loaded = load_plan(
+        make_plan(
+            Vec::new(),
+            Vec::new(),
+            vec![UnplannedRule {
+                rule: ord,
+                reason: PlanError::Admission {
+                    step: StepNumber::from(3_usize),
+                    origin: Attribution::Located(QueryOrigin {
+                        source_id: QuerySourceId::from(QueryView::from("root")),
+                        span,
+                        trace: QueryTrace::from(Vec::new()),
+                    }),
+                    span,
+                    fault: OperatorFault::LiteralRowWidth,
+                },
+            }],
+        ),
+        &[ord],
+        &[],
+    );
+    assert_eq!(loaded.refused[0].rule, ord);
+    assert_eq!(
+        loaded.refused[0].refusal.to_string(),
+        "step 3: literal row width"
+    );
+}

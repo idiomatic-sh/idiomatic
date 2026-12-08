@@ -1,0 +1,288 @@
+//! Admission flags and reverse reachability coverage derived from lowered plans.
+
+use crate::load::types::{
+    Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse, RuleCoverage,
+};
+use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber, StepScope};
+use ryo_plan::{Plan, PlanEmit, PlannedRule, RelationSource, RuleSlice};
+use ryo_relations::{
+    Catalog as _, CatalogService, HostKind, HostedRelation, Relation, RelationName,
+};
+use ryo_table::Count;
+use std::collections::BTreeSet;
+
+/// Convert a [`RelationInput`] into a slice index.
+pub(crate) fn relation_index(input: RelationInput) -> Count {
+    Count::from(usize::try_from(u32::from(input)).unwrap_or(usize::MAX))
+}
+
+/// Check whether a hosted declaration carries any `File` column.
+fn host_file_keying(hosted: &[HostedRelation], number: HostedNumber) -> HostFiles {
+    let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
+    let keyed = hosted.get(index).is_some_and(|relation| {
+        relation
+            .columns
+            .iter()
+            .any(|column| column.kind == HostKind::File)
+    });
+    if keyed {
+        HostFiles::Keyed
+    } else {
+        HostFiles::Unkeyed
+    }
+}
+
+/// Check whether every `File`-bearing host base occurrence stays `PerFile` under `scopes`.
+fn host_slicing_for(
+    plan: &Plan,
+    planned: &PlannedRule,
+    hosted: &[HostedRelation],
+    scopes: &[StepScope],
+) -> HostSlicing {
+    for (step_index, call) in planned.steps.iter().enumerate() {
+        if let OperatorCall::Base(input) = call
+            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+            && let RelationSource::Hosted(number) = relation.source
+            && host_file_keying(hosted, number) == HostFiles::Keyed
+            && scopes.get(step_index) != Some(&StepScope::PerFile)
+        {
+            return HostSlicing::Unsliced;
+        }
+    }
+    HostSlicing::Sliced
+}
+
+/// Derive a rule's admission flags from its lowered steps, scopes, slice, and hosted schema.
+pub(crate) fn compute_admission(
+    plan: &Plan,
+    planned: &PlannedRule,
+    referenced_hosts: &[HostedNumber],
+    hosted: &[HostedRelation],
+) -> Admission {
+    let file_cells = if referenced_hosts
+        .iter()
+        .any(|&number| host_file_keying(hosted, number) == HostFiles::Keyed)
+    {
+        HostFiles::Keyed
+    } else {
+        HostFiles::Unkeyed
+    };
+    let sliced_host = match file_cells {
+        HostFiles::Unkeyed => HostSlicing::Unsliced,
+        HostFiles::Keyed => host_slicing_for(plan, planned, hosted, &planned.scopes),
+    };
+    let reads_inventory = planned.steps.iter().any(|call| {
+        if let OperatorCall::Base(input) = call
+            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+        {
+            return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
+                || relation.name.as_ref()
+                    == <&str>::from(CatalogService.name(Relation::FilesystemFile));
+        }
+        false
+    });
+    let file_inventory = if reads_inventory {
+        InventoryNeed::Needed
+    } else {
+        InventoryNeed::Unneeded
+    };
+    let layout = match &planned.slice {
+        RuleSlice::Unsliced => LayoutUse::Unproved,
+        RuleSlice::Sliced(slice) => match host_slicing_for(plan, planned, hosted, &slice.steps) {
+            HostSlicing::Sliced => LayoutUse::Proved,
+            HostSlicing::Unsliced => LayoutUse::Unproved,
+        },
+    };
+    Admission {
+        file_cells,
+        sliced_host,
+        file_inventory,
+        layout,
+    }
+}
+
+/// Return the operand step whose missing rows can change this step's output, if any.
+fn absence_sensitive_operand(call: &OperatorCall) -> Option<StepNumber> {
+    match call {
+        OperatorCall::GroupCount(arguments) => Some(arguments.from),
+        OperatorCall::GroupDigest(arguments) => Some(arguments.from),
+        OperatorCall::Difference(arguments) => Some(arguments.right),
+        OperatorCall::Antijoin(arguments) => Some(arguments.right),
+        OperatorCall::AsOf(arguments) => Some(arguments.right),
+        OperatorCall::Axis(_)
+        | OperatorCall::Base(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupOrdinal(_)
+        | OperatorCall::Intersection(_)
+        | OperatorCall::Order(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Project(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::Select(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Union(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => None,
+    }
+}
+
+/// Collect the direct producer step numbers consumed by one operator call.
+fn step_operands(call: &OperatorCall, out: &mut Vec<StepNumber>) {
+    out.clear();
+    match call {
+        OperatorCall::Antijoin(args) => out.extend([args.left, args.right]),
+        OperatorCall::AsOf(args) => out.extend([args.left, args.right]),
+        OperatorCall::Axis(args) => out.extend([args.from, args.relation, args.domain]),
+        OperatorCall::Base(_) | OperatorCall::Rows(_) => {}
+        OperatorCall::Capture(args) => out.push(args.from),
+        OperatorCall::Closure(args) | OperatorCall::Follow(args) => out.push(args.edges),
+        OperatorCall::Cycles(args) => out.push(args.edges),
+        OperatorCall::Difference(args) | OperatorCall::Intersection(args) => {
+            out.extend_from_slice(&args.written_inputs.0);
+        }
+        OperatorCall::Extend(args) => out.push(args.from),
+        OperatorCall::FitsRendered(args) => out.push(args.from),
+        OperatorCall::GroupCount(args) => out.push(args.from),
+        OperatorCall::GroupDigest(args) => out.push(args.from),
+        OperatorCall::GroupMax(args) | OperatorCall::GroupMin(args) => out.push(args.from),
+        OperatorCall::GroupOrdinal(args) => out.push(args.from),
+        OperatorCall::Order(args) => out.push(args.from),
+        OperatorCall::OrderedDfs(args) => out.extend([args.from, args.edges]),
+        OperatorCall::OrderedMatch(args) => out.extend([args.left, args.right]),
+        OperatorCall::Prefixes(args) => out.push(args.from),
+        OperatorCall::Project(args) => out.push(args.from),
+        OperatorCall::Rank(args) => out.push(args.from),
+        OperatorCall::RenderSyntax(args) => out.push(args.from),
+        OperatorCall::Replace(args) => out.push(args.from),
+        OperatorCall::Select(args) => {
+            out.extend(args.sources.iter().map(|source| source.step));
+        }
+        OperatorCall::SourceMatches(args) => out.push(args.from),
+        OperatorCall::SpanBetween(args) => out.push(args.from),
+        OperatorCall::SpanBounds(args) => out.push(args.from),
+        OperatorCall::SubtreeClass(args) => {
+            out.extend([args.from, args.relation, args.labels, args.leaves]);
+        }
+        OperatorCall::Union(args) => out.extend([args.left, args.right]),
+        OperatorCall::Words(args) => out.push(args.from),
+        OperatorCall::Worklist(args) => out.extend_from_slice(&args.written_inputs.0),
+    }
+}
+
+/// Sort and deduplicate relation names in canonical byte order.
+fn canonical_relations(mut names: Vec<RelationName>) -> Box<[RelationName]> {
+    names.sort_by(|left, right| left.as_ref().cmp(right.as_ref()));
+    names.dedup();
+    names.into_boxed_slice()
+}
+
+/// Derive reverse reachability and negative dependency coverage for one step-scope assignment.
+pub(crate) fn compute_coverage(
+    plan: &Plan,
+    planned: &PlannedRule,
+    emit_info: &PlanEmit,
+    scopes: &[StepScope],
+) -> RuleCoverage {
+    let step_count = planned.steps.len();
+    let mut reached = vec![false; step_count];
+    let mut negative_file = vec![false; step_count];
+    let mut negative_project = vec![false; step_count];
+    let emit_index = usize::from(emit_info.step);
+    if let Some(flag) = reached.get_mut(emit_index) {
+        *flag = true;
+    }
+    let emit_scope = scopes
+        .get(emit_index)
+        .copied()
+        .unwrap_or(StepScope::PerFile);
+    let mut frontiers: BTreeSet<StepNumber> = BTreeSet::new();
+    let mut operands = Vec::new();
+
+    for step_index in (0..step_count).rev() {
+        if !reached.get(step_index).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(call) = planned.steps.get(step_index) else {
+            continue;
+        };
+        let step_scope = scopes
+            .get(step_index)
+            .copied()
+            .unwrap_or(StepScope::PerFile);
+        if let Some(sensitive) = absence_sensitive_operand(call) {
+            let source_index = usize::from(sensitive);
+            let target = match step_scope {
+                StepScope::PerFile => &mut negative_file,
+                StepScope::CrossFile => &mut negative_project,
+            };
+            if let Some(flag) = target.get_mut(source_index) {
+                *flag = true;
+            }
+        }
+        let here_neg_file = negative_file.get(step_index).copied().unwrap_or(false);
+        let here_neg_project = negative_project.get(step_index).copied().unwrap_or(false);
+        step_operands(call, &mut operands);
+        for &operand in &operands {
+            let operand_index = usize::from(operand);
+            if let Some(flag) = reached.get_mut(operand_index) {
+                *flag = true;
+            }
+            if here_neg_file && let Some(flag) = negative_file.get_mut(operand_index) {
+                *flag = true;
+            }
+            if here_neg_project && let Some(flag) = negative_project.get_mut(operand_index) {
+                *flag = true;
+            }
+            let operand_scope = scopes
+                .get(operand_index)
+                .copied()
+                .unwrap_or(StepScope::PerFile);
+            if step_scope == StepScope::CrossFile && operand_scope == StepScope::PerFile {
+                let _inserted = frontiers.insert(operand);
+            }
+        }
+    }
+
+    let mut reads_list = Vec::new();
+    let mut neg_file_list = Vec::new();
+    let mut neg_project_list = Vec::new();
+    for (step_index, call) in planned.steps.iter().enumerate() {
+        if let OperatorCall::Base(input) = call
+            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+            && matches!(relation.source, RelationSource::Catalog(_))
+        {
+            if reached.get(step_index).copied().unwrap_or(false) {
+                reads_list.push(relation.name.clone());
+            }
+            if negative_file.get(step_index).copied().unwrap_or(false) {
+                neg_file_list.push(relation.name.clone());
+            }
+            if negative_project.get(step_index).copied().unwrap_or(false) {
+                neg_project_list.push(relation.name.clone());
+            }
+        }
+    }
+
+    RuleCoverage {
+        emit: emit_scope,
+        frontiers: frontiers.into_iter().collect(),
+        reads: canonical_relations(reads_list),
+        negative_file: canonical_relations(neg_file_list),
+        negative_project: canonical_relations(neg_project_list),
+    }
+}

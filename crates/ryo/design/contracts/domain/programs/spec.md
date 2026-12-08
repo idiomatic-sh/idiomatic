@@ -11,19 +11,54 @@ idiomatic-sh-ryo-programs/
 ├── src/
 │   ├── bind.rs
 │   ├── bind/
+│   │   ├── concepts.rs
+│   │   ├── concepts/
+│   │   │   ├── classification.rs
+│   │   │   ├── classification/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── merge.rs
+│   │   │   └── merge/
+│   │   │       ├── service.rs
+│   │   │       ├── service_test.rs
+│   │   │       └── types.rs
+│   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── cases.rs
 │   ├── lib.rs
 │   ├── load.rs
 │   └── load/
+│       ├── concepts.rs
+│       ├── concepts/
+│       │   ├── admission.rs
+│       │   ├── admission/
+│       │   │   ├── service.rs
+│       │   │   └── service_test.rs
+│       │   ├── assembly.rs
+│       │   ├── assembly/
+│       │   │   ├── service.rs
+│       │   │   ├── service_test.rs
+│       │   │   └── types.rs
+│       │   ├── catalog_parse.rs
+│       │   └── catalog_parse/
+│       │       ├── service.rs
+│       │       ├── service_test.rs
+│       │       └── types.rs
+│       ├── constants.rs
+│       ├── errors.rs
 │       ├── interface.rs
 │       ├── service.rs
 │       ├── service_test.rs
-│       └── types.rs
+│       ├── types.rs
+│       └── types_test.rs
 ├── benches/
 │   ├── performance.rs
+│   ├── suites.rs
 │   └── suites/
 │       ├── bind.rs
 │       └── load.rs
@@ -67,7 +102,7 @@ Carry the remaining source and role-local tests to their listed paths.
 | `tests/points.rs` in the move and test inventories | `tests/suites/instruments/contract.rs`, run by `tests/contracts.rs`. Preserve `programs_enters_every_point`: exercise Load and Bind, check the six point names, paired exits, counts and typed outcomes. |
 | Local Parse and Lower fixtures and point log | `tests/support/parse/fake.rs` and `tests/support/lower/fake.rs` read the recorded replies from the verified capture for the selected invocation. `tests/support/instruments/recorder.rs` observes their caller's points. |
 | `load/rules` and `bind/rules` in `benches/performance.rs` | Keep the Cargo entry point and N/4N comparisons. `benches/suites/load.rs` and `benches/suites/bind.rs` isolate the production services. |
-| Captured production boundaries | `tests/fixtures/load/django/case.toml` pins the real Django workload. Its checked `boundaries.bin` stores the load input, bind request, starting dictionary, collaborator replies and expected results for both replays. |
+| Captured production boundaries | `tests/fixtures/load/{django,dagster,vscode,ruff}/case.toml` pin the harness-enforced four-corpus matrix via `ryo_replay::Suite::run_corpus_matrix` and `verify-domain-suites.py` (use `crates/ryo/scripts/capture-corpus-fixtures.py` to generate and hash-verify manifests). Each corpus's checked capture stores the load input, bind request, starting dictionary, collaborator replies and expected results for both replays from build 139 (`2a207464ce`). |
 
 The manifest lists both `load` and `bind`. Both consume the same immutable capture, the single source
 of the expected replies. The runner prepares the fixture-backed ports before measuring either operation.

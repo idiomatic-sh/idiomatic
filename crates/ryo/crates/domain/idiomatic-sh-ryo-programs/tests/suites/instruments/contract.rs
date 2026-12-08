@@ -1,0 +1,89 @@
+//! Contract test verifying every `ProgramsPoint`, paired exit, count, and typed outcome.
+
+use crate::fixtures::run_contract_session;
+use crate::recorder::{Event, Recorder};
+use instrumentation::{MeasurementCount, PointName, count_literal, outcome_literal};
+use ryo_programs::load::types::ProgramsPoint;
+
+/// Assert every `ProgramsPoint` enter/leave count, load measurement count, and typed outcome.
+fn assert_contract_events(events: &[Event]) {
+    for (point, expected_name, expected_calls) in [
+        (ProgramsPoint::Load, "programs.load", 1_usize),
+        (ProgramsPoint::LoadParse, "programs.load.parse", 1_usize),
+        (ProgramsPoint::LoadLower, "programs.load.lower", 1_usize),
+        (
+            ProgramsPoint::LoadAssemble,
+            "programs.load.assemble",
+            1_usize,
+        ),
+        (ProgramsPoint::Bind, "programs.bind", 1_usize),
+        (ProgramsPoint::BindRule, "programs.bind.rule", 2_usize),
+    ] {
+        let name: PointName = point.into();
+        let raw: &str = name.into();
+        assert_eq!(raw, expected_name, "stable point name must match spec");
+        let enters = events
+            .iter()
+            .filter(|ev| *ev == &Event::Enter(name))
+            .count();
+        let leaves = events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Leave(pt, _) if *pt == name))
+            .count();
+        assert_eq!(enters, expected_calls, "point enter count must match");
+        assert_eq!(leaves, expected_calls, "point exit count must match");
+    }
+
+    assert!(
+        events.contains(&Event::Leave(
+            ProgramsPoint::Load.into(),
+            vec![
+                MeasurementCount {
+                    name: count_literal(b"rows_in"),
+                    value: 2_u64.into(),
+                },
+                MeasurementCount {
+                    name: count_literal(b"rows_out"),
+                    value: 1_u64.into(),
+                },
+            ],
+        )),
+        "Load point reports rows_in=2, rows_out=1"
+    );
+    let accepted = outcome_literal(b"accepted");
+    let refused = outcome_literal(b"refused");
+    let count_outcome = |point: ProgramsPoint, outcome| {
+        let target: PointName = point.into();
+        events
+            .iter()
+            .filter(|ev| *ev == &Event::Outcome(target, outcome))
+            .count()
+    };
+    assert_eq!(
+        count_outcome(ProgramsPoint::LoadAssemble, accepted),
+        1,
+        "LoadAssemble reports one accepted outcome"
+    );
+    assert_eq!(
+        count_outcome(ProgramsPoint::LoadAssemble, refused),
+        1,
+        "LoadAssemble reports one refused outcome"
+    );
+    assert_eq!(
+        count_outcome(ProgramsPoint::BindRule, accepted),
+        1,
+        "BindRule reports one accepted outcome"
+    );
+    assert_eq!(
+        count_outcome(ProgramsPoint::BindRule, refused),
+        1,
+        "BindRule reports one refused outcome"
+    );
+}
+
+#[test]
+fn programs_enters_every_point() {
+    let recorder = Recorder::default();
+    run_contract_session(&recorder);
+    assert_contract_events(&recorder.snapshot());
+}

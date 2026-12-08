@@ -770,6 +770,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-programs"
+version = "0.2.0"
+dependencies = [
+ "divan",
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-plan",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-ryoql",
+ "idiomatic-sh-ryo-symbols",
+ "idiomatic-sh-ryo-table",
+ "thiserror",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-relations"
 version = "0.2.0"
 dependencies = [

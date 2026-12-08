@@ -1,0 +1,356 @@
+//! Unit tests for step-phase classification, crossing interning, merging, and prepare faults.
+
+use super::service::{effective_cut, engine_supply, intern_crossings, step_phase};
+use super::types::{EngineSupply, StepPhase};
+use crate::bind::interface::Bind as _;
+use crate::bind::service::{BindService, bindings, crossings, cut, emit, node, reads};
+use crate::bind::types::{BindLanguage, BindRequest};
+use crate::cases::{
+    MockLower, MockPrepare, TestEnv, base, bind_with, build_programs, catalog_rel, file_span_shape,
+    load_plan, local_rule, lock, make_plan, ordinary_worker, plan_rel, sample_language,
+    simple_emit,
+};
+use crate::load::types::RuleRefusal;
+use instrumentation::Off;
+use ryo_operators::{
+    ColumnSet, CompareService, KernelsService, LogicalNode, OperatorCall, OperatorFault, PlanInput,
+    PlanInputList, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, RelationInput,
+    RuleOrdinal, StepNumber, StepScope, SubjectScope,
+};
+use ryo_plan::{
+    BaseAlias, BindingNumber, BindingSlice, Crossing, CrossingBound, CrossingKey, Cut, FileSlice,
+    GivenBase, KeyBytes, PlanError, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice,
+    UnplannedRule, WorkerRule,
+};
+use ryo_relations::{CatalogService, Relation};
+use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
+use ryo_table::{ColumnNumber, Count};
+
+/// Build a single-crossing `RuleCut::Split`.
+fn single_crossing_cut(column: u32, keys: Vec<CrossingKey>) -> RuleCut {
+    RuleCut::Split(Cut {
+        steps: vec![StepScope::PerFile],
+        crossing: vec![Crossing {
+            step: StepNumber::from(0_usize),
+            columns: ColumnSet(Box::new([ColumnNumber::from(column)])),
+            keys,
+            bound: CrossingBound::All,
+            subject: SubjectScope::AllRows,
+            shape: file_span_shape(),
+        }],
+        emit: StepScope::CrossFile,
+    })
+}
+
+/// Build a `PreparedProgram` with valid dense ordinal 0 and refused dense ordinal 1.
+fn prepared_with_partial_fault_on_second() -> PreparedProgram {
+    let real = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut graph = ryo_operators::prepare::service::logical_program();
+    let (rel0, missing) = (RelationInput::from(0_u32), RelationInput::from(99_u32));
+    ryo_operators::prepare::service::input(
+        &mut graph,
+        PlanInput::Relation(rel0),
+        file_span_shape(),
+    );
+    let (ok_call, bad_call) = (OperatorCall::Base(rel0), OperatorCall::Base(missing));
+    let (ok_in, bad_in) = ([PlanInput::Relation(rel0)], [PlanInput::Relation(missing)]);
+    let n0 = ryo_operators::prepare::service::node(
+        &mut graph,
+        LogicalNode {
+            call: &ok_call,
+            inputs: PlanInputList(&ok_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    let n1 = ryo_operators::prepare::service::node(
+        &mut graph,
+        LogicalNode {
+            call: &bad_call,
+            inputs: PlanInputList(&bad_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    ryo_operators::prepare::service::emit(
+        &mut graph,
+        RuleOrdinal::from(0_u32),
+        n0,
+        ColumnNumber::from(0_u32),
+    );
+    ryo_operators::prepare::service::emit(
+        &mut graph,
+        RuleOrdinal::from(1_u32),
+        n1,
+        ColumnNumber::from(0_u32),
+    );
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    real.prepare(&graph, &[], &mut dict)
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[test]
+fn crossings_equal_tip() {
+    assert_eq!(
+        engine_supply(Relation::FilesystemFile),
+        EngineSupply::Filesystem
+    );
+    assert_eq!(
+        engine_supply(Relation::Function),
+        EngineSupply::LanguageOrCatalog
+    );
+    let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
+    let cut0 = single_crossing_cut(
+        0,
+        vec![
+            CrossingKey {
+                column: ColumnNumber::from(0_u32),
+                text: KeyBytes::from(TextBytes::from(&b"alpha-key"[..])),
+            },
+            CrossingKey {
+                column: ColumnNumber::from(1_u32),
+                text: KeyBytes::from(TextBytes::from(&b"beta-key"[..])),
+            },
+        ],
+    );
+    let cut1 = single_crossing_cut(
+        1,
+        vec![CrossingKey {
+            column: ColumnNumber::from(1_u32),
+            text: KeyBytes::from(TextBytes::from(&b"alpha-key"[..])),
+        }],
+    );
+    let mut r0 = local_rule(
+        ord0,
+        vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        0,
+    );
+    r0.cut = cut0.clone();
+    let mut r1 = local_rule(
+        ord1,
+        vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        0,
+    );
+    r1.cut = cut1;
+    let loaded = build_programs(vec![catalog_rel(Relation::Function)], vec![r0, r1]);
+    let [b0, b1] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
+    let lang = sample_language();
+    let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let bound = BindService::<TestEnv>::new(
+        MockLower::empty(),
+        MockPrepare::default(),
+        CatalogService,
+        Off,
+    )
+    .bind(
+        &loaded,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &workers,
+            kind_words: &[],
+        },
+        &mut words,
+    );
+    let direct = intern_crossings(&cut0, &mut words);
+    let TextLookup::Found(alpha_id) = words.find(TextBytes::from(&b"alpha-key"[..])) else {
+        panic!("alpha-key")
+    };
+    let TextLookup::Found(beta_id) = words.find(TextBytes::from(&b"beta-key"[..])) else {
+        panic!("beta-key")
+    };
+    assert_eq!(crossings(&bound, b0), direct.as_ref());
+    assert_eq!(crossings(&bound, b0)[0].keys[0].word, alpha_id);
+    assert_eq!(crossings(&bound, b0)[0].keys[1].word, beta_id);
+    assert_eq!(crossings(&bound, b1)[0].keys[0].word, alpha_id);
+}
+
+#[test]
+fn a_failed_prepare_refuses_the_binding() {
+    let [ord_bad, ord_miss, ord_ok] = [0_u32, 1, 2].map(RuleOrdinal::from);
+    let loaded = load_plan(
+        make_plan(
+            vec![
+                catalog_rel(Relation::Function),
+                plan_rel("unprovided-decl", RelationSource::Declared),
+            ],
+            vec![
+                local_rule(
+                    ord_miss,
+                    vec![OperatorCall::Base(RelationInput::from(1_u32))],
+                    0,
+                ),
+                local_rule(
+                    ord_ok,
+                    vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                    0,
+                ),
+            ],
+            vec![UnplannedRule {
+                rule: ord_bad,
+                reason: PlanError::MissingEmit,
+            }],
+        ),
+        &[ord_bad, ord_miss, ord_ok],
+        &[],
+    )
+    .programs;
+    let [b_bad, b_miss, b_a0, b_a1] = [0_usize, 1, 2, 3].map(|i| BindingNumber(Count::from(i)));
+    let workers = [
+        ordinary_worker(ord_bad, b_bad),
+        ordinary_worker(ord_miss, b_miss),
+        ordinary_worker(ord_ok, b_a0),
+        ordinary_worker(ord_ok, b_a1),
+    ];
+    let lang = sample_language();
+    let prep_err = MockPrepare::default();
+    lock(&prep_err.answers).push_back(Err(OperatorFault::LiteralRowWidth));
+    let bound_err = bind_with(&loaded, BindLanguage::Claimed(&lang), &workers, prep_err);
+    assert_eq!(
+        reads(&bound_err, b_bad)
+            .err()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("missing query emit")
+    );
+    assert_eq!(
+        reads(&bound_err, b_miss)
+            .err()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("no reader declares file relation unprovided-decl")
+    );
+    assert_eq!(
+        reads(&bound_err, b_a0)
+            .err()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("literal row width")
+    );
+    assert_eq!(
+        reads(&bound_err, b_a1)
+            .err()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("literal row width")
+    );
+    assert_eq!(bindings(&bound_err, ord_ok), []);
+
+    let prep_partial = MockPrepare::default();
+    lock(&prep_partial.answers).push_back(Ok(prepared_with_partial_fault_on_second()));
+    let bound_partial = bind_with(
+        &loaded,
+        BindLanguage::Claimed(&lang),
+        &workers,
+        prep_partial,
+    );
+    assert_eq!(bindings(&bound_partial, ord_ok), &[b_a0]);
+    let ok_reads = reads(&bound_partial, b_a0).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(ok_reads.filled[0].relation, Relation::Function);
+    assert_eq!(emit(&bound_partial, b_a0).node, PlanNodeId::from(0_u32));
+    assert_eq!(crossings(&bound_partial, b_a0), []);
+    assert!(matches!(
+        reads(&bound_partial, b_a1),
+        Err(RuleRefusal::Operator(_))
+    ));
+}
+
+#[test]
+fn bound_plan_shares_equal_steps() {
+    let ord = RuleOrdinal::from(0_u32);
+    let split_cut = single_crossing_cut(
+        0,
+        vec![CrossingKey {
+            column: ColumnNumber::from(0_u32),
+            text: KeyBytes::from(TextBytes::from(&b"k"[..])),
+        }],
+    );
+    let planned = PlannedRule {
+        rule: ord,
+        steps: vec![base(0), base(1)],
+        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
+        cut: split_cut.clone(),
+        slice: RuleSlice::Sliced(FileSlice {
+            relations: vec![Relation::PackageDependency],
+            steps: vec![StepScope::PerFile, StepScope::PerFile],
+        }),
+        scopes: vec![StepScope::PerFile, StepScope::CrossFile],
+    };
+    assert!(matches!(
+        effective_cut(&planned, BindingSlice::FileSlice),
+        RuleCut::FileLocal
+    ));
+    assert_eq!(
+        step_phase(
+            &planned,
+            &split_cut,
+            BindingSlice::Ordinary,
+            Count::from(1_usize)
+        ),
+        StepPhase::Closed
+    );
+    assert_eq!(
+        step_phase(
+            &planned,
+            &RuleCut::FileLocal,
+            BindingSlice::FileSlice,
+            Count::from(1_usize)
+        ),
+        StepPhase::File
+    );
+    let loaded = build_programs(
+        vec![
+            catalog_rel(Relation::Function),
+            catalog_rel(Relation::PackageDependency),
+        ],
+        vec![planned],
+    );
+    let lower = MockLower::empty();
+    let [b_ord, b_lay] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
+    let lang = sample_language();
+    let workers = [
+        ordinary_worker(ord, b_ord),
+        WorkerRule {
+            rule: ord,
+            given: vec![GivenBase {
+                relation: RelationInput::from(1_u32),
+                alias: BaseAlias::from(7_u32),
+            }],
+            binding: b_lay,
+            slice: BindingSlice::FileSlice,
+        },
+    ];
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let bound =
+        BindService::<TestEnv>::new(lower.clone(), MockPrepare::default(), CatalogService, Off)
+            .bind(
+                &loaded,
+                BindRequest {
+                    language: BindLanguage::Claimed(&lang),
+                    bindings: &workers,
+                    kind_words: &[],
+                },
+                &mut words,
+            );
+    assert_eq!(bindings(&bound, ord), &[b_ord, b_lay]);
+    assert_eq!(
+        node(&bound, b_ord, StepNumber::from(0_usize)),
+        node(&bound, b_lay, StepNumber::from(0_usize))
+    );
+    assert_ne!(
+        node(&bound, b_ord, StepNumber::from(1_usize)),
+        node(&bound, b_lay, StepNumber::from(1_usize))
+    );
+    assert!(
+        matches!(cut(&bound, b_ord), RuleCut::Split(_)) && !crossings(&bound, b_ord).is_empty()
+    );
+    assert!(
+        matches!(cut(&bound, b_lay), RuleCut::FileLocal) && crossings(&bound, b_lay).is_empty()
+    );
+    assert_eq!(
+        emit(&bound, b_lay).node,
+        node(&bound, b_lay, StepNumber::from(1_usize))
+    );
+    assert_eq!(
+        lock(&lower.logical_calls)[0][1].given[0].alias,
+        BaseAlias::from(7_u32)
+    );
+}

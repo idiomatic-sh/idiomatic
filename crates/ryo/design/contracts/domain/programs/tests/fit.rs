@@ -1,4 +1,5 @@
 // Downstream compile probes of the domain/programs contract.
+use ryo_programs::{bind::service as bound_program, load::service as loaded_program};
 use instrumentation::{OutcomeName, PointName, MeasurementCount};
 use ryo_operators::{OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, BindingSlice, Lower, Plan, StepNodes};
@@ -87,7 +88,7 @@ where
     );
     let binder = BindService::<Composition<P, L, K, T, C, I>>::new(lower, prepare, catalog, kit);
     let programs = loader.load(load).programs;
-    let mut dictionary = seed(programs.symbols());
+    let mut dictionary = seed(loaded_program::symbols(&programs));
     binder.bind(&programs, bind, &mut dictionary)
 }
 
@@ -97,17 +98,15 @@ fn bound_results(
     rule: RuleOrdinal,
     step: StepNumber,
 ) -> Vec<(PlanNodeId, PlanNodeId, usize, usize)> {
-    bound
-        .bindings(rule)
+    bound_program::bindings(bound, rule)
         .iter()
         .map(|&binding| {
-            let reads = bound
-                .reads(binding)
+            let reads = bound_program::reads(bound, binding)
                 .expect("only successful bindings are published");
             (
-                bound.node(binding, step),
-                bound.emit(binding).node,
-                bound.crossings(binding).len(),
+                bound_program::node(bound, binding, step),
+                bound_program::emit(bound, binding).node,
+                bound_program::crossings(bound, binding).len(),
                 reads.filled.len(),
             )
         })
@@ -120,7 +119,7 @@ fn coverage(
     rule: RuleOrdinal,
     slice: BindingSlice,
 ) -> (&ryo_programs::RuleCoverage, TextId) {
-    (p.coverage(rule, slice), p.absent_word())
+    (loaded_program::coverage(p, rule, slice), loaded_program::absent_word(p))
 }
 
 /// W8: project reads every matching occurrence in order, retaining its own-plan node (check_session.rs:108–112).
@@ -129,7 +128,7 @@ fn matching_base_nodes(
     rule: RuleOrdinal,
     name: &ryo_relations::RelationName,
 ) -> Vec<PlanNodeId> {
-    let bases: &[ryo_programs::ProgramBase] = p.bases(rule);
+    let bases: &[ryo_programs::ProgramBase] = loaded_program::bases(p, rule);
     bases
         .iter()
         .filter(|base| &base.name == name)
@@ -146,7 +145,7 @@ fn closed_reads(
     &ryo_plan::PlanEmit,
     &[ryo_operators::HostedNumber],
 ) {
-    (p.plan(rule), p.emit(rule), p.hosted(rule))
+    (loaded_program::plan(p, rule), loaded_program::emit(p, rule), loaded_program::hosted(p, rule))
 }
 
 /// Finding 19 / L27: a retained refusal supports Clone, Display and cross-thread Error (refusal.rs:43).
@@ -279,7 +278,7 @@ fn ordinary_inputs(
 ) -> Vec<ryo_operators::HostedNumber> {
     inputs
         .iter()
-        .filter_map(|input| match bound.input(*input) {
+        .filter_map(|input| match bound_program::input(bound, *input) {
             ryo_programs::InputSource::Hosted(number) => Some(number),
             ryo_programs::InputSource::Filled(_)
             | ryo_programs::InputSource::Project(_)
@@ -291,14 +290,14 @@ fn ordinary_inputs(
 
 /// Two successful bindings of the same split rule select distinct screen roots (batch.rs:442).
 fn screen_roots(bound: &BoundPrograms, rule: RuleOrdinal) {
-    let [ordinary, layout] = bound.bindings(rule) else {
+    let [ordinary, layout] = bound_program::bindings(bound, rule) else {
         panic!("expected two bindings")
     };
-    assert!(matches!(bound.cut(*ordinary), ryo_plan::RuleCut::Split(_)));
-    assert!(!bound.crossings(*ordinary).is_empty());
-    assert!(matches!(bound.cut(*layout), ryo_plan::RuleCut::FileLocal));
-    assert!(bound.crossings(*layout).is_empty());
-    let _layout_root = bound.emit(*layout).node;
+    assert!(matches!(bound_program::cut(bound, *ordinary), ryo_plan::RuleCut::Split(_)));
+    assert!(!bound_program::crossings(bound, *ordinary).is_empty());
+    assert!(matches!(bound_program::cut(bound, *layout), ryo_plan::RuleCut::FileLocal));
+    assert!(bound_program::crossings(bound, *layout).is_empty());
+    let _layout_root = bound_program::emit(bound, *layout).node;
 }
 
 /// Forward language declarations to lowering without converting the named schema.
@@ -342,8 +341,8 @@ impl Bind for FakeBind {
                 result: Err(RuleRefusal::NoEngineSchema),
             },
         ];
-        let nodes = StepNodes::new([(ok.binding, vec![node])].into());
-        BoundPrograms::new(
+        let nodes = ryo_plan::lower::service::step_nodes([(ok.binding, vec![node])].into());
+        bound_program::bound_programs(
             self.0.lock().unwrap().pop().unwrap(),
             nodes,
             vec![],
@@ -439,18 +438,18 @@ impl Lower for LocalLower {
         rules: &[ryo_plan::WorkerRule],
         then: impl FnOnce(&ryo_operators::LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
-        let mut graph = ryo_operators::LogicalProgram::new();
+        let mut graph = ryo_operators::prepare::service::logical_program();
         let mut mappings = std::collections::BTreeMap::new();
         for attempt in rules {
             let rule = &plan.rules[usize::from(plan.indices[&attempt.rule])];
-            let node = graph.node(ryo_operators::LogicalNode {
+            let node = ryo_operators::prepare::service::node(&mut graph, ryo_operators::LogicalNode {
                 call: &rule.steps[0],
                 scope: rule.scopes[0],
                 inputs: ryo_operators::PlanInputList(&[]),
             });
             mappings.insert(attempt.binding, vec![node]);
         }
-        then(&graph, StepNodes::new(mappings))
+        then(&graph, ryo_plan::lower::service::step_nodes(mappings))
     }
 }
 
@@ -485,22 +484,22 @@ fn fake_answer(
     let failed = request.bindings[1].binding;
     let fake = FakeBind(Mutex::new(vec![graph]));
     let bound = fake.bind(programs, request, words);
-    assert_eq!(bound.bindings(rule), &[attempt]);
+    assert_eq!(bound_program::bindings(&bound, rule), &[attempt]);
     assert!(matches!(
-        bound.reads(failed),
+        bound_program::reads(&bound, failed),
         Err(RuleRefusal::NoEngineSchema)
     ));
     assert!(matches!(
-        &*bound.reads(attempt).unwrap().tree,
+        &*bound_program::reads(&bound, attempt).unwrap().tree,
         [ryo_programs::TreeNeed::Render]
     ));
     assert_eq!(
-        bound.node(attempt, StepNumber::from(0usize)),
-        bound.emit(attempt).node
+        bound_program::node(&bound, attempt, StepNumber::from(0usize)),
+        bound_program::emit(&bound, attempt).node
     );
-    assert!(bound.reads(attempt).unwrap().filled.is_empty());
-    assert_eq!(bound.emit(attempt).node, PlanNodeId::from(0u32));
-    assert!(matches!(bound.cut(attempt), ryo_plan::RuleCut::FileLocal));
+    assert!(bound_program::reads(&bound, attempt).unwrap().filled.is_empty());
+    assert_eq!(bound_program::emit(&bound, attempt).node, PlanNodeId::from(0u32));
+    assert!(matches!(bound_program::cut(&bound, attempt), ryo_plan::RuleCut::FileLocal));
 }
 
 /// Emit the actual result once at each decision point, independently of input/output row counts.
@@ -511,7 +510,7 @@ fn record_attempt(
 ) {
     const ACCEPTED: instrumentation::OutcomeName = instrumentation::outcome_literal(b"accepted");
     const REFUSED: instrumentation::OutcomeName = instrumentation::outcome_literal(b"refused");
-    let outcome = match bound.reads(binding) {
+    let outcome = match bound_program::reads(bound, binding) {
         Ok(_) => ACCEPTED,
         Err(_) => REFUSED,
     };
@@ -535,7 +534,7 @@ fn retained_faults(fragment: ryo_ryoql::UnreadFragment) -> (String, ryo_ryoql::Q
 fn crossing_key(key: &ryo_plan::CrossingKey, words: &mut impl Intern) -> ryo_programs::BoundKey {
     ryo_programs::BoundKey {
         column: key.column,
-        word: words.intern(key.text.bytes()),
+        word: words.intern(ryo_plan::partition::service::bytes(&key.text)),
     }
 }
 
@@ -559,7 +558,7 @@ impl Load for LocalLoad {
             },
         ];
         ryo_programs::LoadedRules {
-            programs: Programs::new(seed, absent, vec![catalog], entries),
+            programs: loaded_program::programs(seed, absent, vec![catalog], entries),
             refused: vec![ryo_programs::RefusedRule {
                 rule: bad.ordinal,
                 refusal: RuleRefusal::NoEngineSchema,
@@ -590,9 +589,9 @@ fn local_answers(
         coverage: vec![(BindingSlice::Ordinary, ordinary)],
     };
     let loaded = LocalLoad(Mutex::new(vec![(catalog, entry, seed, absent)])).load(load);
-    assert_eq!(loaded.programs.bases(ok)[0].node, node);
-    assert_eq!(*loaded.programs.admission(ok), admission);
-    assert_eq!(loaded.programs.absent_word(), absent);
+    assert_eq!(loaded_program::bases(&loaded.programs, ok)[0].node, node);
+    assert_eq!(*loaded_program::admission(&loaded.programs, ok), admission);
+    assert_eq!(loaded_program::absent_word(&loaded.programs), absent);
     assert_eq!(loaded.refused.len(), 1);
     assert_eq!(loaded.refused[0].rule, bad);
     assert!(matches!(
@@ -700,10 +699,10 @@ fn project_base_refusal(
     );
     let bound = service.bind(programs, request, &mut LocalWords::default());
     assert!(matches!(
-        bound.reads(binding),
+        bound_program::reads(&bound, binding),
         Err(RuleRefusal::ProjectFacts { .. })
     ));
-    assert!(!bound.bindings(rule).contains(&binding));
+    assert!(!bound_program::bindings(&bound, rule).contains(&binding));
 }
 
 /// A module refusal preserves its source identity for the caller of Load.
@@ -722,7 +721,7 @@ fn publication_inputs<'a>(
     rule: RuleOrdinal,
     binding: BindingNumber,
 ) -> Result<(&'a ryo_programs::BoundEmit, &'a ryo_plan::PlanEmit), &'a RuleRefusal> {
-    bound.reads(binding)?;
-    assert!(bound.bindings(rule).contains(&binding));
-    Ok((bound.emit(binding), p.emit(rule)))
+    bound_program::reads(bound, binding)?;
+    assert!(bound_program::bindings(bound, rule).contains(&binding));
+    Ok((bound_program::emit(bound, binding), loaded_program::emit(p, rule)))
 }

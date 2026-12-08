@@ -186,12 +186,12 @@ impl core::convert::From<ryo_programs::load::types::ProgramsPoint> for instrumen
 
 # FACTORIES (not a contract)
 impl<E: ryo_programs::load::service::LoadEnv> ryo_programs::load::interface::Load for ryo_programs::load::service::LoadService<E>
-pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments) -> Self where E: ryo_programs::load::service::LoadEnv
-pub struct ryo_programs::load::service::LoadService<E>
+pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments) -> Self
+pub struct ryo_programs::load::service::LoadService<E: ryo_programs::load::service::LoadEnv>
 pub use ryo_programs::load::service::LoadService
 impl<E: ryo_programs::bind::service::BindEnv> ryo_programs::bind::interface::Bind for ryo_programs::bind::service::BindService<E>
-pub fn ryo_programs::bind::service::BindService::new(E::Lower, E::Prepare, E::Catalog, E::Instruments) -> Self where E: ryo_programs::bind::service::BindEnv
-pub struct ryo_programs::bind::service::BindService<E>
+pub fn ryo_programs::bind::service::BindService::new(E::Lower, E::Prepare, E::Catalog, E::Instruments) -> Self
+pub struct ryo_programs::bind::service::BindService<E: ryo_programs::bind::service::BindEnv>
 pub use ryo_programs::bind::service::BindService
 pub trait ryo_programs::bind::service::BindEnv: Send + Sync
 pub type ryo_programs::bind::service::BindEnv::Lower: ryo_plan::Lower

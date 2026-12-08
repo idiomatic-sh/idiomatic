@@ -1,0 +1,16 @@
+//! Owner-side binding of loaded programs for one language before workers start.
+
+/// Private sub-concepts for input classification and merged program preparation.
+mod concepts;
+/// Wire names for rule binding measurements.
+mod constants;
+/// Use-case contract for binding loaded programs on the owner.
+pub mod interface;
+/// Binding service, input classification, merge preparation, and `BoundPrograms` readers.
+pub mod service;
+#[cfg(test)]
+mod service_test;
+/// Request, binding, read, crossing, and `BoundPrograms` types.
+pub mod types;
+#[cfg(test)]
+mod types_test;

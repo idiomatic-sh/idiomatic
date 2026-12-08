@@ -1,0 +1,126 @@
+format = 1
+corpus_matrix = true
+corpus = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec_rust"
+image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
+source = "crates/ruff_python_parser/src/parser/expression.rs"
+workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragments plus deprecated_cfg_attr loaded and bound through ryo_programs."
+
+[operations]
+"programs.load" = 1
+"programs.bind" = 1
+
+[[files]]
+path = "controls/deprecated_cfg_attr.ryoql"
+roles = ["input"]
+sha256 = "ea3607421ab22c5b64d5d12a76be8c00f71b7593993ac0f934f62505e960929a"
+
+[[files]]
+path = "controls/fragments.list"
+roles = ["input"]
+sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "9271d9b4b872b5f66a7e0803543277473ddc604cd536d6cdbfe28dc552b70d65"
+
+[[files]]
+path = "fragments/attribute-items.ryoql"
+roles = ["input"]
+sha256 = "e3924a33780cd8a565ded1805c7383727e12a61da54b41a79c9c43f887ac9c97"
+
+[[files]]
+path = "fragments/binary-operands.ryoql"
+roles = ["input"]
+sha256 = "3c548c46c28b9136271d07208e33a825c789c6c8c38335e27d7340f9189825be"
+
+[[files]]
+path = "fragments/eq-expr-value.ryoql"
+roles = ["input"]
+sha256 = "813729e94c7093da567c55e7048f032631c2a5bb24c52f61cf10bd972670fe15"
+
+[[files]]
+path = "fragments/lint-attributes.ryoql"
+roles = ["input"]
+sha256 = "b3ff9f1ba30218e4d1681992455012e578c0f5b73cf5d4122e74031304f13966"
+
+[[files]]
+path = "fragments/numeric-constants.ryoql"
+roles = ["input"]
+sha256 = "2abfe502ce2b50e2475b79d3d08dded9d274a09cb9ae26884589dc777ba835ac"
+
+[[files]]
+path = "fragments/path-names.ryoql"
+roles = ["input"]
+sha256 = "7d1cb48b3ca1c9b7f9ef77f97b274ec3ee4778ac31827364a88ff219ad7061dc"
+
+[[files]]
+path = "fragments/side-effects.ryoql"
+roles = ["input"]
+sha256 = "de14ef41f428a538257a396b2d52a3300e2ab2fba86cc1f4da44a3aed520a656"
+
+[[files]]
+path = "fragments/spanless-eq.ryoql"
+roles = ["input"]
+sha256 = "9dbc2ce928481c2b3070395d48127efd81ce768a0a8715a661d3d4ca1fb0d15e"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "ec5ea9409d7d6989c72431c258045841c74c40f8d2004c257a2214f5d5d1e506"
+
+[[files]]
+path = "kinds.list"
+roles = ["input"]
+sha256 = "5f20d147dd6b55ee2bcc51945a197dc14cec4fbdf1d36e591a593942110f47cf"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "27871aa26092de22902c52172794e9079f379f8bb251acc992456d750d5312c2"
+
+[[files]]
+path = "rule.ryoql"
+roles = ["input"]
+sha256 = "8c0c31aae5dc897dddc7aed98b1281b7d990954d18cde371f76baa0a5e875db7"
+
+[[points]]
+operation = "programs.load"
+point = "programs.load"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "programs.load"
+point = "programs.load.assemble"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "programs.load"
+point = "programs.load.lower"
+calls = 1
+counts = { rows_in = 1, rows_out = 2 }
+
+[[points]]
+operation = "programs.load"
+point = "programs.load.parse"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "programs.bind"
+point = "programs.bind"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "programs.bind"
+point = "programs.bind.rule"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
