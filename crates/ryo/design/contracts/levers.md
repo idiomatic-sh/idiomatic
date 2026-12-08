@@ -415,7 +415,7 @@ fixed names and suffix translation. Coordinate execute, symbols, store and provi
 <td>L25</td>
 <td>cheaper word translation in the store</td>
 <td>row 39 (Django 16.29 -&gt; 13.93)</td>
-<td>The approved fill protocol opens write_filled(prepared,count), validates filled(filler), permits raw(validated)
+<td>The approved fill protocol opens write_filled(prepared), validates filled(filler), permits raw(validated)
 before the first eligible bind, then bind_words and bound. Optimise the translated column cache privately after the
 shared saturating hit threshold (M13).</td>
 <td>store</td>

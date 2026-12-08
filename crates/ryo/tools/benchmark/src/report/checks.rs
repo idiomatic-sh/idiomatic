@@ -1,5 +1,9 @@
 //! Encode independent replay and performance requirements for the public CHECK output.
-use crate::{capture::Capture, error::ReplayError, operation::OperationId};
+use crate::{
+    capture::{Capture, case_context, sample_context},
+    error::ReplayError,
+    operation::{CorpusName, OperationId},
+};
 use std::{
     fmt,
     io::{self, Write},
@@ -10,7 +14,6 @@ pub struct OracleChecks {
     /// Keep every decision, including a failure following an earlier failure.
     rows: Vec<CheckResult>,
 }
-
 /// A named comparison with its observed verdict and explanation.
 #[derive(Debug)]
 struct CheckResult {
@@ -19,13 +22,11 @@ struct CheckResult {
     /// A success description or the reason for failure.
     result: Result<String, ReplayError>,
 }
-
 impl OracleChecks {
     /// Record one logical expectation. Each name must be nonempty and unique in this sample.
     pub fn check(&mut self, name: &str, result: Result<(), ReplayError>) {
         self.record(name.to_owned(), result.map(|()| String::from("matched")));
     }
-
     /// Keep structured reference comparisons, including expected and actual quantities.
     pub(crate) fn record(&mut self, name: String, result: Result<String, ReplayError>) {
         let result = if name.trim().is_empty() {
@@ -151,28 +152,31 @@ impl<W: Write> Transcript<W> {
     pub(crate) fn capture(
         &mut self,
         operation: OperationId,
+        corpus: Option<CorpusName>,
         capture: &Result<Capture, ReplayError>,
         samples: std::num::NonZeroUsize,
     ) -> io::Result<()> {
+        let ctx = case_context(corpus);
         match capture {
             Ok(value) => self.row(
                 operation,
                 "capture",
-                "case",
+                &ctx,
                 Ok(format!("digest={}", value.reference().digest)),
             ),
             Err(error) => {
                 self.row(
                     operation,
                     "capture",
-                    "case",
+                    &ctx,
                     Err(ReplayError::new(error.to_string())),
                 )?;
                 for sample in 1..=samples.get() {
+                    let context = sample_context(corpus, sample);
                     self.row(
                         operation,
                         "verification",
-                        &format!("sample={sample}"),
+                        &context,
                         Err(ReplayError::new("blocked by invalid capture")),
                     )?;
                 }
@@ -184,6 +188,7 @@ impl<W: Write> Transcript<W> {
     pub(crate) fn sample(
         &mut self,
         operation: OperationId,
+        corpus: Option<CorpusName>,
         number: SampleNumber,
     ) -> SampleChecks<'_, W> {
         let initial_failures = self.failed;
@@ -191,7 +196,7 @@ impl<W: Write> Transcript<W> {
             report: self,
             initial_failures,
             operation,
-            context: format!("sample={}", number.0),
+            context: sample_context(corpus, number.0),
         }
     }
     /// Emit each diagnostic before returning an aggregate exit verdict.

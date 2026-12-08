@@ -10,7 +10,39 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Component, Path},
+    sync::OnceLock,
 };
+
+/// Cached owned corpus names decoded once from `corpora.toml`.
+static RAW_CORPORA: OnceLock<Result<Box<[RecordedName]>, ReplayProblem>> = OnceLock::new();
+
+/// Cached `CorpusName` slices pointing into `RAW_CORPORA`.
+static STANDARD_CORPORA_CACHE: OnceLock<Box<[crate::operation::CorpusName]>> = OnceLock::new();
+
+/// Return the ordered standard corpora loaded from `corpora.toml`.
+pub(crate) fn standard_corpora() -> Result<&'static [crate::operation::CorpusName], ReplayError> {
+    let names = RAW_CORPORA
+        .get_or_init(schemas::parse_embedded_corpora)
+        .as_ref()
+        .map_err(|problem| ReplayError::new(problem.description()))?;
+    let slice = STANDARD_CORPORA_CACHE.get_or_init(|| {
+        names
+            .iter()
+            .map(|name| crate::operation::CorpusName::new(name.0.as_ref()))
+            .collect()
+    });
+    Ok(slice.as_ref())
+}
+
+/// Return each corpus whose manifest file is missing on disk.
+pub(crate) fn missing_manifests(
+    manifests: &[crate::artifacts::CorpusManifest],
+) -> Vec<crate::operation::CorpusName> {
+    manifests
+        .iter()
+        .filter_map(|entry| (!entry.manifest.is_file()).then_some(entry.corpus))
+        .collect()
+}
 
 /// Decode the manifest, check its declarations and verify every artifact digest.
 pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {

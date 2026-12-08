@@ -23,6 +23,14 @@ serde.workspace = true
 toml = "=1.1.4"
 cpu-time.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
+[[bench]]
+name = "archive"
+path = "benches/archive/main.rs"
+harness = false
+
 [[bench]]
 name = "instrumentation"
 path = "benches/instrumentation.rs"

@@ -117,7 +117,7 @@ Open: none.
    its noise check, and spike C2 failed the per-crate and peak bars; S1 (bead .121) re-measures
 4. [made] Where typed cells (`Value`) and their word encoding live: **on relations, final**. Why: every listing names
    `ryo_relations::FileId`/`NodeId`; table owns logical words, ByteSpan, Half, NameText, Offset and Position
-5. [made] The packed form and opening a tree: **`Tables::Packed` is build 139's carried block (`CarriedBlock`, read as a
+5. [made] The packed form and opening a tree: **`PackTables::Packed` is build 139's carried block (`CarriedBlock`, read as a
    `SharedBlock`) made by `pack`, read in place on any thread through StoredRead; each receiving worker block retains
    postings from first probe until store drop; `renumber`, `Answers` and `write_answers` as build 139 (M3, M4, M1);
    opening a tree is `ryo_tree::FileTree::writer`**. Why: move, don't redesign; row 18's peak 1,510.0 MiB and 58,324,039
@@ -128,10 +128,7 @@ Open: none.
    measured table contract
 8. [made] How is a Shape shared? **Prepared clones share one Arc; transfer interns carried schemas by content and
    receipt interns local schemas**. Why: finish.rs:142-144 and population.rs:181-193,579-587; S1 measures the contract
-9. [made] What is `pack` handed? **what build 139's `World::carry` reads: the source file, retained ordinals and
-   CarryNumbers resolving source paths/spellings into the destination transfer world (FileHandover::numbers lends the
-   mapper for the duration of pack); `pack` refuses an unbound cell**. Why: the moved loop (frontier.rs:304-405) reads
-   them per cell in one pass; no second pass, no copy
+9. [made] What is `pack` handed? **Cross_file’s WorkerTransfer binds the store and mapper at construction. It resolves identifiers in the retained columns and gives the store the table, resolved origin and ordered descriptors.** The store takes ownership of translated words and selects their packed representation: constant, sequence, 1/2/4-byte deltas or full-width values. It reuses the input allocation for full-width values (frontier.rs:304-405, finish/population.rs:104-124).
 10. [made] When does the store get the word map? **`filled` validates dimensions; `raw` lends full words; `bind_words`
     moves the owned snapshot into the slot; only the first nonempty symbolic bind snapshots the compact base plus own
     ids; the map holds these words, the reserved words and the absent word, read by `run_word`**. Why: build 139
@@ -326,7 +323,7 @@ decision.)
    points replace it (profiling.md section 7)**. Why: no I/O in the domain
 10. [accepted] `FileBuffers::store` lending the worker's store to its owner: **no lend: the store enters only through
     the injected `StoreFactory`; `store` is `pub(crate)`; callers use the buffers' `prepare`, `write`, `read`,
-    `write_answers`, `pack`, `population`, `release`**. Why: owner: "that should be DI'd in"; check-di.py passes with no
+    `write_answers`, `PackTables::columns`, `PackTables::pack`, `population`, `release`**. Why: owner: "that should be DI'd in"; check-di.py passes with no
     way around it
 11. [made] how `run` evaluates and what a kernel pulls through (S6): **build 139's driver moved as it is: `make_`'s
     order (made, population, view, seed, `Stops`, the one gate input, the kernel); a kernel pulls each producer when it
@@ -682,7 +679,7 @@ decision.)
 1. [accepted] The crate's name, since the language contract already has a `ProjectUseCase`: **the crate is `cross_file`
    (package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`); its trait is `CrossFileUseCase`**. Why: one name
    per concept; main's own word for this phase was `cross_file`
-2. [settled] How a carried table crosses workers: **as build 139 carries it: `Tables::pack` at `CrossFileSink::rows`,
+2. [settled] How a carried table crosses workers: **one `CrossFileSink::carry` per source binds its mapper and WorkerTransfer. Pack and publish each distinct yielded block before polling again; on refusal keep prior blocks and stop,
    one re-numbering per block at the join (`Tables::renumber`), kernels read the joined blocks in place; no `lend`, no
    spill adapter**. Why: move today's mechanisms behind the contract (mechanisms.md M3, M4)
 3. [measured] Carried rows between runs: **never kept; on an unchanged rerun the last cross-file answers are replayed
@@ -721,9 +718,8 @@ decision.)
     is its rules' plans' demands, as build 139's `project: None` when `project_bases` is empty (batch.rs:318); the run
     is lent no `ProjectTables`: it reads the closed population itself**. Why: structure: the per-file population is not
     what the closed run reads (project.rs:58 against :403)
-14. [made] The words a hand-over carries: **Borrow sink.numbers(CarrySource) for pack, mapping referenced files and
-    spellings by first encounter, public unknowns by reserved identity and the checked absent ID separately. End the
-    borrow before rows. Finalize only the transfer dictionary suffix once per shard. Join blocks once in file order**.
+14. [made] The words a hand-over carries: **Construct the private WorkerTransfer with the worker packing capability and the source mapper. Map referenced files and
+    spellings by first encounter, public unknowns by reserved identity and the checked absent ID separately. Store the packed block before returning. Finalize only the transfer dictionary suffix once per shard. Join blocks once in file order**.
     Why: a reading of the code (ledger L38)
 15. [made] The plan the cross-file run runs: **each rule's own load-time plan, `Programs::plan(rule)`, from a
     `FileBuffers` opened per job; a `Crossing.step` or `PlanEmit.step` `n` is node `PlanNodeId(n)` of that plan, which
@@ -759,7 +755,7 @@ decision.)
     use the first locatable start. Default to (0, 0). Keep a Locate clone per file, next_file once**. Why: a reading of
     the code (ledger L14)
 23. [made] How the repeat check compares a remembered entry: **Require may_repeat(scope), empty unknowns, incompleteness
-    and skipped lists. Use store-owned same_rows and saturated cells through FileBuffers, including shared handles,
+    and skipped lists. Compare with store-owned same_rows. Project repeat admission charges stored dimensions, including shared handles,
     file-only and zero-width inputs. Preserve schema, piece order and owner, the 4096/16384-cell and 32-row limits**.
     Why: a reading of the code (population.rs:430-446; store review note 12)
 24. [made] Who builds the population proof: **Project returns each original ProjectDependency (Present fingerprint or
@@ -856,7 +852,7 @@ decision.)
    AnswerLocation separately. Execute types directly into that boxed slice; lint decodes through execute's
    AnswerWords**. Why: finish/answer.rs:101-105,333-337
 10. [made] what `pack` is handed: **Partition normalizes against the complete width, retaining every ordinal except
-    explicit false. Pack resolves home first; zero rows share a schema-interned block with zero home, schema width and
+    explicit false. WorkerTransfer resolves home first; zero rows share a schema-interned block with zero home, schema width and
     no payload. Nonempty omitted ordinals keep their position as constant NULL. The mapper borrows source paths,
     symbols, reserved and absent IDs and interns paths/spellings in transfer encounter order. Preserve NULL; refuse
     UnboundFile, UnboundNode, UnboundWord or MissingPublicNull before join. Join renumbers each distinct block once**.
@@ -877,8 +873,7 @@ decision.)
     L36); `cell`, `column` and `at` read the whole form `full()`, made once; `matching` is `matching_rows` when `reach`
     is `FilePieces`, else the index over `full()`, built once and kept; `rows_of` borrows that index (ledger L5).
     same_rows compares original schema presence/content, row count and ordered nonempty pieces by length and home, then
-    shared column identity before cell values. cells saturates rows times max(width,1), including all-routable and
-    zero-width populations**. Why: finish/population.rs:288-338,415-448,468-567
+    shared column identity before cell values. the repeat caller reads row count and width directly from this metadata**. Why: finish/population.rs:288-338,415-448,468-567
 15. [made] who refuses: **Check every provider, including empty pieces, against the first. ProviderShapesDiffer carries
     existing and incoming shapes. Accumulate nonempty rows by checked usize addition (TooManyRows on overflow). After
     assembly compare the established shape to the prepared step (ShapesDiffer); no providers yield the prepared empty

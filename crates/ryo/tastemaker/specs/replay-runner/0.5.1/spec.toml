@@ -1,0 +1,103 @@
+description = "Ryo development benchmark, source-owned input replay and measured verification."
+why = "Each Cargo, capture, collector, report and fixture role is assigned explicitly."
+templates = [
+  { alias = "archive-catalog", template = "role", file = "benches/archive/catalog.rs", description = "Authenticate and project cross-package capture inputs.", params = {declaration = "fn number(source: &mut &[u8]) -> io::Result<u32> {}"} },
+  { alias = "archive-main", template = "role", file = "benches/archive/main.rs", description = "Select a registered archive comparison.", params = {declaration = "fn run() -> io::Result<()> {}"} },
+  { alias = "archive-growth", template = "role", file = "benches/archive/growth.rs", description = "Build the immutable historical benchmark.", params = {declaration = "pub(super) fn build(root: &Path, dest: &Path) -> io::Result<()> {}"} },
+  { alias = "archive-file", template = "role", file = "benches/archive/file.rs", description = "Measure the captured file under each verified revision.", params = {declaration = "pub(super) fn compare(current: &Path, fork: &Path, cpu: &OsStr, cache: &Path) -> io::Result<()> {}"} },
+  { alias = "archive-process", template = "role", file = "benches/archive/process.rs", description = "Create the working directory for the native benchmark process.", params = {declaration = "pub(super) fn claim(path: &Path) -> io::Result<()> {}"} },
+  { template = "manifest", file = "Cargo.toml", description = "The non-published replay library." },
+  { alias = "corpora", file = "corpora.toml", template = "fixture", description = "Canonical multi-corpus replay catalog shared by the runner and scripts." },
+  { alias = "guide", file = "README.md", template = "fixture", description = "Document the tool, its arguments and sample scope." },
+  { alias = "instrumentation-replay", template = "role", file = "benches/instrumentation.rs", description = "Run the production Off adapter with the frozen Django span.", params = { declaration = "struct SpanReplay;" } },
+  { alias = "arguments", template = "role", file = "src/arguments.rs", description = "Decode the package bench command line into workload selection and sampling controls.", params = { declaration = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}" } },
+  { alias = "artifacts", file = "src/artifacts.rs", template = "role", description = "Represent verified captures and independently recorded counts.", params = { declaration = "pub(crate) struct RecordedOperation(pub String);" } },
+  { alias = "capture", template = "role", file = "src/capture.rs", description = "Read-only handle to the verified capture.", params = { declaration = "pub struct Capture(Artifacts);" } },
+  { alias = "protocol", template = "role", file = "src/case.rs", description = "Every released domain replay contract requires the actual measurement trait.", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" } },
+  { alias = "clock", template = "role", file = "src/collector.rs", description = "Monotonic wall and current-thread CPU intervals.", params = { declaration = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }" } },
+  { alias = "clock-proof", template = "role", file = "src/collector_test.rs", description = "Executes real work and samples both clocks.", params = { declaration = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}" } },
+  { alias = "composition", template = "role", file = "src/composition.rs", description = "Chooses the TOML input adapter at the public capture loading boundary.", params = { declaration = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}" } },
+  { alias = "error", template = "role", file = "src/error.rs", description = "Replay configuration, capture and verification failures.", params = { declaration = "pub struct ReplayError(String);" } },
+  { alias = "index_span", file = "src/index_span.rs", template = "role", description = "Restore the Ryo index-build instrumentation arguments.", params = { declaration = "pub fn restore(capture: &Capture) -> Result<CapturedIndexBuild, ReplayError> {}" } },
+  { alias = "lib", file = "src/lib.rs", template = "role", description = "Expose typed cases, capture verification and the Django integration operation.", params = { declaration = "pub mod index_span;" } },
+  { alias = "operation", template = "role", file = "src/operation.rs", description = "Stable workload identity.", params = { declaration = "pub struct OperationId(&'static str);" } },
+  { alias = "outbound", template = "role", file = "src/outbound.rs", description = "Declare the capture reader.", params = { declaration = "pub(crate) mod capture;" } },
+  { alias = "source", template = "role", file = "src/outbound/capture.rs", description = "Declare implementations of the capture reader.", params = { declaration = "pub(crate) mod adapters;" } },
+  { alias = "adapters", template = "role", file = "src/outbound/capture/adapters.rs", description = "Register the TOML capture implementation.", params = { declaration = "pub(crate) mod toml;" } },
+  { alias = "toml", template = "role", file = "src/outbound/capture/adapters/toml.rs", description = "The capture reader and its wire format.", params = { declaration = "pub(crate) mod adapter; mod schemas;" } },
+  { alias = "reader", template = "role", file = "src/outbound/capture/adapters/toml/adapter.rs", description = "Read and verify local artifacts against their pinned digests.", params = { declaration = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}" } },
+  { alias = "schemas", template = "role", file = "src/outbound/capture/adapters/toml/schemas.rs", description = "TOML manifest and role definitions at the encoding boundary.", params = { declaration = "pub(super) enum Role { Input, Expected, Other }" } },
+  { alias = "recording", file = "src/recording.rs", template = "role", description = "Collect the shared recorder plus Ryo sample timings.", params = { declaration = "impl Instruments for RecordingKit {}" } },
+  { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {}" } },
+  { alias = "stock-entry", template = "role", file = "src/benches.rs", description = "Expose paired native qualification and its worker.", params = { declaration = "pub mod worker;" } },
+  { alias = "stock-comparison", template = "role", file = "src/benches/comparison.rs", description = "Preserve resident input sizes and check matched native measurements.", params = { declaration = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}" } },
+  { alias = "stock-process", template = "role", file = "src/benches/process.rs", description = "Bound native subprocess resources and retain complete stdout and diagnostics.", params = { declaration = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}" } },
+  { alias = "stock-worker", template = "role", file = "src/benches/worker.rs", description = "Run registered native workloads at verified stack positions.", params = { declaration = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}" } },
+  { alias = "stock-evidence-proof", template = "role", file = "src/benches/comparison/tests.rs", description = "Require complete native evidence and preserve frozen residence and registration order.", params = { declaration = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}" } },
+  { alias = "stock-worker-proof", template = "role", file = "tests/stock_worker.rs", description = "Exercise the original registered workloads and reject invalid requests.", params = { declaration = "#[test] fn invalid_requests_do_not_launch_registrations() {}" } },
+  { alias = "report", template = "role", file = "src/report.rs", description = "Validate and format paired Divan observations.", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" } },
+  { alias = "checks", template = "role", file = "src/report/checks.rs", description = "Encode each independently evaluated replay and performance requirement.", params = { declaration = "pub struct OracleChecks {}" } },
+  { alias = "reference-checks", template = "role", file = "src/report/reference.rs", description = "Render the independent captured point, count and outcome comparisons.", params = { declaration = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}" } },
+  { alias = "report-proof", template = "role", file = "src/report_test.rs", description = "Paired workload output and its invalid-observation controls.", params = { declaration = "#[test] fn paired_measure_probes_and_invalid_measurements() {}" } },
+  { alias = "suite", file = "src/suite.rs", template = "role", description = "Select, sample and verify each case.", params = { declaration = "enum Selection { Unmatched, Matched }" } },
+  { alias = "suite-proof", template = "role", file = "src/suite_test.rs", description = "Exercise preparation, sampling and independent capture verification.", params = { declaration = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}" } },
+  { alias = "django-manifest", template = "fixture", file = "tests/fixtures/instruments/django-index-build/case.toml", description = "The pinned Ryo capture inventory." },
+  { alias = "django-span", template = "fixture", file = "tests/fixtures/instruments/django-index-build/span.toml", description = "The captured calls and named amounts." },
+  { alias = "fixture-manifest", template = "fixture", file = "tests/fixtures/typed-point/case.toml", description = "Independently recorded point expectations for the adapter regression." },
+  { alias = "fixture-payload", template = "fixture", file = "tests/fixtures/typed-point/point.txt", description = "Payload hash-checked before the adapter regression." },
+]
+[given]
+at = "runner"
+[[scenarios]]
+id = "roles-present"
+scenario = "The benchmark tool declares every source and fixture role."
+given.files."runner/Cargo.toml" = "[package]\nname = \"idiomatic-sh-ryo-replay\"\npublish = false\n[lib]\nname = \"ryo_replay\""
+given.files."runner/corpora.toml" = "engine_revision = \"2a207464cebad3f30235abc5c9276de4bc6a1e9e\"\n[[corpora]]\nname = \"django\"\n"
+given.files."runner/README.md" = "reference"
+given.files."runner/benches/archive/catalog.rs" = "fn number(source: &mut &[u8]) -> io::Result<u32> {}"
+given.files."runner/benches/archive/main.rs" = "fn run() -> io::Result<()> {}"
+given.files."runner/benches/archive/growth.rs" = "pub(super) fn build(root: &Path, dest: &Path) -> io::Result<()> {}"
+given.files."runner/benches/archive/file.rs" = "pub(super) fn compare(current: &Path, fork: &Path, cpu: &OsStr, cache: &Path) -> io::Result<()> {}"
+given.files."runner/benches/archive/process.rs" = "pub(super) fn claim(path: &Path) -> io::Result<()> {}"
+given.files."runner/benches/instrumentation.rs" = "struct SpanReplay;"
+given.files."runner/src/arguments.rs" = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}"
+given.files."runner/src/artifacts.rs" = "pub(crate) struct RecordedOperation(pub String);"
+given.files."runner/src/capture.rs" = "pub struct Capture(Artifacts);"
+given.files."runner/src/case.rs" = "pub trait ReplayCase<I: Instruments> {}"
+given.files."runner/src/collector.rs" = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }"
+given.files."runner/src/collector_test.rs" = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}"
+given.files."runner/src/composition.rs" = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}"
+given.files."runner/src/error.rs" = "pub struct ReplayError(String);"
+given.files."runner/src/index_span.rs" = "pub fn restore(capture: &Capture) -> Result<CapturedIndexBuild, ReplayError> {}"
+given.files."runner/src/lib.rs" = "pub mod index_span;"
+given.files."runner/src/operation.rs" = "pub struct OperationId(&'static str);"
+given.files."runner/src/outbound.rs" = "pub(crate) mod capture;"
+given.files."runner/src/outbound/capture.rs" = "pub(crate) mod adapters;"
+given.files."runner/src/outbound/capture/adapters.rs" = "pub(crate) mod toml;"
+given.files."runner/src/outbound/capture/adapters/toml.rs" = "pub(crate) mod adapter; mod schemas;"
+given.files."runner/src/outbound/capture/adapters/toml/adapter.rs" = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}"
+given.files."runner/src/outbound/capture/adapters/toml/schemas.rs" = "pub(super) enum Role { Input, Expected, Other }"
+given.files."runner/src/recording.rs" = "impl Instruments for RecordingKit {}"
+given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {}"
+given.files."runner/src/benches.rs" = "pub mod worker;"
+given.files."runner/src/benches/comparison.rs" = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}"
+given.files."runner/src/benches/process.rs" = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}"
+given.files."runner/src/benches/worker.rs" = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}"
+given.files."runner/tests/stock_worker.rs" = "#[test] fn invalid_requests_do_not_launch_registrations() {}"
+given.files."runner/src/benches/comparison/tests.rs" = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}"
+given.files."runner/src/report.rs" = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
+given.files."runner/src/report/checks.rs" = "pub struct OracleChecks {}"
+given.files."runner/src/report/reference.rs" = "pub(crate) fn unavailable(capture: &Capture, operation: OperationId) -> OracleChecks {}"
+given.files."runner/src/report_test.rs" = "#[test] fn paired_measure_probes_and_invalid_measurements() {}"
+given.files."runner/src/suite.rs" = "enum Selection { Unmatched, Matched }"
+given.files."runner/src/suite_test.rs" = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}"
+given.files."runner/tests/fixtures/instruments/django-index-build/case.toml" = "reference"
+given.files."runner/tests/fixtures/instruments/django-index-build/span.toml" = "reference"
+given.files."runner/tests/fixtures/typed-point/case.toml" = "reference"
+given.files."runner/tests/fixtures/typed-point/point.txt" = "reference"
+[[scenarios]]
+id = "unowned-module"
+scenario = "A new source role requires an updated inventory."
+given.files.'runner/src/other.rs' = 'pub fn new_role() {}'
+then.only = ["idiomatic.ryo/replay-runner#closed"]
+then.findings = [{ rule = "replay-runner#closed", path = "runner/src/other.rs" }]

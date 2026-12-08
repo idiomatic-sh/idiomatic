@@ -1,6 +1,15 @@
 //! Verified artifacts and point counts read from one capture.
-use crate::operation::OperationId;
+use crate::operation::{CorpusName, OperationId};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, path::PathBuf};
+
+/// One standard corpus identity paired with its `case.toml` manifest path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusManifest {
+    /// Standard corpus name from `corpora.toml`.
+    pub corpus: CorpusName,
+    /// Path to the corpus's `case.toml` manifest.
+    pub manifest: PathBuf,
+}
 
 #[derive(Debug)]
 /// Verified bytes, identities and independent expectations for one capture.

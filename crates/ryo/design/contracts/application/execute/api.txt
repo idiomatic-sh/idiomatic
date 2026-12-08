@@ -49,7 +49,7 @@
 # 
 # **Driver state.** FileInputs implements PlanInputs and ScreenFile. FileResources owns the only mutable run dictionary.
 # Pass both views to run. The driver lends resources.symbols() to fill. They share the numbered supplier by scoped
-# interior borrow, held only during synchronous fill or render. Open write_filled(&prepared, rows), lend the filler and
+# interior borrow, held only during synchronous fill or render. Open write_filled(&prepared), lend the filler and
 # file dictionary to the provider, then keep buffers.filled(filler)? in the slot. For an answered whole bind,
 # walk catalog.columns(relation) in order. Check Node, Span and File extents against raw(slot) at their position.
 # On the first nonempty Symbol, bind_words initializes the slot map once. Preserve interning before later faults.
@@ -63,8 +63,8 @@
 # Keep the boxed WholeFileWorker in job scratch. Unclaimed files use the no-lend path.
 # Scan lends a WorkerFile to the selected worker once per file. Its visit_with enters the retained TypedReader.
 # Borrow the active state separately from the worker entry; restore the entry on every returned status.
-# Inside WorkerFile, erase only whole carry operations: the pack callback captures the concrete sink,
-# obtains its concrete numbers and completes the pack before returning. Cell reads and render stay generic.
+# Inside WorkerFile, erase the whole source-level carry call. Its closure captures the concrete sink,
+# asks the project handover to consume the source’s stream and propagates its result. Cell reads and render stay generic.
 # TypedReader visits a NumberedConsumer; consume<F: FactSource> retains F through the lend, pass and renderer.
 # Pull one request, render through F, intern by spelling, emit immediately, and stop before the tail on error.
 # 
@@ -103,9 +103,8 @@
 # producing language, actual named or catalog spelling and ProviderFault. Ordinary supplier errors remain Relation.
 # 
 # **Frontiers.** Register only projections without demands or tree filters. Reuse a registered output only for empty
-# local coverage; share base tables independently. Pack using the current home, retained columns and sink.numbers
-# over the source paths, dictionary, reserved reasons and absent word. During pack read each source path with
-# SourcePath::as_ref and map its spelling to the destination file number. End the borrow before rows. Send one
+# local coverage; share base tables independently. Give the handover the source identities, file and a lazy stream of borrowed tables with their retained columns.
+# It translates on the sending worker and stores a packed block only after successful representation packing. Send one
 # frontier per binding and request, preserving Rows, Empty with partials, Refused and SyntaxRejected. Finalize the
 # transfer world once at shard end.
 # COUNT: 204 public lines: 124 USE CASES, 54 PORTS, 26 FACTORIES (the constructors that take the kit among them).
@@ -272,12 +271,12 @@ pub enum ryo_execute::WitnessAvailability::Unavailable
 pub fn ryo_execute::ProjectTables::file_tables(&self, ryo_relations::FileId, ryo_language::SourcePath<'_>, &dyn ryo_language::FileProject, &ryo_language::Bytes, ryo_execute::FileLanguage, &[ryo_relations::Relation], &mut ryo_symbols::Dictionary, &mut [&mut dyn ryo_table::TableFill]) -> Result<ryo_execute::ProjectFileRead, ryo_execute::FileRefusal>
 pub struct ryo_execute::ProjectFileRead { pub partial: Vec<ryo_execute::PartialRead>, pub visit_projects: ryo_table::Count }
 pub trait ryo_execute::CrossFileSink<S: ryo_table::Tables>
-pub fn ryo_execute::CrossFileSink::numbers<'a>(&'a mut self, ryo_execute::CarrySource<'a>) -> impl ryo_table::CarryNumbers + 'a
 pub struct ryo_execute::CarrySource<'a> { pub paths: &'a [ryo_language::SourcePath<'a>], pub symbols: &'a ryo_symbols::Dictionary, pub reserved: &'a [ryo_symbols::TextId], pub absent: ryo_execute::AbsentWord, pub language: ryo_execute::FileLanguage }
 pub enum ryo_execute::AbsentWord
 pub enum ryo_execute::AbsentWord::Missing
 pub enum ryo_execute::AbsentWord::Known(ryo_symbols::TextId)
-pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_execute::CarriedBlock, S::Packed)
+pub struct ryo_execute::CarryTable<'t, T> { pub block: ryo_execute::CarriedBlock, pub table: &'t T, pub retained: &'t [ryo_table::ColumnNumber] }
+pub fn ryo_execute::CrossFileSink::carry<'t>(&mut self, ryo_execute::CarrySource<'_>, &mut ryo_operators::FileBuffers<S>, ryo_relations::FileId, impl IntoIterator<Item = ryo_execute::CarryTable<'t, S::Table>>) -> Result<(), ryo_table::TableError> where S::Table: 't
 pub fn ryo_execute::CrossFileSink::frontier(&mut self, ryo_relations::FileId, ryo_execute::BindingPlace, ryo_execute::RequestPlace, ryo_execute::CutFrontier<'_>)
 pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::LanguageNumber, ryo_language::Bytes)
 pub fn ryo_execute::CrossFileSink::manifest(&mut self, ryo_relations::FileId, ryo_language::ManifestText)
@@ -340,7 +339,7 @@ pub struct ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<E>
 #   and `ryo_operators::RenderRows` over disjoint views of a numbered visit.
 # This crate CALLS `ryo_relations::Catalog`, `ryo_relations::Terms` and `ryo_tree::Locate` through the injected collaborators.
 # FileInputs implements PlanInputs and ScreenFile. FileResources owns the mutable run dictionary. The driver lends it to fill.
-# Open write_filled(&prepared, rows), lend filler and file dictionary, validate with filled(filler); bind_words on first eligible column, then bound.
+# Open write_filled(&prepared), lend filler and file dictionary, validate with filled(filler); bind_words on first eligible column, then bound.
 # The edge supplies concrete Locate, Catalog, Terms and Openers through new.
 
 # The constructors that take the kit and the injected parts
@@ -396,14 +395,14 @@ pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Profile: ryo_
 # Items not in the public interface, with where their job went.
 # Calls that would hand out the worker's store (REVIEW-CHECKLIST.md C2: no method of a use case or port takes or returns it)
 pub fn ryo_execute::ScanScratch::store(&mut self) -> &mut S  -- not in the crate: the host tables it made are `open`'s (from `ScanInputs.hosted`), the answer tables it read are `S::Answers` read without the store (M1), the project tables it wrote are written through `ProjectTables::file_tables`' fills
-pub fn ryo_execute::ScanScratch::parts(&mut self) -> ryo_execute::ScratchParts<'_, S>  -- not in the crate: lint decodes through answer.words.read(); project's `receive` takes packed blocks (`CrossFileSink::rows(.., S::Packed, ..)`), so nothing needs the store and the dictionary at once
+pub fn ryo_execute::ScanScratch::parts(&mut self) -> ryo_execute::ScratchParts<'_, S>  -- not in the crate: lint decodes through answer.words.read(); project's handover carries and seals the block before `receive`, so nothing needs the store and the dictionary at once
 pub struct ryo_execute::ScratchParts<'a, S: ryo_table::Tables> { pub store: &'a mut S, pub symbols: &'a mut ryo_symbols::Dictionary }  -- not in the crate (it would hold `&mut S`); decision 13's host-text numbering is `HostTables::fill`'s, into the dictionary `open` lends
 pub struct ryo_execute::RelationTable<S: ryo_table::Tables> { pub relation: ryo_relations::Relation, pub table: S::Table }  -- not in the crate: `ProjectTables::file_tables` writes into fills `scan` lends, and `scan` keeps the finished tables itself; no caller or implementer names a table pair
 # Replaced by the injected store factory and the worker's scratch (PATTERN.md rule 3)
 pub fn ryo_execute::ScanScratch::open(ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- `ScanWorkers::open(&self, &Self::Shared<'p>, WorkerShare)`: the scratch is made by the use case that holds the factory; no caller hands a store in
 pub fn ryo_execute::ScanUseCase::close<S: ryo_table::Tables>(&self, ryo_execute::ScanScratch<'_, S>) -> S  -- use-case-methods: `ScanScratch::close(self)`, a call of the behaviour value; nothing is handed back
 pub struct ryo_execute::LanguageNumber(pub u32)  -- one definition: `ryo_language::LanguageNumber` (build 139's `values::stored_facts::LanguageNumber`, a language's place among the linked ones)
-pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_execute::CrossingOutput, S::Packed, &[ryo_execute::PartialRead])  -- `CrossingOutput` is one worker's and one language's number (programs' `bind`), so it named no rule input project could read; now `rows(file, CarriedBlock, S::Packed)` and `frontier(file, rule, request, CutFrontier)` (decision 15)
+pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_execute::CrossingOutput, S::Packed, &[ryo_execute::PartialRead])  -- `CrossingOutput` is one worker's and one language's number (programs' `bind`), so it named no rule input project could read; now `carry(source, buffers, file, tables)` and `frontier(file, rule, request, CutFrontier)` (decision 15)
 pub fn ryo_execute::CrossFileSink::none(&mut self, ryo_relations::FileId, ryo_execute::CrossingOutput, &[ryo_execute::PartialRead])  -- `CutFrontier::Empty` (build 139's `world.insert_empty`, per slot)
 pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes)  -- the writing language added (build 139's `Contribution.reader`, project.rs:277; values' `FileNotes.language`)
 pub fn ryo_execute::ScanUseCase::open<'p, S: ryo_table::Tables>(&self, ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- use-case-methods: `ScanScratch::open(ScanInputs<'p>, S) -> ScanScratch<'p, S>`

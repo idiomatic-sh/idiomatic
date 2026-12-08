@@ -1127,7 +1127,7 @@ CacheError>`: a store
  . each item now has its answer on another sheet: (1) one `scan` over requests with different host rows is the host-rows
  question, measured in S4 (one envelope of missing groups per call); (2) the language data a load and
  a screen need are supplied before spread for each language target; (3) what crosses between threads is packed
- blocks, `Tables::Packed: Send + Sync` (table api.txt:62; M3, M4), never a worker's store; (4) the SDK's `Linter`
+ blocks, `PackTables::Packed: Send + Sync` (table api.txt:62; M3, M4), never a worker's store; (4) the SDK's `Linter`
  composes lint's use case (sdk api.txt:41), and the stub workspace of all 29 crates type-checks cold with `-D warnings`.
 
 - **Quotes.** All 82 `@rev:path:line` quotes in this sheet were re-checked by a script running `git show "REV:PATH" |

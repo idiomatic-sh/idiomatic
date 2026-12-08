@@ -179,3 +179,98 @@ pub(super) fn performance(
     }
     Ok(regressions)
 }
+
+/// Absolute scaling requirement of the package whose source is being measured.
+#[derive(Clone, Copy)]
+pub(crate) enum ScalingPolicy {
+    /// The package has an approved per-operation percentage limit.
+    Limit(u8),
+    /// Publish the observed scaling and the status of the missing keyed budget.
+    #[cfg(feature = "paired-inputs")]
+    Unregistered,
+}
+
+/// Report the frozen comparison exit independently of an unregistered package budget.
+pub(super) fn comparison_result(output: &mut impl io::Write, regressions: usize) -> io::Result<()> {
+    writeln!(
+        output,
+        "reference comparison regressions={regressions} package-keyed-limits=unregistered"
+    )?;
+    if regressions == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{regressions} confirmed reference regressions"
+        )))
+    }
+}
+
+impl ScalingPolicy {
+    /// Whether this package has only a comparison arm and no keyed budget.
+    pub(super) fn unregistered(self) -> bool {
+        match self {
+            Self::Limit(_) => false,
+            #[cfg(feature = "paired-inputs")]
+            Self::Unregistered => true,
+        }
+    }
+
+    /// Describe the approved limit or the scope of the unregistered observations.
+    pub(super) fn write_header(self, output: &mut impl io::Write) -> io::Result<u8> {
+        match self {
+            #[cfg(feature = "paired-inputs")]
+            Self::Unregistered => {
+                writeln!(
+                    output,
+                    "Package keyed limits are unregistered. The reference comparison checks both sizes and growth. Candidate N-to-4N measurements are diagnostic."
+                )?;
+                Ok(0)
+            }
+            Self::Limit(percent) => {
+                writeln!(
+                    output,
+                    "Absolute N-to-4N cost growth limit: {percent}% inclusive per operation, all 14 observations required. Reference comparisons use no margin."
+                )?;
+                Ok(percent)
+            }
+        }
+    }
+}
+
+/// Retain both ranges as observations without claiming an unregistered numeric budget.
+pub(super) fn unregistered(
+    output: &mut impl io::Write,
+    name: &str,
+    (low, high): (f64, f64),
+    (repeat_low, repeat_high): (f64, f64),
+    nonpositive: u8,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "observed {name} cost-per-element-N-to-4N growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}] nonpositive={nonpositive}/14"
+    )?;
+    writeln!(output, "BUDGET\tUNREGISTERED\t{name}\tpackage-keyed-limits")
+}
+
+/// Classify both independent blocks only for a package with an approved limit.
+pub(super) fn absolute_status(initial: u8, confirmation: u8) -> (&'static str, bool, &'static str) {
+    if initial == 7 && confirmation == 7 {
+        (
+            "observed",
+            true,
+            "all candidate growth observations meet the limit",
+        )
+    } else if initial == 0 && confirmation == 0 {
+        (
+            "miss",
+            false,
+            "target missed; all candidate growth observations exceed the limit",
+        )
+    } else {
+        (
+            "inconclusive",
+            false,
+            "inconclusive; candidate growth observations fall on both sides of the limit",
+        )
+    }
+}

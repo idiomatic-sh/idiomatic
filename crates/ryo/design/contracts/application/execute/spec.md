@@ -356,16 +356,23 @@ pub struct CarrySource<'a> {
 }
 /// Receives packed contributions in transfer numbering for the shard.
 pub trait CrossFileSink<S: Tables> {
-    /// Map the current load's source numbers to shard transfer numbers during one pack.
-    fn numbers<'a>(&'a mut self, source: CarrySource<'a>) -> impl CarryNumbers + 'a;
-    /// One packed block of `file`'s carried rows, numbered `block` within this file's hand-over; eligible unrestricted projections share one block (build 139's `Rc<Block>`).
-    fn rows(&mut self, file: FileId, block: CarriedBlock, rows: S::Packed);
+    /// Consume one source's lazy tables in order, publishing each completed block before polling again.
+    fn carry<'t>(&mut self, source: CarrySource<'_>, buffers: &mut FileBuffers<S>, file: FileId,
+        tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>) -> Result<(), TableError>
+    where S::Table: 't;
     /// One cut rule's part of `file`, keyed by `rule` and `request`; called once per enabled cut rule, after the blocks it names (build 139's `world.frontiers[slot]` and the slot's answer).
     fn frontier(&mut self, file: FileId, binding: BindingPlace, request: RequestPlace, part: CutFrontier<'_>);
     /// The project notes `language` wrote for `file`; called when `ScanFile.project` is `Wanted` and a language claims the file, even when no rule runs on it.
     fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes);
     /// `file`'s text, when `ScanFile.project` names it a manifest and it was read.
     fn manifest(&mut self, file: FileId, text: ManifestText);
+}
+
+/// One distinct crossing for this source; its table and selected columns are borrowed.
+pub struct CarryTable<'t, T> {
+    pub block: CarriedBlock,
+    pub table: &'t T,
+    pub retained: &'t [ColumnNumber],
 }
 
 /// A carried block's number within one file's hand-over.
@@ -911,7 +918,8 @@ Feature: scan one file
   Scenario: what crosses is packed and sent
     Given two unrestricted cut rules with equal registered projections free of demands and tree filters
     When scan runs
-    Then the rows are packed once by execute and handed to CrossFileSink::rows as one CarriedBlock
+    Then execute lends all distinct crossings for that source through one CrossFileSink::carry call
+    And cross_file packs and publishes each yielded block before it requests the next one
     And each rule sends CrossFileSink::frontier with CutFrontier::Rows naming that block for that input
     And a cut rule the screen excludes sends CutFrontier::Empty
 
@@ -1002,7 +1010,7 @@ fail the entire file. Return accumulated ScanResult.counters on either status. L
 
 **Driver state.** FileInputs implements PlanInputs and ScreenFile. FileResources owns the only mutable run dictionary.
 Pass both views to run. The driver lends resources.symbols() to fill. They share the numbered supplier by scoped
-interior borrow, held only during synchronous fill or render. Open write_filled(&prepared, rows), lend the filler and
+interior borrow, held only during synchronous fill or render. Open write_filled(&prepared), lend the filler and
 file dictionary to the provider, then keep buffers.filled(filler)? in the slot. For an answered whole bind,
 walk catalog.columns(relation) in order. Check Node, Span and File extents against raw(slot) at their position.
 On the first nonempty Symbol, bind_words initializes the slot map once. Preserve interning before later faults.
@@ -1016,8 +1024,8 @@ Pass Openers to new between Terms and Instruments. Open each active claimed ordi
 Keep the boxed WholeFileWorker in job scratch. Unclaimed files use the no-lend path.
 Scan lends a WorkerFile to the selected worker once per file. Its visit_with enters the retained TypedReader.
 Borrow the active state separately from the worker entry; restore the entry on every returned status.
-Inside WorkerFile, erase only whole carry operations: the pack callback captures the concrete sink,
-obtains its concrete numbers and completes the pack before returning. Cell reads and render stay generic.
+Inside WorkerFile, erase only the source-level carry call. The concrete sink binds the source mapper and consumes the
+borrowed crossing stream in order. Cell reads and render stay generic.
 TypedReader visits a NumberedConsumer; consume<F: FactSource> retains F through the lend, pass and renderer.
 Pull one request, render through F, intern by spelling, emit immediately, and stop before the tail on error.
 
@@ -1058,9 +1066,9 @@ Answer preserves conversion diagnostics. Fill preserves relation and width/lengt
 producing language, actual named or catalog spelling and ProviderFault. Ordinary supplier errors remain Relation.
 
 **Frontiers.** Register only projections without demands or tree filters. Reuse a registered output only for empty
-local coverage; share base tables independently. Pack using the current home, retained columns and sink.numbers
-over the source paths, dictionary, reserved reasons and absent word. During pack read each source path with
-SourcePath::as_ref and map its spelling to the destination file number. End the borrow before rows. Send one
+local coverage; share base tables independently. Call the sink once with the source, buffers, file and an iterator of zero or more CarryTable items.
+Cross_file binds one private source mapper and one WorkerTransfer for that call. It publishes each successful block
+before polling again; a refusal preserves previous blocks and leaves the remaining iterator unpolled. Send one
 frontier per binding and request, preserving Rows, Empty with partials, Refused and SyntaxRejected. Finalize the
 transfer world once at shard end.
 
@@ -1069,7 +1077,7 @@ transfer world once at shard end.
 | Gain it carries (perf-gains.tsv row) | Where it lives | What in the contract it depends on |
 |---|---|---|
 | 6: three drivers joined (loss; admission half) | nothing here admits or re-shapes a request | `open` takes `Programs` already admitted; `scan` takes `EnabledRules` |
-| 7: file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; eligible unrestricted crossings share one packed block | `CrossFileSink::rows` per `CarriedBlock`, `CrossFileSink::frontier` per cut rule |
+| 7: file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; eligible unrestricted crossings share one packed block | `CrossFileSink::carry` once per source with lazy `CarryTable` items, `CrossFileSink::frontier` per cut rule |
 | 8: pack lowered once per request (888 -> 586 M instructions), at risk | nothing lowers in `open` or `scan` | `scan` takes rule ordinals into one prepared set |
 | 9: keep switch and parse cache removed (19.00 -> 16.61 s; 1,748 -> 1,479 MiB) | a file's tree, words and bytes are borrowed for one `scan` | no keep flag, no cache in any signature |
 | 12: fill on first use (whole) | scanning/file_inputs: up front only what build 139 fills up front, the rest on first read | operators' `PlanInputs::fill`, screen's `ScreenFile`, language's `FactSource::{fill, fills_are_complete}` |

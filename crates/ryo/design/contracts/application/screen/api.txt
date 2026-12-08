@@ -113,7 +113,7 @@ pub fn ryo_screen::domain::witness_run::interface::WitnessRun::checks<F: ryo_scr
 pub trait ryo_screen::ScreenFile
 pub type ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead
 pub fn ryo_screen::ScreenFile::any_word(&self, ryo_relations::Relation, ryo_table::ColumnNumber, impl FnMut(ryo_screen::ScreenWord<'_>) -> ryo_screen::WordMatch) -> ryo_screen::WordScan
-pub type ryo_screen::ScreenFile::Reader<'r>: ryo_table::TableRead + Copy where Self: 'r
+pub type ryo_screen::ScreenFile::Reader<'r>: ryo_table::TableColumns + Copy where Self: 'r
 pub fn ryo_screen::ScreenFile::facts(&self, ryo_relations::Relation) -> ryo_screen::Facts<Self::Reader<'_>>
 pub fn ryo_screen::ScreenFile::complete(&self) -> ryo_screen::Completeness
 pub fn ryo_screen::ScreenFile::path(&self) -> ryo_language::SourcePath<'_>

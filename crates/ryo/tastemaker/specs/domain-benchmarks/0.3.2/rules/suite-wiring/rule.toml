@@ -1,0 +1,126 @@
+description = "Each domain integration suite is registered by its own Cargo target."
+why = "A suite can compile as a support module yet never run in the intended test target. Check the native module chain suites, subject and role in the correct runner."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let candidates = capture(from=files, path="path", pattern="{*lead}tests/suites/{subject}/{role}.rs", captures=["lead", "subject", "role"]);
+let suites = select * from candidates where role = "contract" or role = "allocations";
+let runners = capture(from=files, path="path", pattern="{*lead}tests/{target}.rs", captures=["lead", "target"]);
+let contracts = select * from runners where target = "contracts";
+let allocations = select * from runners where target = "allocations";
+let contract-roots = extend(from=contracts, values={"role": "contract"});
+let allocation-roots = extend(from=allocations, values={"role": "allocations"});
+let roots = union(left=contract-roots, right=allocation-roots);
+let nodes = select id, file, kind from "syntax-tree" where text = "";
+let modules = select * from nodes where kind = "module";
+let module-children = select m.id as module, m.file as file, e.child as child from modules as m join "syntax-child" as e on m.id = e.parent;
+let names = select id from nodes where kind = "name";
+let module-names = select m.module as module, m.file as file, n.id as name from module-children as m join names as n on m.child = n.id;
+let name-children = select m.module as module, m.file as file, e.child as child from module-names as m join "syntax-child" as e on m.name = e.parent;
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let named = select m.module as id, m.file as file, i.text as name from name-children as m join identifiers as i on m.child = i.id;
+let lists = select id from nodes where kind = "item-list";
+let bodies = select m.module as parent, l.id as body from module-children as m join lists as l on m.child = l.id;
+let items = select b.parent as parent, e.child as child from bodies as b join "syntax-child" as e on b.body = e.parent;
+let external = antijoin(left=named, right=bodies, left-on=["id"], right-on=["parent"]);
+let top = select id from nodes where kind = "source-file";
+let top-items = select e.child as child from top as t join "syntax-child" as e on t.id = e.parent;
+let declarations = select m.id as id, m.file as file, m.name as name from external as m join top-items as t on m.id = t.child;
+let suite-roots = select * from declarations where name = "suites";
+let connected = select r.target as target, r.role as role, r.lead as lead, m.id as id from roots as r join suite-roots as m on r.path = m.file;
+let attrs = select declaration as id, arguments from "decorates" where target = "path";
+let ordinary = antijoin(left=connected, right=attrs, left-on=["id"], right-on=["id"]);
+let directed = select c.lead as lead, c.target as target, c.role as role, a.arguments as arg from connected as c join attrs as a on c.id = a.id;
+let qualified = select * from directed where (target = "contracts" and glob_any(arg, "?suites/contracts.rs?")) or (target = "allocations" and glob_any(arg, "?suites/allocations.rs?"));
+let single-index = capture(from=declarations, path="file", pattern="{*lead}tests/suites.rs", captures=["lead"]);
+let single-subjects = select o.lead as lead, o.role as role, s.name as subject from ordinary as o join single-index as s on o.lead = s.lead;
+let single-leaves = capture(from=declarations, path="file", pattern="{*lead}tests/suites/{subject}.rs", captures=["lead","subject"]);
+let single-results = select s.lead as lead, s.role as role, s.subject as subject from single-subjects as s join single-leaves as l on s.lead = l.lead and s.subject = l.subject and s.role = l.name;
+let role-indices = capture(from=declarations, path="file", pattern="{*lead}tests/suites/{target}.rs", captures=["lead","target"]);
+let index-links = select s.lead as lead, s.target as target, s.name as subject, a.arguments as arg from role-indices as s join attrs as a on s.id = a.id;
+let unquoted = replace(from=index-links, text="arg", pattern="^.|.$", replacement="", output="literal");
+let mapped = capture(from=unquoted, path="literal", pattern="{mapped_subject}/{mapped_target}_suite.rs", captures=["mapped_subject","mapped_target"]);
+let correct = select * from mapped where subject = mapped_subject and target = mapped_target;
+let role-subjects = select q.lead as lead, q.target as target, q.role as role, s.subject as subject from qualified as q join correct as s on q.lead = s.lead and q.target = s.target;
+let role-leaves = capture(from=declarations, path="file", pattern="{*lead}tests/suites/{subject}/{target}_suite.rs", captures=["lead","subject","target"]);
+let indexed = select s.lead as lead, s.role as role, s.subject as subject from role-subjects as s join role-leaves as l on s.lead = l.lead and s.target = l.target and s.subject = l.subject and s.role = l.name;
+let direct-maps = capture(from=unquoted, path="literal", pattern="{mapped_subject}/{mapped_role}.rs", captures=["mapped_subject","mapped_role"]);
+let direct-subjects = select * from direct-maps where subject = mapped_subject;
+let direct = select q.lead as lead, q.role as role, d.subject as subject from qualified as q join direct-subjects as d on q.lead = d.lead and q.target = d.target and q.role = d.mapped_role;
+let nested = union(left=single-results, right=indexed);
+let proper = union(left=nested, right=direct);
+let missing = antijoin(left=suites, right=proper, left-on=["lead", "role", "subject"], right-on=["lead", "role", "subject"]);
+emit missing subject "path" key("role", "subject");
+'''
+[diagnostic]
+primary = "path"
+message = "the {role} suite for {subject} is absent from its Cargo target"
+help = "Wire the native suites, subject and role module in the matching contract or allocation target."
+
+[given]
+include = ["engine/tests/**"]
+files.'engine/tests/suites/alpha/contract.rs' = '#[test] fn alpha() {}'
+
+[[scenarios]]
+id = "registered"
+scenario = "The native module chain reaches the file from the contract target."
+given.files.'engine/tests/contracts.rs' = 'mod suites;'
+given.files.'engine/tests/suites.rs' = 'mod alpha;'
+given.files.'engine/tests/suites/alpha.rs' = 'mod contract;'
+
+[[scenarios]]
+id = "unwired"
+scenario = "A string in ordinary code cannot register a module."
+given.files.'engine/tests/contracts.rs' = 'const FILE: &str = "suites/alpha/contract.rs";'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "wrong-target"
+scenario = "The allocation target cannot substitute for the contract target."
+given.files.'engine/tests/allocations.rs' = 'mod suites { mod alpha { mod contract; } }'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "inline-lookalike"
+scenario = "A same-named inline placeholder cannot replace the actual suite module."
+given.files.'engine/tests/contracts.rs' = 'mod suites { mod alpha { mod contract {} } }'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+
+[[scenarios]]
+id = "parallel-cargo-targets"
+scenario = "An allocation registry and a contract registry each reach their own tests for the same subject."
+given.files.'engine/tests/suites/alpha/allocations.rs' = '#[test] fn budget() {}'
+given.files.'engine/tests/contracts.rs' = '#[path = "suites/contracts.rs"] mod suites;'
+given.files.'engine/tests/allocations.rs' = '#[path = "suites/allocations.rs"] mod suites;'
+given.files.'engine/tests/suites/contracts.rs' = '#[path = "alpha/contracts_suite.rs"] mod alpha;'
+given.files.'engine/tests/suites/allocations.rs' = '#[path = "alpha/allocations_suite.rs"] mod alpha;'
+given.files.'engine/tests/suites/alpha/contracts_suite.rs' = 'mod contract;'
+given.files.'engine/tests/suites/alpha/allocations_suite.rs' = 'mod allocations;'
+
+[[scenarios]]
+id = "wrong-subject-registry"
+scenario = "Another subject's module path cannot stand in for the recorded suite."
+given.files.'engine/tests/contracts.rs' = '#[path = "suites/contracts.rs"] mod suites;'
+given.files.'engine/tests/suites/contracts.rs' = '#[path = "beta/contracts_suite.rs"] mod alpha;'
+given.files.'engine/tests/suites/alpha/contracts_suite.rs' = 'mod contract;'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "direct-role"
+scenario = "The contract index registers its actual subject's contract file."
+given.files.'engine/tests/contracts.rs' = '#[path = "suites/contracts.rs"] mod suites;'
+given.files.'engine/tests/suites/contracts.rs' = '#[path = "alpha/contract.rs"] mod alpha;'
+
+[[scenarios]]
+id = "direct-wrong-subject"
+scenario = "A subject cannot claim another subject's contract file."
+given.files.'engine/tests/contracts.rs' = '#[path = "suites/contracts.rs"] mod suites;'
+given.files.'engine/tests/suites/contracts.rs' = '#[path = "beta/contract.rs"] mod alpha;'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "direct-wrong-role"
+scenario = "An allocation leaf cannot count as an executed contract."
+given.files.'engine/tests/contracts.rs' = '#[path = "suites/contracts.rs"] mod suites;'
+given.files.'engine/tests/suites/contracts.rs' = '#[path = "alpha/allocations.rs"] mod alpha;'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]

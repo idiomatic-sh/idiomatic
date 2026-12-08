@@ -1741,6 +1741,11 @@ description = "The Git objects that the contract checks read by revision."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
+file = "scripts/compare-domain-growth.sh"
+description = "Builds reference and candidate package benches from verified revisions for the joined growth check."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
 file = "scripts/replay-provider-placements.py"
 description = "Replays the pinned provider placements across all nine languages."
 

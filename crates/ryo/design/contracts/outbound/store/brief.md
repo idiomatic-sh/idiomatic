@@ -212,9 +212,9 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    | domain/tables/worker_writer/value.rs, value_test.rs; worker_filler.rs, worker_filler/value.rs | language/src/domain/facts/types.rs:265-277 rewritten; four new | Open all columns at write, or exactly the source width at write_prefix, in one pool borrow. Append uses source.width() even for empty inputs. A computed tail vector is adopted directly; an explicit take acquires its own column. Drop returns acquired buffers. filled checks width if the first column has rows, then all lengths against the first. raw lends original words. The caller checks raw Node, Span and File extents in catalog order; bind_words installs the snapshot once at the first nonempty Symbol. Only then does bound share the slot as a table. |
    | domain/tables/answer_rows/value.rs, value_test.rs | F/answer.rs:101-105 rewritten; one new; answer.rs:1-58, 268-340 are application/execute's (its moves.tsv) | AnswerWrite::answer adopts the finished boxed cell slice and stores AnswerLocation separately. Execute types directly into that boxed slice; lint decodes through execute's AnswerWords. |
    | domain/tables/packed_words/value.rs | F/population.rs:36-49, 103-151 rewritten | `enum Words` (Constant, Sequence, Byte, Short, Int, Full) and `Words::pack`/`at`/`append`; the stored form stays behind (decision 17) |
-   | domain/tables/packed_table/value.rs | F/population.rs:166-170, 205-238, 285 rewritten; X/check_session/frontier.rs:324-406 rewritten | Partition normalizes against the complete width, retaining every ordinal except explicit false. Pack resolves home first; zero rows share a schema-interned block with zero home, schema width and no payload. Nonempty omitted ordinals keep their position as constant NULL. The mapper borrows source paths, symbols, reserved and absent IDs and interns paths/spellings in transfer encounter order. Preserve NULL; refuse UnboundFile, UnboundNode, UnboundWord or MissingPublicNull before join. Join renumbers each distinct block once. PackedTable and AnswerRows implement StoredRead for sequential reads. Keyed postings belong only to worker tables. Worker postings stay with the receiving store's block across populations. |
+   | domain/tables/packed_table/value.rs | F/population.rs:166-170, 205-238, 285 rewritten; X/check_session/frontier.rs:324-406 rewritten | Cross-file transfer resolves the origin first, even for an empty table. Empty blocks share the schema’s zero-home, zero-payload representation. Omitted columns retain their ordinal as constant NULL. The private mapper interns paths and words in encounter order, preserves NULL and refuses UnboundFile, UnboundNode, UnboundWord or MissingPublicNull. The store adopts one Original, Constant or Translated descriptor per ordinal. The coordinator renumbers each distinct block once. PackedTable and AnswerRows implement StoredRead for sequential reads. Keyed postings belong only to worker tables. Worker postings stay with the receiving store's block across populations. |
    | domain/tables/piece_block/value.rs; worker_pieces/value.rs | F/population.rs:152-165, 287-370 rewritten; one new | `PieceBlock`: a packed table on one worker store, its postings made on the first probe and kept for the store's life, shared by every population on the store (L36), `find` as `ColumnBlock::find`; `WorkerPieces`, the readers `pieces` hands out |
-   | domain/tables/population/value.rs | F/population.rs:374-571 rewritten | Check every provider, including empty pieces, against the first. ProviderShapesDiffer carries existing and incoming shapes. Accumulate nonempty rows by checked usize addition (TooManyRows on overflow). After assembly compare the established shape to the prepared step (ShapesDiffer); no providers yield the prepared empty shape. same_rows compares original schema presence/content, row count and ordered nonempty pieces by length and home, then shared column identity before cell values. cells saturates rows times max(width,1), including all-routable and zero-width populations. Piece routing, full reads and postings follow decision 14. |
+   | domain/tables/population/value.rs | F/population.rs:374-571 rewritten | Check every provider, including empty pieces, against the first. ProviderShapesDiffer carries existing and incoming shapes. Accumulate nonempty rows by checked usize addition (TooManyRows on overflow). After assembly compare the established shape to the prepared step (ShapesDiffer); no providers yield the prepared empty shape. same_rows compares original schema presence/content, row count and ordered nonempty pieces by length and home, then shared column identity before cell values. the repeat caller reads row count and width directly from this metadata. Piece routing, full reads and postings follow decision 14. |
    | domain/tables/carried_block/value.rs, value_test.rs | F/population.rs:628-671 rewritten; :674-710 rewritten | Intern shapes by content on transfer and receipt. Remap File, Node origin and Symbol cells once. Empty home becomes zero without indexing files. |
    | domain/tables/store/value_test.rs | M facts behavior restated locally | direct readback, release and packed handoff on Store |
    | tests/allocations.rs, crossings.rs, translation.rs | M operators/tests/allocation.rs rewritten; two new | alone in its process with `dhat` (L2); the crossing test counts through `LocalInstruments` over the store's points (no feature); a lent column is translated at most once |
@@ -271,7 +271,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
       is
    lint's), a spill adapter, a clock, the symbols dictionary and the run's paths (the word map comes in with
    `bind_words`,
-   the hand-over's numbers with `pack`'s `CarryNumbers`), a global beyond build 139's thread-locals (spec.md section 9
+   the resolved origin and prepared columns with `PackTables::pack`), a global beyond build 139's thread-locals (spec.md section 9
    lists them: `POOL`, `POOL_LIMIT`, `COLS` in `ColumnPoolService`; `RCS` beside it; the index buffers are
    `ryo_table::IndexSpare` in the store's `WorkerRoom`, not thread-locals), an `Instruments` adapter or a real tool.
    PoolColumns keeps its physical storage private. The mock pool keeps a returned batch by value and uses
@@ -366,7 +366,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    `tests/allocations.rs` (restated, 1): against the store's `Population` (mechanisms.md M5): one read of a packed block
       ha...
       `the_facts_finish_reads_a_stored_population_without_copying_its_words`
-   `src/domain/tables/service_test.rs` (restated, 2): against the store's packed blocks (`Tables::pack` and `Packed`
+   `src/domain/tables/service_test.rs` (restated, 2): against the store's packed blocks (`PackTables::pack` and `Packed`
       reads,...
       `succeeds; refuses (6 case rows)`, `succeeds (4 case rows)`
    The same test calls workers_keep_separate_tables with its dhat count closure.
@@ -422,7 +422,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
       performance/store maps store_factory/worker to share and worker creation; tables/write to write, write_prefix,
       write_retained, row, append, gather, take, column and finish; tables/fill to write_filled, filled, raw,
       bind_words and bound; tables/probe to distinct, each_key, matching, rows_of and find; tables/transfer to
-      pack, renumber, population, reach, pieces, same_rows and cells; tables/answers to write_answers and answer.
+      pack, renumber, population, reach, pieces and same_rows; tables/answers to write_answers and answer.
       Prepare/read/release each fixture. Drive pool list/take/give and cursor/cell reads through real worker values.
    LANDING GATE: `store.tables.prepare` (per step): +0.2% instructions or less against build 139 on fastapi and dagster,
       with InstrumentsOff (`PRICE_BY_CRATE=1`, `CRATE ryo_store`)
@@ -457,8 +457,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
    Mechanisms you must not change (mechanisms.md): M1 `AnswerRows` written once per kept row by `write_answers`
    (rows as execute typed them); M2 the answer words are execute's `AnswerWords`, carried beside the rows in each
-   `RuleAnswer::Rows`; M3 `pack` is `World::carry`'s per-column loop, handed the file, the read columns and
-   `CarryNumbers`; M4 `lend` goes, `renumber` is `CarriedBlock::receive`; M5 `Population` read in place, its pieces
+   `RuleAnswer::Rows`; M3 `pack` is `World::carry`'s per-column loop, adopting prepared columns and the resolved origin from cross_file; M4 `lend` goes, `renumber` is `CarriedBlock::receive`; M5 `Population` read in place, its pieces
    in hand (`pieces`, `reach`, `find`), a block's postings kept per store (L36); M6 removed (no
    `column_into`, the keyed antijoin uses each_key); M13 the lent-column translation through the word cache stays; and
    `write_retained` is build 139's `Table::retained` (M47), called at its seven sites. The pool's policy (POOL_CELLS,

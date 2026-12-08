@@ -1,6 +1,10 @@
 //! Records written in the capture manifest.
+use crate::{artifacts::RecordedName, error::ReplayProblem};
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 #[derive(Deserialize)]
 /// Serialized capture identity, file inventory and reference observations.
@@ -122,4 +126,44 @@ pub(super) struct SpanRecord<'a> {
     pub rows_in: u64,
     /// Number of rows produced.
     pub rows_out: u64,
+}
+
+#[derive(Deserialize)]
+/// Canonical list of standard real-project replay corpora loaded from `corpora.toml`.
+pub(super) struct CorpusCatalog {
+    /// Ordered entries required across every multi-corpus replay subject.
+    pub corpora: Vec<CorpusEntry>,
+}
+
+#[derive(Deserialize)]
+/// One entry in `corpora.toml`.
+pub(super) struct CorpusEntry {
+    /// Stable directory name and label for this corpus.
+    pub name: String,
+}
+
+/// Canonical multi-corpus catalog embedded at compile time from `tools/benchmark/corpora.toml`.
+const CORPORA_TOML: &str = include_str!("../../../../../corpora.toml");
+
+/// Parse and validate the embedded `corpora.toml` corpus names.
+pub(super) fn parse_embedded_corpora() -> Result<Box<[RecordedName]>, ReplayProblem> {
+    let Ok(catalog) = toml::from_str::<CorpusCatalog>(CORPORA_TOML) else {
+        return Err(ReplayProblem::InvalidCorpusCatalog);
+    };
+    if catalog.corpora.is_empty() {
+        return Err(ReplayProblem::InvalidCorpusCatalog);
+    }
+    let mut seen = BTreeSet::new();
+    let mut names = Vec::with_capacity(catalog.corpora.len());
+    for entry in catalog.corpora {
+        let trimmed = entry.name.trim();
+        if trimmed.is_empty() || trimmed != entry.name || trimmed.contains('/') {
+            return Err(ReplayProblem::InvalidCorpusCatalog);
+        }
+        if !seen.insert(entry.name.clone()) {
+            return Err(ReplayProblem::InvalidCorpusCatalog);
+        }
+        names.push(RecordedName(entry.name.into()));
+    }
+    Ok(names.into_boxed_slice())
 }

@@ -138,25 +138,25 @@ _LINT_BODY = [
     _s("execute", "language", "NumberedReader::visit", "`WalkRequest`, `&dyn FileProject`, `&mut FileTree`, `&mut Symbols`, callback", "file", "tree reused per worker; source bytes borrowed"),
     _s("language", "execute", "(callback)", "`NumberedFile { tree, fact_words, facts: &mut dyn FactSource, .. }`", "file", "borrowed for the visit"),
     _s("execute", "screen", "ScreenUseCase::contents", "`&Screens`, `&[BindingNumber]`, `&impl ScreenFile` -> `[Verdict]`", "file", "borrowed view, before the fill (M15)"),
-    _s("execute", "store", "Tables::write_filled", "`&Self::Prepared`, `RowCount` -> `Self::Filler`", "file", "owning filler"),
+    _s("execute", "store", "Tables::write_filled", "`&Self::Prepared` -> `Self::Filler`", "file", "owning filler"),
     _s("execute", "store", "Tables::filled", "`Self::Filler` -> validated slot", "file", "validated once"),
-    _s("execute", "store", "Tables::raw", "validated slot -> reader", "file", "borrow before binding"),
+    _s("execute", "store", "Tables::raw", "validated slot -> `TableColumns`", "file", "borrow before binding"),
     _s("execute", "store", "Tables::bind_words", "validated slot and deferred WordMap", "file", "first eligible snapshot"),
     _s("execute", "store", "Tables::bound", "validated slot -> table", "file", "bound handle"),
     _s("execute", "language", "FactSource::fill", "`Relation`, `&Demand`, `&mut Dictionary` (the visit's `fact_words`), `&mut dyn TableFill`", "file (per filled relation)", "the store's writer lent as the fill sink (`take`/`column`: the store's spare, no copy)"),
     _s("execute", "screen", "ScreenUseCase::checks", "`&Screens`, `&[BindingNumber]`, `&impl ScreenFile` (its `facts` lends the store's reader) -> `[Verdict]`", "file", "borrowed view over the worker's store, after the fill (M15)"),
     _s("execute", "operators", "Run::run", "`BoundPrograms::plan()`, `PlanNodeId`, `&mut FileBuffers`, `&mut impl PlanInputs`, `&mut impl Resources`", "step", "inputs answer `S::Table` handles (D2); `run` makes each reader from the buffers' store; rows made in the worker's store"),
-    _s("execute", "project", "CrossFileSink::rows", "`FileId`, `CarriedBlock`, `S::Packed` (packed by execute with `Tables::pack`)", "file (per carried block)", "packed in the worker (named point, M3)"),
+    _s("execute", "project", "CrossFileSink::carry", "`CarrySource`, worker buffers, `FileId`, lazy `CarryTable` stream -> project packs on the sending worker", "once per source stream", "packed in the worker (named point, M3)"),
     _s("execute", "project", "CrossFileSink::frontier", "`FileId`, `BindingPlace`, `RequestPlace`, `CutFrontier` (the blocks each cut rule's inputs read)", "file (per cut rule)", "borrowed for the call (execute decision 15)"),
     _s("lint (job)", "execute", "AnswerWords::read", "per-answer word reader", "file", "borrowed: answers decoded in place"),
-    _s("lint (job)", "store", "TableRead::column", "`ColumnNumber` -> a cursor of the answer rows (then `ColumnRead::at` per cell)", "file (per answer; `at` per cell)", "borrowed reader; findings leave as plain data (decoded at the end, named point)"),
+    _s("lint (job)", "store", "StoredRead::cell", "`RowNumber`, `ColumnNumber` -> `CellWord` of the answer rows", "file (per answer; `at` per cell)", "borrowed reader; findings leave as plain data (decoded at the end, named point)"),
     _s("lint (job)", "project", "ReceiveUseCase::receive", "`&mut Handover` after the last file", "shard", "borrowed handover; carried tables already packed (named point)"),
     _s("lint (job)", "execute", "ScanScratch::close", "the worker's store and dictionary end", "worker", "owned, dropped on the worker"),
 ]
 _CROSS = [
     _s("lint", "project", "CrossFileUseCase::cross_file", "`CrossFileRun`, `Handovers` -> `CrossFileAnswers`", "run", "hand-overs moved (packed tables only); answers packed"),
     _s("project (job)", "store", "(inside CrossFileUseCase::cross_file) Tables::renumber", "`PackedTable` -> `PackedTable`", "worker (per carried block)", "re-numbered once at the coordinator, read in place"),
-    _s("lint", "store", "TableRead::column", "`ColumnNumber` -> a cursor of the packed table (then `ColumnRead::at` per cell)", "run (per answer; `at` per cell)", "read in place, no store needed; words through each answer"),
+    _s("lint", "store", "StoredRead::cell", "`RowNumber`, `ColumnNumber` -> `CellWord` of the packed table", "run (per answer; `at` per cell)", "read in place, no store needed; words through each answer"),
     _s("lint", "execute", "AnswerWords::read", "`AnswerWordsRead` over each RuleAnswer::Rows.words", "run (per symbol cell)", "borrowed; copied once into the finding (decoded at the end)"),
 ]
 _CACHE_COLD = [
@@ -462,7 +462,7 @@ pub struct EdgeRefusal<V>(pub V);
 impl<V: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase> ryo_lint::RefusalPort for EdgeRefusal<V> {
     fn refusal(&self, query: ryo_ryoql::RyoQlQuery, hosted: &[ryo_relations::HostedRelation]) -> ryo_lint::Refusal {
         let request = ryo_validate::ValidateRequest { observations: Vec::new(), text: query, hosted: hosted.to_vec(), named: Vec::new() };
-        let whole = ryo_ryoql::QuerySpan { start: ryo_ryoql::ByteOffset::from(0), end: ryo_ryoql::ByteOffset::from(<&str>::from(request.text.root()).len()) };
+        let whole = ryo_ryoql::QuerySpan { start: ryo_ryoql::ByteOffset::from(0), end: ryo_ryoql::ByteOffset::from(<&str>::from(ryo_ryoql::syntax::service::root(&request.text)).len()) };
         match self.0.validate(request) {
             // build 139's edge (sdk session/entry.rs:200-203): every refusal is `Rule` (Catalog has no variant here); an
             // `UnknownKind` is spanned as build 139's SDK printed it (query/validate/schemas.rs:229-260); L87
@@ -471,7 +471,7 @@ impl<V: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase> 
                 let rendered = error.to_string();
                 let diagnostic = match error.origin {
                     ryo_ryoql::Attribution::Located(origin)
-                        if <&str>::from(origin.source_id.text()) != "<query>" || !origin.trace.sites().is_empty() =>
+                        if <&str>::from(ryo_ryoql::syntax::service::query_source_id_text(&origin.source_id)) != "<query>" || !ryo_ryoql::syntax::service::sites(&origin.trace).is_empty() =>
                     {
                         let invalid = ryo_ryoql::CheckError::Invalid { span: error.span, message: error.message };
                         ryo_ryoql::CheckError::Located { origin, error: Box::new(invalid) }
@@ -484,7 +484,7 @@ impl<V: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase> 
                 let invalid = |span| ryo_ryoql::CheckError::Invalid { span, message: reason.clone() };
                 let root = ryo_ryoql::QuerySourceId::from(ryo_ryoql::QueryView::from("<query>"));
                 let error = match origin {
-                    ryo_ryoql::Attribution::Located(origin) if origin.source_id != root || !origin.trace.sites().is_empty() =>
+                    ryo_ryoql::Attribution::Located(origin) if origin.source_id != root || !ryo_ryoql::syntax::service::sites(&origin.trace).is_empty() =>
                         ryo_ryoql::CheckError::Located { error: Box::new(invalid(span)), origin },
                     ryo_ryoql::Attribution::Located(_) | ryo_ryoql::Attribution::Unlocated => invalid(span),
                 };
@@ -739,7 +739,7 @@ pub fn l3_load(ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'stati
                linked: &[ryo_programs::LinkedLanguage]) -> ryo_programs::LoadedRules {
     let text = ryo_ryoql::RuleText::Written(ryo_ryoql::QueryText::from(rule.query.to_string()));
     let rules = [ryo_programs::RuleSource { ordinal: 0u32.into(), tables: &[], rule: id, role: ryo_plan::RuleRole::Emits, text: &text, parameters: &[], observes: &[] }];
-    let packs = [ryo_programs::PackSource { modules: rule.query.modules(), rules: &rules }];
+    let packs = [ryo_programs::PackSource { modules: ryo_ryoql::syntax::service::modules(&rule.query), rules: &rules }];
     let groups = [ryo_programs::LoadRequest { packs: &packs, hosted, languages: linked }];
     ports.load.load(ryo_lint::LoadGroups { groups: &groups }).remove(0)
 }
@@ -775,7 +775,7 @@ pub fn l5_inputs<'a>(root: &'a ryo_language::RootPath, inventory: &'a [ryo_langu
                                     inventory, observe }
 }
 pub fn l5_population(ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, programs: &ryo_programs::Programs, inputs: ryo_cross_file::ProjectInputs<'_>)
-                     -> ryo_cross_file::ProjectPopulation<<Store as ryo_table::Tables>::Packed, Kit> {
+                     -> ryo_cross_file::ProjectPopulation<<Store as ryo_table::PackTables>::Packed, Kit> {
     ports.population.project_population(programs, &[0_u32.into()], inputs)
 }
 pub fn l5_select(ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, rule: &ryo_lint::Rule, paths: &[ryo_language::FilePath]) -> Vec<ryo_lint::ListedNumber> {
@@ -816,7 +816,7 @@ pub struct JobOut { pub counters: Vec<ryo_execute::ScanCounters>, pub findings: 
 /// Open over shared preparation, scan and decode each file, receive the completed handover and close.
 pub fn l6_job(root: &ryo_language::RootPath, ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, shared: &<Ex as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Shared<'_>, share: ryo_table::WorkerShare, corpus: &dyn ryo_corpus::outbound::corpus::interface::CorpusPort,
               files: &[(ryo_relations::FileId, ryo_corpus::OwnedCorpusEntry)], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
-              observe: &WalkRepository<'_,impl CorpusPort>, population: &ryo_cross_file::ProjectPopulation<<Store as ryo_table::Tables>::Packed, Kit>, out: &mut JobOut) {
+              observe: &WalkRepository<'_,impl CorpusPort>, population: &ryo_cross_file::ProjectPopulation<<Store as ryo_table::PackTables>::Packed, Kit>, out: &mut JobOut) {
     use ryo_execute::inbound::use_cases::scan::interface::{ScanUseCase as _, ScanWorkers as _};
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
     // FIXES 29 Nov (levers.md L7, row 13's seam): the worker opens over the call's shared part; it borrows each prepared target
@@ -855,7 +855,7 @@ pub fn l6_job(root: &ryo_language::RootPath, ports: &Ports<impl CorpusPort + 'st
 pub fn l6_workers(bindings: &[ryo_execute::ScanBinding], root: &ryo_language::RootPath, ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, programs: &ryo_programs::Programs, requirements: &ryo_screen::ScreenRequirements, linked: &[ryo_programs::LinkedLanguage], offers: &[ScreenOffer],
                   hosts: &RequestHosts, paths: &[ryo_language::FilePath], corpus: &dyn ryo_corpus::outbound::corpus::interface::CorpusPort,
                   shards: &[Vec<(ryo_relations::FileId, ryo_corpus::OwnedCorpusEntry)>], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
-                  observe: &WalkRepository<'_,impl CorpusPort>, population: &ryo_cross_file::ProjectPopulation<<Store as ryo_table::Tables>::Packed, Kit>) -> Vec<JobOut> {
+                  observe: &WalkRepository<'_,impl CorpusPort>, population: &ryo_cross_file::ProjectPopulation<<Store as ryo_table::PackTables>::Packed, Kit>) -> Vec<JobOut> {
     let connections = ports.languages.connections();
     let screens: Vec<ryo_screen::ScreenLanguage<'_>> = offers.iter().zip(connections.iter()).enumerate().map(|(n, (offer, connection))| l4_screen_language(offer, connection, ryo_language::LanguageNumber::from(u32::try_from(n).unwrap_or_default()))).collect();
     let languages: Vec<ryo_execute::ScanLanguage<'_>> = connections.iter().zip(linked).zip(&screens)
@@ -868,7 +868,7 @@ pub fn l6_workers(bindings: &[ryo_execute::ScanBinding], root: &ryo_language::Ro
         language: u32::try_from(i).unwrap().into(), reasons: c.walk().unknown_reasons(),
     }).collect();
     let mut outs: Vec<JobOut> = shards.iter()
-        .map(|_| JobOut { counters: Vec::new(), findings: Vec::new(), handover: ryo_cross_file::Handover::new(programs.symbols(), ryo_execute::AbsentWord::Missing, &vocabs) }).collect();
+        .map(|_| JobOut { counters: Vec::new(), findings: Vec::new(), handover: ryo_cross_file::Handover::new(ryo_programs::load::service::symbols(programs), ryo_execute::AbsentWord::Missing, &vocabs) }).collect();
     let workers = ryo_table::Count::from(outs.len());
     let languages = &languages;
     let sources = &sources;
@@ -892,7 +892,7 @@ pub fn l6_workers(bindings: &[ryo_execute::ScanBinding], root: &ryo_language::Ro
 
 /// step 7: the cross-file run over the jobs' hand-overs; its answers are read in place, packed
 pub fn l7_cross_file(registered_work: ryo_table::Count, bindings: &[ryo_execute::ScanBinding], ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, programs: &ryo_programs::Programs, inputs: ryo_cross_file::ProjectInputs<'_>, paths: &[ryo_language::FilePath],
-                     hosts: &RequestHosts, versions: &[ryo_corpus::FileVersion], outs: Vec<JobOut>, rule: &ryo_plan::RuleId, closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) -> Vec<ryo_lint::Finding> {
+                     hosts: &RequestHosts, versions: &[ryo_corpus::FileVersion], outs: Vec<JobOut>, rule: &ryo_plan::RuleId, closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::PackTables>::Packed>) -> Vec<ryo_lint::Finding> {
     use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
     use ryo_table::StoredRead as _;
     let handovers: Vec<ryo_cross_file::Handover<Store>> = outs.into_iter().map(|out| out.handover).collect();
@@ -919,6 +919,14 @@ pub fn l7_cross_file(registered_work: ryo_table::Count, bindings: &[ryo_execute:
         }
     }
     findings
+}
+
+/// Submit a source's crossings in the evaluator's order while each retained slice is borrowed.
+pub fn carry_source<'t, S: ryo_table::Tables>(sink: &mut impl ryo_execute::CrossFileSink<S>,
+    source: ryo_execute::CarrySource<'_>, buffers: &mut ryo_operators::FileBuffers<S>,
+    file: ryo_relations::FileId, tables: impl IntoIterator<Item = ryo_execute::CarryTable<'t, S::Table>>)
+    -> Result<(), ryo_table::TableError> where S::Table: 't {
+    sink.carry(source, buffers, file, tables)
 }
 
 /// The cutting worker publishes its file's frontier before the coordinator receives the handover.
@@ -999,7 +1007,7 @@ pub fn l9_rows_report(headings: Vec<Vec<ryo_lint::Heading>>, findings: Vec<ryo_l
 }
 
 /// lint's whole body for one request, cold: steps 1 to 9 (paths a and b; path c inside `Linter::lint`)
-pub fn b_cold(ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, root: &ryo_language::RootPath, id: &ryo_plan::RuleId, rule: &ryo_lint::Rule, inputs: &ryo_lint::ScopeInputs, versions: &[ryo_corpus::FileVersion], closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>, mut encode: impl FnMut(&[ryo_lint::Finding]) -> ryo_cache::KeptScope) -> Vec<ryo_lint::Finding> {
+pub fn b_cold(ports: &Ports<impl CorpusPort + 'static, impl CorpusPort + 'static>, root: &ryo_language::RootPath, id: &ryo_plan::RuleId, rule: &ryo_lint::Rule, inputs: &ryo_lint::ScopeInputs, versions: &[ryo_corpus::FileVersion], closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::PackTables>::Packed>, mut encode: impl FnMut(&[ryo_lint::Finding]) -> ryo_cache::KeptScope) -> Vec<ryo_lint::Finding> {
     let mut call = got(ports.kept_run.lookup());
     let _lookup = call.scope(0_u32.into(), inputs);
     let (corpus, paths) = l1_corpus(ports, root);
@@ -1103,9 +1111,9 @@ pub fn sdk_memory() -> Arc<dyn ryo_lint::KeptRunPort> {
 
 // ---------------------------------------------------------------- execute's body for one file (inside `scan`)
 /// execute's per-file view: the screen's `ScreenFile` and the operators' `PlanInputs` and `Resources`, over the worker's store
-pub struct FileView<'w> {
+pub struct FileView<'w, R> {
     pub dictionary: &'w ryo_symbols::Dictionary,
-    pub facts: ryo_store::WorkerReader<'w, Pool, Kit>,   // PICKS 29 Nov (operators 5.10): made by the buffers (`FileBuffers::read`), borrowing the table
+    pub facts: R, // the validated slot's original provider columns
     pub tree: &'w ryo_tree::FileTree,
     pub tables: &'w [ryo_store::WorkerTable<Pool, Kit>],
     pub source: &'w [u8],
@@ -1113,9 +1121,9 @@ pub struct FileView<'w> {
 }
 /// the operators' resources for the open file: its path and bytes, and the worker's dictionary layer
 pub struct FileResources<'w> { pub source: &'w [u8], pub path: &'w str, pub words: &'w mut ryo_symbols::Dictionary }
-impl ryo_screen::ScreenFile for FileView<'_> {
+impl<R: ryo_table::TableColumns + Copy> ryo_screen::ScreenFile for FileView<'_, R> {
     type Tree = ryo_tree::FileTree;
-    type Reader<'r> = ryo_store::WorkerReader<'r, Pool, Kit> where Self: 'r;
+    type Reader<'r> = R where Self: 'r;
     fn field_words(&self) -> &[ryo_table::CellWord] { &[] }
     fn projection_domain(&self, _: ryo_plan::BindingNumber, _: ryo_operators::FrontierPlace) -> ryo_screen::DomainDemand { ryo_screen::DomainDemand::Unneeded }
     fn find(&self, text: ryo_symbols::TextBytes<'_>) -> ryo_symbols::TextLookup { ryo_symbols::Lookup::find(self.dictionary, text) }
@@ -1171,7 +1179,7 @@ impl ryo_operators::Resources for FileResources<'_> {
     type Render<'a> = ProbeRenderer where Self: 'a;
     fn renderer(&mut self) -> ProbeRenderer { ProbeRenderer }
     fn capture_path(&self, _: ryo_table::CellWord) -> Result<ryo_operators::CapturePath, ryo_operators::OperatorFault> {
-        Ok(ryo_operators::CapturePath::new(std::path::Path::new(self.path).into()))
+        Ok(ryo_operators::run::service::capture_path(std::path::Path::new(self.path).into()))
     }
     fn absent_word(&self) -> ryo_symbols::TextId { 0_u32.into() }
     fn path(&self, _cell: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> { ryo_symbols::TextBytes::from(self.path.as_bytes()) }
@@ -1189,7 +1197,7 @@ pub fn x_prepare(programs: &ryo_programs::Programs, connection: &ryo_language::L
     let prepare = Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), Default::default(), Default::default(), kit());
     let bind = Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), ryo_relations::CatalogService::default(), kit());
     use ryo_symbols::Intern as _;
-    let mut words = ryo_symbols::intern::service::seeded(programs.symbols());
+    let mut words = ryo_symbols::intern::service::seeded(ryo_programs::load::service::symbols(programs));
     for unknown in connection.walk().unknown_reasons() {
         let reason: &str = unknown.text.into();
         let display = format!("unknown: {reason}");
@@ -1206,7 +1214,7 @@ pub fn x_prepare(programs: &ryo_programs::Programs, connection: &ryo_language::L
     let language = l4_screen_language(offer, connection, ryo_language::LanguageNumber::from(0));
     let requirements = ryo_screen::ScreenRequirements::default();
     let screens = prepare.prepare_screens(programs, &requirements, &bound, rules, ryo_screen::ScreenTarget::Claimed(&language), &mut words);
-    (bound, screens, words.freeze(), active)
+    (bound, screens, ryo_symbols::intern::service::freeze(words), active)
 }
 
 /// A worker borrows prepared data, evaluates the two screens and fills directly into its store.
@@ -1220,7 +1228,7 @@ pub fn x_scan_body(stores: &Stores, connection: &ryo_language::LanguageConnectio
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let run = RunS::new(Kn::new(Cmp::new(kit()), kit()), ryo_operators::stops::service::StopsService::new(kit()), kit());
     let mut buffers: ryo_operators::FileBuffers<Store> = ryo_operators::run::service::open(stores, share);
-    let mut words = base.layer();
+    let mut words = ryo_symbols::intern::service::layer(base);
     let mut reader = ryo_language::WalkEngine::open(connection.walk());
     let mut tree = ryo_tree::FileTree::default();
     let mut symbols = <ryo_language::Symbols as Default>::default();
@@ -1228,32 +1236,32 @@ pub fn x_scan_body(stores: &Stores, connection: &ryo_language::LanguageConnectio
     let request = ryo_language::WalkRequest { path: "a.py".into(), file: ryo_relations::FileId::from(0), source: source,
                                               naming: ryo_language::LanguageNaming::Detected, notes: ryo_language::NoteRequest::Wanted,
                                               fields: ryo_language::FieldRequest::Wanted };
-    let prepared = buffers.prepare(shape);
+    let prepared = ryo_operators::run::service::prepare(&mut buffers, shape);
     let mut on_file = |file: ryo_language::NumberedFile<'_>, _symbols: &mut ryo_language::Symbols| {
         let mut verdicts = vec![ryo_screen::Verdict::Run; active.len()];
         let mut scratch = ryo_screen::ScreenScratch::default();
-        let emit = bound.emit(ryo_plan::BindingNumber(0_usize.into()));
-        let mut writer = buffers.write_filled(&prepared, ryo_table::RowCount::from(0));
+        let emit = ryo_programs::bind::service::emit(bound, ryo_plan::BindingNumber(0_usize.into()));
+        let mut writer = ryo_operators::run::service::write_filled(&mut buffers, &prepared);
         // the contents screen before the fill (M15), over the tree alone
         let unfilled: [ryo_store::WorkerTable<Pool, Kit>; 0] = [];
-        let empty = buffers.write(&prepared, ryo_table::RowCount::from(0)).finish();
-        let before = FileView { dictionary: &words, facts: buffers.read(&empty), tree: file.tree, tables: &unfilled, source: <&[u8]>::from(version.bytes.bytes()), path: "a.py" };
+        let empty = ryo_operators::run::service::write(&mut buffers, &prepared, ryo_table::RowCount::from(0)).finish();
+        let before = FileView { dictionary: &words, facts: ryo_operators::run::service::read(&mut buffers, &empty), tree: file.tree, tables: &unfilled, source: <&[u8]>::from(version.bytes.bytes()), path: "a.py" };
         screen.contents(&screens, &active, &before, &mut scratch, &mut verdicts);
         // the language fills into the store's writer, numbering the file's words in its own words (the visit's `fact_words`)
         let _answer = file.facts.fill(relation, &ryo_operators::Demand::Exists, file.fact_words, &mut writer);
-        let slot = got(buffers.filled(writer));
+        let slot = got(ryo_operators::run::service::filled(&mut buffers, writer));
         let tables = [];
         // the checks screen after it, reading the file's facts in place through readers of the worker's store, which `FileBuffers`
         // owns; the operators' inputs are handles (D2), so `run` takes the buffers mutably with no reader of their store alive
-        let facts = buffers.raw(&slot);
+        let facts = ryo_operators::run::service::raw(&buffers, &slot);
         let view = FileView { dictionary: &words, facts, tree: file.tree, tables: &tables, source: <&[u8]>::from(version.bytes.bytes()), path: "a.py" };
         screen.checks(&screens, &active, &view, &mut scratch, &mut verdicts);
         if verdicts.iter().all(|verdict| *verdict != ryo_screen::Verdict::Run) { return; }
-        buffers.bind_words(&slot, || make_map(file.fact_words, &mut words));
-        let tables = [buffers.bound(&slot)];
+        ryo_operators::run::service::bind_words(&mut buffers, &slot, || make_map(file.fact_words, &mut words));
+        let tables = [ryo_operators::run::service::bound(&buffers, &slot)];
         let mut inputs = FileInputs { tree: file.tree, tables: &tables };
         let mut resources = FileResources { source: <&[u8]>::from(version.bytes.bytes()), path: "a.py", words: &mut words };
-        let _ran = run.run(bound.plan(), emit.node, &mut buffers, &mut inputs, &mut resources);
+        let _ran = run.run(ryo_programs::bind::service::plan(bound), emit.node, &mut buffers, &mut inputs, &mut resources);
     };
     got(ryo_language::NumberedReader::visit(&mut *reader, request, ryo_language::RelationNeeds(&[]), &[], observe, &mut tree,
                                             &mut symbols, &mut on_file));

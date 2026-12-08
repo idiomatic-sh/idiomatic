@@ -95,8 +95,12 @@ pub struct ryo_store::domain::column_pool::types::PoolColumns  [derives: Debug, 
 pub fn ryo_store::domain::column_pool::types::PoolColumns::with_capacity(ryo_table::Count) -> Self
 pub fn ryo_store::domain::column_pool::types::PoolColumns::take_from(&mut self, &mut Self, ryo_table::RowCount, ryo_table::Count)
 pub struct ryo_store::Store<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::Tables for ryo_store::Store<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::PackTables for ryo_store::Store<P, I>
 pub type ryo_store::Store::Table = ryo_store::WorkerTable<P, I>
+pub type ryo_store::Store::Packed = ryo_store::PackedTable
+pub fn ryo_store::Store::columns<'t>(&self, &'t ryo_store::WorkerTable<P, I>) -> impl ryo_table::TableColumns + Copy + 't + use<'t, P, I> where Self: 't
+pub fn ryo_store::Store::pack(&mut self, &ryo_store::WorkerTable<P, I>, ryo_table::CellWord, impl IntoIterator<Item = ryo_table::PackedColumn, IntoIter: ExactSizeIterator>) -> Result<ryo_store::PackedTable, ryo_table::TableError>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::Tables for ryo_store::Store<P, I>
 pub type ryo_store::Store::Prepared = ryo_store::PreparedShape
 pub type ryo_store::Store::Reader<'t> = ryo_store::WorkerReader<'t, P, I> where Self: 't
 pub type ryo_store::Store::Writer = ryo_store::WorkerWriter<P, I>
@@ -109,20 +113,17 @@ pub fn ryo_store::Store::prepare(&mut self, &ryo_table::Shape) -> ryo_store::Pre
 pub fn ryo_store::Store::read<'t>(&self, &'t ryo_store::WorkerTable<P, I>) -> ryo_store::WorkerReader<'t, P, I> where Self: 't
 pub fn ryo_store::Store::release(&mut self, ryo_store::WorkerTable<P, I>)
 pub fn ryo_store::Store::write(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerWriter<P, I>
-pub fn ryo_store::Store::write_prefix(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount, ryo_table::Count) -> ryo_store::WorkerWriter<P, I>
+pub fn ryo_store::Store::write_prefix(&mut self, &ryo_store::PreparedShape, &impl ryo_table::StoredRead) -> ryo_store::WorkerWriter<P, I>
 pub fn ryo_store::Store::write_retained(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerWriter<P, I>
-pub fn ryo_store::Store::write_filled(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerFiller<P, I>
+pub fn ryo_store::Store::write_filled(&mut self, &ryo_store::PreparedShape) -> ryo_store::WorkerFiller<P, I>
 pub fn ryo_store::Store::filled(&mut self, ryo_store::WorkerFiller<P, I>) -> Result<ryo_store::ValidatedFill<P, I>, ryo_table::TableError>
-pub fn ryo_store::Store::raw<'t>(&self, &'t ryo_store::ValidatedFill<P, I>) -> ryo_store::WorkerReader<'t, P, I> where Self: 't
+pub fn ryo_store::Store::raw<'t>(&self, &'t ryo_store::ValidatedFill<P, I>) -> impl ryo_table::TableColumns + Copy + 't + use<'t, P, I> where Self: 't
 pub fn ryo_store::Store::bind_words(&mut self, &ryo_store::ValidatedFill<P, I>, impl FnOnce() -> ryo_table::WordMap)
 pub fn ryo_store::Store::bound(&self, &ryo_store::ValidatedFill<P, I>) -> ryo_store::WorkerTable<P, I>
 pub struct ryo_store::PreparedShape  [derives: Debug]
-pub type ryo_store::Store::Packed = ryo_store::PackedTable
-pub fn ryo_store::Store::pack<N: ryo_table::CarryNumbers>(&mut self, &ryo_store::WorkerTable<P, I>, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<ryo_store::PackedTable, ryo_table::TableError>
 pub fn ryo_store::Store::renumber(&mut self, ryo_store::PackedTable, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> ryo_store::PackedTable
 pub fn ryo_store::Store::population(&mut self, &ryo_store::PreparedShape, &[&ryo_store::PackedTable]) -> Result<ryo_store::WorkerTable<P, I>, ryo_table::TableError>
 pub fn ryo_store::Store::same_rows(&self, &ryo_store::WorkerTable<P, I>, &ryo_store::WorkerTable<P, I>) -> ryo_table::PopulationEquality
-pub fn ryo_store::Store::cells(&self, &ryo_store::WorkerTable<P, I>) -> ryo_table::Count
 pub fn ryo_store::Store::each_key(&self, &ryo_store::WorkerTable<P, I>, ryo_table::ColumnNumber) -> ryo_store::DistinctKeys
 pub type ryo_store::Store::DistinctKeys = ryo_store::DistinctKeys
 pub struct ryo_store::DistinctKeys
@@ -140,10 +141,10 @@ pub struct ryo_store::WorkerPieces<'t, P: ryo_store::domain::column_pool::interf
 impl<'t, P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::iter::Iterator for ryo_store::WorkerPieces<'t, P, I>
 pub type ryo_store::WorkerPieces::Item = ryo_store::WorkerReader<'t, P, I>
 pub struct ryo_store::AnswerRowsWriter  [derives: Debug]
-impl ryo_table::TableWrite for ryo_store::AnswerRowsWriter
-pub type ryo_store::AnswerRowsWriter::Table = ryo_store::AnswerRows
 impl ryo_table::AnswerWrite for ryo_store::AnswerRowsWriter
+pub type ryo_store::AnswerRowsWriter::Table = ryo_store::AnswerRows
 pub fn ryo_store::AnswerRowsWriter::answer(&mut self, Box<[ryo_table::CellWord]>, ryo_table::AnswerLocation)
+pub fn ryo_store::AnswerRowsWriter::finish(self) -> Self::Table
 pub struct ryo_store::PackedTable  [derives: Debug]
 pub struct ryo_store::AnswerRows  [derives: Debug]
 impl ryo_table::StoredRead for ryo_store::AnswerRows
@@ -159,11 +160,12 @@ pub struct ryo_store::WorkerReader<'t, P: ryo_store::domain::column_pool::interf
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::WorkerReader<'_, P, I>  [hand-written]
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::StoredRead for ryo_store::WorkerReader<'_, P, I>
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableRead for ryo_store::WorkerReader<'_, P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableColumns for ryo_store::WorkerReader<'_, P, I>
 pub type ryo_store::WorkerReader::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c
 pub fn ryo_store::WorkerReader::width(&self) -> ryo_table::Count
 pub fn ryo_store::WorkerReader::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord
 pub fn ryo_store::WorkerReader::column(&self, ryo_table::ColumnNumber) -> ryo_store::WorkerColumn<'_>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableRead for ryo_store::WorkerReader<'_, P, I>
 pub fn ryo_store::WorkerReader::find(&self, ryo_table::ColumnNumber, ryo_table::CellWord, impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit) -> ryo_table::RowHit
 pub fn ryo_store::WorkerReader::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind
 pub fn ryo_store::WorkerReader::matching(&self, ryo_table::ColumnNumber, ryo_table::CellWord, &mut Vec<ryo_table::RowNumber>)
@@ -177,10 +179,10 @@ impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I> core::ops::dro
 pub fn ryo_store::WorkerWriter::drop(&mut self)
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableWrite for ryo_store::WorkerWriter<P, I>
 pub type ryo_store::WorkerWriter::Table = ryo_store::WorkerTable<P, I>
-pub fn ryo_store::WorkerWriter::append(&mut self, &impl ryo_table::TableRead)
+pub fn ryo_store::WorkerWriter::append(&mut self, &impl ryo_table::TableColumns)
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_store::WorkerWriter::finish(self) -> ryo_store::WorkerTable<P, I>
-pub fn ryo_store::WorkerWriter::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
+pub fn ryo_store::WorkerWriter::gather(&mut self, &impl ryo_table::TableColumns, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
 pub fn ryo_store::WorkerWriter::row(&mut self, &[ryo_table::CellWord])
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableFill for ryo_store::WorkerWriter<P, I>
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)

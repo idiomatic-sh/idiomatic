@@ -378,10 +378,11 @@ def expand_templates(c, n, b):
             for suffix in ("", "Row", "Column"): out.append((n, f"pub use ryo_relations::{mod}::{item}{suffix}"))
         return out
     if "Rows<Row> for every row type of the catalog" in b:
-        rows = " + ".join(f"Rows<ryo_relations::{mod}::{item}Row>" for mod, item in RELATIONS)
+        rows = " + ".join(f"ryo_relations::Rows<ryo_relations::{mod}::{item}Row>" for mod, item in RELATIONS)
         return [(n, b.replace("Rows<Row> for every row type of the catalog", rows))]
     if "Fillers::<relation>" in b:
-        return [(n, b.replace("<relation>", mod).replace("Rows<Row>", f"Rows<ryo_relations::{mod}::{item}Row>"))
+        return [(n, re.sub(r"\b(?:ryo_relations::)?Rows<Row>", f"ryo_relations::Rows<ryo_relations::{mod}::{item}Row>",
+                           b.replace("<relation>", mod)))
                 for mod, item in RELATIONS if "form Filled" in schemas.item_macro(mod)]
     if not re.search(r"<module>|<Relation>|<relation>|<Variant>|<Column>", b): return [(n, b)]
     out = []
@@ -709,10 +710,10 @@ def standin_value(c, ret, mod):
         if it: return f"core::iter::empty::<{it.group(1)}>()"
         it = re.match(r"^IntoIterator<Item\s*=\s*(.*)>$", b)
         if it: return f"core::iter::empty::<{it.group(1)}>()"
-    traits = [b for b in bounds if not b.startswith("'") and b not in ("Send", "Sync", "Copy", "Clone")]
+    traits = [b for b in bounds if not b.startswith(("'", "use<")) and b not in ("Send", "Sync", "Copy", "Clone")]
     c.hidden += 1
     name = f"StandIn{c.hidden}"
-    c.standins.append((mod, name, traits))
+    c.standins.append((mod, name, traits, "Copy" in bounds))
     return name
 
 def emit_trait(c, d):
@@ -878,6 +879,18 @@ def emit_inherent(c, d):
             lines.append(f"const _: fn() = || {{ let _ = {d.name}::{name}; }};")
     return "\n".join(lines)
 
+def concrete_captures(match, gen):
+    # Self is a type parameter on a trait and an alias on its concrete implementor.
+    names = []
+    for name in split_top(match[1]):
+        if name.strip() == "Self":
+            names.extend(p.removeprefix("const ") for p in gen_names(gen))
+        else:
+            names.append(name.strip())
+    names = sorted(dict.fromkeys(names), key=lambda name: not name.startswith("'"))
+    return "use<" + ", ".join(names) + ">"
+
+
 def impl_method_code(c, im, m, mod):
     return f"    {sig(m, pub=False)} {body_for(c, m.ret, mod)}"
 
@@ -926,7 +939,7 @@ def emit_impl(c, im):
                 if m.name not in listed:
                     text = f"    {sig(rewrite_method(c, m), pub=False)} {body_for(c, rewrite_ret(c, m.ret), im.mod)}"
                     for p_, a_ in subst.items(): text = re.sub(rf"\b{p_}\b", a_, text)
-                    lines.append(text)
+                    lines.append(re.sub(r"use<([^<>]*)>", lambda match: concrete_captures(match, im.gen), text))
             for name, ty in td.consts:
                 if name not in {n for n, *_ in im.consts}:
                     lines.append(f"    const {name}: {rewrite(c, ty)} = {synth(c, ty)};")
@@ -1024,8 +1037,9 @@ def reexported(lib, base):
         return (BYLIB[tl], d) if d else None
     return None
 
-def emit_standin(c, mod, name, traits):
-    lines = [f"#[derive(Clone, Debug)]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `instrumentation::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
+def emit_standin(c, mod, name, traits, copy):
+    derives = "Clone, Copy, Debug" if copy else "Clone, Debug"
+    lines = [f"#[derive({derives})]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `instrumentation::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
     for t in traits:
         td = trait_def(c, t)
         impl_trait = t
@@ -1049,7 +1063,7 @@ def emit_standin(c, mod, name, traits):
                           "    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}"])
         if td is not None:
             for an, gen, bounds, where in td.assoc:
-                rhs = bindings.get(an, assoc_standin(c, bounds))
+                rhs = bindings[an] if an in bindings else assoc_standin(c, mod, bounds)
                 lines.append(f"    type {an}{gen} = {rhs}{' where ' + where if where else ''};")
             for cn, ty in td.consts:
                 lines.append(f"    const {cn}: {rewrite(c, ty)} = {synth(c, rewrite(c, ty))};")
@@ -1067,11 +1081,18 @@ def emit_standin(c, mod, name, traits):
         lines.append("}")
     return "\n".join(lines)
 
-def assoc_standin(c, bounds):
+def assoc_standin(c, mod, bounds):
     bs = [b.strip() for b in split_top(bounds, "+")] if bounds else []
     for b in bs:
         it = re.match(r"^(?:core::iter::)?Iterator<Item\s*=\s*(.*)>$", b)
         if it: return f"core::iter::Empty<{it.group(1)}>"
+    for bound in bs:
+        definition = trait_def(c, bound) if re.match(PATH_RE, bound) else None
+        if definition is not None:
+            contract = "impl " + bounds
+            if "Copy" in split_top(definition.bounds, "+") and "Copy" not in bs:
+                contract += " + Copy"
+            return standin_value(c, contract, mod)
     return "()"
 
 # ------------------------------------------------------------------ module tree and files
@@ -1138,8 +1159,8 @@ def build(crates):
             c.modcode[tuple(mod)].append(rewrite(c, f"{vis(pr)}const {name}: {ty} = {synth(c, ty)};"))
         i = 0
         while i < len(c.standins):
-            mod, name, traits = c.standins[i]
-            c.modcode[tuple(mod)].append(rewrite(c, emit_standin(c, mod, name, traits)))
+            mod, name, traits, copy = c.standins[i]
+            c.modcode[tuple(mod)].append(rewrite(c, emit_standin(c, mod, name, traits, copy)))
             i += 1
         for mod in c.stand_in_fn:
             c.modcode[mod].append("fn stand_in<T>() -> T { todo!() }")
@@ -1292,8 +1313,10 @@ def write(crates):
         fit = fit_text(c)
         deps = [dep_line(d) for d in c.deps]
         deps += [f"{e} = {EXTERNAL[e]}" for e in sorted(c.external)]
+        # The project fit imports a sibling Rust module. Cargo must run fit.rs as its only target.
+        project_fit = 'autotests = false\n\n[[test]]\nname = "fit"\npath = "tests/fit.rs"\n' if c.folder == "application/project" else ""
         open(os.path.join(cdir, "Cargo.toml"), "w").write(
-            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
+            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n{project_fit}\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
         mods = set(c.modcode) | set(c.mods)
         allmods = set()
         for m in mods:
@@ -1318,6 +1341,8 @@ def write(crates):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
         write_fit(c, cdir, fit)
+        if c.folder == "application/project" and re.search(r"^mod worker_transfer;", fit, re.M):
+            shutil.copyfile(Path(ROOT, c.folder, "tests/worker_transfer.rs"), Path(cdir, "tests/worker_transfer.rs"))
     members.append(write_probe(crates))
     open(os.path.join(OUT, "Cargo.toml"), "w").write(
         '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
@@ -1567,7 +1592,7 @@ fn per_file<'s>(ex: &'s Ex, rv: &Rv, files: Vec<ryo_execute::ScanFile<'_>>, scra
     }
     rv.receive(handover);
 }
-fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_file::Handovers<Store>, closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) {
+fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_file::Handovers<Store>, closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::PackTables>::Packed>) {
     use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
     let _answers = cf.cross_file(run, handovers, closed);
 }
@@ -1576,7 +1601,7 @@ fn the_composition_type_checks() {
     let _wire: fn(registration::RegisteredProviders<ScanEnv>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
     let _per_file: for<'s> fn(&'s Ex, &Rv, Vec<ryo_execute::ScanFile<'_>>, &mut ryo_execute::ScanScratch<'s, Store, ryo_tree::LocateService<Kit>>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>, fn(ryo_execute::ScanCounters), fn(ryo_execute::ScanError)) = per_file;
-    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>, &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) = cross;
+    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>, &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::PackTables>::Packed>) = cross;
     lint::<Lint>();
     load::<Ld>();
     lower::<Lw>();

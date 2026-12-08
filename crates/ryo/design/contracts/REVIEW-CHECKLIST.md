@@ -198,7 +198,7 @@ so FileBuffers can create its private store on the worker. No other use-case or 
 worker store, takes a factory or requires a Tables-bound store parameter. Constructors and factory functions may
 receive the injected factory. This holds for every crate: the buffers own the worker's store privately and do its
 work for their
-callers (`FileBuffers::{prepare, write, read, write_answers, pack, population, release}`, see operators decision
+callers (`FileBuffers::{prepare, write, read, write_answers, population, release} and its PackTables implementation`, see operators decision
 5.10). See domain/operators/api.txt, FileBuffers::write, write_filled and write_answers for the writer, filler and
 typed answer writer.
 
@@ -299,8 +299,9 @@ upgrades.md sections 0–7 with the first move: winning revision and range, dest
 target and retained gains for each assigned crate.
 
 **F2.** Keep stored tables in place. Readers borrow, cursors are Copy, and inner loops use static dispatch.
-For an explicit transfer of owned columns, verify the receiving adapter adopts translated vectors, preserves original
-and constant columns and does not allocate per row. Check the actual crossings and allocations.
+For an explicit transfer of owned columns, verify that the receiving adapter preserves compact constant, sequence and delta encodings,
+and reuses the owned allocation when full width is required. Check decoded values, retained bytes, allocation counts
+and original-column sharing.
 
 **F3.** Allocation and crossing tests are listed wherever the crate touches hot data.
 

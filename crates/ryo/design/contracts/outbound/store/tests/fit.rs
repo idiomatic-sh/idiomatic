@@ -7,7 +7,7 @@ use instrumentation::{OutcomeName, PointName, MeasurementCount};
 use ryo_store::domain::column_pool::{interface::ColumnPool, types::PoolColumns};
 use ryo_store::{ColumnPoolService, PackedTable, PreparedShape, Store, Stores, WorkerTable};
 use ryo_table::{
-    CarryNumbers, CellKind, CellWord, ColumnNumber, Count, StoredRead,
+    PackTables, PackedColumn, CellKind, CellWord, ColumnNumber, Count, StoredRead,
     MatchedRows, RowCount, RowHit, RowNumber, Shape, StoreFactory, TableError, TableFill, TableRead, TableWrite, Tables,
     WorkerShare,
 };
@@ -97,12 +97,12 @@ fn contains_keys<P: ColumnPool, I: Instruments>(
     right: &WorkerTable<P, I>,
     keys: &[(ColumnNumber, CellWord)],
 ) -> bool {
-    let Some(&(column, key)) = keys.first() else {
+    let Some((&(column, key), remaining)) = keys.split_first() else {
         return false;
     };
     for piece in store.pieces(right, column, key) {
         let hit = piece.find(column, key, |row| {
-            if keys.iter().all(|(other, word)| piece.cell(row, *other) == *word) { RowHit::Hit } else { RowHit::Miss }
+            if remaining.iter().all(|(other, word)| piece.cell(row, *other) == *word) { RowHit::Hit } else { RowHit::Miss }
         });
         if hit == RowHit::Hit {
             return true;
@@ -145,7 +145,7 @@ fn extend<P: ColumnPool, I: Instruments>(
     value: CellWord,
 ) -> WorkerTable<P, I> {
     let reader = store.read(from);
-    let mut out = store.write_prefix(shape, reader.rows(), reader.width());
+    let mut out = store.write_prefix(shape, &reader);
     out.append(&reader);
     let mut column = TableFill::take(&mut out);
     column.extend(std::iter::repeat_n(value, usize::from(reader.rows())));
@@ -187,7 +187,7 @@ impl<P: ColumnPool> Drop for BoundWriter<P> {
 /// The edge's composition and one worker's round over the store's listed calls: open, write, pack, population, keyed
 /// reads (mirrors `let _budget = finish::PoolBudget::for_workers(shards.len());`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:194).
-fn worker_round(step: &Shape, wider: &Shape, key: CellWord, mapper: &mut impl CarryNumbers) -> Result<usize, TableError> {
+fn worker_round(step: &Shape, wider: &Shape, key: CellWord, columns: Vec<PackedColumn>) -> Result<usize, TableError> {
     let stores = Stores::new(CountingPool::default(), LocalInstruments::default());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(step);
@@ -195,7 +195,7 @@ fn worker_round(step: &Shape, wider: &Shape, key: CellWord, mapper: &mut impl Ca
     writer.row(&[key]);
     let table = writer.finish();
     let picked = select_by_key(&mut store, &prepared, &table, ColumnNumber::from(0), &[key]);
-    let packed = store.pack(&picked, key, &[ColumnNumber::from(0)], mapper)?;
+    let packed = store.pack(&picked, key, columns)?;
     let joined = carried_input(&mut store, &prepared, &[&packed])?;
     let again = p(&mut store, &prepared, &[&packed])?;
     let wider = store.prepare(wider);
@@ -209,44 +209,7 @@ fn worker_round(step: &Shape, wider: &Shape, key: CellWord, mapper: &mut impl Ca
     Ok(found + first(&reader, ColumnNumber::from(0), key) + usize::from(store.read(&distinct).rows()))
 }
 
-/// Transfer files in encounter order and resolve the source absent identity separately (frontier.rs:356,378).
-struct Transfer<'a> {
-    /// Names from the source world.
-    source: &'a [&'a str],
-    /// Destination numbers are positions in this ordered list.
-    paths: Vec<&'a str>,
-    /// Source absent word and its optional destination identity.
-    absent: (CellWord, Destination),
-}
-
-/// Destination reserved identity at pack time.
-enum Destination {
-    /// Destination has no public null mapping.
-    Missing,
-    /// The mapped public null word.
-    Known(CellWord),
-}
-
-impl CarryNumbers for Transfer<'_> {
-    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
-        let path = usize::try_from(u64::from(file)).ok().and_then(|i| self.source.get(i))
-            .ok_or(TableError::UnboundFile { file })?;
-        let index = self.paths.iter().position(|p| p == path).unwrap_or_else(|| {
-            self.paths.push(path);
-            self.paths.len() - 1
-        });
-        Ok(CellWord::from(index as u64))
-    }
-    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
-        if word != self.absent.0 { return Ok(word); }
-        match self.absent.1 {
-            Destination::Known(mapped) => Ok(mapped),
-            Destination::Missing => Err(TableError::MissingPublicNull),
-        }
-    }
-}
-
-/// Pack one File/Symbol row with a new path and absent word, then retry with its destination (frontier.rs:353–379).
+/// Adopt the caller's translated File/Symbol columns, then renumber into coordinator space.
 fn transfer<S: Tables>(store: &mut S, shape: &S::Prepared) -> Result<(), TableError> {
     let home = CellWord::from(0);
     let absent = CellWord::from(7);
@@ -254,12 +217,10 @@ fn transfer<S: Tables>(store: &mut S, shape: &S::Prepared) -> Result<(), TableEr
     writer.row(&[CellWord::from(1), absent]);
     let table = writer.finish();
     let cols = [ColumnNumber::from(0), ColumnNumber::from(1)];
-    let mut mapper = Transfer { source: &["home", "other"], paths: vec![], absent: (absent, Destination::Missing) };
-    assert!(matches!(store.pack(&table, home, &cols, &mut mapper), Err(TableError::MissingPublicNull)));
-    assert_eq!(mapper.paths, ["home", "other"]);
-    mapper.absent.1 = Destination::Known(CellWord::from(8));
-    let packed = store.pack(&table, home, &cols, &mut mapper)?;
-    assert_eq!(mapper.paths, ["home", "other"]);
+    let packed = store.pack(&table, home, vec![
+        PackedColumn::Translated(vec![CellWord::from(1)]),
+        PackedColumn::Constant(CellWord::from(8)),
+    ])?;
     assert_eq!(packed.cell(RowNumber::from(0), cols[1]), CellWord::from(8));
     let files = [ryo_table::Half::from(4u32), ryo_table::Half::from(5u32)];
     let words = [ryo_table::Half::from(9u32); 9];
@@ -288,7 +249,7 @@ fn delayed_bind<S: Tables>(store: &mut S, shape: &S::Prepared, make: impl Fn() -
     let mut slots = Vec::new();
     for file in [4_u64, 5] {
         let node = CellWord::from((file << 32) | 3);
-        let mut filler = store.write_filled(shape, RowCount::from(1));
+        let mut filler = store.write_filled(shape);
         filler.column([CellWord::from(0)].into_iter().collect());
         filler.column([node].into_iter().collect());
         slots.push((store.filled(filler)?, node));
@@ -314,7 +275,7 @@ fn delayed_bind<S: Tables>(store: &mut S, shape: &S::Prepared, make: impl Fn() -
 fn append_tails<S: Tables>(store: &mut S, wider: &S::Prepared, source: &S::Table, tails: [impl Iterator<Item = CellWord>; 2]) -> S::Table {
     let reader = store.read(source);
     assert_eq!(usize::from(reader.width()), 1);
-    let mut writer = store.write_prefix(wider, reader.rows(), reader.width());
+    let mut writer = store.write_prefix(wider, &reader);
     writer.append(&reader);
     for tail in tails {
         TableWrite::column(&mut writer, tail.collect());
@@ -324,9 +285,9 @@ fn append_tails<S: Tables>(store: &mut S, wider: &S::Prepared, source: &S::Table
     table
 }
 
-/// Compare retained inputs and charge the original saturated cost (population.rs:430-448).
-fn repeat<S: Tables>(store: &S, a: &S::Table, b: &S::Table) -> (ryo_table::PopulationEquality, Count) {
-    (store.same_rows(a, b), store.cells(a))
+/// Compare retained inputs using schema, piece order and contents (population.rs:430–442).
+fn repeat<S: Tables>(store: &S, a: &S::Table, b: &S::Table) -> ryo_table::PopulationEquality {
+    store.same_rows(a, b)
 }
 
 /// Finish typing directly into the published row (finish/answer.rs:333-337).
@@ -403,11 +364,11 @@ fn bind_cases() -> Result<(), TableError> {
         ryo_table::table::service::reserved_words(CellWord::from(9)),
     );
     delayed_bind(&mut store, &step, make)?;
-    let mut unequal = store.write_filled(&step, RowCount::from(0));
+    let mut unequal = store.write_filled(&step);
     unequal.column([].into_iter().collect());
     unequal.column([CellWord::from(1)].into_iter().collect());
     assert!(matches!(store.filled(unequal), Err(TableError::UnequalColumnLengths)));
-    let mut narrow = store.write_filled(&step, RowCount::from(1));
+    let mut narrow = store.write_filled(&step);
     narrow.column([CellWord::from(1)].into_iter().collect());
     assert!(matches!(store.filled(narrow), Err(TableError::WrongColumnCount { .. })));
     Ok(())

@@ -1,50 +1,18 @@
 //! Preserve the frozen native input batches and compare both sizes at the same stack position.
-use super::process::invoke;
-use crate::report::{checks::nanoseconds, compare_with_two_percent_scaling};
+use super::process::{Window, content, number, observe, stock_table};
+use crate::report::reference::ScalingPolicy;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
-/// Make an exclusive directory for the raw native tables and workload schedules.
+/// Create a private receipt directory for one qualification.
 ///
 /// # Errors
-/// Returns a filesystem error if the random source or fresh directory is unavailable.
+/// Returns filesystem and random device errors.
 pub fn receipt_directory() -> io::Result<PathBuf> {
-    let mut salt = [0_u8; 8];
-    File::open("/dev/urandom")?.read_exact(&mut salt)?;
-    let directory =
-        std::env::temp_dir().join(format!("ryo-growth-{:016x}", u64::from_le_bytes(salt)));
-    fs::DirBuilder::new().create(&directory)?;
-    Ok(directory)
-}
-
-/// Remove the tree structure around a terminal Divan row.
-fn content(line: &str) -> &str {
-    line.trim_start_matches([' ', '│', '╰', '├', '─'])
-}
-
-/// Read a positive stock sample count or size.
-fn number(value: Option<&str>) -> io::Result<u32> {
-    value
-        .and_then(|field| field.trim().parse().ok())
-        .filter(|n| *n > 0)
-        .ok_or_else(|| io::Error::other("expected a positive Divan count"))
-}
-
-/// One native window using the original number of resident inputs.
-#[derive(Clone, Copy)]
-struct Window<'name> {
-    /// Registered operation name.
-    name: &'name str,
-    /// Number of elements passed to the registered function.
-    size: u32,
-    /// Simultaneously prepared instances in one original native sample.
-    batch: u32,
-    /// Serial repetitions of that batch in one reported group.
-    repeats: u32,
+    super::process::receipt_directory()
 }
 
 /// Read and validate both native workloads for every signed operation.
@@ -105,146 +73,33 @@ fn inventory<'name>(
         .collect()
 }
 
-/// Keep all original raw prices, parse the mean of each serial group, and validate its provenance.
-fn observe(
-    program: &Path,
-    directory: &Path,
-    tag: &str,
-    windows: &[Window<'_>],
-    position: usize,
-) -> io::Result<Vec<Observation>> {
-    let mut schedule = String::new();
-    for item in windows {
-        writeln!(
-            &mut schedule,
-            "{}\t{}\t{}\t{}\t{position}",
-            item.name, item.size, item.batch, item.repeats
-        )
-        .map_err(io::Error::other)?;
-    }
-    schedule.push_str("end\n");
-    let path = directory.join(format!("{tag}.schedule"));
-    fs::write(&path, &schedule)?;
-    let raw = invoke(
-        program,
-        &["--stock-worker"],
-        directory,
-        tag,
-        File::open(path)?.into(),
-    )?;
-    parse(&raw, &schedule, windows)
-}
-
-/// Reject partial or misattributed observations before using original native means.
-fn parse(raw: &str, schedule: &str, windows: &[Window<'_>]) -> io::Result<Vec<Observation>> {
-    let mut blocks = raw.split("GROWTH_NATIVE\t");
-    if !blocks.next().unwrap_or_default().trim().is_empty() {
-        return Err(io::Error::other(
-            "unexpected output before native inventory",
-        ));
-    }
-    let mut values = Vec::with_capacity(windows.len());
-    for (expected, window) in schedule.lines().zip(windows) {
-        let mut lines = blocks
-            .next()
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.trim().is_empty());
-        let witnessed = lines.next();
-        let header = lines.next().unwrap_or_default();
-        let subject = content(lines.next().unwrap_or_default())
-            .split('│')
-            .next()
-            .unwrap_or_default()
-            .trim();
-        let fields: Vec<_> = content(lines.next().unwrap_or_default())
-            .split('│')
-            .map(str::trim)
-            .collect();
-        let [label, _, median, mean, samples, iters] = fields.as_slice() else {
-            return Err(io::Error::other("invalid native duration row"));
-        };
-        if witnessed != Some(expected)
-            || !header.contains("fastest")
-            || subject != window.name
-            || number(label.split_whitespace().next())? != window.size
-            || number(Some(samples))? != window.repeats
-            || Some(number(Some(iters))?) != window.batch.checked_mul(window.repeats)
-        {
-            return Err(io::Error::other(format!(
-                "mismatched native window {expected}"
-            )));
-        }
-        let mut completed = lines
-            .next()
-            .and_then(|line| line.strip_prefix("GROWTH_FINISHED\t"))
-            .unwrap_or_default()
-            .split('\t');
-        let wall = completed
-            .next()
-            .and_then(|field| field.parse::<u64>().ok())
-            .filter(|n| *n > 0)
-            .ok_or_else(|| io::Error::other("missing completed native window"))?;
-        if completed.next() != expected.rsplit('\t').next()
-            || !matches!(completed.next(), Some("17" | "33"))
-            || completed.next().is_some()
-        {
-            return Err(io::Error::other(
-                "wrong immediate native caller position or invalid stack-frame receipt",
-            ));
-        }
-        if lines.next().is_some() {
-            return Err(io::Error::other("extra native duration row"));
-        }
-        values.push(Observation {
-            median_ns: nanoseconds(median)?,
-            mean_ns: nanoseconds(mean)?,
-            mean: (*mean).to_owned(),
-            wall,
-        });
-    }
-    if blocks.next().is_some() {
-        return Err(io::Error::other("unexpected extra native window"));
-    }
-    Ok(values)
-}
-
-/// Raw native prices and bounded outer setup cost for one worker invocation of Divan.
-struct Observation {
-    /// Native per-iteration median used for a precision estimate in the pilot.
-    median_ns: f64,
-    /// Native mean used to order the 31 serial groups.
-    mean_ns: f64,
-    /// Source decimal retained for the exact 2% boundary.
-    mean: String,
-    /// Elapsed nanoseconds including untimed preparation for the pilot resource cap.
-    wall: u64,
-}
-
 /// Establish one serial repetition count per operation before qualification, common to both arms and sizes.
 fn calibrate(
     programs: [&Path; 2],
     directory: &Path,
     plan: &mut [[Window<'_>; 2]],
+    matched: usize,
     offset: usize,
 ) -> io::Result<()> {
     let windows: Vec<_> = plan.iter().flatten().copied().collect();
     let [reference, candidate] = programs;
-    let control = observe(reference, directory, "reference-pilot", &windows, offset)?;
+    let control = observe(
+        reference,
+        directory,
+        "reference-pilot",
+        windows
+            .get(..2 * matched)
+            .ok_or_else(|| io::Error::other("incomplete reference pilot"))?,
+        offset,
+    )?;
     let trial = observe(candidate, directory, "candidate-pilot", &windows, offset)?;
     let mut expected_arm_ns = 0_u64;
-    for ((pair, left), right) in plan
-        .iter_mut()
-        .zip(control.as_chunks::<2>().0)
-        .zip(trial.as_chunks::<2>().0)
-    {
+    let mut control = control.as_chunks::<2>().0.iter();
+    for (pair, right) in plan.iter_mut().zip(trial.as_chunks::<2>().0) {
+        let left = control.next().into_iter().flatten();
         let mut timed = f64::INFINITY;
         let mut wall = 0_u64;
-        for (arm, window) in left
-            .iter()
-            .zip(pair.iter())
-            .chain(right.iter().zip(pair.iter()))
-        {
+        for (arm, window) in left.zip(pair.iter()).chain(right.iter().zip(pair.iter())) {
             timed = timed.min(arm.median_ns * f64::from(window.batch));
             wall = wall.max(arm.wall.div_ceil(7));
         }
@@ -330,42 +185,116 @@ pub fn qualify(
     candidate: &Path,
     directory: &Path,
 ) -> io::Result<()> {
+    qualify_package(
+        ScalingPolicy::Limit(2),
+        names,
+        &[],
+        small,
+        [reference, candidate],
+        directory,
+    )
+}
+
+/// Compare both sizes and growth against the frozen arm and report the measured scaling.
+///
+/// # Errors
+/// Refuses incomplete observations, failed workers, and confirmed reference regressions.
+pub fn compare_reference(
+    names: &[&str],
+    small: u32,
+    reference: &Path,
+    candidate: &Path,
+    directory: &Path,
+) -> io::Result<()> {
+    qualify_package(
+        ScalingPolicy::Unregistered,
+        names,
+        &[],
+        small,
+        [reference, candidate],
+        directory,
+    )
+}
+
+/// Compare operations shared with the historical binary and report the measured scaling for all operations.
+/// The new operations have no historical timing or reference verdict.
+///
+/// # Errors
+/// Rejects duplicate registrations, incomplete data, and confirmed reference regressions.
+pub fn compare_with_new_operations(
+    comparable: &[&str],
+    new: &[&str],
+    small: u32,
+    reference: &Path,
+    candidate: &Path,
+    directory: &Path,
+) -> io::Result<()> {
+    qualify_package(
+        ScalingPolicy::Unregistered,
+        comparable,
+        new,
+        small,
+        [reference, candidate],
+        directory,
+    )
+}
+
+/// Use the frozen native batch sizes for shared operations and candidate sizes for new operations.
+fn qualify_package(
+    policy: ScalingPolicy,
+    comparable: &[&str],
+    new: &[&str],
+    small: u32,
+    [reference, candidate]: [&Path; 2],
+    directory: &Path,
+) -> io::Result<()> {
     let reference = reference.canonicalize()?;
     let candidate = candidate.canonicalize()?;
-    if names.is_empty() || reference == candidate {
+    if comparable.is_empty() || reference == candidate {
         return Err(io::Error::other(
             "expected signed operations and two distinct source binaries",
         ));
     }
-    let control = invoke(
-        &reference,
-        &["--divan-samples", "31"],
-        directory,
-        "reference-stock",
-        Stdio::null(),
-    )?;
-    let mut plan = inventory(names, small, &control)?;
-    let mut bytes = [0_u8; 14];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let names = [comparable, new].concat();
+    if names
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != names.len()
+    {
+        return Err(io::Error::other("duplicate signed operation"));
+    }
+    let frozen = stock_table(&reference, directory, "reference-stock")?;
+    let mut plan = inventory(comparable, small, &frozen)?;
+    if !new.is_empty() {
+        let current = stock_table(&candidate, directory, "candidate-stock")?;
+        plan.extend(
+            inventory(&names, small, &current)?
+                .into_iter()
+                .filter(|[row, _]| new.contains(&row.name)),
+        );
+    }
+    let mut offsets = [0_u8; 14];
+    File::open("/dev/urandom")?.read_exact(&mut offsets)?;
     calibrate(
         [&reference, &candidate],
         directory,
         &mut plan,
-        usize::from(bytes[0]) * 16,
+        comparable.len(),
+        usize::from(offsets[0]) * 16,
     )?;
-    let plan = &plan;
-    let run = |program, name: &'static str| {
+    let run = |program, tag, rows| {
         let mut pair = 0_usize;
         move |_: u32| {
-            let offset = bytes
+            let offset = offsets
                 .get(pair)
                 .ok_or_else(|| io::Error::other("too many qualification pairs"))?;
-            let tag = format!("{name}-{}", pair + 1);
             let result = arm(
                 program,
                 directory,
-                &tag,
-                plan,
+                &format!("{tag}-{}", pair + 1),
+                rows,
                 pair,
                 usize::from(*offset) * 16,
             );
@@ -373,11 +302,17 @@ pub fn qualify(
             result
         }
     };
-    compare_with_two_percent_scaling(
-        names,
+    crate::report::qualify(
+        policy,
+        [comparable, &names],
         small,
-        run(&reference, "reference"),
-        run(&candidate, "candidate"),
+        run(
+            &reference,
+            "reference",
+            plan.get(..comparable.len())
+                .ok_or_else(|| io::Error::other("missing reference operations"))?,
+        ),
+        run(&candidate, "candidate", &plan),
         &mut io::stdout(),
     )
 }

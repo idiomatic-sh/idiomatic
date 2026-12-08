@@ -1,0 +1,31 @@
+description = "The catalog of closed relation descriptors, row encoders and their borrowed-word tests."
+why = "Each registered relation owns its wire names, typed row, and an independently stated expected row. The enclosing package inventory names every relation. Cargo runs each declared proof."
+templates = [
+  { alias = "interface", template = "role", file = "interface.rs", params = { purpose = "The relation item contract." }, description = "The shared RelationsItem descriptor and row encoding interface." },
+  { alias = "entry", template = "idiomatic.arch/part-module@0.1.0", file = "{entry:dir}.rs", count = { min = 0 }, description = "The relation module wires its public row and private components." },
+  { alias = "names", template = "role", file = "{entry}/constants.rs", count = { min = 0 }, params = { purpose = "External spellings of this relation and its columns." }, description = "Own the external relation and column spellings." },
+  { alias = "row", template = "role", file = "{entry}/item.rs", count = { min = 0 }, params = { purpose = "Typed catalog row and column declarations." }, description = "Declare the row, its columns and its descriptor." },
+  { alias = "row-proof", template = "role", file = "{entry}/item_test.rs", count = { min = 0 }, params = { purpose = "Compare encoded cells with an independently declared row." }, description = "Record the borrowed contents of a real encoded row in catalog column order." },
+]
+rules = [
+  { rule = "encoded-row-proof", include = [{ placed-by = "row-proof" }], description = "Every item's unit test compares the encoded output with an independent expected row." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "entry" }], params = { case-table = "refused" }, description = "Each relation module declares its own members." },
+]
+[given]
+files.'interface.rs' = """
+//! The relation item contract.
+pub trait RelationsItem {}
+"""
+[[scenarios]]
+id = "one-entry"
+scenario = "A catalog member owns its definition, spellings and test."
+given.files.'call.rs' = "mod constants; pub mod item; #[cfg(test)] mod item_test;"
+given.files.'call/constants.rs' = 'const NAME: &str = "call";'
+given.files.'call/item.rs' = 'pub struct Call;'
+given.files.'call/item_test.rs' = 'use super::item::Call; #[test] fn row_order() { let actual = Call::words(row()); crate::cases::words(&actual, &[1, 2]); }'
+
+[[scenarios]]
+id = "unowned-role"
+scenario = "A per-relation helper with no catalog role is rejected."
+given.files.'call/helpers.rs' = 'fn repair() {}'
+then.findings = [{rule = "#closed", path = "call/helpers.rs"}]

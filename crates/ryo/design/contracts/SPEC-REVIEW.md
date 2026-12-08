@@ -171,7 +171,7 @@ versioned rule with positive and negative scenarios. A design decision grants no
 
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
-| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.2` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. Implement the three component replay checks in [the replay placement](tm-entries.md#10e-component-replays) for each service role, with its fixture-backed replay in `benches/suites/<concept>.rs`. |
+| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.6` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []`, the workspace package lists and the measured `row_lookup::service::IndexBuilder::build` placement. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. Implement the three component replay checks in [the replay placement](tm-entries.md#10e-component-replays) for each service role, with its fixture-backed replay in `benches/suites/<concept>.rs`. |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
 | domain/relations | V7 | Corrected listing |

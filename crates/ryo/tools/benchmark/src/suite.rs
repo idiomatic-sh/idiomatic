@@ -5,6 +5,7 @@ use crate::{
     case::{Preparation, ReplayCase},
     collector,
     error::{ReplayError, ReplayProblem},
+    operation::CorpusName,
     recording::{Observations, RecordingKit},
     report::checks::{OracleChecks, SampleNumber, Stage, Transcript},
 };
@@ -87,23 +88,70 @@ impl<W: Write> ReplaySuite<W> {
             writeln!(self.report.writer(), "{operation}")?;
             return Ok(());
         }
-        let capture = Capture::load(manifest.as_ref());
+        self.execute_capture::<C>(None, manifest.as_ref())
+    }
+
+    /// Discover, restore, run and check every standard corpus declared in `corpora.toml` beneath
+    /// `subject_dir`.
+    ///
+    /// Every standard corpus must supply a valid `case.toml` manifest under `subject_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns immediately if any required corpus manifest is absent under `subject_dir`, or if
+    /// writing the report fails. Individual capture and case failures are reported per corpus and
+    /// returned together by `finish`.
+    pub fn run_corpus_matrix<C>(&mut self, subject_dir: impl AsRef<Path>) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let operation: &str = C::OPERATION.into();
+        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
+            return Ok(());
+        }
+        self.selection = Selection::Matched;
+        if matches!(self.options.mode, OutputMode::List) {
+            writeln!(self.report.writer(), "{operation}")?;
+            return Ok(());
+        }
+        let manifests = Capture::corpus_manifests(subject_dir.as_ref())?;
+        for entry in manifests {
+            self.execute_capture::<C>(Some(entry.corpus), &entry.manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Load one capture manifest and execute all configured samples for it.
+    fn execute_capture<C>(
+        &mut self,
+        corpus: Option<CorpusName>,
+        manifest: &Path,
+    ) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let capture = Capture::load(manifest);
         self.report
-            .capture(C::OPERATION, &capture, self.options.samples)?;
+            .capture(C::OPERATION, corpus, &capture, self.options.samples)?;
         if let Ok(capture) = capture {
             for sample in 1..=self.options.samples.get() {
-                self.sample::<C>(&capture, SampleNumber(sample))?;
+                self.sample::<C>(corpus, &capture, SampleNumber(sample))?;
             }
         }
         Ok(())
     }
 
     /// Restore and measure one fresh sample, then report all available independent judgments.
-    fn sample<C>(&mut self, capture: &Capture, sample: SampleNumber) -> Result<(), ReplayError>
+    fn sample<C>(
+        &mut self,
+        corpus: Option<CorpusName>,
+        capture: &Capture,
+        sample: SampleNumber,
+    ) -> Result<(), ReplayError>
     where
         C: ReplayCase<RecordingKit>,
     {
-        let mut report = self.report.sample(C::OPERATION, sample);
+        let mut report = self.report.sample(C::OPERATION, corpus, sample);
         let kit = RecordingKit::for_replay();
         let restored =
             guarded(|| C::prepare(capture, kit.clone())).and_then(std::convert::identity);
@@ -162,13 +210,14 @@ impl<W: Write> ReplaySuite<W> {
         if !report.verified() {
             return Ok(());
         }
-        self.measurements(C::OPERATION, sample, capture, elapsed, &observed)
+        self.measurements(C::OPERATION, corpus, sample, capture, elapsed, &observed)
     }
 
     /// Publish the legacy pricing rows only after each requirement in this sample passes.
     fn measurements(
         &mut self,
         id: crate::operation::OperationId,
+        corpus: Option<CorpusName>,
         sample: SampleNumber,
         capture: &Capture,
         elapsed: collector::Elapsed,
@@ -182,13 +231,23 @@ impl<W: Write> ReplaySuite<W> {
                 "OPERATIONS\t{operation}\tcount={count}"
             )?;
         }
-        writeln!(
-            self.report.writer(),
-            "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
-            capture.reference().digest,
-            elapsed.wall.as_nanos(),
-            elapsed.cpu.as_nanos()
-        )?;
+        if let Some(corpus_name) = corpus {
+            writeln!(
+                self.report.writer(),
+                "REPLAY\t{operation}\tsample={sample}\tcorpus={corpus_name}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
+                capture.reference().digest,
+                elapsed.wall.as_nanos(),
+                elapsed.cpu.as_nanos()
+            )?;
+        } else {
+            writeln!(
+                self.report.writer(),
+                "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
+                capture.reference().digest,
+                elapsed.wall.as_nanos(),
+                elapsed.cpu.as_nanos()
+            )?;
+        }
         for (point, totals) in observed
             .points
             .iter()

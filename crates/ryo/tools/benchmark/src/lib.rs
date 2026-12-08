@@ -23,11 +23,12 @@ mod suite;
 #[cfg(test)]
 mod suite_test;
 
-pub use capture::Capture;
+pub use artifacts::CorpusManifest;
+pub use capture::{Capture, standard_corpora};
 pub use case::{Preparation, ReplayCase};
 pub use collector::{Elapsed, Timed, sample};
 pub use error::ReplayError;
-pub use operation::OperationId;
+pub use operation::{CorpusName, OperationId};
 pub use recording::{RecordingKit, RecordingStart, verify_snapshot};
 pub use report::checks::OracleChecks;
 pub use suite::ReplaySuite as Suite;

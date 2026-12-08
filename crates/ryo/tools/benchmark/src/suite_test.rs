@@ -318,3 +318,67 @@ fn selecting_and_listing_remain_exact_and_write_errors_are_hard() {
     let mut broken_writer = ReplaySuite::from_args(["--samples", "1"], &mut full).unwrap();
     assert!(broken_writer.run::<Scenario<LATER>>("missing").is_err());
 }
+
+fn write_valid_corpus_capture(dir: &std::path::Path) {
+    let manifest_source = "corpus_revision = \"1111111111111111111111111111111111111111\"\nengine_revision = \"2222222222222222222222222222222222222222\"\n[[files]]\npath = \"input.txt\"\nroles = [\"input\", \"expected\"]\nsha256 = \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"\n[operations]\n\"reader.decode\" = 1\n[[points]]\noperation = \"reference.read\"\npoint = \"reader.item\"\ncalls = 1\ncounts = { files_scanned = 2, files_skipped = 1 }\n";
+    std::fs::create_dir_all(dir).expect("create corpus capture directory");
+    std::fs::write(dir.join("input.txt"), b"abc").expect("write corpus input");
+    std::fs::write(Capture::manifest(dir), manifest_source).expect("write corpus manifest");
+}
+
+#[test]
+fn corpus_matrix_enforces_and_runs_all_standard_corpora() {
+    let corpora = crate::standard_corpora().expect("embedded corpora.toml");
+    assert!(!corpora.is_empty(), "corpora.toml must not be empty");
+    let root = std::env::temp_dir().join(format!("ryo-matrix-{}", std::process::id()));
+    let empty_dir = root.join("empty");
+    std::fs::create_dir_all(&empty_dir).expect("create empty subject dir");
+    let empty_err = Capture::corpus_manifests(&empty_dir).expect_err("empty subject must fail");
+    for corpus in corpora {
+        let name: &str = (*corpus).into();
+        assert!(empty_err.to_string().contains(name), "{name}");
+        let partial = root.join(format!("omit-{name}"));
+        for other in corpora.iter().filter(|entry| **entry != *corpus) {
+            write_valid_corpus_capture(&partial.join(<&str>::from(*other)));
+        }
+        let mut suite = ReplaySuite::from_args(["--samples", "1"], Vec::new()).expect("suite");
+        let err = suite
+            .run_corpus_matrix::<VerifyCapture>(&partial)
+            .expect_err("missing corpus must fail");
+        assert!(err.to_string().contains(name), "{name}: {err}");
+    }
+    let full = root.join("full");
+    for corpus in corpora {
+        write_valid_corpus_capture(&full.join(<&str>::from(*corpus)));
+    }
+    let mut listed = Vec::new();
+    let mut list_suite = ReplaySuite::from_args(["--list"], &mut listed).expect("list suite");
+    list_suite
+        .run_corpus_matrix::<VerifyCapture>(&full)
+        .expect("list");
+    list_suite.finish().expect("finish list");
+    assert_eq!(listed, b"reader.decode\n");
+    let mut output = Vec::new();
+    let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut output).expect("sample suite");
+    suite
+        .run_corpus_matrix::<VerifyCapture>(&full)
+        .expect("run matrix");
+    suite.finish().expect("pass matrix");
+    let report = str::from_utf8(&output).expect("UTF-8 report");
+    for corpus in corpora {
+        let name: &str = (*corpus).into();
+        assert!(report.contains(&format!("case corpus={name} digest=")));
+        assert!(report.contains(&format!("REPLAY\treader.decode\tsample=1\tcorpus={name}\t")));
+    }
+    let last: &str = (*corpora.last().expect("non-empty corpora")).into();
+    std::fs::write(full.join(last).join("input.txt"), b"tampered").expect("tamper last corpus");
+    let mut bad = ReplaySuite::from_args(["--samples", "1"], Vec::new()).expect("bad suite");
+    bad.run_corpus_matrix::<VerifyCapture>(&full)
+        .expect("record check");
+    let fail = bad.finish().expect_err("tampered corpus must fail");
+    assert!(
+        fail.to_string().contains(&format!("corpus={last}")),
+        "{fail}"
+    );
+    std::fs::remove_dir_all(root).expect("remove matrix test dir");
+}

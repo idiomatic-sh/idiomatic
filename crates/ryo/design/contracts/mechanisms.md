@@ -127,10 +127,9 @@ None.
 The store calls that carry build 139's mechanisms (M1, M3, M4, M47):
 
 ```rust
-/// Packs a file's carried table once per distinct registered block in the worker (M3: build 139's `World::carry`,
-/// handed the file, the cut's columns and the hand-over's numbers). The hand-over stores packed blocks.
-pub fn ryo_table::table::interface::Tables::pack<N: ryo_table::CarryNumbers>(&mut self, &Self::Table,
-        ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<Self::Packed, ryo_table::TableError>;
+/// Store one prepared block in its compact representation (M3).
+pub fn ryo_table::PackTables::pack(&mut self, &Self::Table, ryo_table::CellWord,
+        impl IntoIterator<Item = ryo_table::PackedColumn, IntoIter: ExactSizeIterator>) -> Result<Self::Packed, ryo_table::TableError>;
 /// Re-numbers a packed block's files and words into the coordinator's numbering, once per block (M4: build 139's
 /// `CarriedBlock::receive`).
 pub fn ryo_table::table::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>,
@@ -233,7 +232,7 @@ kept row typed once by <code>typed</code> (<code>F/answer.rs:293-340</code>) and
 while the tree is lent (<code>:199-230</code>)</td>
 <td>one store table per rule per file, <code>RuleAnswer::Rows { table: S::Table }</code> with two Number columns for
 line and column (execute/api.txt:67; execute decision 5, execute/sheet.md:823); lint packs it with
-<code>Tables::pack</code> (execute/api.txt:140)</td>
+<code>Tables::pack</code> (historical execute/api.txt:140)</td>
 <td>REVERT</td>
 <td>the store owns build 139's packed answer rows: <code>Tables::Answers</code> (the store's <code>AnswerRows</code>),
 written once per kept row per rule per file through <code>Tables::write_answers</code>; execute types each kept row and
@@ -265,11 +264,10 @@ only (it may not import the run's texts; store decision 9); symbols keeps no ans
 columns <code>Words::Constant(NULL)</code>, an all-home File column constant, fixed columns <code>Words::pack</code> by
 width, File/Node/Symbol cells re-numbered into the worker world's run; held as <code>Rc&lt;Block&gt;</code> in
 <code>FileFrontier</code> (<code>:186-199</code>)</td>
-<td><code>CrossFileSink::rows</code> keeps the file's table unpacked in the worker's store until <code>receive</code>
-packs it with <code>Tables::pack</code> (project/api.txt:58-59, :52; table/api.txt:68)</td>
+<td>Prior proposal: <code>CrossFileSink::rows</code> keeps the file's table unpacked in the worker's store until <code>receive</code>
+packs it using the former <code>Tables::pack</code> (historical project/api.txt:58-59, :52; table/api.txt:68)</td>
 <td>REVERT</td>
-<td>Pack once per file and distinct registered block; FileHandover::numbers lends the mapper during pack. Publish
-rows(file, block, packed) once. After its blocks publish one frontier per enabled cut rule and request/binding. Share
+<td>Pack once per file and distinct registered block; CrossFileSink::carry lends one stream per source. One WorkerTransfer binds its mapper and store and translates each yielded block. Publish before advancing; a refusal preserves earlier blocks and leaves the tail unpolled. After its blocks publish one frontier per enabled cut rule and request/binding. Share
 only equivalent projections (application/execute/brief.md §5). Keep constant and unobserved column compression.</td>
 </tr>
 <tr>
@@ -909,7 +907,7 @@ Each REVERT is stated in every place that carries the mechanism:
 5. gate-outcome.md section 8.9, S1 ends with the narrowed spike (move, don't redesign).
 
 M8 and M14 prepare on the owner before spread. M12 seeds the worker copy at open. Host rows cross through
-HostTables. Execute packs into the transfer world and project receives that handover once per shard.
+HostTables. Execute reports each distinct crossing to the sink. Cross_file translates and packs it in the worker and receives the handover once per shard.
 
 Use a writable contracts copy C, the pinned 139 Cargo.lock and an empty output and cold target directory. In the builder
 checkout

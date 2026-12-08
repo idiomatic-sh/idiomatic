@@ -171,7 +171,7 @@ dhat (allocation tests).
    | inbound/use_cases/scan/interface.rs | E/inbound/use_cases/scan/interface.rs:1-39 restored-133; X/check_session.rs:864-882 signature | name `ScanUseCase` and `Send + Sync` kept; `visit`'s 17 parameters become `scan(file, scratch, findings, cross_file)` per file, `ScanWorkers::{share, open}` per call and per worker |
    | inbound/use_cases/scan/use_case.rs | check_session.rs and upgrades.md §§2, 4 | Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. Open seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables. |
    | inbound/use_cases/scan/errors.rs | E/.../scan/errors.rs:1-45 restored-133; X/check_session.rs:1637-1645 rewritten | `ScanError::{NotDelivered, Walk(WalkError), ProjectTables(FileRefusal)}`, no `String` |
-   | inbound/use_cases/scan/types.rs | X/check_session.rs:146-176 rewritten; E/domain/findings/types.rs:172-183 restored-133; X/check_session/project.rs:159-182 signature; X/check_session.rs:1526, 1563 signature; one new | `Clock` (26 fields) becomes `ScanCounters` (six `RuleCount`s, `step_runs`, `nodes_made`, `distinct_pairs`, `literal_positions`, `visit_projects`); the slice shape becomes `ProjectTables::file_tables`; `world.insert_empty` becomes `CrossFileSink::frontier(.., CutFrontier::Empty)`; `shared.contribute` becomes `CrossFileSink::rows(file, CarriedBlock, packed)` per distinct block, packed here first (`Tables::pack`, M3), then `frontier(.., CutFrontier::Rows)` per cut rule (decision 15); the rest of the types are new on api.txt |
+   | inbound/use_cases/scan/types.rs | X/check_session.rs:146-176 rewritten; E/domain/findings/types.rs:172-183 restored-133; X/check_session/project.rs:159-182 signature; X/check_session.rs:1526, 1563 signature; one new | `Clock` (26 fields) becomes `ScanCounters` (six `RuleCount`s, `step_runs`, `nodes_made`, `distinct_pairs`, `literal_positions`, `visit_projects`); the slice shape becomes `ProjectTables::file_tables`; `world.insert_empty` becomes `CrossFileSink::frontier(.., CutFrontier::Empty)`; `shared.contribute` becomes `CrossFileSink::carry(source, buffers, file, tables)` once per source; cross_file translates and packs each yielded block (M3), then `frontier(.., CutFrontier::Rows)` per cut rule (decision 15); the rest of the types are new on api.txt |
    | tests/support/mocks.rs | new | Private local project, sink and host collaborators for scan tests. |
    | inbound/use_cases/scan/acceptance.feature, acceptance.rs, use_case_test.rs | E/.../scan/ three files restored-133 | the eleven scenarios tests.tsv names; the runner over `ScanUseCaseImpl::<TestEnv>`; `growth` and `runs` restated |
    | domain.rs, domain/scanning.rs, scanning/interface.rs | three new | crate-internal `Scanning { reads, answer, publish }` |
@@ -180,11 +180,11 @@ dhat (allocation tests).
    | domain/scanning/constants.rs | one new | the skipped/certified checks outcomes and productive/empty/refused evaluate outcomes; build 139's unknown texts (D/domain/coverage/constants.rs) and `unknown_message` go to inbound/lint |
    | domain/scanning/errors.rs | refusal.rs | Preserve all ten FileRefusal variants, including Answer, Fill and Provider with language. |
    | domain/scanning/scan_scratch/value.rs | check_session.rs | Open seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables. |
-   | domain/scanning/file_inputs/value.rs | reader_run/packet.rs | FileInputs implements PlanInputs and ScreenFile. FileResources owns the mutable run dictionary. The driver lends it to fill. Open write_filled(&prepared, rows), lend filler and file dictionary, validate with filled(filler); bind_words on first eligible column, then bound. |
+   | domain/scanning/file_inputs/value.rs | reader_run/packet.rs | FileInputs implements PlanInputs and ScreenFile. FileResources owns the mutable run dictionary. The driver lends it to fill. Open write_filled(&prepared), lend filler and file dictionary, validate with filled(filler); bind_words on first eligible column, then bound. |
    | domain/scanning/file_columns.rs, value.rs | X/reader_run/packet.rs:241-595, X/reader.rs:1-32, 42-60, X/host_columns.rs:1-11, 17-37 rewritten | the file's columns; `ReaderFacts`; `supplies`; host rows filled from the corpus's `FileVersion` and `ScanInputs.paths`, never a disk read |
    | domain/scanning/service_test.rs | X/check_session/refusal_test.rs, X/finish/answer.rs:342-356, X/finish/session.rs:627-671, D/domain/trust/service_test.rs path-only | the five provider-fault tests, the closed-span test, the two row-keeping tests, the trust rows |
    | domain/screening_pass/ interface.rs, service.rs | new interface; X/check_session.rs:1095-1178, 1184-1320 rewritten | `ScreeningPass` (pub, a PORT), handed the lend as `FileLend` (decision 17): contents screen, the up-front fill (decision 25), checks screen (any up-front partial prevents certification on the file, :1301), publication of a verified ExactCandidate (M15) |
-   | domain/carrying/ interface.rs, service.rs | new interface; X/finish/session.rs:573-626, X/check_session/frontier.rs:10-185, X/finish/session/certificate.rs rewritten | `gather`; `ColumnDemand`, `column_demand`, `contribute`: one packed block per distinct crossing (`CrossFileSink::rows`), each cut rule's inputs as `CrossFileSink::frontier`; a file proved empty becomes `CutFrontier::Empty` (decision 15) |
+   | domain/carrying/ interface.rs, service.rs | new interface; X/finish/session.rs:573-626, X/check_session/frontier.rs:10-185, X/finish/session/certificate.rs rewritten | `gather`; `ColumnDemand`, `column_demand`, `contribute`: one `CrossFileSink::carry` call per source, one packed block per distinct yielded crossing, each cut rule's inputs as `CrossFileSink::frontier`; a file proved empty becomes `CutFrontier::Empty` (decision 15) |
    | domain/crossing_origins/ interface.rs, service.rs | new interface; X/finish/session/contribution.rs:1-320, 321-414, X/finish/session/demand.rs:408-540 rewritten | the carry's projections, made at the first use of the prepared group from plan's `Cut` facts and numbered by the moved `Registry::identify` into `CrossingOutput` (decision 27); the per-file half of the carry; origin rows read from plan's `Crossing.bound`, each `NodeDemand::{Children, Below, Above}` extent passed through `Catalog::effective_extent` first (finish.rs:595-601) |
    | domain/completeness/service.rs | completeness.rs:1-15,63-86; finish/session.rs:302-397 | Read the admission descriptor. Apply restrict_uncertain before publication. |
    | domain/file_relations/service.rs | named.rs:58-119; host.rs | Build per-file host facts from ScanFile.read; validate named cells against the producing language. |
@@ -266,7 +266,7 @@ fail the entire file. Return accumulated ScanResult.counters on either status. L
 
 **Driver state.** FileInputs implements PlanInputs and ScreenFile. FileResources owns the only mutable run dictionary.
 Pass both views to run. The driver lends resources.symbols() to fill. They share the numbered supplier by scoped
-interior borrow, held only during synchronous fill or render. Open write_filled(&prepared, rows), lend the filler and
+interior borrow, held only during synchronous fill or render. Open write_filled(&prepared), lend the filler and
 file dictionary to the provider, then keep buffers.filled(filler)? in the slot. For an answered whole bind,
 walk catalog.columns(relation) in order. Check Node, Span and File extents against raw(slot) at their position.
 On the first nonempty Symbol, bind_words initializes the slot map once. Preserve interning before later faults.
@@ -280,8 +280,8 @@ Pass Openers to new between Terms and Instruments. Open each active claimed ordi
 Keep the boxed WholeFileWorker in job scratch. Unclaimed files use the no-lend path.
 Scan lends a WorkerFile to the selected worker once per file. Its visit_with enters the retained TypedReader.
 Borrow the active state separately from the worker entry; restore the entry on every returned status.
-Inside WorkerFile, erase only whole carry operations: the pack callback captures the concrete sink,
-obtains its concrete numbers and completes the pack before returning. Cell reads and render stay generic.
+Inside WorkerFile, erase only the source-level carry call. The concrete sink binds the source mapper and consumes the
+borrowed crossing stream in order. Cell reads and render stay generic.
 TypedReader visits a NumberedConsumer; consume<F: FactSource> retains F through the lend, pass and renderer.
 Pull one request, render through F, intern by spelling, emit immediately, and stop before the tail on error.
 
@@ -322,9 +322,9 @@ Answer preserves conversion diagnostics. Fill preserves relation and width/lengt
 producing language, actual named or catalog spelling and ProviderFault. Ordinary supplier errors remain Relation.
 
 **Frontiers.** Register only projections without demands or tree filters. Reuse a registered output only for empty
-local coverage; share base tables independently. Pack using the current home, retained columns and sink.numbers
-over the source paths, dictionary, reserved reasons and absent word. During pack read each source path with
-SourcePath::as_ref and map its spelling to the destination file number. End the borrow before rows. Send one
+local coverage; share base tables independently. Call the sink once with the source, buffers, file and an iterator of zero or more CarryTable items.
+Cross_file binds one private source mapper and one WorkerTransfer for that call. It publishes each successful block
+before polling again; a refusal preserves previous blocks and leaves the remaining iterator unpolled. Send one
 frontier per binding and request, preserving Rows, Empty with partials, Refused and SyntaxRejected. Finalize the
 transfer world once at shard end.
 
@@ -654,7 +654,7 @@ transfer world once at shard end.
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 6 three drivers joined (loss; admission half) | nothing here admits or re-shapes a request | `share` takes the admitted loads; `scan` takes `EnabledRules` |
-   | 7 file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; eligible unrestricted crossings share one packed block | `CrossFileSink::rows` per `CarriedBlock`, `CrossFileSink::frontier` per cut rule (decision 15) |
+   | 7 file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; eligible unrestricted crossings share one packed block | `CrossFileSink::carry` once per source with lazy `CarryTable` items, `CrossFileSink::frontier` per cut rule (decision 15) |
    | 8 pack lowered once per request (888 -> 586 M instructions), at risk | nothing lowers in `open` or `scan` | `scan` takes rule ordinals into one prepared set |
    | 9 keep switch and parse cache removed (19.00 -> 16.61 s; 1,748 -> 1,479 MiB) | a file's tree, words and bytes are borrowed for one `scan` | no keep flag, no cache in any signature |
    | 12 fill on first use | scanning/file_inputs: up front, between the screens, only what build 139 fills up front (decision 25); every other relation whole on the first read by a step or the screen, once per file | operators' `PlanInputs::fill`, screen's `ScreenFile`, language's `FactSource::fill` |
@@ -1013,12 +1013,12 @@ Decisions this page applies (spec.md section 10; DECISIONS.md):
 10. `ProjectTables::file_tables` is unchanged; the population writes its packed blocks into the lent writers.
 11. Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. Open
     seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables.
-12. Decision 15: the hand-over key: `rows(file, CarriedBlock, S::Packed)` per distinct block, `frontier(file, rule,
+12. Decision 15: the hand-over key: one `carry(source, buffers, file, tables)` per source run, one `CarriedBlock` per distinct yielded table, `frontier(file, rule,
     request, CutFrontier)` per cut rule.
 13. Decisions 16 to 19: `FileRefusal::Unbound(BindingRefusal)`; `ScreeningPass::pass` takes `FileLend`;
     `ScanFile.project: ProjectNotes`; `ScanEnv::Locate` is `Clone`, one clone per scratch.
 14. Answer conversion preserves its text. Width and length errors preserve the relation in Fill.
-15. Each pack reborrows transfer numbers from the sink for the current source.
+15. Each source lends its distinct crossings in one lazy stream. Cross_file owns the mapper and worker for that stream.
 16. Cache Common demands by SelectionNumber. Discard each Individual demand at file end.
 17. Decision 25: up front, between the screens, only what build 139 fills up front; the rest on first read.
     Keep screen scratch private to the worker and prepared Screens with their load and target, including unclaimed

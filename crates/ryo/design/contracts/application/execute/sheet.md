@@ -290,7 +290,7 @@ screen.exclude(&positions, &mut active, &mut bound, &mut run, tree, provider.pro
 let version = version.get_or_init(|| {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1544
 /// Builds the step frame every rule of the file shares.
 let make_frame = || finish::session::frame(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1547
-/// Sends a cut rule's crossing rows to the cross-file world; `CrossFileSink::rows` now, packed here.
+/// Sends a cut rule's crossing rows to the cross-file world; `CrossFileSink::carry` now, packed by cross_file in the worker.
 let value = shared.as_mut().expect("project output was bound").contribute(b, &mut exec, current, &mut run, id.0, &mut facts_view, cut,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1563
 /// Runs one rule's emitted root over the frame; `Run::run` per emitted root now.
 let value = finish::session::pair(&mut exec, current, &mut run, &mut facts_view, b.plan, binding, &b.slots, &local_coverage);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1590
@@ -558,9 +558,9 @@ Answer preserves conversion diagnostics. Fill preserves relation and width/lengt
 producing language, actual named or catalog spelling and ProviderFault. Ordinary supplier errors remain Relation.
 
 **Frontiers.** Register only projections without demands or tree filters. Reuse a registered output only for empty
-local coverage; share base tables independently. Pack using the current home, retained columns and sink.numbers
-over the source paths, dictionary, reserved reasons and absent word. During pack read each source path with
-SourcePath::as_ref and map its spelling to the destination file number. End the borrow before rows. Send one
+local coverage; share base tables independently. Call the sink once with the source, buffers, file and an iterator of zero or more CarryTable items.
+Cross_file binds one private source mapper and one WorkerTransfer for that call. It publishes each successful block
+before polling again; a refusal preserves previous blocks and leaves the remaining iterator unpolled. Send one
 frontier per binding and request, preserving Rows, Empty with partials, Refused and SyntaxRejected. Finalize the
 transfer world once at shard end.
 
@@ -587,7 +587,7 @@ ScanUseCaseImpl::new(pass, run, stores, bind, prepare, locate, catalog, terms, o
 
 FileInputs implements PlanInputs and ScreenFile. FileResources owns the only mutable run dictionary.
 Pass both views to run. The driver lends resources.symbols() to fill. They share the numbered supplier by scoped
-interior borrow, held only during synchronous fill or render. Open write_filled(&prepared, rows), lend the filler and
+interior borrow, held only during synchronous fill or render. Open write_filled(&prepared), lend the filler and
 file dictionary to the provider, then keep buffers.filled(filler)? in the slot. For an answered whole bind,
 walk catalog.columns(relation) in order. Check Node, Span and File extents against raw(slot) at their position.
 On the first nonempty Symbol, bind_words initializes the slot map once. Preserve interning before later faults.
@@ -601,8 +601,8 @@ Pass Openers to new between Terms and Instruments. Open each active claimed ordi
 Keep the boxed WholeFileWorker in job scratch. Unclaimed files use the no-lend path.
 Scan lends a WorkerFile to the selected worker once per file. Its visit_with enters the retained TypedReader.
 Borrow the active state separately from the worker entry; restore the entry on every returned status.
-Inside WorkerFile, erase only whole carry operations: the pack callback captures the concrete sink,
-obtains its concrete numbers and completes the pack before returning. Cell reads and render stay generic.
+Inside WorkerFile, erase only the source-level carry call. The concrete sink binds the source mapper and consumes the
+borrowed crossing stream in order. Cell reads and render stay generic.
 TypedReader visits a NumberedConsumer; consume<F: FactSource> retains F through the lend, pass and renderer.
 Pull one request, render through F, intern by spelling, emit immediately, and stop before the tail on error.
 
@@ -765,7 +765,7 @@ BindingPlace indexes the canonical load, ordinal, slice, actual host sources and
 Fill each live selected layout once per file using its path, observer and notes. Reuse its tables only for matching
 bindings.
 
-Open write_filled(&prepared, rows), lend filler and file dictionary, validate with filled(filler); bind_words on the
+Open write_filled(&prepared), lend filler and file dictionary, validate with filled(filler); bind_words on the
 first eligible column, then bound.
 
 Restate the ScreenFile cases in the private FileInputs test with local providers. Lint decodes through answer.words.read().
@@ -875,7 +875,7 @@ sits in `visit` though another crate owns them.
 | D2 | named relations after screening | gate | Dagster Ruff suppression through noqa-ranges retains the 2.651 to 0.680 s gain; check Tastemaker rules that read the Rust named relation. |
 | §2 | One lowering per load | shared plan | Fastapi admission 544,088,380 Ir; SharedSteps::append target zero, report split remainder; expansion::lets 272,001. Python start-up and one-worker CPU beyond noise. |
 | 13 | Frozen preparations | shared | fastapi: 412 requirement bindings at one and six shards, prep 0.351 CPU-s at ten; requirement programs equal at one and ten. Absolute six-versus-one median Ir difference divided by the one-shard median must fit the matched one-shard self-pair floor. Measure wall10, cpu10 and heap10 separately on all eight. Beat each fresh floor on fastapi, Django, pandas and dagster; hold hono, vite, clap and ripgrep at their individual floors. |
-| 7 | file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12; 1,245 -> 477 MiB) | live | `CrossFileSink::rows` is sent only what the plan's cut says crosses; file-local rules answer in `RuleAnswer` and send nothing. Eligible unrestricted crossings of several rules share one `CarriedBlock`, carried once per file, as build 139's shared `Rc<Block>` |
+| 7 | file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12; 1,245 -> 477 MiB) | live | `CrossFileSink::carry` is sent only what the plan's cut says crosses; file-local rules answer in `RuleAnswer` and send nothing. Eligible unrestricted crossings of several rules share one `CarriedBlock`, carried once per file, as build 139's shared `Rc<Block>` |
 | 22 | columns and indexes once per file version (-5.6 s) | live | `scan` is called once per file version (aliases are lint's mapping); one shared frame serves unrestricted bindings; restricted bindings isolate their frames (`frame.get_or_insert_with`, `:1556`) |
 | 24 | one provider call per file (dagster 13.18 -> 12.33) | live | `scan` lends the file once (`reader.visit`, `:1621`); screen, fill and every rule read through that one lend |
 | 37 | pools for columns and tables (-14 to -17%) | live | every store of the worker is made from the injected `StoreFactory::worker(share)` on its thread (the host buffers in `open`, each active graph's buffers at open) and `close` ends them on that worker, all drawing on the thread's one column pool; a table is made and released on one worker; no call hands the store in or out |

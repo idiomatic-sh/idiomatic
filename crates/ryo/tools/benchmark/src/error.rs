@@ -50,6 +50,8 @@ pub(crate) enum ReplayProblem {
     NonTextPanic,
     /// No registered workload matched the requested selection.
     NoCases,
+    /// The embedded `corpora.toml` catalog is malformed, empty, or contains invalid entries.
+    InvalidCorpusCatalog,
 }
 
 impl std::fmt::Display for ReplayProblem {
@@ -74,6 +76,7 @@ impl ReplayProblem {
             Self::UnexpectedObservations => "unexpected observations in a quiet workload",
             Self::NonTextPanic => "non-text panic",
             Self::NoCases => "no replay cases matched",
+            Self::InvalidCorpusCatalog => "invalid embedded corpora.toml catalog",
         }
     }
 }

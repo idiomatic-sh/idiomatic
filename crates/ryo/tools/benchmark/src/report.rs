@@ -1,6 +1,7 @@
 //! Validate the paired Divan medians before reporting per-element costs.
 pub(crate) mod checks;
 pub(crate) mod reference;
+use reference::ScalingPolicy;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -188,7 +189,7 @@ struct GrowthWindow {
 
 /// Record an independent block, reversing the starting arm on the second block.
 fn window(
-    required: &[&str],
+    [matched, required]: [&[&str]; 2],
     size: u32,
     block: u8,
     margin_percent: u8,
@@ -205,9 +206,9 @@ fn window(
         })
         .collect();
     for pair in 1_u8..=7 {
-        let mut arm = |name: &str, result: io::Result<String>, margin| {
+        let mut arm = |names: &[&str], name: &str, result: io::Result<String>, margin| {
             let samples =
-                result.and_then(|table| measurements(required, &table, size, Some(31), margin));
+                result.and_then(|table| measurements(names, &table, size, Some(31), margin));
             protocol(
                 samples,
                 format_args!("{name} block {block} pair {pair}"),
@@ -216,23 +217,30 @@ fn window(
         };
         let (baseline, measured) = if (block + pair).is_multiple_of(2) {
             (
-                arm("reference", reference(31), 0)?,
-                arm("candidate", candidate(31), margin_percent)?,
+                arm(matched, "reference", reference(31), 0)?,
+                arm(required, "candidate", candidate(31), margin_percent)?,
             )
         } else {
-            let measured = arm("candidate", candidate(31), margin_percent)?;
-            (arm("reference", reference(31), 0)?, measured)
+            let measured = arm(required, "candidate", candidate(31), margin_percent)?;
+            (arm(matched, "reference", reference(31), 0)?, measured)
         };
-        for (((name, observations), (before, _)), (after, within)) in required
-            .iter()
-            .zip(&mut windows)
-            .zip(baseline)
-            .zip(measured)
+        let mut recorded = baseline.into_iter();
+        for ((name, observations), (after, within)) in
+            required.iter().zip(&mut windows).zip(measured)
         {
             let [_, _, growth] = after;
             observations.within_limit += u8::from(within);
             observations.growth.0 = observations.growth.0.min(growth);
             observations.growth.1 = observations.growth.1.max(growth);
+            let Some((before, _)) = recorded.next() else {
+                for (metric, value) in reference::MEASURES.into_iter().zip(after) {
+                    writeln!(
+                        output,
+                        "block={block} pair={pair} subject={name} metric={metric} candidate={value}"
+                    )?;
+                }
+                continue;
+            };
             for (metric, ((highest, lowest), (previous, value))) in
                 reference::MEASURES.into_iter().zip(
                     observations
@@ -265,7 +273,14 @@ pub fn compare(
     candidate: impl FnMut(u32) -> io::Result<String>,
     output: &mut impl io::Write,
 ) -> io::Result<()> {
-    qualify(0, required, size, reference, candidate, output)
+    qualify(
+        ScalingPolicy::Limit(0),
+        [required, required],
+        size,
+        reference,
+        candidate,
+        output,
+    )
 }
 
 /// Compare to the reference unchanged and allow up to 2% inclusive N-to-4N cost growth.
@@ -281,13 +296,20 @@ pub fn compare_with_two_percent_scaling(
     candidate: impl FnMut(u32) -> io::Result<String>,
     output: &mut impl io::Write,
 ) -> io::Result<()> {
-    qualify(2, required, size, reference, candidate, output)
+    qualify(
+        ScalingPolicy::Limit(2),
+        [required, required],
+        size,
+        reference,
+        candidate,
+        output,
+    )
 }
 
 /// Apply the package scaling policy independently of all reference comparisons.
-fn qualify(
-    margin_percent: u8,
-    required: &[&str],
+pub(crate) fn qualify(
+    policy: ScalingPolicy,
+    [matched, required]: [&[&str]; 2],
     size: u32,
     mut reference: impl FnMut(u32) -> io::Result<String>,
     mut candidate: impl FnMut(u32) -> io::Result<String>,
@@ -298,57 +320,50 @@ fn qualify(
         "n={size} four-n={} blocks=2 pairs=7 divan-samples=31 statistic=median",
         u64::from(size) * 4
     )?;
-    writeln!(
-        output,
-        "Absolute N-to-4N cost growth limit: {margin_percent}% inclusive per operation, all 14 observations required. Reference comparisons use no margin."
-    )?;
-    let first = window(
-        required,
-        size,
-        1,
-        margin_percent,
-        &mut reference,
-        &mut candidate,
-        output,
-    )?;
-    let second = window(
-        required,
-        size,
-        2,
-        margin_percent,
-        &mut reference,
-        &mut candidate,
-        output,
-    )?;
+    let margin_percent = policy.write_header(output)?;
+    if !required.starts_with(matched) {
+        return Err(io::Error::other(
+            "matched operations must precede new operations",
+        ));
+    }
+    let mut price = |block| {
+        window(
+            [matched, required],
+            size,
+            block,
+            margin_percent,
+            &mut reference,
+            &mut candidate,
+            output,
+        )
+    };
+    let first = price(1)?;
+    let second = price(2)?;
     let mut regressions = 0_usize;
     let mut misses = 0_usize;
     let mut inconclusive = 0_usize;
     for ((name, initial), confirmation) in required.iter().zip(first).zip(second) {
-        regressions += reference::performance(name, initial.costs, confirmation.costs, output)?;
+        if matched.contains(name) {
+            regressions += reference::performance(name, initial.costs, confirmation.costs, output)?;
+        } else {
+            writeln!(output, "source {name}: new operation; no frozen comparison")?;
+        }
         let (low, high) = initial.growth;
         let (repeat_low, repeat_high) = confirmation.growth;
+        if policy.unregistered() {
+            reference::unregistered(
+                output,
+                name,
+                initial.growth,
+                confirmation.growth,
+                initial.within_limit + confirmation.within_limit,
+            )?;
+            continue;
+        }
         let (status, verdict, reason) =
-            if initial.within_limit == 7 && confirmation.within_limit == 7 {
-                (
-                    "observed",
-                    true,
-                    "all candidate growth observations meet the limit",
-                )
-            } else if initial.within_limit == 0 && confirmation.within_limit == 0 {
-                misses += 1;
-                (
-                    "miss",
-                    false,
-                    "target missed; all candidate growth observations exceed the limit",
-                )
-            } else {
-                inconclusive += 1;
-                (
-                    "inconclusive",
-                    false,
-                    "inconclusive; candidate growth observations fall on both sides of the limit",
-                )
-            };
+            reference::absolute_status(initial.within_limit, confirmation.within_limit);
+        misses += usize::from(status == "miss");
+        inconclusive += usize::from(status == "inconclusive");
         writeln!(
             output,
             "target {name} cost-per-element-N-to-4N={status} growth-percent=[{low:.6},{high:.6}] confirmation=[{repeat_low:.6},{repeat_high:.6}]"
@@ -363,6 +378,9 @@ fn qualify(
                 initial.within_limit + confirmation.within_limit
             ),
         )?;
+    }
+    if policy.unregistered() {
+        return reference::comparison_result(output, regressions);
     }
     writeln!(
         output,

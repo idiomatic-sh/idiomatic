@@ -87,7 +87,7 @@ pub trait ScreenFile {
     /// The tree type; static, so no tree call is virtual.
     type Tree: TreeRead;
     /// The reader of a filled relation, lent in place, so no column is copied.
-    type Reader<'r>: TableRead + Copy where Self: 'r;
+    type Reader<'r>: TableColumns + Copy where Self: 'r;
     /// The file's syntax tree.
     fn tree(&self) -> &Self::Tree;
     /// The file's bytes, for text tests.
@@ -661,7 +661,7 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Real reader (TableRead + Copy) | domain/table | S1 is open. Cost claims for the real screen reader and every listing line naming a table type remain unproven until the repaired S1 comparison passes. |
+| Real reader (TableColumns + Copy) | domain/table | S1 is open. Cost claims for the real screen reader and every listing line naming a table type remain unproven until the repaired S1 comparison passes. |
 | Sparse active set | integrator | Clear prepared root masks and need answers and scan all row guards before selected witness work. Bench many prepared roots with one active binding. |
 | Per-rule step split (upgrades §2.6) | plan, programs | Retain per-rule cut-step numbering. The remaining SharedSteps::append instructions are measured at the gate; lowering across catalogs is unsettled. |
 | Filter and shared screens | integrator | TypeScript and Rust effects unmeasured; hold to build 139. Cross-file frozen sharing beyond prototype vec driver unverified. |

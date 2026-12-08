@@ -1,10 +1,35 @@
 //! Read-only access to verified inputs and reference observations.
 use super::{
-    artifacts::{Artifacts, VerifiedArtifactBytes},
+    artifacts::{Artifacts, CorpusManifest, VerifiedArtifactBytes},
     error::{ReplayError, ReplayProblem},
-    operation::OperationId,
+    operation::{CorpusName, OperationId},
 };
 use std::path::{Path, PathBuf};
+
+/// Standard real-project corpus matrix loaded from `tools/benchmark/corpora.toml`.
+///
+/// # Errors
+///
+/// Reports a malformed or empty embedded `corpora.toml` catalog.
+pub fn standard_corpora() -> Result<&'static [CorpusName], ReplayError> {
+    crate::composition::standard_corpora()
+}
+
+/// Format the capture-level check context for an optional corpus identity.
+pub(crate) fn case_context(corpus: Option<CorpusName>) -> String {
+    corpus.map_or_else(
+        || String::from("case"),
+        |name| format!("case corpus={name}"),
+    )
+}
+
+/// Format the per-sample check context for an optional corpus identity.
+pub(crate) fn sample_context(corpus: Option<CorpusName>, sample: usize) -> String {
+    corpus.map_or_else(
+        || format!("sample={sample}"),
+        |name| format!("corpus={name} sample={sample}"),
+    )
+}
 
 /// Immutable input and expected-output artifacts validated before replay.
 #[derive(Debug)]
@@ -15,6 +40,36 @@ impl Capture {
     #[must_use = "pass the manifest path to the replay or load it to verify the capture"]
     pub fn manifest(case_dir: &Path) -> PathBuf {
         case_dir.join("case.toml")
+    }
+
+    /// Locate every standard corpus manifest declared in `corpora.toml` beneath `subject_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Reports a malformed corpus catalog or any standard corpus whose `case.toml` manifest is
+    /// absent under `subject_dir`.
+    pub fn corpus_manifests(subject_dir: &Path) -> Result<Vec<CorpusManifest>, ReplayError> {
+        let manifests: Vec<CorpusManifest> = standard_corpora()?
+            .iter()
+            .copied()
+            .map(|corpus| {
+                let name: &str = corpus.into();
+                CorpusManifest {
+                    corpus,
+                    manifest: Self::manifest(&subject_dir.join(name)),
+                }
+            })
+            .collect();
+        let missing = crate::composition::missing_manifests(&manifests);
+        if !missing.is_empty() {
+            let names: Vec<&str> = missing.into_iter().map(Into::into).collect();
+            return Err(ReplayError::new(format!(
+                "missing required replay corpora under {}: {}",
+                subject_dir.display(),
+                names.join(", ")
+            )));
+        }
+        Ok(manifests)
     }
 
     /// Verify the manifest and all artifact digests before exposing their bytes.

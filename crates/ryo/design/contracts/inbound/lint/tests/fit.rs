@@ -698,7 +698,7 @@ where
 /// Findings 5/34, replay/batch.rs:552. Lend held versions and session populations to the actual closed call.
 fn close_groups<C: ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase>(
     service: &C, requests: &[CrossFileRequest<'_>], bindings: &[ryo_execute::ScanBinding], total_work: usize, transfers: ryo_cross_file::Handovers<C::Store>,
-    populations: &mut ryo_cross_file::ClosedPopulations<<C::Store as Tables>::Packed>,
+    populations: &mut ryo_cross_file::ClosedPopulations<<C::Store as ryo_table::PackTables>::Packed>,
 ) -> Result<ryo_cross_file::CrossFileAnswers<C::Store>, ryo_cross_file::CrossFileError> {
     service.cross_file(run_of(requests, bindings, total_work), transfers, populations)
 }

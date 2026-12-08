@@ -25,7 +25,7 @@ use ryo_screen::{
 use ryo_symbols::Intern;
 use ryo_symbols::{TextBytes, TextId};
 use ryo_table::{
-    CellWord, ColumnNumber, ColumnRead, RowNumber, StoredRead, TableRead,
+    CellWord, ColumnNumber, ColumnRead, RowNumber, StoredRead, TableColumns,
     Tables,
 };
 use ryo_tree::TreeRead;

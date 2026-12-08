@@ -19,7 +19,7 @@ use ryo_relations::{
 use ryo_screen::{ScreenFile, Screens};
 use ryo_symbols::{Dictionary, Intern, Lookup, TextBytes, TextId};
 use ryo_table::{
-    CarryNumbers, CellWord, ColumnIndex, IndexKey, Shape, StoreFactory, TableError, TableFill, Tables, WorkerShare,
+    CellWord, ColumnIndex, IndexKey, Shape, StoreFactory, TableError, TableFill, Tables, WorkerShare,
 };
 use ryo_tree::Locate;
 
@@ -64,7 +64,7 @@ fn demand_of<'d>(
         let mut demand = FileDemand { facts: Vec::new(), refused: Vec::new() };
         for enabled in rules.rules {
             let (bound, binding) = resolve(enabled.binding);
-            match bound.reads(binding) {
+            match ryo_programs::bind::service::reads(bound, binding) {
                 Ok(reads) => demand.facts.extend(reads.filled.iter().map(|read| read.relation)),
                 Err(why) => demand.refused.push((enabled.binding, BindingRefusal::from(why.to_string()))),
             }
@@ -110,7 +110,7 @@ struct LanguageRun<'p, S: Tables> {
 /// programs, as build 139 makes a fresh evaluator per reader visit (mirrors `let mut exec = Exec::new(&plan);`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990).
 fn open_language<'p, F: StoreFactory>(stores: &F, share: WorkerShare, bound: &'p BoundPrograms) -> LanguageRun<'p, F::Store> {
-    LanguageRun { bound, buffers: FileBuffers::open(stores, share) }
+    LanguageRun { bound, buffers: ryo_operators::run::service::open(stores, share) }
 }
 
 /// Finding 2 and ledger L25 (proof): a rule runs over its own language's plan and buffers; after a rule's fault the
@@ -123,12 +123,12 @@ fn run_rule<S: Tables, R: Run<S>, P: PlanInputs<S>, Q: Resources>(
     inputs: &mut P,
     resources: &mut Q,
 ) -> Result<(), OperatorFault> {
-    if language.bound.reads(rule).is_err() { return Err(OperatorFault::MissingInput); }
-    let node = language.bound.emit(rule).node;
-    let answer = run.run(language.bound.plan(), node, &mut language.buffers, inputs, resources);
+    if ryo_programs::bind::service::reads(language.bound, rule).is_err() { return Err(OperatorFault::MissingInput); }
+    let node = ryo_programs::bind::service::emit(language.bound, rule).node;
+    let answer = run.run(ryo_programs::bind::service::plan(language.bound), node, &mut language.buffers, inputs, resources);
     if answer.is_err() {
-        language.buffers.ended();
-        language.buffers.request_ended();
+        ryo_operators::run::service::ended(&mut language.buffers);
+        ryo_operators::run::service::request_ended(&mut language.buffers);
     }
     answer
 }
@@ -300,19 +300,12 @@ enum KeptPart {
 
 /// Project's per-worker hand-over as a `CrossFileSink`: blocks by file and number, parts by rule and request, notes and
 /// manifests, behind a `Mutex` the coordinator drains.
-struct Handover<S: Tables> {
-    /// The transfer world's path numbers, addressed by the source path's spelling.
-    path_numbers: HashMap<Box<str>, CellWord>,
-    /// Recover destination path spellings in assigned file-number order.
-    paths: Vec<Box<str>>,
-    /// Assign text numbers in the transfer dictionary.
-    symbols: Dictionary,
-    /// Destination reserved reasons, in canonical order.
-    reasons: HashMap<LanguageNumber, Vec<TextId>>,
-    /// The transfer world's reserved absent word.
-    absent: ryo_execute::AbsentWord,
-    /// The packed blocks of each file.
-    blocks: HashMap<(FileId, CarriedBlock), S::Packed>,
+#[derive(Default)]
+struct Handover {
+    /// Number of source-level carry calls observed by the fit.
+    carries: usize,
+    /// Record which retained columns each file and block handed to the project.
+    blocks: HashMap<(FileId, CarriedBlock), Vec<ryo_table::ColumnNumber>>,
     /// Each cut rule's part of each file.
     parts: Vec<(FileId, BindingPlace, RequestPlace, KeptPart)>,
     /// The notes each language wrote.
@@ -321,70 +314,17 @@ struct Handover<S: Tables> {
     manifests: HashMap<FileId, ManifestText>,
 }
 
-/// Reborrow the current source while packing into the shard's transfer world (frontier.rs:312-390).
-struct Transfer<'a> {
-    /// Current load's dictionary, paths and reserved identities.
-    source: ryo_execute::CarrySource<'a>,
-    /// File identities in this transfer world.
-    path_numbers: &'a mut HashMap<Box<str>, CellWord>,
-    /// Append the first reference to a path in the same order as its destination number.
-    paths: &'a mut Vec<Box<str>>,
-    /// Only the current source dictionary can interpret the keys of this memo.
-    words: HashMap<TextId, CellWord>,
-    /// Destination dictionary outlives this pack.
-    destination: &'a mut Dictionary,
-    /// Destination equivalents in reason order.
-    reasons: &'a [TextId],
-    /// Destination absent id.
-    absent: &'a ryo_execute::AbsentWord,
-}
-
-impl CarryNumbers for Transfer<'_> {
-    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
-        let index = usize::try_from(u64::from(file)).map_err(|_| TableError::UnboundFile { file })?;
-        let path = self.source.paths.get(index).ok_or(TableError::UnboundFile { file })?;
-        let spelling: &str = path.as_ref();
-        if let Some(number) = self.path_numbers.get(spelling) { return Ok(*number); }
-        let next = CellWord::from(self.paths.len() as u64);
-        self.paths.push(spelling.into());
-        self.path_numbers.insert(spelling.into(), next);
-        Ok(next)
-    }
-    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
-        let raw = u32::try_from(u64::from(word)).map_err(|_| TableError::UnboundWord { word })?;
-        let id = TextId::from(raw);
-        if let Some(cached) = self.words.get(&id) { return Ok(*cached); }
-        let mapped = if matches!(self.source.absent, ryo_execute::AbsentWord::Known(absent) if absent == id) {
-            match self.absent {
-                ryo_execute::AbsentWord::Known(id) => *id,
-                ryo_execute::AbsentWord::Missing => return Err(TableError::MissingPublicNull),
-            }
-        } else if let Some(place) = self.source.reserved.iter().position(|reason| *reason == id) {
-            *self.reasons.get(place).ok_or(TableError::UnboundWord { word })?
-        } else if u64::from(raw) < u64::from(self.source.symbols.count()) {
-            self.destination.intern(self.source.symbols.text(id))
-        } else {
-            return Err(TableError::UnboundWord { word });
-        };
-        let mapped = CellWord::from(u64::from(u32::from(mapped)));
-        self.words.insert(id, mapped);
-        Ok(mapped)
-    }
-}
-
 /// Decision 15: blocks then parts, keyed by file, rule and request (mirrors `world.frontiers.insert(slot, frontier);`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:182).
-impl<S: Tables> CrossFileSink<S> for Handover<S> {
-    fn numbers<'a>(&'a mut self, source: ryo_execute::CarrySource<'a>) -> impl CarryNumbers + 'a {
-        let reasons = match source.language {
-            FileLanguage::Claimed(number) => self.reasons.get(&number).map_or(&[][..], Vec::as_slice),
-            FileLanguage::Unclaimed => &[],
-        };
-        Transfer { source, paths: &mut self.paths, words: HashMap::new(), path_numbers: &mut self.path_numbers, destination: &mut self.symbols,
-            reasons, absent: &self.absent }
-    }
-    fn rows(&mut self, file: FileId, block: CarriedBlock, rows: S::Packed) {
-        self.blocks.insert((file, block), rows);
+impl<S: Tables> CrossFileSink<S> for Handover {
+    fn carry<'t>(&mut self, _source: ryo_execute::CarrySource<'_>, _buffers: &mut FileBuffers<S>,
+                 file: FileId, tables: impl IntoIterator<Item = ryo_execute::CarryTable<'t, S::Table>>)
+                 -> Result<(), TableError> where S::Table: 't {
+        self.carries += 1;
+        for entry in tables {
+            self.blocks.insert((file, entry.block), entry.retained.to_vec());
+        }
+        Ok(())
     }
     fn frontier(&mut self, file: FileId, rule: BindingPlace, request: RequestPlace, part: CutFrontier<'_>) {
         let kept = match part {
@@ -502,7 +442,7 @@ fn publish_in_scan<S: Tables, P: FnMut(ryo_table::RowNumber) -> Result<ryo_execu
     place: P,
 ) -> Result<ryo_execute::RuleAnswer<S>, FileRefusal> {
     run.run(plan, node, buffers, inputs, resources).map_err(FileRefusal::Operator)?;
-    match buffers.table(node) {
+    match ryo_operators::run::service::table(buffers, node) {
         ryo_operators::NodeTable::Materialized(_) => {
             let rows = ryo_execute::AnswerTable::<S>::publish(words, buffers, plan, emit, absent, lookup, paths, place)?;
             Ok(ryo_execute::RuleAnswer::Rows { rows, words: words.clone(), partial: Vec::new() })
@@ -580,7 +520,7 @@ impl<S: Tables, P: PlanInputs<S>, F: FactSource> PlanInputs<S> for FileInputs<'_
         buffers: &mut FileBuffers<S>, _run: &mut Dictionary) -> Result<(), OperatorFault> {
         if self.source.0 != input { return Err(OperatorFault::MissingInput); }
         if self.held.is_some() { return Ok(()); }
-        let mut filler = buffers.write_filled(self.shape, 0_usize.into());
+        let mut filler = ryo_operators::run::service::write_filled(buffers, self.shape);
         let answer = {
             let mut lend = self.supplier.borrow_mut();
             let (facts, words) = &mut *lend;
@@ -589,9 +529,9 @@ impl<S: Tables, P: PlanInputs<S>, F: FactSource> PlanInputs<S> for FileInputs<'_
         if !matches!(answer, ryo_language::FactAnswer::Answered(_)) {
             return Err(OperatorFault::Fill(ryo_operators::FillMessage::from(String::from("incomplete numeric fixture"))));
         }
-        let validated = buffers.filled(filler)
+        let validated = ryo_operators::run::service::filled(buffers, filler)
             .map_err(|e| OperatorFault::Fill(ryo_operators::FillMessage::from(e.to_string())))?;
-        self.held = Some(buffers.bound(&validated));
+        self.held = Some(ryo_operators::run::service::bound(buffers, &validated));
         Ok(())
     }
     fn supplied(&self, n: ryo_operators::InputNumber) -> ryo_operators::HeldRows<S::Table> { self.base.supplied(n) }
@@ -661,51 +601,87 @@ impl<'f, F: FactSource> Resources for FileResources<'_, 'f, F> {
     }
     fn capture_path(&self, file: CellWord) -> Result<ryo_operators::CapturePath, OperatorFault> {
         let n = usize::try_from(u64::from(file)).map_err(|_| OperatorFault::UnboundCaptureFile)?;
-        self.paths.get(n).cloned().map(ryo_operators::CapturePath::new).ok_or(OperatorFault::UnboundCaptureFile)
+        self.paths.get(n).cloned().map(ryo_operators::run::service::capture_path).ok_or(OperatorFault::UnboundCaptureFile)
     }
     fn absent_word(&self) -> TextId { self.absent }
     fn source(&self) -> ryo_operators::OpenFileBytes<'_> { self.bytes.into() }
     fn symbols(&mut self) -> &mut Dictionary { self.run }
 }
 
-/// Findings 4, 18, 22 and 32: scope, run, then directly pack the result (check_session.rs:1555; frontier.rs:91).
-fn run_and_carry<F: FactSource, S: Tables, P: PlanInputs<S>, R: Run<S>, X: CrossFileSink<S>>(
+/// Evaluate one crossing inside the current coverage frame and take its cheap result handle.
+fn run_crossing<F: FactSource, S: Tables, P: PlanInputs<S>, R: Run<S>>(
     file: ryo_language::NumberedFile<'_, F>, load: &Programs, base: &P, run: &R, dictionary: &mut Dictionary,
     plan: &ryo_operators::PreparedProgram, node: ryo_operators::PlanNodeId, buffers: &mut FileBuffers<S>,
-    input: (ryo_operators::RelationInput, Relation), shape: &S::Prepared, language: FileLanguage,
-    bytes: ryo_language::ByteSlice<'_>, path_bytes: &[Arc<std::path::Path>], paths: &[ryo_language::SourcePath<'_>],
-    incomplete: &[ryo_execute::IncompleteRead], reasons: &[TextId], home: FileId,
-    columns: &[ryo_table::ColumnNumber], block: CarriedBlock, sink: &mut X,
-) -> Result<(), FileRefusal> {
+    input: (ryo_operators::RelationInput, Relation), shape: &S::Prepared,
+    bytes: ryo_language::ByteSlice<'_>, path_bytes: &[Arc<std::path::Path>],
+    incomplete: &[ryo_execute::IncompleteRead],
+) -> Result<ryo_operators::NodeTable<S::Table>, FileRefusal> {
+    let supplier = std::cell::RefCell::new((file.facts, file.fact_words));
+    let mut inputs = FileInputs { base, supplier: &supplier, source: input, shape, held: None };
+    let mut resources = FileResources {
+        supplier: &supplier, run: dictionary, paths: path_bytes, bytes: bytes.into(), absent: ryo_programs::load::service::absent_word(load),
+    };
+    ryo_execute::restrict_uncertain(run, plan, node, incomplete, buffers, &mut inputs, &mut resources)
+        .map_err(FileRefusal::Operator)?;
+    run.run(plan, node, buffers, &mut inputs, &mut resources).map_err(FileRefusal::Operator)?;
+    Ok(ryo_operators::run::service::table(buffers, node))
+}
+
+/// Gather within the selected frame, then lend its ranked, already evaluated outputs in encounter order
+/// (check_session/frontier.rs:121–145). The handles belong to the gatherer independently of the packing buffers.
+fn run_and_carry<'t, S: Tables, I>(
+    buffers: &mut FileBuffers<S>, dictionary: &mut Dictionary, absent: ryo_execute::AbsentWord, language: FileLanguage,
+    paths: &[ryo_language::SourcePath<'_>], reasons: &[TextId], home: FileId,
+    incomplete: &[ryo_execute::IncompleteRead], gather: impl FnOnce(&mut FileBuffers<S>, &mut Dictionary) -> Result<I, FileRefusal>,
+    sink: &mut impl CrossFileSink<S>,
+) -> Result<(), FileRefusal>
+where
+    I: IntoIterator<Item = (CarriedBlock, &'t ryo_operators::NodeTable<S::Table>, &'t [ryo_table::ColumnNumber])>,
+    S::Table: 't,
+{
     let evaluate = |buffers: &mut FileBuffers<S>| {
-        let supplier = std::cell::RefCell::new((file.facts, file.fact_words));
-        let mut inputs = FileInputs { base, supplier: &supplier, source: input, shape, held: None };
-        let mut resources = FileResources {
-            supplier: &supplier, run: dictionary, paths: path_bytes, bytes: bytes.into(), absent: load.absent_word(),
+        let gathered = gather(buffers, dictionary)?;
+        let source = ryo_execute::CarrySource {
+            language, paths, symbols: dictionary, reserved: reasons, absent,
         };
-        ryo_execute::restrict_uncertain(run, plan, node, incomplete, buffers, &mut inputs, &mut resources)
-            .map_err(FileRefusal::Operator)?;
-        run.run(plan, node, buffers, &mut inputs, &mut resources).map_err(FileRefusal::Operator)?;
-        if let ryo_operators::NodeTable::Materialized(table) = buffers.table(node) {
-            let source = ryo_execute::CarrySource {
-                language, paths, symbols: dictionary, reserved: reasons, absent: ryo_execute::AbsentWord::Known(load.absent_word()),
-            };
-            let packed = buffers.pack(&table, CellWord::from(u64::from(u32::from(home))), columns, &mut sink.numbers(source))
-                .map_err(FileRefusal::Table)?;
-            sink.rows(home, block, packed);
-        }
-        Ok(())
+        let tables = gathered.into_iter().filter_map(|(block, result, retained)| match result {
+            ryo_operators::NodeTable::Materialized(table) => Some(ryo_execute::CarryTable { block, table, retained }),
+            ryo_operators::NodeTable::Absent | ryo_operators::NodeTable::Empty => None,
+        });
+        sink.carry(source, buffers, home, tables).map_err(FileRefusal::Table)
     };
     let result = if incomplete.is_empty() {
         evaluate(buffers)
     } else {
-        buffers.with_restricted_frame(evaluate)
+        ryo_operators::run::service::with_restricted_frame(buffers, evaluate)
     };
     if result.is_err() {
-        buffers.ended();
-        buffers.request_ended();
+        ryo_operators::run::service::ended(buffers);
+        ryo_operators::run::service::request_ended(buffers);
     }
     result
+}
+
+/// One file yields two distinct materialized crossings to the same handover.
+fn carry_two_ranked_outputs<S: Tables>(
+    buffers: &mut FileBuffers<S>, dictionary: &mut Dictionary, absent: ryo_execute::AbsentWord,
+    language: FileLanguage, paths: &[ryo_language::SourcePath<'_>], reasons: &[TextId], home: FileId,
+    first: S::Table, second: S::Table, first_columns: &[ryo_table::ColumnNumber], second_columns: &[ryo_table::ColumnNumber],
+) -> Result<(), FileRefusal> {
+    let left = CarriedBlock::from(2u32);
+    let right = CarriedBlock::from(7u32);
+    let ranked = [
+        (left, ryo_operators::NodeTable::Materialized(first), first_columns),
+        (right, ryo_operators::NodeTable::Materialized(second), second_columns),
+    ];
+    let mut sink = Handover::default();
+    run_and_carry(buffers, dictionary, absent, language, paths, reasons, home, &[],
+        |_, _| Ok(ranked.iter().map(|(block, result, kept)| (*block, result, *kept))), &mut sink)?;
+    assert_eq!(sink.carries, 1);
+    assert_eq!(sink.blocks.len(), 2);
+    assert_eq!(sink.blocks[&(home, left)], first_columns);
+    assert_eq!(sink.blocks[&(home, right)], second_columns);
+    Ok(())
 }
 
 /// Finding 2: this concrete locator can borrow a witness for less than the lifetime of the shared plan (answer.rs:199).
@@ -760,23 +736,23 @@ fn referenced_host(inputs: &ryo_execute::ScanInputs<'_>, source: &ryo_execute::H
 /// Bind supplied addresses, then locate the selected step in the merged graph (shared.rs:17-51).
 fn remapped_step<L: ryo_plan::Lower>(lower: &L, plan: &ryo_plan::Plan, rules: &[WorkerRule],
     rule: &WorkerRule, step: ryo_operators::StepNumber) -> ryo_operators::PlanNodeId {
-    lower.logical(plan, rules, |_, nodes| nodes.node(rule.binding, step))
+    lower.logical(plan, rules, |_, nodes| ryo_plan::lower::service::node(&nodes, rule.binding, step))
 }
 
 /// Read the admission descriptor and the binding's dynamic screen needs (batch.rs:182; check_session.rs:962).
 fn needs<'a>(programs: &'a Programs, bound: &BoundPrograms, binding: &WorkerRule, screens: &'a Screens,
     step: ryo_operators::StepNumber) -> (&'a ryo_programs::RuleCoverage, &'a [ryo_programs::TreeNeed],
     ryo_operators::PlanNodeId) {
-    (programs.coverage(binding.rule, binding.slice), screens.tree_needs(binding.binding), bound.node(binding.binding, step))
+    (ryo_programs::load::service::coverage(programs, binding.rule, binding.slice), screens.tree_needs(binding.binding), ryo_programs::bind::service::node(bound, binding.binding, step))
 }
 
 /// Preserve a carried seed while releasing request memo (finish/session.rs:309-395).
 fn carry_seed<S: Tables>(buffers: &mut FileBuffers<S>, evaluated: ryo_operators::PlanNodeId, raw: u32) {
     let root = ryo_operators::PlanNodeId::from(raw);
-    if let ryo_operators::NodeTable::Materialized(table) = buffers.table(evaluated) {
-        buffers.seed(root, table);
-        buffers.protect(&[root]);
-        buffers.request_ended();
+    if let ryo_operators::NodeTable::Materialized(table) = ryo_operators::run::service::table(buffers, evaluated) {
+        ryo_operators::run::service::seed(buffers, root, table);
+        ryo_operators::run::service::protect(buffers, &[root]);
+        ryo_operators::run::service::request_ended(buffers);
     }
 }
 
@@ -791,7 +767,7 @@ fn drive_fill<S: Tables>(inputs: &mut impl PlanInputs<S>, resources: &mut impl R
 fn intern_capture(resources: &mut impl Resources, file: CellWord) -> Result<Vec<TextId>, OperatorFault> {
     let path = resources.capture_path(file)?;
     let mut ids = Vec::new();
-    resources.symbols().intern_all([Ok(<&[u8]>::from(path.bytes()))], |id| ids.push(id))?;
+    resources.symbols().intern_all([Ok(<&[u8]>::from(ryo_operators::run::service::bytes(&path)))], |id| ids.push(id))?;
     Ok(ids)
 }
 
@@ -857,12 +833,12 @@ struct CrossingRun {
 impl<S: Tables> Run<S> for CrossingRun {
     fn run(&self, _: &ryo_operators::PreparedProgram, root: ryo_operators::PlanNodeId, buffers: &mut FileBuffers<S>,
         inputs: &mut impl PlanInputs<S>, _: &mut impl Resources) -> Result<(), OperatorFault> {
-        use ryo_table::{ColumnRead, StoredRead, TableRead};
+        use ryo_table::{ColumnRead, StoredRead, TableColumns};
         let table = match inputs.facts(self.relation) {
             ryo_operators::FactRows::Lent(table) => table,
             ryo_operators::FactRows::Refused(reason) => return Err(reason),
         };
-        let reader = buffers.read(&table);
+        let reader = ryo_operators::run::service::read(buffers, &table);
         let rows = 0..u32::try_from(usize::from(reader.rows())).unwrap();
         if root == self.select {
             for row in rows {
@@ -878,7 +854,7 @@ impl<S: Tables> Run<S> for CrossingRun {
         } else {
             return Err(OperatorFault::Unbound);
         }
-        buffers.seed(root, table);
+        ryo_operators::run::service::seed(buffers, root, table);
         Ok(())
     }
 
@@ -1105,15 +1081,15 @@ fn symbol_snapshot<S: Tables>(buffers: &mut FileBuffers<S>, slot: &S::Validated,
     run: &mut Dictionary, previous: &mut ryo_symbols::FrozenDictionary, base: &mut Vec<ryo_table::Half>,
     reserved: ryo_table::ReservedWords) -> S::Table {
     use ryo_table::StoredRead;
-    if usize::from(buffers.raw(slot).rows()) > 0 {
-        buffers.bind_words(slot, || {
-            if previous.same(file.base()) == ryo_symbols::BodyMatch::Separate {
+    if usize::from(ryo_operators::run::service::raw(buffers, slot).rows()) > 0 {
+        ryo_operators::run::service::bind_words(buffers, slot, || {
+            if ryo_symbols::lookup::service::same(previous, ryo_symbols::intern::service::base(file)) == ryo_symbols::BodyMatch::Separate {
                 base.clear();
-                for raw in 0..u64::from(file.base().count()) {
+                for raw in 0..u64::from(ryo_symbols::intern::service::base(file).count()) {
                     let id = TextId::from(u32::try_from(raw).expect("base word ID"));
                     base.push(u32::from(run.intern(file.text(id))).into());
                 }
-                *previous = file.base().clone();
+                *previous = ryo_symbols::intern::service::base(file).clone();
             }
             let mut map = ryo_table::table::service::word_map(ryo_table::WordRenumbering(base), reserved);
             for raw in base.len() as u64..u64::from(file.count()) {
@@ -1124,7 +1100,7 @@ fn symbol_snapshot<S: Tables>(buffers: &mut FileBuffers<S>, slot: &S::Validated,
             map
         });
     }
-    buffers.bound(slot)
+    ryo_operators::run::service::bound(buffers, slot)
 }
 
 /// Read named schemas in one batch and refuse every slot on a count mismatch (check_session.rs:1335–1359).
@@ -1147,9 +1123,9 @@ fn registrations() {
 /// Share copies each supplied alias from the binding matched by the lowered declaration (shared.rs:17–40).
 fn supplied_bases(programs: &Programs, rule: RuleOrdinal, registry: &HashMap<ryo_relations::RelationName, ryo_plan::BaseAlias>)
     -> Box<[ryo_plan::GivenBase]> {
-    programs.bases(rule).iter().filter_map(|base| {
+    ryo_programs::load::service::bases(programs, rule).iter().filter_map(|base| {
         let alias = *registry.get(&base.name)?;
-        let ryo_operators::OperatorCall::Base(input) = programs.plan(rule).call(base.node) else {
+        let ryo_operators::OperatorCall::Base(input) = ryo_operators::prepare::service::call(ryo_programs::load::service::plan(programs, rule), base.node) else {
             panic!("supplied declaration does not address a base");
         };
         Some(ryo_plan::GivenBase { relation: *input, alias })
@@ -1182,7 +1158,7 @@ impl Bind for FixtureBind {
         } else {
             Default::default()
         };
-        BoundPrograms::new(graph, ryo_plan::StepNodes::new(Default::default()), Vec::new(),
+        ryo_programs::bind::service::bound_programs(graph, ryo_plan::lower::service::step_nodes(Default::default()), Vec::new(),
             vec![ryo_programs::BindEntry { rule: binding.rule, binding: binding.binding, result }])
     }
 }
@@ -1193,9 +1169,9 @@ fn commit_screen(screen: &ryo_screen::ScreenScratch, counters: &mut ryo_execute:
     layout: &ryo_execute::BindingLayout) -> bool {
     counters.literal_positions = screen.literal_positions();
     counters.distinct_pairs = screen.distinct_pairs();
-    verdict == ryo_screen::Verdict::ExactCandidate && partial.is_empty() && bound.reads(binding).is_ok()
+    verdict == ryo_screen::Verdict::ExactCandidate && partial.is_empty() && ryo_programs::bind::service::reads(bound, binding).is_ok()
         && matches!(layout, ryo_execute::BindingLayout::NoneNeeded)
-        && matches!(bound.cut(binding), ryo_plan::RuleCut::FileLocal)
+        && matches!(ryo_programs::bind::service::cut(bound, binding), ryo_plan::RuleCut::FileLocal)
 }
 
 /// Preserve the operator fault variant in the scan refusal (finish.rs literal rows).

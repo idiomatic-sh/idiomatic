@@ -220,7 +220,14 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
 
 /// K4 #10: bounded claim at the representational limit (f4ae3bd802 rayon/adapter.rs:66).
 fn claim(next: &AtomicU32, count: u32) -> Result<u32, u32> {
-    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |at| (at < count).then(|| at + 1))
+    let mut at = next.load(Ordering::Relaxed);
+    while at < count {
+        match next.compare_exchange_weak(at, at + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(previous) => return Ok(previous),
+            Err(current) => at = current,
+        }
+    }
+    Err(at)
 }
 
 /// K4 #10: two claimants drain the last representable job once (f4ae3bd802 rayon/adapter.rs:66).

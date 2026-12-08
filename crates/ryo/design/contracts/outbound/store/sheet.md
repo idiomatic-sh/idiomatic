@@ -388,7 +388,7 @@ behind decision 4 (d), as the project sheet's R3 asks); the version's source byt
 **The two changes the spike forced** (gate-outcome.md section 8.9, S1, the table spike "Forced changes"), now taken
 by the table listing (the store's lines are no longer conditional):
 
-- **D1, a column cursor** (`ColumnRead::at(row)`, `TableRead::column(c)`): the store's cursor is the tip's
+- **D1, a column cursor** (`ColumnRead::at(row)`, `TableColumns::column(c)`): the store's cursor is the tip's
   `fact_view::Column<'a>` (`Owned | Numbers | Nodes | Words`), whose representation is matched once per column and
   then read per row; for a packed column it is `population::Words::at`. Lines: `WorkerColumn<'c>` (`Copy`), its `at`,
   and `WorkerReader::column`. Nothing is handed out but the cursor.
@@ -601,7 +601,7 @@ point type
 | `WorkerTable<P, I>` (Clone shares) | the tip's `finish::Table { pub names, pub tys, pub cols, pub n }`, fields private behind one shared handle (the tip's `Rc<Table>` from `recycle::rc`), with the lent column cache (`ColumnCache`, packet.rs:80) and each column's index |
 | `WorkerWriter::row`, `TableFill::column` | `Table::push_row(&mut self, row: &[u64])`, `Table::push_const_col(&mut self, x: u64, n: usize)`; the language's `values::rows::Table { pub kinds, pub cells, pub count }` and `FilledColumns` |
 | `TableFill::take` | the tip's `Packet::spare` per relation (packet.rs:157, :231), kept across a worker's files |
-| `Tables::pack`, `Tables::Packed`, `PackedTable` | build 139's `World::carry` (check_session/frontier.rs:304-405) into the tip's `population::Block` (`ColumnBlock<Vec<Words>>`) (M3) |
+| `PackTables::pack`, `PackTables::Packed`, `PackedTable` | build 139's `World::carry` (check_session/frontier.rs:304-405) into the tip's `population::Block` (`ColumnBlock<Vec<Words>>`) (M3) |
 | `Tables::renumber` | build 139's `CarriedBlock::receive` (finish/population.rs:628-640) (M4) |
 | `Tables::population`, `pieces`, `reach`, `WorkerPieces` | build 139's `Population` (finish/population.rs:341-560), resolved once per reader (M5); `pieces` is `find`'s piece choice and `reach` is `can_probe` (:468-527), so the moved kernels read each piece in hand (`contains_keys`, `neighbors`, `probe`, :536-567); a whole read is `full()` (:415-428) |
 | `Tables::write_answers`, `Tables::Answers`, `AnswerRows`, `AnswerRowsWriter` | build 139's `Reported.rows` and its `Row.words` (finish/answer.rs:101-105, finish/answer/report.rs:5-9), each kept row written once as `typed` builds it (answer.rs:293-340); `typed`, `Layout` and `Words` are execute's (store decision 9) |
@@ -672,7 +672,7 @@ row 39 is the store's by M13
 | Row | Gain (measured, from the tsv) | What of it is here | What in the draft keeps it |
 |---|---|---|---|
 | 9 | keep switch, parked parse cache and retention eviction removed: ryo check engine CPU 19.00 -> 16.61 s, peak 1,747.6 -> 1,478.5 MiB | the memory budget entering only at the worker's store, never as a driver flag | `StoreFactory::worker(WorkerShare)` on `Stores` (the share per job, as `PoolBudget::for_workers`); no keep switch on any line. row added |
-| 18 | typed admission and packed answer rows: peak 1,845.1 -> 1,510.0 MiB, retained answer rows 329,091,157 -> 58,324,039 bytes | the packing: `population::Words::pack` (constant, sequence, byte, short, int widths), the blocks that carry a file's tables out, and the packed answer rows | `Tables::pack` (build 139's `World::carry`, M3) into `PackedTable`, `renumber` (M4), and `Tables::write_answers` into `AnswerRows` (build 139's `Reported.rows`, M1); each private inside, read in place through `TableRead`.  The admission and answer-layout half is execute's |
+| 18 | typed admission and packed answer rows: peak 1,845.1 -> 1,510.0 MiB, retained answer rows 329,091,157 -> 58,324,039 bytes | the packing: `population::Words::pack` (constant, sequence, byte, short, int widths), the blocks that carry a file's tables out, and the packed answer rows | `PackTables::pack` (build 139's `World::carry`, M3) into `PackedTable`, `renumber` (M4), and `Tables::write_answers` into `AnswerRows` (build 139's `Reported.rows`, M1); each private inside, read in place through `TableRead`.  The admission and answer-layout half is execute's |
 | 22 | columns and indexes set up once per file version: set-ups 557,238 -> 24,973 (-5.645 CPU-s) | one column's index, kept with the table; the tree's raw columns and indexes (`FileVersion`) | `rows_of`, `matching` and `find` build a column's `ryo_table::ColumnIndex` once and keep it in the table's shared inner (a `Copy` reader holds none), its buffers in the store's `IndexSpare`; the tree's start and end probes live inside `ryo_tree::FileTree` (one per file version, read by every program; decision 4 (j) taken); the line probe stays with execute's file version. Holds only if execute keeps one filled table per relation per file version and shares it by `Clone` (execute sheet). The symbol-test half is operators' and symbols' |
 | 23 | shared project populations: 132.153 -> 120.127 CPU-s, peak 9,487.7 -> 1,874.2 MiB | the packed pieces read as one table with no copy, the whole form made only when an operator needs it | `Tables::population(&PreparedShape, &[&PackedTable]) -> WorkerTable` over build 139's `Population` (M5), a piece shared, never copied; a packed block's postings made once per store and shared by every population on it (L36); `pieces`, `reach` and `find` read a piece in hand. The subject restriction is project's, plan's and operators' |
 | 25 | provider columns borrowed | Keep per-relation spare | write_filled lends WorkerFiller; Validate with filled, inspect raw extents in catalog order, bind_words at the first eligible Symbol, then share bound. |
@@ -838,9 +838,9 @@ store reads the retained snapshot through ryo_table::table::service::run_word.
 9. **Answer rows.** AnswerWrite::answer adopts the finished boxed cell slice and stores AnswerLocation
 separately. Execute types directly into that boxed slice; lint decodes through execute's AnswerWords.
 10. **Pack inputs.** Partition normalizes against the complete width, retaining every ordinal except explicit false.
-Pack resolves home first; zero rows share a schema-interned block with zero home, schema width and no payload.
+WorkerTransfer resolves home first; zero rows share a schema-interned block with zero home, schema width and no payload.
 Nonempty omitted ordinals keep their position as constant NULL.
-The mapper borrows source paths, symbols, reserved and absent IDs and interns paths/spellings in transfer encounter
+Cross_file’s private mapper borrows source paths, symbols, reserved and absent IDs and interns paths/spellings in transfer encounter
 order. Preserve NULL; refuse UnboundFile, UnboundNode, UnboundWord or MissingPublicNull before join. Join
 renumbers each distinct block once.
 
@@ -869,8 +869,7 @@ Arc.
    `FilePieces`, else `full()`'s kept index, which `rows_of` borrows. **Pick:** made.
 
 same_rows compares original schema presence/content, row count and ordered nonempty pieces by length and home,
-then shared column identity before cell values. cells saturates rows times max(width,1), including all-routable
-and zero-width populations.
+then shared column identity before cell values. Row count and width come from stored metadata for every population, including zero-width shapes.
 
 15. **Refusals.** Check every provider, including empty pieces, against the first. ProviderShapesDiffer carries
 existing and incoming shapes. Accumulate nonempty rows by checked usize addition (TooManyRows on overflow).

@@ -168,7 +168,7 @@ of 6.1.
 
 ### 6.2 Domain roles and operation ownership
 
-The table implementation work order places its constructor-injected service under the domain policy when the package joins the workspace. A concept
+Table uses `idiomatic.arch/domain@0.2.6` for its constructor-injected concrete service. Other domain crates retain the version selected in their own placements. A concept
 has a module file and a directory. Put named data and derived comparisons in
 `types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
 there when their bodies directly wrap, unwrap or borrow the representation.
@@ -216,7 +216,7 @@ Rust test targets and recorded case identities independently under the suite rul
 
 | Domain | Record modules consolidated | Prior adjacent proofs reassigned | Selected or historical placement | Target and build acceptance |
 |---|---:|---:|---|---|
-| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.2 | Verify current domain roles and complete package inventory. |
+| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.6 | Verify current domain roles and complete package inventory. |
 | [symbols](domain/symbols/spec.md) | 5 | 5 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [tree](domain/tree/spec.md) | 3 | 3 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [relations](domain/relations/spec.md) | 20 | 0 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
@@ -459,7 +459,7 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
 
 #### Table role files
 
-The table package uses `idiomatic.arch/domain@0.2.2`. Each concept directory groups
+The table package uses `idiomatic.arch/domain@0.2.6`. Each concept directory groups
 its related types, including scalar constructors and conversions, in role files.
 Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
 and worker-share data. Row lookup owns index construction and buffer retention.
@@ -473,7 +473,7 @@ migration have legacy placements at the baseline. Each of their build orders sel
 
 | Namespace | Crate spec | Inside |
 |---|---|---|
-| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.2 | Concepts and role files; domain imports only |
+| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.6 | Concepts and role files; domain imports only |
 | Unmigrated `crates/domain/*` | idiomatic.arch/domain@0.1.4 | Earlier concepts, values and collections |
 | application, outbound and inbound under crates/ | idiomatic.arch/nu-hex@0.4.1 | Concepts, use cases and ports |
 | `crates/languages/*` | `idiomatic.ryo/language@0.5.1` | Walk, project, collections and syntax adapter |
@@ -502,6 +502,13 @@ Each interface's "why this shape" line answers all five.
 | 3 | Fixture | A few calls construct a local mock or the crate's own cheap, pure value. |
 | 4 | Second backend | Name a plausible second backend and show why callers can use it unchanged. |
 | 5 | Words | No `Option`, no bare primitive, no layout word (`cols`, `cells`, `Vec<Vec<u64>>`) in any signature. |
+
+Ryo-owned interfaces and contracts require every parameter, record field, dependency and return value.
+A lookup returns its postings, including an empty slice for a missing key. A measured builder requires
+an instruments implementation at construction. Composition can supply `Off`. When absence changes a
+caller’s decision, model it as a named domain outcome carrying its own data. Avoid sentinel values
+and mode flags that stand in for absence. Implementations
+of standard Rust traits keep their required signatures, including `Iterator::next` at exhaustion.
 
 ### 6.6 Generic, never `dyn` on a hot path
 

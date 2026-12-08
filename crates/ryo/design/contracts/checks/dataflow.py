@@ -500,20 +500,6 @@ for tp, (c, d) in TRAIT_DEF.items():
     if "sealed::Sealed" in (d.bounds or "") or d.name in ("Term",): pass
     fail("unimplemented", f"{SHORT[c.lib]}: `{d.name}` ({NODES[tp].kind}, api.txt:{d.line}) has no implementation on any listing (no impl line, no `-> impl`, no IMPLEMENTS line)")
 
-# 3. every use case reached by an edge: a path of edges from an entry (an edge's USE CASES)
-adj = collections.defaultdict(set)
-for s, d, k, _ in EDGE_LIST:
-    adj[s].add(d)
-    if k == "implements": adj[d].add(s)         # reaching an interface reaches its implementations' collaborators
-reached, todo = set(), [n for n in NODES if NODES[n].kind == "entry"]
-while todo:
-    n = todo.pop()
-    if n in reached: continue
-    reached.add(n); todo += list(adj[n])
-for nid, n in NODES.items():
-    if n.kind in ("use case", "interface", "port") and nid not in reached:
-        fail("unreached", f"{SHORT[n.crate.lib]}: `{n.label}` ({n.kind}, api.txt:{n.line}) is reached by no edge from an entry of the SDK or the command line")
-
 # 4. every consumed type has a producer upstream
 def expand(text, depth=0, seen=None):
     """the text of a signature with the bodies of the crate types it names, recursively (fields and variants)"""
@@ -690,7 +676,7 @@ def every_signature():
                 yield c, item.name, item, None
         for im in c.impls:
             for m in im.methods:
-                if sec(c, m.line) is not None: yield c, f"{im.self_ty.split('::')[-1]}::{m.name}", m, None
+                if sec(c, m.line) is not None: yield c, f"{im.self_ty.split('::')[-1]}::{m.name}", m, im.self_def
 
 def listed_fields(d):
     """Return named fields and the remaining declaration for hot-data checks."""
@@ -732,9 +718,10 @@ def local_word_loan(ty, crossing):
     return False
 
 
-# Only payloads carried between workers count. CrossFileSink::numbers borrows the source on the sending worker.
+# Only payloads carried between workers count. CrossFileSink::carry borrows source identities, table and store on the sending worker.
+# Only the successfully packed representation and its file/block keys leave that worker.
 worker_calls = {
-    "ryo_execute": {"ScanWorkers::open", "CrossFileSink::rows", "CrossFileSink::frontier",
+    "ryo_execute": {"ScanWorkers::open", "CrossFileSink::frontier",
                     "CrossFileSink::notes", "CrossFileSink::manifest"},
     "ryo_cross_file": {"ReceiveUseCase::receive", "CrossFileUseCase::cross_file"},
     "ryo_scheduler": {"SchedulerPort::run", "SpreadUseCase::spread", "spread"},
@@ -742,6 +729,15 @@ worker_calls = {
 crossing = set()
 pending = []
 for c, where, m, _ in every_signature():
+    if m and (c.lib, where) == ("ryo_execute", "CrossFileSink::carry"):
+        pending.extend(ty for ty in m.params if ty == "ryo_relations::FileId")
+        carried = bylib["ryo_execute"].defs.get("ryo_execute::CarryTable")
+        if carried:
+            pending.extend(ty for name, ty in listed_fields(carried)[0] if name == "block")
+    if m and (c.lib, where) == ("ryo_table", "PackTables::pack"):
+        for implementation in bylib["ryo_store"].impls:
+            if implementation.trait == "ryo_table::PackTables":
+                pending.extend(ty for name, _, ty in implementation.assoc if name == "Packed")
     if m and where in worker_calls.get(c.lib, ()):
         pending.extend(m.params)
         if where != "ScanWorkers::open":  # open constructs its return value on the receiving worker
@@ -788,7 +784,7 @@ for c, where, m, d in every_signature():
             foreign = next((h[0] for h in HANDLE_RE.finditer(expand(signature))
                             if not has_handle_owner(c, d, m, h[0])), None)
             if foreign:
-                fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{foreign}`) with no matching store or scratch beside it (cross a worker or a call only packed: `Tables::pack`, then the coordinator's `Tables::renumber`)")
+                fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{foreign}`) with no matching store or scratch beside it (cross a worker or a call only packed: `PackTables::pack`, then the coordinator's `Tables::renumber`)")
                 break
 # the reports an inbound use case or an edge answers are plain data
 for nid, n in NODES.items():
@@ -932,6 +928,34 @@ for binary, (dest, factories) in profile_bins.items():
             fail("composition", f"{binary}: {dest} or its listed factory::{name} is missing")
         else:
             edge(src, dst, "builds")
+
+# Check reachability after the profiler and image composition roots have contributed their edges.
+adj = collections.defaultdict(set)
+for src, dst, kind, _ in EDGE_LIST:
+    adj[src].add(dst)
+    if kind == "implements":
+        adj[dst].add(src)
+
+def reachable(entries):
+    reached = set()
+    todo = list(entries)
+    while todo:
+        current = todo.pop()
+        if current not in reached:
+            reached.add(current)
+            todo.extend(adj[current])
+    return reached
+
+product_entries = [name for name, n in NODES.items() if n.kind == "entry" and n.crate in crates]
+product_paths = reachable(product_entries)
+all_paths = reachable(name for name, n in NODES.items() if n.kind == "entry")
+for name, n in NODES.items():
+    if n.kind not in ("use case", "interface", "port"):
+        continue
+    paths_for_item = product_paths if n.kind == "use case" else all_paths
+    if name not in paths_for_item:
+        required_entry = "SDK or CLI" if n.kind == "use case" else "product, profiler or benchmark image"
+        fail("unreached", f"{SHORT[n.crate.lib]}: `{n.label}` ({n.kind}, api.txt:{n.line}) has no path from a {required_entry} entry")
 
 # Compare the graph that will be rendered with the listing-backed hand-offs.
 connections = {(src, dst, kind) for src, dst, kind, _ in EDGE_LIST}

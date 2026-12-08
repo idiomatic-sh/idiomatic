@@ -11,6 +11,29 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+CORPORA_MANIFEST = ROOT / "tools" / "benchmark" / "corpora.toml"
+
+
+def load_standard_corpora():
+    with CORPORA_MANIFEST.open("rb") as stream:
+        data = tomllib.load(stream)
+    corpora = tuple(entry["name"] for entry in data.get("corpora", ()))
+    if not corpora:
+        raise ValueError(f"{CORPORA_MANIFEST}: must declare at least one [[corpora]] entry")
+    return corpora
+
+
+STANDARD_CORPORA = load_standard_corpora()
+MULTI_CORPUS_PACKAGES = frozenset({
+    "idiomatic-sh-ryo-table",
+    "idiomatic-sh-ryo-symbols",
+    "idiomatic-sh-ryo-tree",
+    "idiomatic-sh-ryo-relations",
+    "idiomatic-sh-ryo-operators",
+    "idiomatic-sh-ryo-ryoql",
+    "idiomatic-sh-ryo-plan",
+    "idiomatic-sh-ryo-programs",
+})
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\b", re.M)
 LIST = re.compile(r"^(\S+): test$", re.M)
 SUMMARY = re.compile(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; .*", re.M)
@@ -34,18 +57,28 @@ def inventory(path):
     raise ValueError(f"{path}: missing inventory header")
 
 
-def expected_cases(rows, prefix):
+def expected_cases(rows, prefix, root):
     cases = defaultdict(set)
     for row in rows:
         dest = row["destination_path"].removeprefix(prefix)
-        if dest.startswith("tests/suites/"):
+        if dest == "tests/fit.rs":
+            name = row["test_name"]
+            if not re.fullmatch(r"\w+(?:::\w+)*", name) or name in cases["fit"]:
+                raise ValueError(f"invalid or repeated fit case: {name}")
+            cases["fit"].add(name)
+        elif dest.startswith("tests/suites/"):
             match = re.fullmatch(r"tests/suites/(\w+)/(contract|allocations)\.rs", dest)
             name = row["test_name"]
             if not match or not re.fullmatch(r"\w+(?:::\w+)*", name):
                 raise ValueError(f"invalid suite destination or case: {dest} {name}")
             subject, role = match.groups()
             target = "contracts" if role == "contract" else role
-            cases[target].add(f"suites::{subject}::{role}::{name}")
+            suite_shell = root / "tests" / "suites" / subject / f"{target}_suite.rs"
+            single_shell = root / "tests" / "suites" / f"{subject}.rs"
+            if suite_shell.is_file() or single_shell.is_file():
+                cases[target].add(f"suites::{subject}::{role}::{name}")
+            else:
+                cases[target].add(f"suites::{subject}::{name}")
     return cases
 
 
@@ -59,6 +92,8 @@ def libtest(cargo, args, package, required, isolated=False, subcases=None):
     invoke = [*cargo, *args, "--"]
     discovered = set(LIST.findall(command([*invoke, "--list", "--format", "terse"], package)))
     require_cases(f"{package.name} {' '.join(args)} discovery", required, discovered)
+    if args == ["--test", "fit"] and discovered != required:
+        raise ValueError(f"{package.name} fit: unprescribed {', '.join(sorted(discovered - required))}")
     if not discovered:
         raise ValueError(f"{package.name} {' '.join(args)}: empty libtest target")
     # Each row receipt must come from the exact libtest case that owns it.
@@ -113,6 +148,37 @@ def validate_fixture(manifest):
     unlisted = sorted(str(p.relative_to(case)) for p in actual - declared)
     if unlisted:
         raise ValueError(f"{manifest}: unlisted fixture files: {', '.join(unlisted)}")
+
+
+def validate_corpus_matrices(name, root, manifests):
+    subjects = defaultdict(dict)
+    for manifest in manifests:
+        subjects[manifest.parent.parent][manifest.parent.name] = manifest
+    extra_corpora = set(STANDARD_CORPORA) - {"django"}
+    matrix_subjects = 0
+    for subject, cases in sorted(subjects.items()):
+        declared_matrix = any(
+            tomllib.loads(manifest.read_text()).get("corpus_matrix") is True
+            for manifest in cases.values()
+        )
+        requires_matrix = (
+            declared_matrix
+            or bool(extra_corpora & cases.keys())
+            or (name in MULTI_CORPUS_PACKAGES and "django" in cases)
+        )
+        if not requires_matrix:
+            continue
+        matrix_subjects += 1
+        missing = [corpus for corpus in STANDARD_CORPORA if corpus not in cases]
+        if missing:
+            rel = subject.relative_to(root).as_posix()
+            raise ValueError(
+                f"{name}: replay subject {rel} missing required standard corpora: {', '.join(missing)}"
+            )
+    if name in MULTI_CORPUS_PACKAGES and matrix_subjects == 0:
+        raise ValueError(
+            f"{name}: multi-corpus package requires a replay subject with all standard corpora ({', '.join(STANDARD_CORPORA)})"
+        )
 
 
 def unit_cases(rows, prefix):
@@ -186,7 +252,7 @@ def check_package(package, workspace):
     prefix = f"crates/ryo/{root.relative_to(workspace).as_posix()}/"
     rows = inventory(dossier / "tests.tsv")
     moves = inventory(dossier / "moves.tsv")
-    expected = expected_cases(rows, prefix)
+    expected = expected_cases(rows, prefix, root)
     fixtures = root / "tests/fixtures"
     manifests = set(fixtures.glob("*/*/case.toml"))
     prescribed = {root / dest.removeprefix(prefix) for row in moves
@@ -199,6 +265,7 @@ def check_package(package, workspace):
             raise ValueError(f"{file}: fixture outside a declared case")
     for manifest in sorted(manifests):
         validate_fixture(manifest)
+    validate_corpus_matrices(name, root, manifests)
 
     cargo = ["cargo", "test", "--quiet", "--locked", "--all-features", "-p", name]
     targets = {t["name"] for t in package["targets"] if "test" in t["kind"]}
@@ -215,7 +282,10 @@ def check_package(package, workspace):
                 raise ValueError(f"{file}: invalid native suite module declaration")
         target = "contracts" if role == "contract" else role
         subject = file.parent.name
-        if not any(case.startswith(f"suites::{subject}::{role}::") for case in expected[target]):
+        if not any(
+            case.startswith((f"suites::{subject}::{role}::", f"suites::{subject}::"))
+            for case in expected[target]
+        ):
             raise ValueError(f"{file}: no prescribed work-order cases")
     for row in moves:
         dest = row["destination_path"].removeprefix(prefix)

@@ -16,3 +16,27 @@ impl From<OperationId> for &'static str {
         id.0
     }
 }
+
+/// Stable identifier for one real-project corpus in the standard replay matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorpusName(&'static str);
+
+impl CorpusName {
+    /// Names one replay corpus.
+    #[must_use = "use this identity to label a corpus replay manifest"]
+    pub const fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+}
+
+impl From<CorpusName> for &'static str {
+    fn from(name: CorpusName) -> Self {
+        name.0
+    }
+}
+
+impl std::fmt::Display for CorpusName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}

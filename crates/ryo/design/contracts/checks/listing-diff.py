@@ -45,8 +45,28 @@ SEG = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)+([A-Za-z_][A-Za-z0-9_]*)")
 
 ALIASES = {}
 RUSTDOC_PATHS = {}
-ITERATOR_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
-                  "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
+CONSUMER_RUSTDOC_FORMAT = None
+DEPENDENCY_EXPORTS = {}
+LISTED_TYPE_PATHS = {}
+PRELUDE_IN_SCOPE = {}
+SPLIT_TOP = None
+CORE_TRAIT_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
+                  "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator",
+                  "core::iter::traits::double_ended::DoubleEndedIterator": "core::iter::DoubleEndedIterator",
+                  "core::iter::traits::marker::FusedIterator": "core::iter::FusedIterator",
+                  "core::iter::traits::collect::FromIterator": "core::iter::FromIterator",
+                  "core::ops::drop::Drop": "core::ops::Drop"}
+
+
+def listed_alias(match):
+    """Expand a listed public re-export, including a type reached through a re-exported module."""
+    path = match[0]
+    prefix = path
+    while "::" in prefix:
+        if prefix in ALIASES:
+            return ALIASES[prefix] + path[len(prefix):]
+        prefix = prefix.rsplit("::", 1)[0]
+    return path
 
 
 def nty(s, owner=None):
@@ -54,7 +74,7 @@ def nty(s, owner=None):
     s = re.sub(r"\bdyn\s+", "dyn ", s)
     s = re.sub(r"\s+", " ", s).strip()
     s = re.sub(r"\bcrate::", LIB + "::", s)
-    s = re.sub(r"\b(?:ryo(?:_\w+)?::)(?:\w+::)*\w+", lambda m: ALIASES.get(m[0], m[0]), s)
+    s = re.sub(r"\b(?:ryo(?:_\w+)?::)(?:\w+::)*\w+", listed_alias, s)
     if LIB in BENCH_LIBS:
         for _ in range(len(ALIASES) + 1):
             expanded = SEG.sub(lambda m: ALIASES.get(m[0], m[0]), s)
@@ -68,17 +88,34 @@ def nty(s, owner=None):
         s = re.sub(r"\bSelf\b(?!::)", owner, s)
     # Prelude iterator bounds and their public core::iter paths identify the same traits.
     s = re.sub(r"(?<![\w:])core::iter::(ExactSizeIterator|Iterator)\b", r"\1", s)
+    s = re.sub(r"(?<!\w)(?<!::)(?:Clone|Send|Sync)\b(?!::)", lambda m: PRELUDE_IN_SCOPE.get(m[0], m[0]), s)
     s = s.replace(" ", "")
     return "" if s in ("", "()") else s
 
 
+def function_bounds(gen, where, inherited=()):
+    """Compare predicates independently from placement in generic declarations or a where clause."""
+    params, predicates = [], set()
+    clauses = SPLIT_TOP(where)
+    for param in SPLIT_TOP(gen[1:-1]) if gen.startswith("<") and gen.endswith(">") else []:
+        bound = re.fullmatch(r"('?[A-Za-z_]\w*)\s*:(?!:)\s*(.+)", param)
+        if bound and len(SPLIT_TOP(param, "=")) == 1:
+            params.append(bound[1])
+            clauses.append(param)
+        else:
+            params.append(param)
+    for clause in clauses:
+        bound = re.fullmatch(r"('?[A-Za-z_]\w*)\s*:(?!:)\s*(.+)", clause)
+        if bound:
+            predicates.update(nty(bound[1] + ":" + limit) for limit in SPLIT_TOP(bound[2], "+"))
+        elif clause:
+            predicates.add(nty(clause))
+    predicates.difference_update(inherited)
+    return "<" + ", ".join(params) + ">" if params else gen, ", ".join(sorted(predicates))
+
+
 def nfn(prefix, params, ret, owner=None, gen="", where=""):
-    # A bound on a single method type parameter can be written inline or in its WHERE clause.
-    # Preserve the complete bound and leave mixed declarations and existing predicates alone.
-    inline = re.fullmatch(r"<([A-Za-z_]\w*)\s*:(?!:)\s*([^,<>]+)>", gen)
-    if inline and not where:
-        gen = "<" + inline[1] + ">"
-        where = inline[1] + ": " + inline[2]
+    gen, where = function_bounds(gen, where)
     ps = []
     for p in params:
         p = p.strip()
@@ -98,6 +135,7 @@ def strip_args(s):
 
 # ------------------------------------------------------------------ the listing, through stub-workspace.py's parser
 def listing_keys():
+    global SPLIT_TOP
     spec = importlib.util.spec_from_file_location("stub_workspace", os.path.join(HERE, "stub-workspace.py"))
     argv = sys.argv
     sys.argv = [argv[0], ROOT, "/nonexistent"]
@@ -114,8 +152,16 @@ def listing_keys():
                 sw.TRAITS[(c.lib, d.name)] = d
     for c in crates:
         sw.second_pass(c, bylib)
+    SPLIT_TOP = sw.split_top
+    if LIB in bylib:
+        PRELUDE_IN_SCOPE.update({name: path for name, path in PRELUDE_BOUNDS.items() if name not in bylib[LIB].byname})
     for crate in crates:
-        if LIB in BENCH_LIBS and crate.flat:
+        for definition in crate.defs.values():
+            if not definition.private:
+                LISTED_TYPE_PATHS.setdefault((crate.lib, definition.name), set()).add(definition.path)
+        # The contract's flat public facade exports these definitions for all callers.
+        # keys_of checks each export separately; signature spelling follows its identity.
+        if crate.flat:
             for d in crate.defs.values():
                 if d.mod and not d.private:
                     ALIASES[crate.lib + "::" + d.name] = d.path
@@ -142,6 +188,24 @@ def listed_bounds(bounds, crate):
     """Resolve bare prelude trait names in the contract, preserving qualified and local names."""
     return nty(re.sub(r"(?<![\w:])(?:Clone|Send|Sync)\b(?!::)",
                       lambda m: m[0] if m[0] in crate.byname else PRELUDE_BOUNDS[m[0]], bounds))
+
+
+def impl_key(generics, trait, owner, predicates, split_top):
+    """Compare generic binders by position. Their use sites and constraints remain significant."""
+    parts = [generics, trait, owner, predicates]
+    if generics.startswith("<") and generics.endswith(">"):
+        binders = {}
+        for index, param in enumerate(split_top(generics[1:-1])):
+            name = re.match(r"(?:const\s+)?('?[A-Za-z_]\w*)", param.strip())
+            if name:
+                symbol = name[1]
+                binders[symbol] = ("'$L" if symbol.startswith("'") else "$T") + str(index)
+        if binders:
+            names = "|".join(map(re.escape, sorted(binders, key=len, reverse=True)))
+            pattern = re.compile(r"(?<![\w:'])(" + names + r")(?![\w'])")
+            parts = [pattern.sub(lambda m: binders[m[0]], part) for part in parts]
+    gen, implemented, target, restrictions = map(nty, parts)
+    return f"impl{gen} {implemented} for {target}" + (f" where {restrictions}" if restrictions else "")
 
 
 def keys_of(c, sw):
@@ -194,7 +258,9 @@ def keys_of(c, sw):
                 keys.add(f"const {own}::{name}: {nty(ty)}")
         for m in d.inherent:
             if not getattr(m, "private", False):
-                keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, d.name, m.gen, m.where))
+                _, inherited = function_bounds(d.gen, d.where)
+                gen, where = function_bounds(m.gen, m.where, sw.split_top(inherited))
+                keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, d.name, gen, where))
         for name, ty, priv in d.inh_consts:
             if not priv:
                 keys.add(f"const {own}::{name}: {nty(ty, d.name)}")
@@ -225,11 +291,10 @@ def keys_of(c, sw):
                    "Clone": "core::clone::Clone", "ExactSizeIterator": "core::iter::ExactSizeIterator"}
         if head in prelude and head not in c.byname:
             trait = prelude[head] + trait[len(head):]
-        keys.add(f"impl{nty(im.gen)} {nty(trait)} for {nty(im.self_ty)}"
-                 + (f" where {nty(im.where)}" if im.where else ""))
+        keys.add(impl_key(im.gen, trait, im.self_ty, im.where, sw.split_top))
     if c.lib == "ryo_relations":   # the collection pattern's impls, as stub-workspace.py instantiates them
         for mod, item in sw.RELATIONS:
-            keys.add(f"impl ryo_relations::RelationsItem for ryo_relations::catalog::collections::relations::{mod}::item::{item}")
+            keys.add(f"impl {nty('ryo_relations::RelationsItem')} for ryo_relations::catalog::collections::relations::{mod}::item::{item}")
     return keys
 
 
@@ -248,6 +313,22 @@ def render(t):
     if k == "resolved_path":
         resolved = RUSTDOC_PATHS.get(str(v.get("id")), {}).get("path", [])
         path = "::".join(resolved) if resolved and (re.fullmatch(r"ryo(?:_\w+)?", resolved[0]) or (LIB in BENCH_LIBS and resolved[0] in BENCH_LIBS)) else v.get("path", v.get("name", ""))
+        # Resolve a private dependency definition against its built public exports.  An import
+        # alias or a qualified spelling in consumer source does not change that identity.
+        if resolved and resolved[0] != LIB:
+            listed = LISTED_TYPE_PATHS.get((resolved[0], resolved[-1]), ())
+            if listed and path not in listed and nty(path) not in listed:
+                library = resolved[0]
+                if library not in DEPENDENCY_EXPORTS:
+                    DEPENDENCY_EXPORTS[library] = load_dependency_exports(library)
+                exported = DEPENDENCY_EXPORTS[library].get(path, ())
+                matches = set(listed).intersection(exported)
+                if len(matches) == 1:
+                    path = matches.pop()
+        if resolved == ["alloc", "collections", "btree", "map", "BTreeMap"]:
+            path = "std::collections::BTreeMap"
+        if resolved == ["std", "path", "Path"]:
+            path = "std::path::Path"
         return path + render_args(v.get("args"))
     if k == "borrowed_ref":
         return "&" + (v["lifetime"] + " " if v.get("lifetime") else "") + ("mut " if v.get("is_mutable", v.get("mutable")) else "") + render(v["type"])
@@ -263,6 +344,8 @@ def render(t):
         return "impl " + " + ".join(render_bound(b) for b in v if render_bound(b))
     if k == "dyn_trait":
         parts = [render_poly(p) for p in v.get("traits", [])]
+        if v.get("lifetime"):
+            parts.append(v["lifetime"])
         return "dyn " + " + ".join(parts)
     if k == "qualified_path":
         st = render(v.get("self_type"))
@@ -294,6 +377,8 @@ def render_args(a):
             if "equality" in b:
                 eq = b["equality"]
                 parts.append(f"{c['name']} = {render(eq.get('type', eq) if isinstance(eq, dict) else eq)}")
+            elif "constraint" in b:
+                parts.append(f"{c['name']}: " + " + ".join(map(render_bound, b["constraint"])))
         return "<" + ", ".join(parts) + ">" if parts else ""
     if k == "parenthesized":
         ins = ", ".join(render(x) for x in v.get("inputs", []))
@@ -311,17 +396,21 @@ def render_poly(p):
     # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
     if canonical and (re.fullmatch(r"ryo(?:_\w+)?", canonical[0]) or canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
         identity = "::".join(canonical)
-        path = ITERATOR_PATHS.get(identity, identity)
+        path = CORE_TRAIT_PATHS.get(identity, identity)
     # The private defining module is part of the signed package's source identity.
     # Its public trait is re-exported at the root of the independent crate.
     if canonical == ["instrumentation", "interface", "Instruments"]:
         path = "instrumentation::Instruments"
-    return binder + path.removeprefix("::") + render_args(tr.get("args"))
+    modifier = {"maybe": "?", "maybe_const": "~const "}.get(p.get("modifier"), "")
+    return binder + modifier + path.removeprefix("::") + render_args(tr.get("args"))
 
 
 def render_bound(b):
     if "trait_bound" in b:
         return render_poly(b["trait_bound"])
+    if "use" in b:
+        # rustdoc format 61 retains an RPIT's explicit lifetime and type captures in order.
+        return "use<" + ", ".join(next(iter(arg.values())) for arg in b["use"]) + ">"
     return b.get("outlives", "")
 
 
@@ -365,8 +454,92 @@ def signature_suffix(body):
     return nty(gen) + (": " + nty(bounds) if bounds else "") + (" where " + nty(where) if where else "")
 
 
+def compiled_exports(doc):
+    """Index Rust's visible module tree using the identities from this crate's own rustdoc."""
+    index = doc["index"]
+    def item(i):
+        return index.get(str(i)) or index.get(i)
+    root = item(doc["root"])
+    crate_id = root["crate_id"]
+    # Rustdoc records the defining path even for an opaque type in a private module. Resolve
+    # it to an actual public spelling before comparing signatures, impls and re-export targets.
+    exports = {}
+    def visible_items(module_id, ancestors):
+        """Resolve named and glob exports by identity; explicit bindings shadow wildcard names."""
+        named, inherited = {}, {}
+        for child_id in item(module_id)["inner"]["module"]["items"]:
+            child = item(child_id)
+            if not child:
+                continue
+            kind, body = next(iter(child["inner"].items()))
+            if kind == "use" and body["is_glob"]:
+                target = body.get("id")
+                if child["visibility"] == "public" and target not in ancestors and item(target) and "module" in item(target)["inner"]:
+                    for name, ids in visible_items(target, ancestors | {target}).items():
+                        inherited.setdefault(name, set()).update(ids)
+                continue
+            name = body["name"] if kind == "use" else child.get("name")
+            if name is None:
+                continue
+            target = body.get("id") if kind == "use" else child_id
+            target_kind = next(iter(item(target)["inner"])) if item(target) else kind
+            if target_kind in {"function", "constant", "static", "variant"}:
+                namespace = "value"
+            elif target_kind in {"macro", "proc_macro"}:
+                namespace = "macro"
+            else:
+                namespace = "type"
+            targets = named.setdefault((name, namespace), set())
+            if child["visibility"] == "public" and target is not None:
+                targets.add(target)
+        inherited.update(named)
+        return {name: ids for name, ids in inherited.items() if len(ids) == 1}
+
+    # A named module alias already exports the entire module by identity. Its members
+    # still supply reachable public paths for signatures, but do not add individual
+    # use declarations under every alias of the parent module.
+    bindings = {}
+    def public_paths(module_id, path, ancestors, aliased_parent=False):
+        local_modules = {child_id for child_id in item(module_id)["inner"]["module"]["items"]
+                         if item(child_id) and "module" in item(child_id)["inner"]}
+        for (name, _namespace), ids in visible_items(module_id, ancestors).items():
+            target_id, = ids
+            target = item(target_id)
+            if not target or target.get("crate_id") != crate_id:
+                continue
+            public = path + [name]
+            exports.setdefault(str(target_id), set()).add("::".join(public))
+            if not aliased_parent:
+                bindings.setdefault(str(target_id), set()).add("::".join(public))
+            if "module" in target["inner"] and target_id not in ancestors:
+                public_paths(target_id, public, ancestors | {target_id},
+                             aliased_parent or target_id not in local_modules)
+
+    public_paths(doc["root"], [root["name"]], {doc["root"]})
+    return exports, bindings
+
+
+def load_dependency_exports(library):
+    """Map a dependency's private definition to its actual public paths as recorded in the defining crate’s compiled rustdoc."""
+    artifact = os.path.join(os.path.dirname(os.path.abspath(BUILT)), library + ".json")
+    if not os.path.isfile(artifact):
+        raise SystemExit(f"missing dependency rustdoc {artifact}; build {library} alongside {LIB} to compare its public exports")
+    with open(artifact) as source:
+        doc = json.load(source)
+    if doc["index"][str(doc["root"])]["name"] != library:
+        raise SystemExit(f"expected rustdoc for {library} in {artifact}")
+    if doc.get("format_version") != CONSUMER_RUSTDOC_FORMAT:
+        raise SystemExit(f"rustdoc format mismatch between {artifact} and {BUILT}")
+    exports, _ = compiled_exports(doc)
+    return {"::".join(doc["paths"][item_id]["path"]): paths
+            for item_id, paths in exports.items() if item_id in doc["paths"]
+            and doc["paths"][item_id]["kind"] in {"struct", "enum", "union", "trait", "type_alias", "trait_alias"}}
+
+
 def built_keys_json(path):
+    global CONSUMER_RUSTDOC_FORMAT
     doc = json.load(open(path))
+    CONSUMER_RUSTDOC_FORMAT = doc.get("format_version")
     RUSTDOC_PATHS.update(doc.get("paths", {}))
     index = doc["index"]
     root = index[str(doc["root"])] if str(doc["root"]) in index else index[doc["root"]]
@@ -378,26 +551,7 @@ def built_keys_json(path):
     def item(i):
         return index.get(str(i)) or index.get(i)
 
-    # Rustdoc records the defining path even for an opaque type in a private module. Resolve
-    # it to an actual public spelling before comparing signatures, impls and re-export targets.
-    exports = {}
-    def public_paths(module_id, path, ancestors):
-        for child_id in item(module_id)["inner"]["module"]["items"]:
-            child = item(child_id)
-            if not child or child["visibility"] != "public":
-                continue
-            kind, body = next(iter(child["inner"].items()))
-            target_id = body.get("id") if kind == "use" else child_id
-            target = item(target_id)
-            if not target or target.get("crate_id") != crate_id:
-                continue
-            name = body["name"] if kind == "use" else child["name"]
-            public = path + [name]
-            exports.setdefault(str(target_id), set()).add("::".join(public))
-            if "module" in target["inner"] and target_id not in ancestors:
-                public_paths(target_id, public, ancestors | {target_id})
-
-    public_paths(doc["root"], [LIB], {doc["root"]})
+    exports, bindings = compiled_exports(doc)
     for target_id, paths in exports.items():
         descriptor = RUSTDOC_PATHS.get(target_id)
         if descriptor and "::".join(descriptor["path"]) not in paths:
@@ -405,6 +559,12 @@ def built_keys_json(path):
             # come from the built module tree, so a missing export remains observable.
             public = min(paths, key=lambda p: (p in ALIASES, p.count("::"), p))
             descriptor["path"] = public.split("::")
+
+    for target_id, names in bindings.items():
+        descriptor = RUSTDOC_PATHS.get(target_id)
+        if descriptor and descriptor["kind"] != "module":
+            target = "::".join(descriptor["path"])
+            keys.update(f"use {name} = {nty(target)}" for name in names if name != target)
 
     def visit(i, depth=0, module=LIB):
         if i in seen or depth > 40:
@@ -427,7 +587,7 @@ def built_keys_json(path):
             if vis == "public" and body.get("id") is not None:
                 descriptor = doc.get("paths", {}).get(str(body["id"]), {})
                 target = "::".join(descriptor.get("path", [])) or body.get("source", "")
-                if module + "::" + body["name"] != target:
+                if not body["is_glob"] and module + "::" + body["name"] != target:
                     keys.add(f"use {module}::{body['name']} = {nty(target)}")
                 visit(body["id"], depth + 1, target.rpartition("::")[0] or module)
             return
@@ -541,9 +701,9 @@ def built_keys_json(path):
         if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
             return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
         head = trait.partition("<")[0]
-        trait = ITERATOR_PATHS.get(head, head) + trait[len(head):]
+        trait = CORE_TRAIT_PATHS.get(head, head) + trait[len(head):]
         gen, where = generic_parts(b)
-        signature = f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else "")
+        signature = impl_key(gen, trait, render(b["for"]), where, SW.split_top)
         # A named public obligation must exist even when a macro generates its implementation.
         if not derived or signature in want:
             keys.add(signature)

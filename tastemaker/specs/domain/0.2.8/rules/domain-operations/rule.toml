@@ -1,0 +1,842 @@
+description = "Keep data free of inherent behavior and restrict a constructor-injected service to its declared concept, owner and operations."
+why = "Ordinary domain operations are free functions or trait implementations. A registered service receives its private dependencies through new. A registered environment trait only supplies associated types. The instance operation uses a shared receiver. The trait-service constructor forwards its immutable parameter once. Assigning to the stored collaborator or borrowing that field mutably in an implementation on the owner is refused. These checks recognize written field accesses and parameter bindings; they do not resolve aliases, implicit mutable method receivers, or macro expansions."
+
+query = '''
+param services: list<table>;
+param trait-services: list<table>;
+param composed-services: list<table>;
+let composed = rows(from=$composed-services,columns=["concept","owner","contract","dependency","environment","factory"]);
+let ports = rows(from=$trait-services, columns=["concept","owner","contract","dependency","state","invoke"]);
+let expected = rows(from=$services, columns=["concept","owner","dependency","operation"]);
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select * from nodes where kind = "source-file";
+let paths = capture(from=roots,path="file",pattern="{*prefix}/{concept}/service.rs",captures=["prefix","concept"]);
+let placements = select l.id as id, l.file as file, l.span as span, r.owner as owner, r.dependency as dependency, r.operation as operation from paths as l join expected as r on l.concept = r.concept;
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let top = select l.file as file, r.id as id, r.kind as kind from placements as l join children as r on l.id = r.parent;
+let declarations = select id, name from "defines" where kind in ["struct","implementation","function","method"];
+let named = select l.file as file, l.id as id, l.kind as kind, r.name as name from top as l join declarations as r on l.id = r.id;
+let owners = select l.file as file, l.id as id from named as l join placements as r on l.file = r.file and l.name = r.owner where l.kind = "struct";
+let candidates = select l.file as file, l.id as id from named as l join placements as r on l.file = r.file and l.name = r.owner where l.kind = "impl";
+
+let impls = select * from nodes where kind = "impl";
+let for-words = select id from "syntax-tree" where kind = "for-kw";
+let trait-impls = select l.parent as id from "syntax-child" as l join for-words as r on l.child = r.id;
+let inherent = antijoin(left=impls,right=trait-impls,left-on=["id"],right-on=["id"]);
+let port-places = select l.id as id,l.file as file,l.span as span,r.owner as owner,r.contract as contract,r.dependency as dependency,r.state as state,r.invoke as invoke from paths as l join ports as r on l.concept = r.concept;
+let port-top = select l.file as file,r.id as id,r.kind as kind from port-places as l join children as r on l.id = r.parent;
+let port-names = select l.file as file,l.id as id,l.kind as kind,r.name as name from port-top as l join declarations as r on l.id = r.id;
+let port-owner-sites = select l.file as file,l.id as id,l.kind as kind from port-names as l join port-places as r on l.file = r.file and l.name = r.owner;
+let port-types = select file,id from port-owner-sites where kind = "struct";
+let port-impls = select l.file as file,l.id as id from port-owner-sites as l join inherent as r on l.id = r.id;
+let bindings = select l.id as id,l.file as file,l.span as span,r.owner as owner,r.contract as contract,r.dependency as name,r.environment as environment,r.factory as factory from paths as l join composed as r on l.concept=r.concept;
+let composed-tops = select l.file as file,r.id as id,r.kind as kind from bindings as l join children as r on l.id=r.parent;
+let composed-names = select l.file as file,l.id as id,l.kind as kind,r.name as name from composed-tops as l join declarations as r on l.id=r.id;
+let composed-owners = select l.file as file,l.id as id,l.kind as kind from composed-names as l join bindings as r on l.file=r.file and l.name=r.owner;
+let composed-records = select file,id from composed-owners where kind="struct";
+let composed-impls = select l.file as file,l.id as id from composed-owners as l join inherent as r on l.id=r.id;
+let children-of-services = capture(from=roots,path="file",pattern="{*prefix}/{concept}/service/{part}.rs",captures=["prefix","concept","part"]);
+let parent-children = select l.id as parent,l.file as file,r.id as child,r.part as part from paths as l join children-of-services as r on l.prefix=r.prefix and l.concept=r.concept;
+let mod-declarations = select id,owner,name from "defines" where refinement="module";
+let declared-children = select l.file as file,l.child as child from parent-children as l join mod-declarations as r on l.parent=r.owner and l.part=r.name;
+let subconcept-services = capture(from=roots,path="file",pattern="{*prefix}/{concept}/concepts/{sub}/service.rs",captures=["prefix","concept","sub"]);
+let parent-subconcepts = select l.file as file,l.concept as concept,r.id as child from paths as l join subconcept-services as r on l.prefix=r.prefix and l.concept=r.concept;
+let declared-subconcepts = project(from=parent-subconcepts,columns=["file","child"]);
+let declared-parts = union(left=declared-children,right=declared-subconcepts);
+let split-tops = select l.file as file,r.id as id from declared-parts as l join children as r on l.child=r.parent where r.kind="impl";
+let direct-parent-references = capture(from="reference",path="target",pattern="super::{receiver}",captures=["receiver"]);
+let sub-parent-references = capture(from="reference",path="target",pattern="crate::{concept}::service::{receiver}",captures=["concept","receiver"]);
+let sub-super-references = capture(from="reference",path="target",pattern="super::super::super::service::{receiver}",captures=["receiver"]);
+let ref-a = project(from=direct-parent-references,columns=["occurrence","receiver"]);
+let ref-b = project(from=sub-parent-references,columns=["occurrence","receiver"]);
+let ref-c = project(from=sub-super-references,columns=["occurrence","receiver"]);
+let ref-ab = union(left=ref-a,right=ref-b);
+let parent-references = union(left=ref-ab,right=ref-c);
+let outer-paths = select l.parent as type,r.receiver as owner from "syntax-child" as l join parent-references as r on l.child=r.occurrence;
+let outer-types = select l.parent as id,l.ordinal as ordinal,r.owner as owner from "syntax-child" as l join outer-paths as r on l.child=r.type;
+let for-position = select l.parent as id,l.ordinal as ordinal from "syntax-child" as l join for-words as r on l.child=r.id;
+let trait-receivers = select l.id as id,l.owner as owner from outer-types as l join for-position as r on l.id=r.id where l.ordinal>r.ordinal;
+let inherent-receivers = select l.id as id,l.owner as owner from outer-types as l join inherent as r on l.id=r.id;
+let receivers-in-parts = union(left=trait-receivers,right=inherent-receivers);
+let actual-parts = select l.file as file,l.id as id,r.owner as owner from split-tops as l join receivers-in-parts as r on l.id=r.id;
+let registered-parts = select l.file as file,l.id as id from actual-parts as l join bindings as r on l.file=r.file and l.owner=r.owner;
+let part-methods = select l.file as file,l.id as id from registered-parts as l join inherent as r on l.id=r.id;
+let owner-methods = union(left=composed-impls,right=part-methods);
+let simple-impls = union(left=candidates,right=port-impls);
+let allowed-impls = union(left=simple-impls,right=owner-methods);
+let elsewhere = antijoin(left=inherent,right=allowed-impls,left-on=["id"],right-on=["id"]);
+let other-traits = select file,id,span from nodes where kind="trait" and not glob_any(file,"{interface.rs,**/interface.rs}");
+let trait-env-names = select l.id as id,l.file as file,r.name as name from other-traits as l join "defines" as r on l.id=r.id;
+let named-environments = select l.id as id from trait-env-names as l join bindings as r on l.file=r.file and l.name=r.environment;
+let env-lists = select l.id as environment,r.id as id from named-environments as l join children as r on l.id=r.parent where r.kind="assoc-item-list";
+let forbidden-members = select l.environment as id from env-lists as l join children as r on l.id=r.parent where r.kind not in ["type-alias","attr"];
+let type-environments = antijoin(left=named-environments,right=forbidden-members,left-on=["id"],right-on=["id"]);
+let forbidden-traits = antijoin(left=other-traits,right=type-environments,left-on=["id"],right-on=["id"]);
+let hidden = project(from=forbidden-traits,columns=["file","span"]);
+let misplaced-impl = project(from=elsewhere,columns=["file","span"]);
+let misplaced = union(left=misplaced-impl,right=hidden);
+let outside = extend(from=misplaced,values={"problem":"declares an inherent implementation outside its registered service or a trait outside interface.rs"});
+
+let names = select id, text from "syntax-tree" where kind = "ident";
+let name-edges = select l.parent as item, r.id as id from children as l join nodes as r on l.id = r.id where r.kind = "name";
+let actual-names = select l.item as item, r.child as id from name-edges as l join "syntax-child" as r on l.id = r.parent;
+let identifiers = select l.item as item, r.text as name from actual-names as l join names as r on l.id = r.id;
+
+let field-lists = select l.file as file, r.id as id from owners as l join children as r on l.id = r.parent where r.kind = "record-field-list";
+let fields = select l.file as file, r.id as id from field-lists as l join children as r on l.id = r.parent where r.kind = "record-field";
+let field-names = select l.file as file, l.id as id, r.name as name from fields as l join identifiers as r on l.id = r.item;
+let dependencies = select l.file as file, l.id as id from field-names as l join placements as r on l.file = r.file and l.name = r.dependency;
+let foreign-fields = antijoin(left=fields,right=dependencies,left-on=["id"],right-on=["id"]);
+let visible-fields = select l.file as file, r.id as id from dependencies as l join children as r on l.id = r.parent where r.kind = "visibility";
+let field-types = select l.file as file, r.id as id from dependencies as l join children as r on l.id = r.parent where r.kind = "path-type";
+let field-words = axis(from=field-types,relation="syntax-child",direction=descendant,domain=names);
+let typenames = select l.file as file, r.text as name from field-words as l join names as r on l.related = r.id;
+
+let bodies = select l.file as file, r.id as id from candidates as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let associated = select l.file as file, r.id as id, r.kind as kind from bodies as l join children as r on l.id = r.parent;
+let functions = select l.file as file, l.id as id, r.name as name from associated as l join identifiers as r on l.id = r.item where l.kind = "fn";
+let constructors = select file, id from functions where name = "new";
+let operations = select l.file as file, l.id as id from functions as l join placements as r on l.file = r.file and l.name = r.operation;
+let methods = union(left=constructors,right=operations);
+let unwanted = antijoin(left=associated,right=methods,left-on=["id"],right-on=["id"]);
+let arguments = select l.file as file, l.id as method, r.id as id from methods as l join children as r on l.id = r.parent where r.kind = "param-list";
+let params = select l.file as file, l.method as method, r.id as id, r.kind as kind from arguments as l join children as r on l.id = r.parent;
+let op-params = select r.file as file, r.id as id, r.kind as kind from operations as l join params as r on l.id = r.method;
+let recv = select file,id from op-params where kind = "self-param";
+let reference = select id from "syntax-tree" where kind = "amp";
+let borrowed = select l.file as file, r.child as id from recv as l join "syntax-child" as r on l.id = r.parent;
+let shared = select l.file as file from borrowed as l join reference as r on l.id = r.id;
+let mut-kw = select id from "syntax-tree" where kind = "mut-kw";
+let mut-recv = select l.file as file, l.id as id from borrowed as l join mut-kw as r on l.id = r.id;
+let ordinary = select file,id from op-params where kind = "param";
+let argtypes = select l.file as file,r.id as id from ordinary as l join children as r on l.id = r.parent where glob_any(r.kind,"*-type");
+let type-words = axis(from=argtypes,relation="syntax-child",direction=descendant,domain=names);
+let supplied = select l.file as file,r.text as name from type-words as l join names as r on l.related = r.id;
+let resupplied = select l.file as file from supplied as l join typenames as r on l.file = r.file and l.name = r.name;
+
+let ctor-args = select r.file as file,r.id as id,r.kind as kind from constructors as l join params as r on l.id = r.method;
+let ctor-param = select file,id from ctor-args where kind = "param";
+let ctor-extra = select l.file as file from ctor-param as l join ctor-param as r on l.file = r.file where l.id != r.id;
+let ctor-receiver = select file from ctor-args where kind = "self-param";
+let ctor-params = select l.file as file,r.name as name from constructors as l join "parameter" as r on l.id = r.owner;
+let named-param = select l.file as file from ctor-params as l join placements as r on l.file = r.file and l.name = r.dependency;
+let ctor-block = select l.file as file,r.id as id from constructors as l join children as r on l.id = r.parent where r.kind = "block-expr";
+let ctor-exprs = axis(from=ctor-block,relation="syntax-child",direction=descendant,domain=nodes);
+let ctor-syntax = select l.file as file,r.id as id,r.kind as kind from ctor-exprs as l join nodes as r on l.related = r.id;
+let construction = select file from ctor-syntax where kind = "record-expr";
+let ctor-logic = select file from ctor-syntax where kind not in ["stmt-list","path","path-segment","name-ref","record-expr","record-expr-field-list","record-expr-field","path-expr"];
+let body-words = axis(from=ctor-block,relation="syntax-child",direction=descendant,domain=names);
+let body-names = select l.file as file,r.text as name from body-words as l join names as r on l.related = r.id;
+let foreign-name = select l.file as file from body-names as l join placements as r on l.file = r.file where l.name != r.dependency;
+let forwarded = select l.file as file from body-names as l join placements as r on l.file = r.file and l.name = r.dependency;
+
+let member-vis = select l.file as file,l.id as method,r.id as id from methods as l join children as r on l.id = r.parent where r.kind = "visibility";
+let public-word = select id from "syntax-tree" where kind = "pub-kw";
+let qualifiers = select id from "syntax-tree" where kind = "l-paren";
+let member-tokens = select l.file as file,l.method as method,r.child as id from member-vis as l join "syntax-child" as r on l.id = r.parent;
+let exported = select l.method as id from member-tokens as l join public-word as r on l.id = r.id;
+let restricted = select l.method as id from member-tokens as l join qualifiers as r on l.id = r.id;
+let public-members = antijoin(left=exported,right=restricted,left-on=["id"],right-on=["id"]);
+let inaccessible = antijoin(left=methods,right=public-members,left-on=["id"],right-on=["id"]);
+let alternate = select l.file as file,l.id as id from named as l join placements as r on l.file = r.file and l.name = r.operation where l.kind = "fn";
+let alternate-vis = select l.file as file from alternate as l join children as r on l.id = r.parent where r.kind = "visibility";
+
+let operation-bodies = select l.file as file,r.id as id from operations as l join children as r on l.id = r.parent where r.kind = "block-expr";
+let field-expressions = select id from nodes where kind = "field-expr";
+let reads = axis(from=operation-bodies,relation="syntax-child",direction=descendant,domain=field-expressions);
+let read-fields = select l.file as file,l.related as access,r.id as id from reads as l join children as r on l.related = r.parent where r.kind = "name-ref";
+let read-words = axis(from=read-fields,relation="syntax-child",direction=descendant,domain=names);
+let named-reads = select l.file as file,l.access as access,r.text as name from read-words as l join names as r on l.related = r.id;
+let field-access = select l.file as file,l.access as access from named-reads as l join placements as r on l.file = r.file and l.name = r.dependency;
+let prefixes = select l.file as file,r.id as id from field-access as l join children as r on l.access = r.parent where r.kind = "path-expr";
+let self-word = select id from "syntax-tree" where kind = "self-kw";
+let stored = axis(from=prefixes,relation="syntax-child",direction=descendant,domain=self-word);
+let required-files = project(from=placements,columns=["file"]);
+let unused = antijoin(left=required-files,right=stored,left-on=["file"],right-on=["file"]);
+let missing-owner = antijoin(left=required-files,right=owners,left-on=["file"],right-on=["file"]);
+let missing-field = antijoin(left=required-files,right=typenames,left-on=["file"],right-on=["file"]);
+let unexpected-fields = project(from=foreign-fields,columns=["file"]);
+let public-fields = project(from=visible-fields,columns=["file"]);
+let incomplete-owners = union(left=missing-owner,right=missing-field);
+let wrong-fields = union(left=unexpected-fields,right=public-fields);
+let invalid-owners = union(left=incomplete-owners,right=wrong-fields);
+
+let missing-input = antijoin(left=required-files,right=named-param,left-on=["file"],right-on=["file"]);
+let missing-literal = antijoin(left=required-files,right=construction,left-on=["file"],right-on=["file"]);
+let missing-forward = antijoin(left=required-files,right=forwarded,left-on=["file"],right-on=["file"]);
+let extra-inputs = union(left=ctor-extra,right=ctor-receiver);
+let wrong-inputs = union(left=missing-input,right=extra-inputs);
+let incomplete-literals = union(left=missing-literal,right=missing-forward);
+let indirect-literals = union(left=ctor-logic,right=foreign-name);
+let wrong-bodies = union(left=incomplete-literals,right=indirect-literals);
+let invalid-constructors = union(left=wrong-inputs,right=wrong-bodies);
+
+let missing-operation = antijoin(left=required-files,right=shared,left-on=["file"],right-on=["file"]);
+let mutable-receiver = project(from=mut-recv,columns=["file"]);
+let wrong-receivers = union(left=missing-operation,right=mutable-receiver);
+let wrong-input = union(left=unused,right=resupplied);
+let extra-members = project(from=unwanted,columns=["file"]);
+let private-members = project(from=inaccessible,columns=["file"]);
+let private-or-extra = union(left=extra-members,right=private-members);
+let wrong-surface = union(left=private-or-extra,right=alternate-vis);
+let wrong-signature = union(left=wrong-receivers,right=wrong-input);
+let invalid-operations = union(left=wrong-signature,right=wrong-surface);
+
+let owner-sites = select l.file as file,l.span as span from placements as l join invalid-owners as r on l.file = r.file;
+let ctor-sites = select l.file as file,l.span as span from placements as l join invalid-constructors as r on l.file = r.file;
+let operation-sites = select l.file as file,l.span as span from placements as l join invalid-operations as r on l.file = r.file;
+let owner-findings = extend(from=owner-sites,values={"problem":"has an invalid injected service declaration or dependency field"});
+let ctor-findings = extend(from=ctor-sites,values={"problem":"must directly construct the service from its single declared dependency"});
+let operation-findings = extend(from=operation-sites,values={"problem":"must expose the declared shared-receiver operation and use its stored dependency"});
+let port-records = select l.file as file,r.id as id from port-types as l join children as r on l.id = r.parent where r.kind = "record-field-list";
+let port-fields = select l.file as file,r.id as id from port-records as l join children as r on l.id = r.parent where r.kind = "record-field";
+let port-field-names = select l.file as file,l.id as id,r.name as name from port-fields as l join identifiers as r on l.id = r.item;
+let port-deps = select l.file as file,l.id as id from port-field-names as l join port-places as r on l.file = r.file and l.name = r.dependency;
+let port-state = select l.file as file,l.id as id from port-field-names as l join port-places as r on l.file = r.file and l.name = r.state;
+let port-admitted = union(left=port-deps,right=port-state);
+let port-extra = antijoin(left=port-fields,right=port-admitted,left-on=["id"],right-on=["id"]);
+let port-visible = select l.file as file from port-fields as l join children as r on l.id = r.parent where r.kind = "visibility";
+let port-members = select l.file as file,r.id as id from port-impls as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let port-methods = select l.file as file,r.id as id from port-members as l join children as r on l.id = r.parent;
+let port-ctors = select l.file as file,l.id as id from port-methods as l join identifiers as r on l.id = r.item where r.name = "new";
+let port-other = antijoin(left=port-methods,right=port-ctors,left-on=["id"],right-on=["id"]);
+let port-ctor-arguments = select l.file as file,r.name as name from port-ctors as l join "parameter" as r on l.id = r.owner;
+let port-matching = select l.file as file from port-ctor-arguments as l join port-places as r on l.file = r.file and l.name = r.dependency;
+let port-foreign-input = select l.file as file from port-ctor-arguments as l join port-places as r on l.file = r.file where l.name != r.dependency;
+let port-blocks = select l.file as file,r.id as id from port-ctors as l join children as r on l.id = r.parent where r.kind = "block-expr";
+let record-field-exprs = select id from nodes where kind = "record-expr-field";
+let assignments = axis(from=port-blocks,relation="syntax-child",direction=descendant,domain=record-field-exprs);
+let assignment-spans = select l.file as file,r.span as span from assignments as l join nodes as r on l.related = r.id;
+let ident-spans = select file,span,text from "syntax-tree" where kind = "ident";
+let shorthand = select l.file as file,r.text as name from assignment-spans as l join ident-spans as r on l.file = r.file and l.span = r.span;
+let stored-shorthand = select l.file as file from shorthand as l join port-places as r on l.file = r.file and l.name = r.dependency;
+let ctor-patterns = select id from nodes where kind="ident-pat";
+let introduced = axis(from=port-blocks,relation="syntax-child",direction=descendant,domain=ctor-patterns);
+let pattern-roots = select file,related as id from introduced;
+let locals = axis(from=pattern-roots,relation="syntax-child",direction=descendant,domain=names);
+let locals-named = select l.file as file,r.text as name from locals as l join names as r on l.related=r.id;
+let shadowed = select l.file as file from locals-named as l join port-places as r on l.file=r.file and l.name=r.dependency;
+let ctor-statements = select id from nodes where kind in ["let-stmt","expr-stmt","return-expr","bin-expr","macro-expr","closure-expr"];
+let extra-statements = axis(from=port-blocks,relation="syntax-child",direction=descendant,domain=ctor-statements);
+let stable-shorthand = antijoin(left=stored-shorthand,right=shadowed,left-on=["file"],right-on=["file"]);
+let constructor-lists = select l.file as file,r.id as id from port-ctors as l join children as r on l.id=r.parent where r.kind="param-list";
+let constructor-patterns = axis(from=constructor-lists,relation="syntax-child",direction=descendant,domain=ctor-patterns);
+let binding-modifiers = select l.file as file,r.child as id from constructor-patterns as l join "syntax-child" as r on l.related=r.parent;
+let mutable-input = select l.file as file from binding-modifiers as l join mut-kw as r on l.id=r.id;
+let input-uses = axis(from=port-blocks,relation="syntax-child",direction=descendant,domain=names);
+let ctor-idents = select l.file as file,l.related as id,r.text as name,r.span as span from input-uses as l join "syntax-tree" as r on l.related=r.id;
+let deps-in-body = select l.file as file,l.span as span from ctor-idents as l join port-places as r on l.file=r.file and l.name=r.dependency;
+let other-uses = antijoin(left=deps-in-body,right=assignment-spans,left-on=["file","span"],right-on=["file","span"]);
+let unmodified = antijoin(left=stable-shorthand,right=mutable-input,left-on=["file"],right-on=["file"]);
+let used-once = antijoin(left=unmodified,right=other-uses,left-on=["file"],right-on=["file"]);
+let forwarded-deps = antijoin(left=used-once,right=extra-statements,left-on=["file"],right-on=["file"]);
+let port-for-types = select l.id as id,r.parent as implementation,r.ordinal as ordinal from nodes as l join "syntax-child" as r on l.id = r.child where l.kind = "path-type";
+let port-for = select l.parent as implementation,l.ordinal as ordinal from "syntax-child" as l join for-words as r on l.child = r.id;
+let port-trait-types = select l.id as id,l.implementation as implementation,l.ordinal as ordinal,r.ordinal as keyword from port-for-types as l join port-for as r on l.implementation = r.implementation;
+let port-contract-types = select id,implementation from port-trait-types where ordinal < keyword;
+let port-own-types = select id,implementation from port-trait-types where ordinal > keyword;
+let contract-identifiers = axis(from=port-contract-types,relation="syntax-child",direction=descendant,domain=names);
+let owner-identifiers = axis(from=port-own-types,relation="syntax-child",direction=descendant,domain=names);
+let contract-names = select l.implementation as implementation,r.text as contract from contract-identifiers as l join names as r on l.related = r.id;
+let receiver-names = select l.implementation as implementation,r.text as owner from owner-identifiers as l join names as r on l.related = r.id;
+let pair-names = select l.implementation as id,l.contract as contract,r.owner as owner from contract-names as l join receiver-names as r on l.implementation = r.implementation;
+let port-pairs = select l.id as id,l.file as file,r.contract as contract,r.owner as owner from port-top as l join pair-names as r on l.id = r.id;
+let contracts = select l.file as file,l.id as id from port-pairs as l join port-places as r on l.file = r.file and l.contract = r.contract and l.owner = r.owner;
+let owner-implementations = select l.file as file,l.id as id from port-pairs as l join port-places as r on l.file=r.file and l.owner=r.owner;
+let port-accesses = axis(from=owner-implementations,relation="syntax-child",direction=descendant,domain=field-expressions);
+let port-access-names = select l.id as implementation,l.file as file,l.related as access,r.id as id from port-accesses as l join children as r on l.related = r.parent where r.kind = "name-ref";
+let port-access-words = axis(from=port-access-names,relation="syntax-child",direction=descendant,domain=names);
+let port-reads = select l.implementation as implementation,l.file as file,l.access as access,r.text as name from port-access-words as l join names as r on l.related = r.id;
+let port-dep-reads = select l.implementation as implementation,l.file as file,l.access as access from port-reads as l join port-places as r on l.file = r.file and l.name = r.dependency;
+let port-receivers = select l.implementation as implementation,l.file as file,l.access as access,r.id as id from port-dep-reads as l join children as r on l.access = r.parent where r.kind = "path-expr";
+let port-self-reads = axis(from=port-receivers,relation="syntax-child",direction=descendant,domain=self-word);
+let contract-reads = select l.file as file,l.access as access from port-self-reads as l join contracts as r on l.implementation=r.id;
+let assignment-words = select id from "syntax-tree" where kind in ["eq","pluseq","minuseq","stareq","slasheq","percenteq","careteq","ampeq","pipeeq","shleq","shreq"];
+let binary = select id from nodes where kind="bin-expr";
+let binary-words = select l.id as expr,r.child as token,r.ordinal as pos from binary as l join "syntax-child" as r on l.id=r.parent;
+let assignment-ops = select l.expr as expr,l.pos as pos from binary-words as l join assignment-words as r on l.token=r.id;
+let destinations = select l.token as id from binary-words as l join assignment-ops as r on l.expr=r.expr where l.pos<r.pos;
+let borrowed-mut = select l.parent as id from "syntax-child" as l join mut-kw as r on l.child=r.id;
+let exclusive = select l.id as id from borrowed-mut as l join nodes as r on l.id=r.id where r.kind="ref-expr";
+let mutation-targets = union(left=destinations,right=exclusive);
+let nested-targets = axis(from=mutation-targets,relation="syntax-child",direction=descendant,domain=field-expressions);
+let nested-writes = select related as id from nested-targets;
+let write-places = union(left=destinations,right=nested-writes);
+let overwritten = select l.file as file from port-self-reads as l join write-places as r on l.access=r.id;
+let read-parents = select l.file as file,r.parent as parent from contract-reads as l join "syntax-child" as r on l.access=r.child;
+let measured-calls = select l.file as file,r.id as call from read-parents as l join nodes as r on l.parent=r.id where r.kind="method-call-expr";
+let method-names = select l.file as file,r.id as id from measured-calls as l join children as r on l.call=r.parent where r.kind="name-ref";
+let called-words = axis(from=method-names,relation="syntax-child",direction=descendant,domain=names);
+let selected-method = select l.file as file,r.text as method from called-words as l join names as r on l.related=r.id;
+let call-users = select l.file as file from selected-method as l join port-places as r on l.file=r.file and l.method=r.invoke;
+let owners-per-module = group-count(from=port-places,keys=["file"],count="owners",distinct="owner");
+let collisions = select file from owners-per-module where owners>1;
+let unique-places = antijoin(left=port-places,right=collisions,left-on=["file"],right-on=["file"]);
+let ambiguous-owners = antijoin(left=port-places,right=unique-places,left-on=["file"],right-on=["file"]);
+let port-absent-type = antijoin(left=port-places,right=port-types,left-on=["file"],right-on=["file"]);
+let port-absent-state = antijoin(left=port-places,right=port-state,left-on=["file"],right-on=["file"]);
+let port-absent-dep = antijoin(left=port-places,right=port-deps,left-on=["file"],right-on=["file"]);
+let port-absent-input = antijoin(left=port-places,right=port-matching,left-on=["file"],right-on=["file"]);
+let port-absent-forward = antijoin(left=port-places,right=forwarded-deps,left-on=["file"],right-on=["file"]);
+let port-absent-contract = antijoin(left=port-places,right=call-users,left-on=["file"],right-on=["file"]);
+let port-layout = union(left=port-absent-type,right=port-absent-state);
+let port-layout-check = union(left=port-layout,right=port-absent-dep);
+let port-layout-missing = union(left=port-layout-check,right=ambiguous-owners);
+let port-constructor = union(left=port-absent-input,right=port-absent-forward);
+let port-requirements = union(left=port-constructor,right=port-absent-contract);
+let port-missing = union(left=port-layout-missing,right=port-requirements);
+let port-missing-sites = project(from=port-missing,columns=["file","span"]);
+let port-extra-fields = project(from=port-extra,columns=["file"]);
+let port-extra-methods = project(from=port-other,columns=["file"]);
+let port-extra-items = union(left=port-extra-fields,right=port-extra-methods);
+let port-too-visible = union(left=port-visible,right=port-foreign-input);
+let port-invalid-shape = union(left=port-extra-items,right=port-too-visible);
+let port-invalid = union(left=port-invalid-shape,right=overwritten);
+let port-invalid-sites = select l.file as file,l.span as span from port-places as l join port-invalid as r on l.file = r.file;
+let port-sites = union(left=port-invalid-sites,right=port-missing-sites);
+let port-issues = extend(from=port-sites,values={"problem":"must implement its registered trait, retain its private state and store its named collaborator directly in new"});
+let role-findings = union(left=outside,right=owner-findings);
+let method-findings = union(left=ctor-findings,right=operation-findings);
+let issues-operation = union(left=role-findings,right=method-findings);
+let component-binding = project(from=bindings,columns=["file","name"]);
+let composed-fields-list = select l.file as file,r.id as id from composed-records as l join children as r on l.id=r.parent where r.kind="record-field-list";
+let composed-fields = select l.file as file,r.id as id from composed-fields-list as l join children as r on l.id=r.parent where r.kind="record-field";
+let field-sets = select l.file as file,r.name as name from composed-fields as l join identifiers as r on l.id=r.item;
+let visible-composed = select l.file as file from composed-fields as l join children as r on l.id=r.parent where r.kind="visibility";
+let composed-members = select l.file as file,r.id as id from owner-methods as l join children as r on l.id=r.parent where r.kind="assoc-item-list";
+let composed-functions = select l.file as file,r.id as id from composed-members as l join children as r on l.id=r.parent where r.kind="fn";
+let composed-methods = select l.file as file,l.id as id,r.name as name from composed-functions as l join identifiers as r on l.id=r.item;
+let composed-ctors = select file,id from composed-methods where name="new";
+let composed-members-vis = select l.file as file,l.id as id from composed-functions as l join children as r on l.id=r.parent where r.kind="visibility";
+let named-factory = select l.file as file,l.id as id from composed-methods as l join bindings as r on l.file=r.file and l.name=r.factory;
+let factory-params = select l.id as method,r.id as id from named-factory as l join children as r on l.id=r.parent where r.kind="param-list";
+let factory-receivers = select l.method as method,r.id as id from factory-params as l join children as r on l.id=r.parent where r.kind="self-param";
+let self-word-spans = select file,span from "syntax-tree" where kind="self-kw";
+let bare-receivers = select l.id as id from nodes as l join self-word-spans as r on l.file=r.file and l.span=r.span where l.kind="self-param";
+let consuming = select l.method as method from factory-receivers as l join bare-receivers as r on l.id=r.id;
+let factory-blocks = select l.id as method,r.id as id from named-factory as l join children as r on l.id=r.parent where r.kind="block-expr";
+let factory-statements = select l.method as method,r.id as id from factory-blocks as l join children as r on l.id=r.parent where r.kind="stmt-list";
+let factory-return = select l.method as method,r.id as id from factory-statements as l join children as r on l.id=r.parent where r.kind="record-expr";
+let outer-type-names = select l.parent as id,r.target as name from "syntax-child" as l join "reference" as r on l.child=r.occurrence;
+let wrapper-concepts = capture(from=roots,path="file",pattern="{*prefix}/{concept}/types.rs",captures=["prefix","concept"]);
+let wrapper-files = select l.file as service,r.file as types from paths as l join wrapper-concepts as r on l.prefix=r.prefix and l.concept=r.concept;
+let separators = select id from "syntax-tree" where kind="colon2";
+let absolute-segments = select l.parent as segment from "syntax-child" as l join separators as r on l.child=r.id where l.ordinal=0;
+let root-segments = select l.parent as path from children as l join absolute-segments as r on l.id=r.segment where l.kind="path-segment";
+let path-children = select parent as outer,id as inner from children where kind="path";
+let path-paths = select l.outer as outer,l.inner as inner from path-children as l join nodes as r on l.outer=r.id where r.kind="path";
+let wrapping-qualifiers = closure(edges=path-paths,source="outer",destination="inner");
+let absolute-paths = select l.outer as path from wrapping-qualifiers as l join root-segments as r on l.inner=r.path;
+let rooted-types = select l.parent as id from children as l join absolute-paths as r on l.id=r.path where l.kind="path";
+let possible-from = select l.implementation as impl,l.id as id from port-contract-types as l join outer-type-names as r on l.id=r.id where r.name in ["core::convert::From","::core::convert::From"];
+let from-contracts = select l.impl as id from possible-from as l join rooted-types as r on l.id=r.id;
+let wrapper-owners = select l.implementation as impl,r.name as output from port-own-types as l join outer-type-names as r on l.id=r.id;
+let wrap-impls = select l.id as id,r.output as output from from-contracts as l join wrapper-owners as r on l.id=r.impl;
+let file-items = select r.id as id from roots as l join children as r on l.id=r.parent where r.kind="impl";
+let top-wraps = select l.id as id,l.output as output from wrap-impls as l join file-items as r on l.id=r.id;
+let wrap-lists = select l.id as impl,l.output as output,r.id as list from top-wraps as l join children as r on l.id=r.parent where r.kind="assoc-item-list";
+let wrap-members = select l.output as output,r.id as id from wrap-lists as l join children as r on l.list=r.parent where r.kind="fn";
+let wrap-fns = select l.id as id,l.output as output,r.file as file from wrap-members as l join "defines" as r on l.id=r.id where r.name="from";
+let wrap-parameters = select l.id as method,r.id as id from wrap-fns as l join children as r on l.id=r.parent where r.kind="param-list";
+let wrap-args = select l.method as method,r.id as id from wrap-parameters as l join children as r on l.id=r.parent where r.kind="param";
+let wrap-inputs = select l.method as method,r.id as id from wrap-args as l join children as r on l.id=r.parent where r.kind="path-type";
+let wrap-types = select l.method as method,r.name as input from wrap-inputs as l join outer-type-names as r on l.id=r.id;
+let wrap-blocks = select l.id as method,r.id as id from wrap-fns as l join children as r on l.id=r.parent where r.kind="block-expr";
+let wrap-statements = select l.method as method,r.id as id from wrap-blocks as l join children as r on l.id=r.parent where r.kind="stmt-list";
+let wrap-tail = select l.method as method,r.id as id,r.kind as kind from wrap-statements as l join children as r on l.id=r.parent;
+let intervening = select method from wrap-tail where kind!="call-expr";
+let wrap-calls = select method,id from wrap-tail where kind="call-expr";
+let only-call = antijoin(left=wrap-calls,right=intervening,left-on=["method"],right-on=["method"]);
+let targets = select l.parent as call,r.target as name from "syntax-child" as l join "static-call" as r on l.child=r.occurrence;
+let self-construction = select l.method as method,l.id as id from only-call as l join targets as r on l.id=r.call where r.name="Self";
+let args-of-call = select parent as call,id from children where kind="arg-list";
+let wrap-values = select l.method as method,r.id as list from self-construction as l join args-of-call as r on l.id=r.call;
+let wrap-value = select l.method as method,r.id as id,r.kind as kind from wrap-values as l join children as r on l.list=r.parent;
+let non-name-values = select method from wrap-value where kind!="path-expr";
+let argument-count = group-count(from=wrap-value,keys=["method"],count="count",distinct="id");
+let excess-arguments = select method from argument-count where count!=1;
+let extra-value = union(left=non-name-values,right=excess-arguments);
+let single-wrapped = select l.method as method,r.name as name from wrap-value as l join outer-type-names as r on l.id=r.id where l.kind="path-expr";
+let parameter-moves = select l.method as method from single-wrapped as l join "parameter" as r on l.method=r.owner and l.name=r.name;
+let pure-moves = antijoin(left=parameter-moves,right=extra-value,left-on=["method"],right-on=["method"]);
+let known-wrappers = select l.output as output,l.file as file,l.id as id from wrap-fns as l join pure-moves as r on l.id=r.method;
+let wrap-generics = select l.id as impl,r.id as id from top-wraps as l join children as r on l.id=r.parent where r.kind="generic-param-list";
+let wrap-params = select l.impl as impl,r.id as id from wrap-generics as l join children as r on l.id=r.parent where r.kind="type-param";
+let wrap-parameter-names = select l.impl as impl,r.name as name from wrap-params as l join "defines" as r on l.id=r.id;
+let bounds = select id from nodes where kind in ["where-clause","type-bound-list","const-param","lifetime-param"];
+let wrap-bounds = axis(from=wrap-generics,relation="syntax-child",direction=descendant,domain=bounds);
+let impl-predicates = select l.id as impl from top-wraps as l join children as r on l.id=r.parent where r.kind="where-clause";
+let inline-restrictions = project(from=wrap-bounds,columns=["impl"]);
+let restricted-impls = union(left=inline-restrictions,right=impl-predicates);
+let wrap-methods = select l.impl as impl,r.id as method from wrap-lists as l join children as r on l.list=r.parent where r.kind="fn";
+let input-type-sites = select l.impl as impl,r.id as id from wrap-methods as l join wrap-inputs as r on l.method=r.method;
+let output-type-sites = select l.id as impl,r.id as id from top-wraps as l join port-own-types as r on l.id=r.implementation;
+let wrap-type-sites = union(left=input-type-sites,right=output-type-sites);
+let type-argument-nodes = select id from nodes where kind="type-arg";
+let wrap-arguments = axis(from=wrap-type-sites,relation="syntax-child",direction=descendant,domain=type-argument-nodes);
+let wrap-arg-types = select l.impl as impl,l.id as site,l.related as arg,r.id as id from wrap-arguments as l join children as r on l.related=r.parent where r.kind="path-type";
+let wrap-arg-names = select l.impl as impl,l.site as site,l.arg as arg,r.name as name from wrap-arg-types as l join outer-type-names as r on l.id=r.id;
+let allowed-args = select l.impl as impl,l.site as site,l.arg as arg,l.name as name from wrap-arg-names as l join wrap-parameter-names as r on l.impl=r.impl and l.name=r.name;
+let specialized-args = antijoin(left=wrap-arguments,right=allowed-args,left-on=["related"],right-on=["arg"]);
+let concrete-impls = project(from=specialized-args,columns=["impl"]);
+let bound-or-concrete = union(left=restricted-impls,right=concrete-impls);
+let argument-counts = group-count(from=allowed-args,keys=["impl","site"],count="count",distinct="arg");
+let parameter-counts = group-count(from=wrap-parameter-names,keys=["impl"],count="count",distinct="name");
+let used-counts = group-count(from=allowed-args,keys=["impl","site"],count="count",distinct="name");
+let full-counts = select l.impl as impl,l.site as site,l.count as count from argument-counts as l join parameter-counts as r on l.impl=r.impl and l.count=r.count;
+let independent-sites = select l.impl as impl,l.site as site from full-counts as l join used-counts as r on l.impl=r.impl and l.site=r.site and l.count=r.count;
+let validated-sides = group-count(from=independent-sites,keys=["impl"],count="count",distinct="site");
+let blanket = select impl from validated-sides where count=2;
+let free-conversions = antijoin(left=blanket,right=bound-or-concrete,left-on=["impl"],right-on=["impl"]);
+let generic-methods = select r.method as method from free-conversions as l join wrap-methods as r on l.impl=r.impl;
+let known-signatures = select l.file as file,l.output as output,r.input as input,l.id as method from known-wrappers as l join wrap-types as r on l.id=r.method;
+let typed-wrappers = select l.file as file,l.output as output,l.input as input from known-signatures as l join generic-methods as r on l.method=r.method;
+let local-wrappers = select l.service as file,r.output as output,r.input as input from wrapper-files as l join typed-wrappers as r on l.types=r.file;
+let result-types = select l.file as file,l.id as method,r.id as id from named-factory as l join children as r on l.id=r.parent where r.kind="ret-type";
+let named-results = select l.file as file,l.method as method,r.id as id from result-types as l join children as r on l.id=r.parent where r.kind="path-type";
+let result-names = select l.file as file,l.method as method,r.name as output from named-results as l join outer-type-names as r on l.id=r.id;
+let absolute-types = capture(from="static-import",path="target",pattern="crate::{concept}::types::{name}",captures=["concept","name"]);
+let same-module-types = select l.file as file,l.binding as binding,l.name as name from absolute-types as l join paths as r on l.file=r.file and l.concept=r.concept;
+let relative-types = capture(from="static-import",path="target",pattern="super::types::{name}",captures=["name"]);
+let relative-names = project(from=relative-types,columns=["file","binding","name"]);
+let imported-types = union(left=same-module-types,right=relative-names);
+let named-wrapper-results = select l.file as file,l.method as method,r.name as output from result-names as l join imported-types as r on l.file=r.file and l.output=r.binding;
+let expected-wrappers = select l.file as file,l.method as method,r.input as input from named-wrapper-results as l join local-wrappers as r on l.file=r.file and l.output=r.output;
+let expected-inputs = select l.method as method,r.binding as input from expected-wrappers as l join imported-types as r on l.file=r.file and l.input=r.name;
+let wrapped-call = select l.method as method,r.id as id from factory-statements as l join children as r on l.id=r.parent where r.kind="call-expr";
+let possible-from-call = select l.method as method,l.id as id from wrapped-call as l join targets as r on l.id=r.call where r.name in ["core::convert::From::from","::core::convert::From::from"];
+let rooted-calls = select l.parent as id from children as l join rooted-types as r on l.id=r.id where l.kind="path-expr";
+let from-call = select l.method as method,l.id as id from possible-from-call as l join rooted-calls as r on l.id=r.id;
+let wrapped-arguments = select l.method as method,r.id as id from from-call as l join args-of-call as r on l.id=r.call;
+let wrapped-records = select l.method as method,r.id as id from wrapped-arguments as l join children as r on l.id=r.parent where r.kind="record-expr";
+let candidate-wrappers = select l.method as method,l.id as id,r.name as input from wrapped-records as l join outer-type-names as r on l.id=r.id;
+let verified-wrappers = select l.method as method,l.id as id from candidate-wrappers as l join expected-inputs as r on l.method=r.method and l.input=r.input;
+let factory-records = union(left=factory-return,right=verified-wrappers);
+let factory-fields = select l.method as method,r.id as id from factory-records as l join children as r on l.id=r.parent where r.kind="record-expr-field-list";
+let factory-values = select l.method as method,r.id as id from factory-fields as l join children as r on l.id=r.parent where r.kind="record-expr-field";
+let field-paths = select l.method as method,r.id as id from factory-values as l join children as r on l.id=r.parent where r.kind="path-expr";
+let bare-self = select l.id as id from nodes as l join self-word-spans as r on l.file=r.file and l.span=r.span where l.kind="path-expr";
+let moved = select l.method as method from field-paths as l join bare-self as r on l.id=r.id;
+let preserving-methods = select l.method as method from moved as l join consuming as r on l.method=r.method;
+let preserving-factory = select l.file as file,l.id as id from named-factory as l join preserving-methods as r on l.id=r.method;
+let service-factories = union(left=composed-ctors,right=preserving-factory);
+let exported-extra-ids = antijoin(left=composed-members-vis,right=service-factories,left-on=["id"],right-on=["id"]);
+let hidden-constructor-ids = antijoin(left=composed-ctors,right=composed-members-vis,left-on=["id"],right-on=["id"]);
+let exported-extra = project(from=exported-extra-ids,columns=["file"]);
+let hidden-constructor = project(from=hidden-constructor-ids,columns=["file"]);
+let arguments-supplied = select l.file as file,r.name as name from composed-ctors as l join "parameter" as r on l.id=r.owner;
+let constructor-blocks = select l.file as file,r.id as id from composed-ctors as l join children as r on l.id=r.parent where r.kind="block-expr";
+let constructor-nodes = axis(from=constructor-blocks,relation="syntax-child",direction=descendant,domain=nodes);
+let constructor-kinds = select l.file as file,r.id as id,r.kind as kind from constructor-nodes as l join nodes as r on l.related=r.id;
+let composed-indirect = select file from constructor-kinds where kind not in ["stmt-list","path","path-segment","name-ref","record-expr","record-expr-field-list","record-expr-field","path-expr"];
+let bound-fields = select l.file as file,r.span as span from constructor-kinds as l join nodes as r on l.id=r.id where l.kind="record-expr-field";
+let stored-bindings = select l.file as file,r.text as name from bound-fields as l join ident-spans as r on l.file=r.file and l.span=r.span;
+let composed-main-sites = project(from=composed-tops,columns=["file","id"]);
+let composed-trait-sites = union(left=composed-main-sites,right=registered-parts);
+let composed-own-pairs = select l.id as id,l.file as file,r.contract as contract,r.owner as owner from composed-trait-sites as l join pair-names as r on l.id=r.id;
+let composed-trait = select l.id as id,l.file as file,l.contract as contract from composed-own-pairs as l join bindings as r on l.file=r.file and l.contract=r.contract and l.owner=r.owner;
+let composed-any-trait = select l.id as id,l.file as file from composed-own-pairs as l join bindings as r on l.file=r.file and l.owner=r.owner;
+let signed-traits = project(from=bindings,columns=["file","contract"]);
+let composed-bodies = union(left=composed-any-trait,right=owner-methods);
+let composed-reads = axis(from=composed-bodies,relation="syntax-child",direction=descendant,domain=field-expressions);
+let member-access = select l.file as file,l.related as access,r.id as id from composed-reads as l join children as r on l.related=r.parent where r.kind="name-ref";
+let member-labels = axis(from=member-access,relation="syntax-child",direction=descendant,domain=names);
+let owner-labels = select l.file as file,l.access as access,r.text as name from member-labels as l join names as r on l.related=r.id;
+let own-receivers = select l.file as file,l.access as access,l.name as name,r.id as id from owner-labels as l join children as r on l.access=r.parent where r.kind="path-expr";
+let read-by-self = axis(from=own-receivers,relation="syntax-child",direction=descendant,domain=self-word);
+let used-bindings = project(from=read-by-self,columns=["file","name"]);
+let configured-reads = select l.file as file,l.access as access from read-by-self as l join component-binding as r on l.file=r.file and l.name=r.name;
+let module-stems = capture(from=roots,path="file",pattern="{*stem}.rs",captures=["stem"]);
+let module-locations = capture(from=roots,path="file",pattern="{*directory}/{leaf}.rs",captures=["directory","leaf"]);
+let directory-modules = capture(from=roots,path="file",pattern="{*directory}/{leaf}/mod.rs",captures=["directory","leaf"]);
+let directory-stems = capture(from=roots,path="file",pattern="{*stem}/mod.rs",captures=["stem"]);
+let module-dirs = project(from=module-stems,columns=["id","stem"]);
+let legacy-dirs = project(from=directory-stems,columns=["id","stem"]);
+let module-dirs-all = union(left=module-dirs,right=legacy-dirs);
+let leaf-locations = project(from=module-locations,columns=["id","directory","leaf"]);
+let index-locations = project(from=directory-modules,columns=["id","directory","leaf"]);
+let physical-modules = union(left=leaf-locations,right=index-locations);
+let sibling-parts = select l.id as parent,r.id as child,r.leaf as leaf from module-dirs-all as l join physical-modules as r on l.stem=r.directory;
+let module-links = select l.parent as parent,l.child as child from sibling-parts as l join mod-declarations as r on l.parent=r.owner and l.leaf=r.name;
+let service-descendants = closure(edges=module-links,source="parent",destination="child");
+let binding-children = select l.file as file,l.concept as concept,r.child as child from paths as l join service-descendants as r on l.id=r.parent;
+let service-units = select file,concept,id as child from paths;
+let owner-units-a = union(left=service-units,right=binding-children);
+let owner-units = union(left=owner-units-a,right=parent-subconcepts);
+let owner-roots = select file,concept,child as id from owner-units;
+let owner-subtree-impls = axis(from=owner-roots,relation="syntax-child",direction=descendant,domain=impls);
+let owned-impl-sites = select file,concept,related as impl from owner-subtree-impls;
+let outer-receivers = select l.parent as impl,l.child as id,l.ordinal as ordinal from "syntax-child" as l join nodes as r on l.child=r.id where r.kind in ["path-type","ref-type"];
+let trait-self-types = select l.impl as impl,l.id as id from outer-receivers as l join for-position as r on l.impl=r.id where l.ordinal>r.ordinal;
+let inherent-self-types = select l.impl as impl,l.id as id from outer-receivers as l join inherent as r on l.impl=r.id;
+let direct-self-types = union(left=trait-self-types,right=inherent-self-types);
+let reference-receivers = select l.impl as impl,r.id as id from direct-self-types as l join children as r on l.id=r.parent where r.kind="path-type";
+let receiver-path-types = union(left=direct-self-types,right=reference-receivers);
+let receiver-spellings = select l.impl as impl,r.name as target from receiver-path-types as l join outer-type-names as r on l.id=r.id;
+let receiver-files = select l.impl as impl,l.target as target,r.file as unit from receiver-spellings as l join impls as r on l.impl=r.id;
+let imported-receivers = select l.impl as impl,r.target as target from receiver-files as l join "static-import" as r on l.unit=r.file and l.target=r.binding;
+let all-receivers = union(left=receiver-spellings,right=imported-receivers);
+let qualified-service-owners = capture(from=all-receivers,path="target",pattern="crate::{concept}::service::{name}",captures=["concept","name"]);
+let qualified-owner-bodies = select l.file as file,l.impl as id,r.name as name from owned-impl-sites as l join qualified-service-owners as r on l.impl=r.impl and l.concept=r.concept;
+let super-spellings = select * from all-receivers where matches(target,"^(self::)?(super::)+(service::)?[[:alnum:]_]+$");
+let super-owners = capture(from=super-spellings,path="target",pattern="{*qualifier}::{name}",captures=["qualifier","name"]);
+let super-owner-bodies = select l.file as file,l.impl as id,r.name as name from owned-impl-sites as l join super-owners as r on l.impl=r.impl;
+let parent-globs = select file from "static-import" where binding="*" and matches(target,"^(self::)?(super::)+(service::)?[*]$");
+let glob-receivers = select l.impl as impl,l.target as name from receiver-files as l join parent-globs as r on l.unit=r.file;
+let relative-glob-owners = select l.file as file,l.impl as id,r.name as name from owned-impl-sites as l join glob-receivers as r on l.impl=r.impl;
+let crate-glob-paths = select file,target from "static-import" where binding="*";
+let crate-glob-owners = capture(from=crate-glob-paths,path="target",pattern="crate::{concept}::service::*",captures=["concept"]);
+let crate-glob-receivers = select l.impl as impl,l.target as name,r.concept as concept from receiver-files as l join crate-glob-owners as r on l.unit=r.file;
+let absolute-glob-owners = select l.file as file,l.impl as id,r.name as name from owned-impl-sites as l join crate-glob-receivers as r on l.impl=r.impl and l.concept=r.concept;
+let glob-owner-bodies = union(left=relative-glob-owners,right=absolute-glob-owners);
+let explicit-bodies = union(left=qualified-owner-bodies,right=super-owner-bodies);
+let potential-writers = union(left=explicit-bodies,right=glob-owner-bodies);
+let service-writers = select l.file as file,l.id as id from potential-writers as l join bindings as r on l.file=r.file and l.name=r.owner;
+let extra-receiver-fields = axis(from=service-writers,relation="syntax-child",direction=descendant,domain=field-expressions);
+let extra-names = select l.file as file,l.related as access,r.id as id from extra-receiver-fields as l join children as r on l.related=r.parent where r.kind="name-ref";
+let extra-labels = axis(from=extra-names,relation="syntax-child",direction=descendant,domain=names);
+let extra-owners = select l.file as file,l.access as access,r.text as name from extra-labels as l join names as r on l.related=r.id;
+let extra-self-check = select l.file as file,l.access as access,l.name as name,r.id as id from extra-owners as l join children as r on l.access=r.parent where r.kind="path-expr";
+let extra-self-reads = axis(from=extra-self-check,relation="syntax-child",direction=descendant,domain=self-word);
+let extra-bindings = select l.file as file,l.access as access from extra-self-reads as l join component-binding as r on l.file=r.file and l.name=r.name;
+let observed-bindings = union(left=configured-reads,right=extra-bindings);
+let replaced-bindings = select l.file as file from observed-bindings as l join write-places as r on l.access=r.id;
+let composed-missing-field = antijoin(left=component-binding,right=field-sets,left-on=["file","name"],right-on=["file","name"]);
+let unexpected-field = antijoin(left=field-sets,right=component-binding,left-on=["file","name"],right-on=["file","name"]);
+let composed-missing-input = antijoin(left=component-binding,right=arguments-supplied,left-on=["file","name"],right-on=["file","name"]);
+let unexpected-input = antijoin(left=arguments-supplied,right=component-binding,left-on=["file","name"],right-on=["file","name"]);
+let unforwarded = antijoin(left=component-binding,right=stored-bindings,left-on=["file","name"],right-on=["file","name"]);
+let unused-dependency = antijoin(left=component-binding,right=used-bindings,left-on=["file","name"],right-on=["file","name"]);
+let absent-trait = antijoin(left=signed-traits,right=composed-trait,left-on=["file","contract"],right-on=["file","contract"]);
+let missing-field-files = project(from=composed-missing-field,columns=["file"]);
+let unexpected-field-files = project(from=unexpected-field,columns=["file"]);
+let missing-input-files = project(from=composed-missing-input,columns=["file"]);
+let unexpected-input-files = project(from=unexpected-input,columns=["file"]);
+let unforwarded-files = project(from=unforwarded,columns=["file"]);
+let unused-dependency-files = project(from=unused-dependency,columns=["file"]);
+let absent-trait-files = project(from=absent-trait,columns=["file"]);
+let composed-wrong-fields = union(left=missing-field-files,right=unexpected-field-files);
+let wrong-arguments = union(left=missing-input-files,right=unexpected-input-files);
+let wrong-wiring = union(left=unforwarded-files,right=unused-dependency-files);
+let wrong-contract = union(left=absent-trait-files,right=visible-composed);
+let wrong-constructor = union(left=exported-extra,right=hidden-constructor);
+let wrong-storage = union(left=composed-indirect,right=replaced-bindings);
+let wrong-shape = union(left=composed-wrong-fields,right=wrong-arguments);
+let wrong-service = union(left=wrong-wiring,right=wrong-contract);
+let wrong-lifetime = union(left=wrong-constructor,right=wrong-storage);
+let wrong-declaration = union(left=wrong-shape,right=wrong-service);
+let invalid-service = union(left=wrong-declaration,right=wrong-lifetime);
+let composed-sites = select l.file as file,l.span as span from bindings as l join invalid-service as r on l.file=r.file;
+let composed-findings = extend(from=composed-sites,values={"problem":"must store each registered service dependency from its matching constructor argument, use it on the registered owner and preserve it for the life of the service"});
+let original-findings = union(left=issues-operation,right=port-issues);
+let findings = union(left=original-findings,right=composed-findings);
+emit findings subject "file" key("span","problem");
+'''
+
+[params]
+composed-services = { type = "list<table>", description = "One row per concept, service, trait and immutable constructor-supplied collaborator; environment and factory name its optional associated type family and consuming replacement factory." }
+services = { type = "list<table>", description = "The concept, owner, dependency field and operation of each injected service." }
+
+
+trait-services = { type = "list<table>", description = "The concept, owner, trait, dependency and working state of each trait service." }
+
+[diagnostic]
+primary = "span"
+message = "this domain role {problem}"
+help = "Declare contracts in interface.rs. For an injected service, place its owner in the registered concept, store the named private dependency in new, and use it through &self in the registered operation. Other domain operations remain module functions or trait implementations."
+
+[given]
+params = { services = [], trait-services = [], composed-services = [] }
+include = ["src/*/interface.rs", "src/*/service.rs", "src/*/schema.rs", "src/*/types.rs", "src/*/constants.rs", "src/*/*/item.rs"]
+
+[[scenarios]]
+id = "operations-and-trait-implementations"
+scenario = "Data owns its representation, a service exports an operation, and the contract has an implementation."
+given.files.'src/lookup/interface.rs' = 'pub trait Lookup { fn find(&self, key: u32) -> Option<super::types::Count>; }'
+given.files.'src/lookup/types.rs' = 'pub struct Count(pub usize);'
+given.files.'src/lookup/service.rs' = '''
+use super::types::Count;
+pub fn first(rows: &[u32], key: u32) -> Option<Count> {
+    rows.iter().position(|row| *row == key).map(Count)
+}
+impl Lookup for Index { fn find(&self, key: u32) -> Option<Count> { first(&self.rows, key) } }
+'''
+
+[[scenarios]]
+id = "moving-an-impl-cannot-change-its-role"
+scenario = "An inherent constructor or operation is refused in the service, schema and types alike."
+given.files.'src/lookup/service.rs' = 'impl InlineKey { pub fn of(rows: &[u32]) -> Self { Self(rows.to_vec()) } }'
+given.files.'src/lookup/schema.rs' = 'impl Schema { pub fn width(&self) -> usize { self.0.len() } }'
+given.files.'src/lookup/types.rs' = 'impl Count { pub fn new(value: u32) -> Self { Self(value) } }'
+then.findings = [{ path = "src/lookup/service.rs", line = 1 }, { path = "src/lookup/schema.rs", line = 1 }, { path = "src/lookup/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "local-method-trait-and-associated-constant"
+scenario = "A helper trait restores method calls even when it has an implementation. A type-attached constant is also an inherent item."
+given.files.'src/lookup/service.rs' = '''
+pub trait CountOps { fn grow(&self) -> Count; }
+impl CountOps for Count { fn grow(&self) -> Count { Count(self.0 + 1) } }
+'''
+given.files.'src/lookup/constants.rs' = 'impl Count { pub const ZERO: Self = Self(0); }'
+given.files.'src/operators/filter/item.rs' = 'trait FilterOps { fn apply(&self); }'
+then.findings = [{ path = "src/lookup/service.rs", line = 1 }, { path = "src/lookup/constants.rs", line = 1 }, { path = "src/operators/filter/item.rs", line = 1 }]
+
+[[scenarios]]
+id = "registered-service"
+scenario = "A typed private collaborator is installed once by the named service; ordinary functions remain available."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub const fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+}
+pub fn convert(amount: Money) -> Units { Units(amount.0) }
+'''
+
+[[scenarios]]
+id = "same-type-in-another-role"
+scenario = "Neither a data role nor an unregistered service gains inherent methods from a same-named owner registered elsewhere."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/types.rs' = 'pub struct Charger; impl Charger { fn charge(&self) {} }'
+given.files.'src/report/service.rs' = 'pub struct Charger; impl Charger { fn charge(&self) {} }'
+then.findings = [{ path = "src/billing/types.rs", line = 1 }, { path = "src/report/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "additional-operations"
+scenario = "A registered service cannot become a namespace for unrelated operations."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+    pub fn extra(&self) {}
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "dependency-passed-on-operation"
+scenario = "An operation parameter using the stored field’s written type is rejected, even when the parameter has a different name."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money, override_ledger: &L) { override_ledger.record(amount); }
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "hidden-construction"
+scenario = "Reading a global collaborator in new is not constructor injection."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger: global() } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "declaration-must-be-private-state"
+scenario = "The dependency must belong to the service as one private field."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { pub ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "free-service-duplicate"
+scenario = "A public free function with the registered operation’s name cannot sit beside the instance method."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+}
+pub fn charge<L: Ledger>(amount: Money, external: L) { external.record(amount); }
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "unregistered-service"
+scenario = "A valid constructor and instance operation still require an opted-in concept."
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { self.ledger.record(amount); }
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "operation-ignores-injected-state"
+scenario = "The operation must actually read the registered dependency from self."
+given.params.services = [{ concept = "billing", owner = "Charger", dependency = "ledger", operation = "charge" }]
+given.files.'src/billing/service.rs' = '''
+pub struct Charger<L> { ledger: L }
+impl<L: Ledger> Charger<L> {
+    pub fn new(ledger: L) -> Self { Self { ledger } }
+    pub fn charge(&self, amount: Money) { global().record(amount); }
+}
+'''
+then.findings = [{ path = "src/billing/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "stateful-consumer-trait"
+scenario = "A measured consumer trait uses the collaborator injected beside its private scratch state."
+given.params.trait-services = [{ concept = "source", owner = "Locator", contract = "Lookup", dependency = "recorder", invoke = "record", state = "offsets" }]
+given.files.'src/source/service.rs' = '''
+pub struct Locator<R> { recorder: R, offsets: Vec<Offset> }
+impl<R> Locator<R> {
+    pub fn new(recorder: R) -> Self { Self { recorder, offsets: Vec::new() } }
+}
+impl<R: Record> Lookup for Locator<R> {
+    fn locate(&mut self, at: Offset) { self.recorder.record(at); self.offsets.push(at); }
+}
+'''
+
+[[scenarios]]
+id = "stateful-service-cannot-replace-the-constructor-argument"
+scenario = "Manufacturing its own recorder instead of storing the caller's recorder is refused."
+given.params.trait-services = [{ concept = "source", owner = "Locator", contract = "Lookup", dependency = "recorder", invoke = "record", state = "offsets" }]
+given.files.'src/source/service.rs' = '''
+pub struct Locator<R> { recorder: R, offsets: Vec<Offset> }
+impl<R: Default> Locator<R> {
+    pub fn new(recorder: R) -> Self { Self { recorder: R::default(), offsets: Vec::new() } }
+}
+impl<R: Record> Lookup for Locator<R> {
+    fn locate(&mut self, at: Offset) { self.recorder.record(at); }
+}
+'''
+then.findings = [{ path = "src/source/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "stateful-service-must-use-the-dependency-in-its-trait"
+scenario = "Storing the recorder without using it in the declared consumer trait is refused."
+given.params.trait-services = [{ concept = "source", owner = "Locator", contract = "Lookup", dependency = "recorder", invoke = "record", state = "offsets" }]
+given.files.'src/source/service.rs' = '''
+pub struct Locator<R> { recorder: R, offsets: Vec<Offset> }
+impl<R> Locator<R> {
+    pub fn new(recorder: R) -> Self { Self { recorder, offsets: Vec::new() } }
+}
+impl<R: Record> Lookup for Locator<R> {
+    fn locate(&mut self, at: Offset) { self.offsets.push(at); }
+}
+'''
+then.findings = [{ path = "src/source/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "shadowed-input"
+scenario = "The service must use the same recorder its composition supplied."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R:Default> Locator<R> { pub fn new(recorder:R)->Self { let recorder=R::default(); Self { recorder, offsets: Vec::new() } } }
+impl<R:Record> Lookup for Locator<R> { fn locate(&mut self,at:Offset){ self.recorder.record(at); } }
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "discarded-read"
+scenario = "The service must use the same recorder its composition supplied."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R:Default> Locator<R> { pub fn new(recorder:R)->Self { Self { recorder, offsets: Vec::new() } } }
+impl<R:Record> Lookup for Locator<R> { fn locate(&mut self,at:Offset){ let _ = self.recorder; self.offsets.push(at); } }
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "replaced-after-construction"
+scenario = "An actually used capability must be the original constructor argument."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R:Default> Locator<R> { pub fn new(recorder:R)->Self { let mut result=Self { recorder,offsets:Vec::new() };result.recorder=R::default();result } }
+impl<R:Record> Lookup for Locator<R> { fn locate(&mut self,at:Offset){ self.recorder.record(at); } }
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "cosmetic-clone"
+scenario = "An actually used capability must be the original constructor argument."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R:Default> Locator<R> { pub fn new(recorder:R)->Self { Self { recorder,offsets:Vec::new() } } }
+impl<R:Record> Lookup for Locator<R> { fn locate(&mut self,at:Offset){ let _=self.recorder.clone();self.offsets.push(at); } }
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "different-owners-in-one-service-file"
+scenario = "An implementation cannot satisfy the constructor or measured dependency of a second owner."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"},{concept="source",owner="Other",contract="Trace",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+pub struct Other<R> { recorder:R, offsets:Vec<Offset> }
+impl<R> Locator<R> {pub fn new(recorder:R)->Self {Self {recorder,offsets:Vec::new()}}}
+impl<R:Record> Lookup for Locator<R>{fn locate(&self,at:Offset){self.recorder.record(at);}}
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "mutable-constructor-input"
+scenario = "The registered collaborator survives construction and each trait implementation on its owner."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R> Locator<R>{pub fn new(mut recorder: R) -> Self { Self { offsets: reset(&mut recorder), recorder } }}
+impl<R:Record+Default> Lookup for Locator<R>{fn locate(&mut self,at:Offset){self.recorder.record(at);}}
+
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "replace-in-contract"
+scenario = "The registered collaborator survives construction and each trait implementation on its owner."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R> Locator<R>{pub fn new(recorder:R)->Self { Self {recorder,offsets:Vec::new()} }}
+impl<R:Record+Default> Lookup for Locator<R>{fn locate(&mut self,at:Offset){self.recorder=R::default(); self.recorder.record(at);}}
+
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "replace-in-other-impl"
+scenario = "The registered collaborator survives construction and each trait implementation on its owner."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R> Locator<R>{pub fn new(recorder:R)->Self { Self {recorder,offsets:Vec::new()} }}
+impl<R:Record+Default> Lookup for Locator<R>{fn locate(&mut self,at:Offset){self.recorder.record(at);}}
+impl<R:Record+Default> Reset for Locator<R>{ fn reset(&mut self){std::mem::replace(&mut self.recorder,R::default());} }
+"""
+then.findings = [{path="src/source/service.rs",line=1}]
+
+[[scenarios]]
+id = "replace-other-owner-not-service"
+scenario = "The registered collaborator survives construction and each trait implementation on its owner."
+given.params.trait-services = [{concept="source",owner="Locator",contract="Lookup",dependency="recorder",invoke="record",state="offsets"}]
+given.files.'src/source/service.rs' = """
+pub struct Locator<R> { recorder:R, offsets:Vec<Offset> }
+impl<R> Locator<R>{pub fn new(recorder:R)->Self { Self {recorder,offsets:Vec::new()} }}
+impl<R:Record+Default> Lookup for Locator<R>{fn locate(&mut self,at:Offset){self.offsets=Vec::new(); self.recorder.record(at);}}
+struct Other<R>{recorder:R} impl<R:Default> Reset for Other<R>{ fn reset(&mut self){self.recorder=R::default();} }
+"""

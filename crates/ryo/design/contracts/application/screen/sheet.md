@@ -377,7 +377,7 @@ pub trait ScreenFile {
     /// Whether a relation has rows, without filling it (build 139: `packet.has_rows`).
     fn rows_known(&self, relation: Relation) -> RowsKnown;
     /// The filled relation's reader, lent in place, so no column is copied.
-    type Reader<'r>: TableRead + Copy where Self: 'r;
+    type Reader<'r>: TableColumns + Copy where Self: 'r;
     /// Fills a relation on the first ask and lends it (build 139: `packet.columns`).
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>;
     /// Scans one word column in place until `test` matches, without filling (build 139: `packet.any_symbol`); a cell
@@ -659,8 +659,8 @@ Owner: hot data is never copied outside the store "bc we're DIing the store arou
 139 makes for it (`packet.columns` into `WitnessTables`, `check_session/pairs.rs:281-297`;
 `reader_run/packet.rs:355-392`:
 node cells stripped of the file number, closed terms interned on the copy); execute's per-file view writes that copy
-into a store table with `TableWrite::column` and `facts` lends its reader (`type Reader<'r>: TableRead + Copy`). The
-screen reads it by cursor (`TableRead::column`, `ColumnRead::at`) as every caller of a table does; `ScreenScratch`
+into a store table with `TableWrite::column` and `facts` lends its reader (`type Reader<'r>: TableColumns + Copy`). The
+screen reads it by cursor (`TableColumns::column`, `ColumnRead::at`) as every caller of a table does; `ScreenScratch`
 holds no cells. Execute keeps each filled table in a slot that never moves once filled (one slot per relation, set
 once), so a reader of an earlier relation stays valid while a later fill writes the store (the table contract's A5:
 `Tables::read<'t>(&self, &'t Table) -> Reader<'t>` borrows the table, not the store; domain/table/spec.md section 8).
@@ -674,7 +674,7 @@ Where build 139 copies a relation's columns for the screen:
                 dst.0.reserve(table.rows);  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:355
 ```
 
-- Enforced by: the shape (`Reader<'r>: TableRead + Copy`), the api.txt gate, Tastemaker `no-cell-copies` (tm-entries.md
+- Enforced by: the shape (`Reader<'r>: TableColumns + Copy`), the api.txt gate, Tastemaker `no-cell-copies` (tm-entries.md
   section 6: no `Vec<CellWord>` here), and the tests `a_screened_relation_is_read_in_place` and
   `screen_crossings_equal_the_cells_read` (section 6); the gate (gate-nocopy.md) decides the cost.
 
