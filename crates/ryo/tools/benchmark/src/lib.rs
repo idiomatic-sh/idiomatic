@@ -1,6 +1,8 @@
 //! Run verified captures through production Ryo operations.
 mod arguments;
 mod artifacts;
+#[cfg(feature = "paired-inputs")]
+pub mod benches;
 mod capture;
 mod case;
 mod collector;

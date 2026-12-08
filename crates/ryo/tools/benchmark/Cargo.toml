@@ -12,7 +12,11 @@ description = "Ryo development tool for sampling and verifying captured producti
 [lib]
 name = "ryo_replay"
 
+[features]
+paired-inputs = ["dep:divan"]
+
 [dependencies]
+divan = { version = "=0.1.21", optional = true }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/instrumentation", features = ["recording"] }
 sha2.workspace = true
 serde.workspace = true

@@ -377,7 +377,7 @@ fn duration_unit(unit: Option<&str>) -> io::Result<(f64, i64)> {
 }
 
 /// Converts a finite positive Divan duration to nanoseconds.
-pub(super) fn nanoseconds(cell: &str) -> io::Result<f64> {
+pub(crate) fn nanoseconds(cell: &str) -> io::Result<f64> {
     let mut parts = cell.split_whitespace();
     let value = parts
         .next()

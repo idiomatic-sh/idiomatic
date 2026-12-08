@@ -146,3 +146,17 @@ fn django_adapter_records_one_build_and_rejects_an_empty_observation() {
     verify_snapshot(&capture, index_span::REFERENCE, &completed)
         .expect("one build with 1,043 rows in each direction");
 }
+
+/// Check the public stock comparison rejects identity and truncated input before measuring.
+#[cfg(feature = "paired-inputs")]
+#[test]
+fn refuses_an_identical_source_or_interrupted_stock_request() -> std::io::Result<()> {
+    use crate::benches::{comparison, worker};
+    let receipt = comparison::receipt_directory()?;
+    let error = comparison::qualify(&["one"], 256, &receipt, &receipt, &receipt).unwrap_err();
+    std::fs::remove_dir(receipt)?;
+    assert!(error.to_string().contains("distinct source binaries"));
+    let interrupted = worker::run(&["one"], 256, "bench", std::io::empty()).unwrap_err();
+    assert_eq!(interrupted.kind(), std::io::ErrorKind::UnexpectedEof);
+    Ok(())
+}

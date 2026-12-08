@@ -1256,6 +1256,11 @@ Keep verified true zero counts for no-I/O crates. Require raw allocation, heap, 
   CPU in two seven-pair blocks. Record both source identities and the raw measurements. The table and symbols
   build notes give the commands. A confirmed reference regression, a missed candidate target, or an inconclusive
   target blocks performance acceptance. The owner authorized an initial record only for a target the evidence meets.
+- For these two packages, size comparisons preserve the frozen native resident input count at each size. Each
+  source runs its registered workload in one process per pair, alternating N and 4N for 31 groups of serial
+  native samples. The reported value is the median group mean. The native worker verifies the same caller-frame
+  position for both sizes and both source binaries. Runs retain ordinary setup costs inside the native timed
+  operation, including cold writes. Record the complete schedules and native output with the comparison.
 - Table and symbols allow **up to 2% more candidate time per element at 4N than at N**, separately for each
   named operation. Compare the original median durations for each pair, in common units: `25 × elapsed_4N ≤ 102 × elapsed_N`
   is equivalent to `cost_per_element_4N ≤ 1.02 × cost_per_element_N`. The printed growth percentage is for reporting.

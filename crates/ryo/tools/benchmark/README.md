@@ -34,6 +34,10 @@ If the IDs differ, the suite still checks the spellings, runs later selected cas
 
 The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes. Table and symbols select a 2% inclusive limit on the candidate’s time per element at 4N versus N. Each operation must meet it in all 14 comparisons. Other callers of the default comparator retain the 0% limit. See the [package qualification rules](../../design/contracts/profiling.md#92-where-the-numbers-come-out).
 
+The locked Linux comparison records the original reference input batch at each size, then keeps that many prepared inputs resident on both arms. One stock Divan process per source and pair runs 31 groups, alternating the order of N and 4N. Repetitions within each group run sequentially. A seven-sample pilot on both arms sets the same repetition count for both sizes, aiming for 100 µs of timed work with an estimated 16 ms cap per group. The comparator uses the median of the 31 group means. Each group runs the original registration, including its ordinary preparation and page faults.
+
+Both arms use the same randomly selected stack position immediately above the Divan invocation for each pair. The worker checks the physical marker and records it in the output. Native raw tables, input schedules, worker diagnostics and both source revisions are retained. The ordinary package run still prints the ungrouped collected costs.
+
 ## QA checklist
 
 - [ ] Which caller needs each public operation? [Interface ownership](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)

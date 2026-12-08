@@ -252,7 +252,7 @@ language = "0.5.4"
 legacy-domain = "0.1.0"
 profiler-tool = "0.1.0"
 provider-imports = "0.2.0"
-replay-runner = "0.4.0"
+replay-runner = "0.5.0"
 
 [packages."idiomatic.ryo".templates]
 joined-workspace = "0.1.0"
