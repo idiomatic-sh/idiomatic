@@ -166,8 +166,8 @@ fn emit_subject(
 ) -> Result<ryo_plan::PlanEmit, ryo_table::TableError> {
     let subject_column = ryo_table::table::service::column_number(shape, subject.as_ref().into())?;
     let emit = ryo_plan::PlanEmit { step, subject, key, subject_column };
-    single.emit(0u32.into(), single_node, emit.subject_column);
-    merged.emit(attempted_index.into(), merged_node, emit.subject_column);
+    ryo_operators::prepare::service::emit(single, 0u32.into(), single_node, emit.subject_column);
+    ryo_operators::prepare::service::emit(merged, attempted_index.into(), merged_node, emit.subject_column);
     Ok(emit)
 }
 
@@ -278,7 +278,7 @@ impl<L: Lower> Lower for Fixture<L> {
 /// Exercise mark and cut on the two representative inputs supplied by the local bench (partition.rs:328).
 fn bench_inputs(passes: &impl Passes, partition: &impl Partition, n: usize, inputs: [Steps; 2]) {
     for (size, mut steps) in [n, 4*n].into_iter().zip(inputs) {
-        assert_eq!(ryo_plan::expansion::service::calls(steps).len(), size);
+        assert_eq!(ryo_plan::expansion::service::calls(&steps).len(), size);
         passes.mark(&mut steps);
         let _cut = partition.cut(&steps, 0u32.into());
     }
@@ -292,14 +292,14 @@ fn mapped_node(binding: BindingNumber, node: PlanNodeId) {
 
 /// Compare the mark and the cut inputs for equal calls at different emit and host positions (batch.rs:164-202).
 fn distinct_uses(a: &Steps, b: &Steps, rule: RuleOrdinal, i: StepNumber) {
-    assert_eq!(a.calls(), b.calls());
-    assert!(!a.readers(i).is_empty());
-    assert!(matches!(a.emitted(i), ryo_tree::Presence::Present));
-    assert!(matches!(b.emitted(i), ryo_tree::Presence::Absent));
-    assert!(matches!(a.emit(rule), ryo_plan::RuleEmit::Written(emit) if emit.step == i));
-    assert!(a.bases(i).iter().any(|base| matches!(base, ryo_plan::BaseUse::Hosted { file_columns, .. }
+    assert_eq!(ryo_plan::expansion::service::calls(a), ryo_plan::expansion::service::calls(b));
+    assert!(!ryo_plan::expansion::service::readers(a, i).is_empty());
+    assert!(matches!(ryo_plan::expansion::service::emitted(a, i), ryo_tree::Presence::Present));
+    assert!(matches!(ryo_plan::expansion::service::emitted(b, i), ryo_tree::Presence::Absent));
+    assert!(matches!(ryo_plan::expansion::service::emit(a, rule), ryo_plan::RuleEmit::Written(emit) if emit.step == i));
+    assert!(ryo_plan::expansion::service::bases(a, i).iter().any(|base| matches!(base, ryo_plan::BaseUse::Hosted { file_columns, .. }
         if !file_columns.is_empty())));
-    assert!(b.bases(i).iter().any(|base| matches!(base, ryo_plan::BaseUse::Catalog {
+    assert!(ryo_plan::expansion::service::bases(b, i).iter().any(|base| matches!(base, ryo_plan::BaseUse::Catalog {
         scope: ryo_relations::RowScope::Project, .. })));
 }
 

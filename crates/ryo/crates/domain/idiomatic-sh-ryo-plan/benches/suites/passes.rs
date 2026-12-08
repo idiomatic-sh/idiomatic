@@ -1,0 +1,304 @@
+//! Replay marking passes directly over real captured expanded steps.
+
+use crate::suites::kind_check::{
+    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows,
+};
+use instrumentation::{Instruments, Off};
+use ryo_operators::{
+    CompareService, CountMark, ExistsMark, OperatorCall, OperatorCatalogService, ProbeMark,
+    RuleOrdinal,
+};
+use ryo_plan::expansion::service::calls;
+use ryo_plan::expansion::types::Steps;
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::partition::interface::Partition;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::partition::types::PartitionedRule;
+use ryo_plan::passes::interface::Passes;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{Lower as _, LowerRequest, LowerService};
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::hint::black_box;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex};
+
+/// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
+pub(crate) struct CapturedSteps {
+    /// Unmarked pack steps handed to [`Passes::mark`].
+    pub pack: Steps,
+    /// Marked per-rule steps handed to [`Partition::cut`] with rule ordinal and name.
+    pub rules: Vec<(RuleOrdinal, String, Steps)>,
+}
+
+/// Capturing [`Passes`] adapter recording unmarked pack steps before running passes.
+struct CapturePasses {
+    /// Captured unmarked pack steps.
+    saved: Arc<Mutex<Option<Steps>>>,
+    /// Real marking service executed after cloning.
+    inner: PassesService<Off>,
+}
+
+impl Passes for CapturePasses {
+    fn mark(&self, steps: &mut Steps) {
+        let mut guard = self
+            .saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(steps.clone());
+        drop(guard);
+        self.inner.mark(steps);
+    }
+}
+
+/// Capturing [`Partition`] adapter recording each marked rule's steps before cutting.
+struct CapturePartition {
+    /// Captured `(RuleOrdinal, Steps)` entries in cut order.
+    saved: Arc<Mutex<Vec<(RuleOrdinal, Steps)>>>,
+    /// Real partition service executed after cloning.
+    inner: PartitionService<Off>,
+}
+
+impl Partition for CapturePartition {
+    fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
+        let mut guard = self
+            .saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.push((rule, steps.clone()));
+        drop(guard);
+        self.inner.cut(steps, rule)
+    }
+}
+
+/// Environment capturing real intermediate [`Steps`] without recording instrumentation.
+struct CaptureEnv;
+
+impl LowerEnv for CaptureEnv {
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Passes = CapturePasses;
+    type Partition = CapturePartition;
+    type Instruments = Off;
+}
+
+/// Capture the real unmarked pack [`Steps`] and marked per-rule [`Steps`] outside timing.
+pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, ReplayError> {
+    let saved_pack = Arc::new(Mutex::new(None));
+    let saved_rules = Arc::new(Mutex::new(Vec::new()));
+    let runner = LowerService::<CaptureEnv>::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        OperatorCatalogService::new(Off),
+        CapturePasses {
+            saved: Arc::clone(&saved_pack),
+            inner: PassesService::new(Off),
+        },
+        CapturePartition {
+            saved: Arc::clone(&saved_rules),
+            inner: PartitionService::new(Off),
+        },
+        Off,
+    );
+    let plan = runner.lower(LowerRequest {
+        packs: std::slice::from_ref(&inputs.pack),
+        hosted: &[],
+        declared: &inputs.declared,
+        kinds: &inputs.kinds,
+    });
+    if !plan.unplanned.is_empty() {
+        return Err(ReplayError::new(format!(
+            "corpus pack had {} unplanned rules during setup",
+            plan.unplanned.len()
+        )));
+    }
+    let pack = saved_pack
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| ReplayError::new("failed to capture pack steps"))?;
+    let raw_rules = std::mem::take(
+        &mut *saved_rules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    let mut rules = Vec::with_capacity(raw_rules.len());
+    for (ordinal, steps) in raw_rules {
+        let index = usize::try_from(u32::from(ordinal))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let name = inputs
+            .rule_ids
+            .get(index)
+            .cloned()
+            .ok_or_else(|| ReplayError::new("missing rule identifier for captured ordinal"))?;
+        rules.push((ordinal, name, steps));
+    }
+    Ok(CapturedSteps { pack, rules })
+}
+
+/// Replay case measuring [`PassesService::mark`] over unmarked pack steps.
+pub(crate) struct PassesReplay<I>(PhantomData<I>);
+
+/// Prepared state for [`PassesReplay`] and pass sub-concept replays.
+pub(crate) struct PassesInput<I>
+where
+    I: Instruments,
+{
+    /// Marking passes service bound to the active recording kit.
+    passes: PassesService<I>,
+    /// Unmarked expanded pack steps captured during preparation.
+    steps: Steps,
+}
+
+/// Prepare unmarked captured steps for a passes replay operation.
+fn prepare_passes<I>(
+    capture: &Capture,
+    kit: I,
+    operation: OperationId,
+) -> Result<Preparation<PassesInput<I>, Vec<String>>, ReplayError>
+where
+    I: Instruments,
+{
+    let inputs = load_inputs(capture)?;
+    if capture.operation_count(operation)? != 1_u64 {
+        return Err(ReplayError::new("expected one passes mark operation"));
+    }
+    let captured = capture_steps(&inputs)?;
+    let expected = expected_lines(capture, "PASSES\t")?;
+    Ok(Preparation {
+        prepared: PassesInput {
+            passes: PassesService::new(kit),
+            steps: captured.pack,
+        },
+        expected,
+    })
+}
+
+/// Run [`PassesService::mark`] over the prepared steps.
+fn run_passes<I>(state: &mut PassesInput<I>) -> &Steps
+where
+    I: Instruments,
+{
+    state.passes.mark(&mut state.steps);
+    &state.steps
+}
+
+/// Verify pass marks summary against the captured `PASSES` oracle row.
+fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: &mut OracleChecks) {
+    let step_calls = calls(actual);
+    let mut probed = 0_usize;
+    let mut filtered = 0_usize;
+    let mut counted = 0_usize;
+    let mut exists = 0_usize;
+    for call in step_calls {
+        match call {
+            OperatorCall::Select(select) => {
+                match select.probe {
+                    ProbeMark::Probed(_) => probed += 1_usize,
+                    ProbeMark::Filtered(_) => filtered += 1_usize,
+                    ProbeMark::Unmarked => {}
+                }
+                if select.count == CountMark::Counted {
+                    counted += 1_usize;
+                }
+            }
+            OperatorCall::Axis(axis) => {
+                if axis.exists == ExistsMark::Marked {
+                    exists += 1_usize;
+                }
+            }
+            OperatorCall::Base(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::Antijoin(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::OrderedMatch(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::Worklist(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::Project(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::Difference(_)
+            | OperatorCall::Intersection(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::Words(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::SourceMatches(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::Rows(_) => {}
+        }
+    }
+    let found = vec![format!(
+        "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}",
+        step_calls.len(),
+    )];
+    matches_rows(checks, check_name, expected, &found);
+}
+
+impl<I> ReplayCase<I> for PassesReplay<I>
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("plan.passes");
+    type Prepared = PassesInput<I>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = &'a Steps
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_passes(capture, kit, Self::OPERATION)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_passes("passes-marks-summary", expected, actual, checks);
+    }
+}
+
+/// Measure [`PassesService::mark`] on freshly cloned unmarked steps across `size` iterations.
+pub(crate) fn passes_mark(
+    bencher: divan::Bencher<'_, '_>,
+    size: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let inputs = default_inputs()?;
+    let captured = capture_steps(&inputs)?;
+    let passes = PassesService::new(Off);
+    bencher
+        .with_inputs(|| vec![captured.pack.clone(); usize::from(size)])
+        .bench_local_values(|mut batch| {
+            for steps in &mut batch {
+                passes.mark(black_box(steps));
+            }
+            drop(black_box(batch));
+        });
+    Ok(())
+}

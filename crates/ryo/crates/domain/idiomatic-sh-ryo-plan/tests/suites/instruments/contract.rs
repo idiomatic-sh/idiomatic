@@ -1,0 +1,108 @@
+//! Contract tests verifying every measuring point and outcome of `ryo_plan`.
+
+use crate::fixtures::{
+    alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack, plan_service,
+};
+use crate::recorder::{Event, EventLog};
+use ryo_plan::{Lower as _, LowerRequest};
+use std::collections::BTreeSet;
+
+#[test]
+fn plan_enters_every_point() {
+    let log = EventLog::default();
+    let service = plan_service(log.clone());
+    let kinds = alpha_kinds();
+
+    let valid_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nemit hits subject \"file\" key(\"span\");";
+    let bad_kind_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit hits subject \"file\" key(\"span\");";
+    let pack = mixed_pack(valid_rule, bad_kind_rule);
+
+    let plan = service.lower(LowerRequest {
+        packs: &[pack],
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    });
+    assert_eq!(plan.rules.len(), 1, "unplanned: {:?}", plan.unplanned);
+    assert_eq!(plan.unplanned.len(), 1);
+
+    let worker_rules = first_worker_rule();
+    let (binding, step) = first_binding_and_step();
+    let node_count = service.logical(&plan, &worker_rules, |_program, nodes| {
+        let _mapped = ryo_plan::lower::service::node(&nodes, binding, step);
+        1_usize
+    });
+    assert_eq!(node_count, 1);
+
+    let accepted_checked = check_query(valid_rule);
+    let judged = service
+        .judge(&accepted_checked, &kinds)
+        .expect("valid query judges");
+    assert!(u64::from(judged.steps) > 0);
+
+    let refused_checked = check_query(
+        "let hits = select id, file, span from \"syntax-tree\" where kind = 1;\nemit hits subject \"file\" key(\"span\");",
+    );
+    drop(
+        service
+            .judge(&refused_checked, &kinds)
+            .expect_err("type mismatch must be refused"),
+    );
+
+    assert_recorded_plan_events(&log.events());
+}
+
+fn assert_recorded_plan_events(events: &[Event]) {
+    let entered: BTreeSet<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Enter(point) => Some(point.as_str()),
+            Event::Leave { .. } | Event::Outcome { .. } => None,
+        })
+        .collect();
+    let expected_points: BTreeSet<&str> = [
+        "plan.lower",
+        "plan.lower.pack",
+        "plan.expansion",
+        "plan.typing",
+        "plan.passes.uses",
+        "plan.passes.semijoins",
+        "plan.passes.counts",
+        "plan.passes.axes",
+        "plan.partition",
+        "plan.kind_check",
+        "plan.logical",
+        "plan.judge",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(entered, expected_points, "every PlanPoint must be entered");
+
+    let enter_count = events
+        .iter()
+        .filter(|event| matches!(event, Event::Enter(_)))
+        .count();
+    let leave_count = events
+        .iter()
+        .filter(|event| matches!(event, Event::Leave { .. }))
+        .count();
+    assert_eq!(enter_count, leave_count);
+
+    let lower_outcomes: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Outcome { point, outcome } if point == "plan.lower" => Some(outcome.as_str()),
+            Event::Enter(_) | Event::Leave { .. } | Event::Outcome { .. } => None,
+        })
+        .collect();
+    assert_eq!(lower_outcomes, vec!["accepted", "refused"]);
+
+    let judge_outcomes: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Outcome { point, outcome } if point == "plan.judge" => Some(outcome.as_str()),
+            Event::Enter(_) | Event::Leave { .. } | Event::Outcome { .. } => None,
+        })
+        .collect();
+    assert_eq!(judge_outcomes, vec!["accepted", "refused"]);
+}

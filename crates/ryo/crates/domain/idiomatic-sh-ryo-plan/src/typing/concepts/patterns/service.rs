@@ -1,0 +1,257 @@
+//! Typing for regex-backed source occurrence (`source-matches`) and text replacement (`replace`) calls.
+
+use crate::expansion::constants::{
+    ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
+    ARG_CAPTURE_TEXT_OUTPUT, ARG_CAPTURE_TEXTS, ARG_FROM, ARG_LINE_OUTPUT, ARG_OUTPUT, ARG_PATTERN,
+    ARG_REPLACEMENT, ARG_SPAN, ARG_TEXT,
+};
+use crate::lower::types::WrittenText;
+use crate::typing::concepts::checks::service::{
+    arg_word, check_unique_args, ensure_new_column, find_arg, find_column, has_call_arg, open_col,
+};
+use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::errors::TypingError;
+use crate::typing::types::{
+    ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
+    TypedColumn, TypedStep, TypingState, UniqueArgError,
+};
+use regex_syntax::hir::{Hir, HirKind};
+use ryo_operators::StepScope;
+use ryo_relations::{Catalog, Description, Terms};
+use ryo_ryoql::syntax::service::written_literal_text;
+use ryo_ryoql::{ArgumentValue, Call, StepName};
+use ryo_table::CellKind;
+
+/// Output column names parsed for `source-matches`.
+struct SourceMatchesOutputs {
+    /// Required match span column name.
+    output: ArgWord,
+    /// Optional 1-based match line column name.
+    line_output: Option<ArgWord>,
+    /// Optional capture span column name.
+    cap_span: Option<ArgWord>,
+    /// Optional capture text column name.
+    cap_text: Option<ArgWord>,
+    /// Optional capture 1-based line column name.
+    cap_line: Option<ArgWord>,
+}
+
+/// Type `source-matches`, validating literal regex syntax and named captures via HIR.
+pub(crate) fn type_source_matches<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    check_unique_args(
+        call,
+        &[
+            SlotName(ARG_FROM),
+            SlotName(ARG_SPAN),
+            SlotName(ARG_PATTERN),
+            SlotName(ARG_OUTPUT),
+            SlotName(ARG_BASE_LINE),
+            SlotName(ARG_LINE_OUTPUT),
+            SlotName(ARG_CAPTURE),
+            SlotName(ARG_CAPTURE_OUTPUT),
+            SlotName(ARG_CAPTURE_TEXT_OUTPUT),
+            SlotName(ARG_CAPTURE_LINE_OUTPUT),
+            SlotName(ARG_CAPTURE_TEXTS),
+        ],
+        UniqueArgError::SourceMatches,
+    )?;
+    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+    if from.scope != StepScope::PerFile {
+        return Err(TypingError::CrossFileSourceMatches { span: call.span });
+    }
+    let span_name = arg_word(call, SlotName(ARG_SPAN))?;
+    let span_col = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+    if span_col.kind != CellKind::Span {
+        return Err(TypingError::KindMismatch { span: call.span });
+    }
+    let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
+    let output = arg_word(call, SlotName(ARG_OUTPUT))?;
+    let has_base_line = has_call_arg(call, SlotName(ARG_BASE_LINE)) == ArgPresence::Present;
+    let has_line_output = has_call_arg(call, SlotName(ARG_LINE_OUTPUT)) == ArgPresence::Present;
+    if has_base_line != has_line_output {
+        return Err(TypingError::SourceMatchesLinePair { span: call.span });
+    }
+    if has_base_line {
+        let base_name = arg_word(call, SlotName(ARG_BASE_LINE))?;
+        let base_line = find_column(&from.fields, ColumnKey(&base_name.0), call.span)?;
+        if base_line.kind != CellKind::Number {
+            return Err(TypingError::KindMismatch { span: call.span });
+        }
+    }
+    let line_output = has_line_output
+        .then(|| arg_word(call, SlotName(ARG_LINE_OUTPUT)))
+        .transpose()?;
+    let has_cap = has_call_arg(call, SlotName(ARG_CAPTURE)) == ArgPresence::Present;
+    let has_cap_out = has_call_arg(call, SlotName(ARG_CAPTURE_OUTPUT)) == ArgPresence::Present;
+    let has_cap_text =
+        has_call_arg(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)) == ArgPresence::Present;
+    let has_cap_line =
+        has_call_arg(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)) == ArgPresence::Present;
+    if has_cap != has_cap_out
+        || (has_cap_text || has_cap_line) && !has_cap
+        || has_cap_line && !has_base_line
+    {
+        return Err(TypingError::SourceMatchesCapturePair { span: call.span });
+    }
+    let cap_name = has_cap
+        .then(|| arg_word(call, SlotName(ARG_CAPTURE)))
+        .transpose()?;
+    let cap_span = has_cap_out
+        .then(|| arg_word(call, SlotName(ARG_CAPTURE_OUTPUT)))
+        .transpose()?;
+    let cap_text = has_cap_text
+        .then(|| arg_word(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)))
+        .transpose()?;
+    let cap_line = has_cap_line
+        .then(|| arg_word(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)))
+        .transpose()?;
+    let parsed = regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
+        TypingError::InvalidRegex {
+            reason: WrittenText::from(err.to_string()),
+            span: call.span,
+        }
+    })?;
+    if let Some(group) = &cap_name
+        && names_capture(&parsed, CaptureGroup(&group.0)) == CapturePresence::Missing
+    {
+        return Err(TypingError::SourceMatchesCaptureMissing {
+            name: WrittenText::from(group.0.clone()),
+            span: call.span,
+        });
+    }
+    append_source_matches_outputs(
+        &mut from.fields,
+        call,
+        SourceMatchesOutputs {
+            output,
+            line_output,
+            cap_span,
+            cap_text,
+            cap_line,
+        },
+    )?;
+    Ok(TypedStep {
+        name: Some(name.clone()),
+        fields: from.fields,
+        scope: from.scope,
+        native_edges: NativeEdges::Other,
+    })
+}
+
+/// Type `replace`, validating literal regex syntax.
+pub(crate) fn type_replace<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+    let text_name = arg_word(call, SlotName(ARG_TEXT))?;
+    let text = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+    if !matches!(text.kind, CellKind::Symbol | CellKind::File) {
+        return Err(TypingError::KindMismatch { span: call.span });
+    }
+    let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
+    let _replacement = arg_word(call, SlotName(ARG_REPLACEMENT))?;
+    let output = arg_word(call, SlotName(ARG_OUTPUT))?;
+    ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+    drop(
+        regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
+            TypingError::InvalidRegex {
+                reason: WrittenText::from(err.to_string()),
+                span: call.span,
+            }
+        })?,
+    );
+    from.fields.push(open_col(output, CellKind::Symbol));
+    Ok(TypedStep {
+        name: Some(name.clone()),
+        fields: from.fields,
+        scope: from.scope,
+        native_edges: NativeEdges::Other,
+    })
+}
+
+/// Validate uniqueness and append output columns for `source-matches`.
+fn append_source_matches_outputs(
+    fields: &mut Vec<TypedColumn>,
+    call: &Call,
+    outputs: SourceMatchesOutputs,
+) -> Result<(), TypingError> {
+    let mut added_names: Vec<&str> = Vec::new();
+    for out_name in [
+        Some(outputs.output.0.as_str()),
+        outputs.line_output.as_ref().map(|col| col.0.as_str()),
+        outputs.cap_span.as_ref().map(|col| col.0.as_str()),
+        outputs.cap_text.as_ref().map(|col| col.0.as_str()),
+        outputs.cap_line.as_ref().map(|col| col.0.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        ensure_new_column(fields, ColumnKey(out_name), call.span)?;
+        if added_names.contains(&out_name) {
+            return Err(TypingError::DuplicateOutput {
+                name: WrittenText::from(out_name.to_owned()),
+                span: call.span,
+            });
+        }
+        added_names.push(out_name);
+    }
+    fields.push(open_col(outputs.output, CellKind::Span));
+    if let Some(col) = outputs.line_output {
+        fields.push(open_col(col, CellKind::Number));
+    }
+    if let Some(col) = outputs.cap_span {
+        fields.push(open_col(col, CellKind::Span));
+    }
+    if let Some(col) = outputs.cap_text {
+        fields.push(open_col(col, CellKind::Symbol));
+    }
+    if let Some(col) = outputs.cap_line {
+        fields.push(open_col(col, CellKind::Number));
+    }
+    if let Ok(arg) = find_arg(call, SlotName(ARG_CAPTURE_TEXTS))
+        && let ArgumentValue::Map(entries) = &arg.value
+    {
+        for entry in entries {
+            if let ArgumentValue::Text(col) = &entry.value {
+                let col_text: &str = written_literal_text(col).into();
+                fields.push(open_col(ArgWord(col_text.to_owned()), CellKind::Symbol));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check whether a parsed `regex-syntax` HIR defines a named capture group `target`.
+fn names_capture(pattern: &Hir, target: CaptureGroup<'_>) -> CapturePresence {
+    let mut pending = vec![pattern];
+    while let Some(hir) = pending.pop() {
+        match hir.kind() {
+            HirKind::Capture(capture) => {
+                if capture.name.as_deref() == Some(target.0) {
+                    return CapturePresence::Found;
+                }
+                pending.push(&capture.sub);
+            }
+            HirKind::Repetition(repetition) => pending.push(&repetition.sub),
+            HirKind::Concat(parts) | HirKind::Alternation(parts) => pending.extend(parts.iter()),
+            HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => {}
+        }
+    }
+    CapturePresence::Missing
+}

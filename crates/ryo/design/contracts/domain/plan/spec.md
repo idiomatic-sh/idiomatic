@@ -9,67 +9,265 @@ idiomatic-sh-ryo-plan/
 ├── Cargo.toml
 ├── README.md
 ├── src/
-│   ├── expansion.rs
+│   ├── cases.rs
 │   ├── expansion/
+│   │   ├── concepts/
+│   │   │   ├── arguments/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── arguments.rs
+│   │   │   ├── filters/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── filters.rs
+│   │   │   ├── join/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── join.rs
+│   │   │   ├── operators/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── operators.rs
+│   │   │   ├── pack/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── pack.rs
+│   │   │   ├── parsers/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── parsers.rs
+│   │   │   ├── relations/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── relations.rs
+│   │   │   ├── state/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── state.rs
+│   │   │   ├── statements/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── statements.rs
+│   │   │   ├── text_ops/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   └── text_ops.rs
+│   │   ├── concepts.rs
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── expansion.rs
+│   ├── kind_check/
 │   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
 │   ├── kind_check.rs
-│   ├── kind_check/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
 │   ├── lib.rs
-│   ├── lower.rs
 │   ├── lower/
+│   │   ├── concepts/
+│   │   │   ├── bases/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── bases.rs
+│   │   │   ├── intern/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── intern.rs
+│   │   │   ├── judge/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── judge.rs
+│   │   │   ├── merge/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── merge.rs
+│   │   │   ├── refusal/
+│   │   │   │   ├── types.rs
+│   │   │   │   └── types_test.rs
+│   │   │   ├── refusal.rs
+│   │   │   ├── split/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   └── split.rs
+│   │   ├── concepts.rs
 │   │   ├── constants.rs
 │   │   ├── errors.rs
+│   │   ├── errors_test.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── partition.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── lower.rs
 │   ├── partition/
+│   │   ├── concepts/
+│   │   │   ├── anchors/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── anchors.rs
+│   │   │   ├── classify/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── classify.rs
+│   │   │   ├── columns/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── columns.rs
+│   │   │   ├── crossings/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── crossings.rs
+│   │   │   ├── demand/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── demand.rs
+│   │   │   ├── filters/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── filters.rs
+│   │   │   ├── locality/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── locality.rs
+│   │   │   ├── origin/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── origin.rs
+│   │   │   ├── subtree/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   └── subtree.rs
+│   │   ├── concepts.rs
+│   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── passes.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── partition.rs
 │   ├── passes/
+│   │   ├── concepts/
+│   │   │   ├── axis_marks/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── axis_marks.rs
+│   │   │   ├── expressions/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── expressions.rs
+│   │   │   ├── reachability/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   ├── reachability.rs
+│   │   │   ├── select_marks/
+│   │   │   │   ├── service.rs
+│   │   │   │   ├── service_test.rs
+│   │   │   │   └── types.rs
+│   │   │   └── select_marks.rs
+│   │   ├── concepts.rs
+│   │   ├── constants.rs
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   └── service_test.rs
-│   ├── typing.rs
-│   └── typing/
-│       ├── errors.rs
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       └── types.rs
+│   ├── passes.rs
+│   ├── typing/
+│   │   ├── concepts/
+│   │   │   ├── calls/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── calls.rs
+│   │   │   ├── checks/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── checks.rs
+│   │   │   ├── conditions/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── conditions.rs
+│   │   │   ├── graph/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── graph.rs
+│   │   │   ├── grouping/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── grouping.rs
+│   │   │   ├── patterns/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── patterns.rs
+│   │   │   ├── reshape/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── reshape.rs
+│   │   │   ├── resolve/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   ├── resolve.rs
+│   │   │   ├── select/
+│   │   │   │   ├── service.rs
+│   │   │   │   └── service_test.rs
+│   │   │   └── select.rs
+│   │   ├── concepts.rs
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── errors_test.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   └── typing.rs
 ├── benches/
 │   ├── performance.rs
-│   └── suites/
-│       ├── expansion.rs
-│       ├── kind_check.rs
-│       ├── lower.rs
-│       ├── partition.rs
-│       ├── passes.rs
-│       └── typing.rs
+│   ├── suites/
+│   │   ├── expansion.rs
+│   │   ├── kind_check.rs
+│   │   ├── lower.rs
+│   │   ├── partition.rs
+│   │   ├── passes.rs
+│   │   └── typing.rs
+│   └── suites.rs
 └── tests/
     ├── contracts.rs
     ├── fixtures/
     │   └── lower/
-    │       └── django/
-    │           ├── boundaries.bin
+    │       ├── dagster/
+    │       │   └── case.toml
+    │       ├── django/
+    │       │   └── case.toml
+    │       ├── ruff/
+    │       │   └── case.toml
+    │       └── vscode/
     │           └── case.toml
     ├── suites/
+    │   ├── contracts.rs
     │   └── instruments/
-    │       └── contract.rs
+    │       ├── contract.rs
+    │       └── contracts_suite.rs
     └── support/
         └── instruments/
+            ├── fixtures.rs
             └── recorder.rs
 ```
 
@@ -95,7 +293,7 @@ Carry the remaining source and role-local tests to their listed paths.
 | `tests/points.rs` in the move and test inventories | `tests/suites/instruments/contract.rs`, run by `tests/contracts.rs`. Preserve `plan_enters_every_point`: compare ordered entries, exits, counts and outcomes, including accepted zero-step and refused judgments and the mixed lower result. |
 | Local point log | `tests/support/instruments/recorder.rs` observes the actual `LowerService`, `PassesService` and `PartitionService` point emissions. |
 | Lowering, passes and cut growth checks in `benches/performance.rs` | Keep the Cargo entry point and N/4N comparisons. It dispatches replay cases from all six `benches/suites/` files. |
-| Captured production boundaries | `tests/fixtures/lower/django/case.toml` identifies the pinned Django workload. Its checked `boundaries.bin` contains the inputs, state and expected outputs for each service crossing in that load. |
+| Captured production boundaries | `tests/fixtures/lower/{django,dagster,vscode,ruff}/case.toml` pin the harness-enforced four-corpus matrix via `ryo_replay::Suite::run_corpus_matrix` and `verify-domain-suites.py` (use `crates/ryo/scripts/capture-corpus-fixtures.py` to generate and hash-verify manifests). Each corpus's checked capture contains the inputs, state and expected outputs for each service crossing in that build-139 (`2a207464ce`) load. |
 
 The capture manifest lists all six consuming subjects and records each one's boundary inputs and answers.
 Replay each service directly. Lower checks the resulting plans or located refusals. Expansion, typing and kind
@@ -720,7 +918,7 @@ pub struct FileSlice {
 }
 
 // src/lower/errors.rs: PlanError; src/lower/types.rs: UnknownKind, PlanLoweringError, WrittenText, EmitSubject,
-// PlanPoint; src/lower/rule_id/: RuleId, RuleIdSchemaError
+// PlanPoint; src/lower/errors.rs: RuleIdSchemaError; src/lower/concepts/refusal/types.rs: refusal payloads
 /// Why a rule or a query cannot be planned; each message equals build 139's. Clone, Debug and Display.
 pub enum PlanError {
     /// Schema lookup failed at admission, preserving the operator diagnostic.

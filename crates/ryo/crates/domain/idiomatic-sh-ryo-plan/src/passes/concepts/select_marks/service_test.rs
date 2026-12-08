@@ -1,0 +1,34 @@
+//! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
+
+use crate::cases::single_pack;
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service::{ExpansionService, calls};
+use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
+use instrumentation::Off;
+use ryo_operators::{OperatorCall, OperatorCatalogService, ProbeMark};
+use ryo_relations::CatalogService;
+
+#[test]
+fn select_marks_marks_semijoin_and_pushdown() {
+    let query = "let a = select id, file, span from \"syntax-tree\";\n\
+                 let b = select id from \"syntax-tree\";\n\
+                 let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.id = b.id;\n\
+                 let p = project(from=j, columns=[\"id\", \"file\", \"span\"]);\n\
+                 emit p subject \"file\" key(\"span\");";
+    let pack = single_pack("r0", query);
+    let mut expanded = ExpansionService::new(Off).expand(ExpandRequest {
+        pack: &pack,
+        catalog: &CatalogService,
+        operators: &OperatorCatalogService::new(Off),
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert_eq!(mark_semijoins(&mut expanded.steps).0, 1);
+    assert_eq!(mark_counts(&mut expanded.steps).0, 0);
+    assert_eq!(mark_pushdowns(&mut expanded.steps).0, 0);
+    assert!(calls(&expanded.steps).iter().any(|call| matches!(
+        call,
+        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(_))
+    )));
+}

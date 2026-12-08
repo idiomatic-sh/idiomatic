@@ -1,0 +1,286 @@
+//! Semijoin, count, and scalar predicate pushdown marking passes over select steps.
+
+use crate::expansion::service::{calls, emitted, readers, replace};
+use crate::expansion::types::Steps;
+use crate::passes::concepts::expressions::service::{conjuncts, step_inputs};
+use crate::passes::concepts::expressions::types::MarkCount;
+use crate::passes::concepts::reachability::service::{
+    kept_source, multiplicity_view, probed_source,
+};
+use crate::passes::concepts::reachability::types::{
+    JoinTestPolicy, MultiplicityView, ProbePatch, Worked,
+};
+use crate::passes::concepts::select_marks::types::{PushdownPatch, PushdownTotality};
+use ryo_operators::compare::service::expression;
+use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::{
+    Comparator, CountMark, CountedRows, ExpressionColumn, ExpressionPair, OperatorCall,
+    PlanConstant, PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments,
+    SelectedColumns, SourceAlias, StepNumber,
+};
+use ryo_tree::Presence;
+
+/// Mark every eligible two-source select as a semijoin.
+pub(crate) fn mark_semijoins(steps: &mut Steps) -> MarkCount {
+    let all_calls = calls(steps);
+    let mut memo = vec![Worked::Open; all_calls.len()];
+    let patches: Vec<ProbePatch> = all_calls
+        .iter()
+        .enumerate()
+        .filter_map(|(place, step)| {
+            let OperatorCall::Select(select) = step else {
+                return None;
+            };
+            let step_number = StepNumber::from(place);
+            let kept = kept_source(select, JoinTestPolicy::Required)?;
+            if multiplicity_view(steps, &mut memo, step_number) != MultiplicityView::Blind {
+                return None;
+            }
+            Some(ProbePatch {
+                step: step_number,
+                probed: probed_source(kept),
+            })
+        })
+        .collect();
+    for patch in &patches {
+        if let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(patch.step)) {
+            let mut next = select.clone();
+            next.probe = ProbeMark::Probed(patch.probed);
+            let call = OperatorCall::Select(next);
+            let next_inputs = step_inputs(&call);
+            replace(steps, patch.step, call, next_inputs);
+        }
+    }
+    MarkCount(patches.len())
+}
+
+/// Mark every eligible select feeding a non-distinct `group-count` as counted.
+pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
+    let all_calls = calls(steps);
+    let patches: Vec<ProbePatch> = all_calls
+        .iter()
+        .enumerate()
+        .filter_map(|(place, step)| {
+            let OperatorCall::Select(select) = step else {
+                return None;
+            };
+            let step_number = StepNumber::from(place);
+            if emitted(steps, step_number) == Presence::Present {
+                return None;
+            }
+            let [reader] = readers(steps, step_number) else {
+                return None;
+            };
+            if let OperatorCall::GroupCount(count) = all_calls.get(usize::from(*reader))?
+                && count.from == step_number
+                && !matches!(
+                    &count.distinct,
+                    CountedRows::Distinct(column) if !column.as_ref().is_empty()
+                )
+            {
+                let kept = kept_source(select, JoinTestPolicy::Optional)?;
+                Some(ProbePatch {
+                    step: step_number,
+                    probed: probed_source(kept),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    for patch in &patches {
+        if let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(patch.step)) {
+            let mut next = select.clone();
+            next.probe = ProbeMark::Probed(patch.probed);
+            next.count = CountMark::Counted;
+            let call = OperatorCall::Select(next);
+            let next_inputs = step_inputs(&call);
+            replace(steps, patch.step, call, next_inputs);
+        }
+    }
+    MarkCount(patches.len())
+}
+
+/// Push a total scalar predicate from a sole consumer select into an inner equijoin.
+pub(crate) fn mark_pushdowns(steps: &mut Steps) -> MarkCount {
+    let all_calls = calls(steps);
+    let patches: Vec<PushdownPatch> = (0..all_calls.len())
+        .filter_map(|place| {
+            let step_number = StepNumber::from(place);
+            if emitted(steps, step_number) == Presence::Present {
+                return None;
+            }
+            let [reader] = readers(steps, step_number) else {
+                return None;
+            };
+            let (Some(OperatorCall::Select(join)), Some(OperatorCall::Select(filter))) =
+                (all_calls.get(place), all_calls.get(usize::from(*reader)))
+            else {
+                return None;
+            };
+            let condition = necessary_pushdown(join, filter)?;
+            Some(PushdownPatch {
+                step: step_number,
+                condition,
+            })
+        })
+        .collect();
+    for patch in &patches {
+        if let Some(OperatorCall::Select(join)) = calls(steps).get(usize::from(patch.step)) {
+            let mut next = join.clone();
+            next.probe = ProbeMark::Filtered(Box::new(patch.condition.clone()));
+            let call = OperatorCall::Select(next);
+            let next_inputs = step_inputs(&call);
+            replace(steps, patch.step, call, next_inputs);
+        }
+    }
+    MarkCount(patches.len())
+}
+
+/// Extract a single-source necessary predicate from `filter` across direct equijoin `join`.
+fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Option<PlanExpression> {
+    let [left, right] = join.sources.as_slice() else {
+        return None;
+    };
+    let [outer] = filter.sources.as_slice() else {
+        return None;
+    };
+    if join.probe != ProbeMark::Unmarked || join.count != CountMark::Unmarked {
+        return None;
+    }
+    let (SourceAlias::Written(_), SourceAlias::Written(_)) = (&left.alias, &right.alias) else {
+        return None;
+    };
+    if left.alias == right.alias {
+        return None;
+    }
+    let (RowCondition::Tested(keys), RowCondition::Tested(test), SelectedColumns::Items(items)) =
+        (&join.condition, &filter.condition, &join.columns)
+    else {
+        return None;
+    };
+    let PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: left_key,
+        right: right_key,
+    }) = expression(keys)
+    else {
+        return None;
+    };
+    let (PlanExpression::Column(first_col), PlanExpression::Column(second_col)) =
+        (left_key.as_ref(), right_key.as_ref())
+    else {
+        return None;
+    };
+    let crosses_both = (first_col.alias == left.alias && second_col.alias == right.alias)
+        || (first_col.alias == right.alias && second_col.alias == left.alias);
+    if !crosses_both {
+        return None;
+    }
+    let filter_expr = expression(test);
+    if expression_totality(filter_expr) != PushdownTotality::Total {
+        return None;
+    }
+    let projected = select_items(items);
+    for conjunct in conjuncts(filter_expr) {
+        let mut source_alias: Option<&SourceAlias> = None;
+        let mut resolve = |read: &ExpressionColumn| {
+            if read.alias != SourceAlias::Unwritten && read.alias != outer.alias {
+                return None;
+            }
+            let mut origins = projected.iter().filter(|item| item.name == read.column);
+            let PlanExpression::Column(origin) = &origins.next()?.value else {
+                return None;
+            };
+            if origins.next().is_some()
+                || (origin.alias != left.alias && origin.alias != right.alias)
+            {
+                return None;
+            }
+            if source_alias.is_some_and(|alias| alias != &origin.alias) {
+                return None;
+            }
+            source_alias = Some(&origin.alias);
+            Some(PlanExpression::Column(origin.clone()))
+        };
+        if let Some(rewritten) = translate_expression(conjunct, &mut resolve)
+            && source_alias.is_some()
+        {
+            return Some(rewritten);
+        }
+    }
+    None
+}
+
+/// Classify whether `expr` is total (cannot fail with a runtime call or dynamic error).
+fn expression_totality(expr: &PlanExpression) -> PushdownTotality {
+    let total = match expr {
+        PlanExpression::Column(_)
+        | PlanExpression::Number(_)
+        | PlanExpression::Literal(PlanConstant::Text(_) | PlanConstant::Absent) => true,
+        PlanExpression::Compare(comparison) => {
+            expression_totality(&comparison.left) == PushdownTotality::Total
+                && expression_totality(&comparison.right) == PushdownTotality::Total
+        }
+        PlanExpression::In(pair)
+        | PlanExpression::NotIn(pair)
+        | PlanExpression::And(pair)
+        | PlanExpression::Or(pair) => {
+            expression_totality(&pair.left) == PushdownTotality::Total
+                && expression_totality(&pair.right) == PushdownTotality::Total
+        }
+        PlanExpression::Not(inner) => expression_totality(inner) == PushdownTotality::Total,
+        PlanExpression::List(items) => items
+            .iter()
+            .all(|item| expression_totality(item) == PushdownTotality::Total),
+        PlanExpression::Call(_)
+        | PlanExpression::Literal(
+            PlanConstant::Number(_) | PlanConstant::List(_) | PlanConstant::Map(_),
+        ) => false,
+    };
+    if total {
+        PushdownTotality::Total
+    } else {
+        PushdownTotality::Fallible
+    }
+}
+
+/// Rewrite every column reference in `expr` using `resolve`.
+fn translate_expression(
+    expr: &PlanExpression,
+    resolve: &mut impl FnMut(&ExpressionColumn) -> Option<PlanExpression>,
+) -> Option<PlanExpression> {
+    let translate_pair = |pair: &ExpressionPair, resolver: &mut _| {
+        Some(ExpressionPair {
+            left: Box::new(translate_expression(&pair.left, resolver)?),
+            right: Box::new(translate_expression(&pair.right, resolver)?),
+        })
+    };
+    Some(match expr {
+        PlanExpression::Column(read) => return resolve(read),
+        PlanExpression::Number(_)
+        | PlanExpression::Literal(PlanConstant::Text(_) | PlanConstant::Absent) => expr.clone(),
+        PlanExpression::Compare(comparison) => PlanExpression::Compare(RowComparison {
+            comparator: comparison.comparator,
+            left: Box::new(translate_expression(&comparison.left, resolve)?),
+            right: Box::new(translate_expression(&comparison.right, resolve)?),
+        }),
+        PlanExpression::In(pair) => PlanExpression::In(translate_pair(pair, resolve)?),
+        PlanExpression::NotIn(pair) => PlanExpression::NotIn(translate_pair(pair, resolve)?),
+        PlanExpression::And(pair) => PlanExpression::And(translate_pair(pair, resolve)?),
+        PlanExpression::Or(pair) => PlanExpression::Or(translate_pair(pair, resolve)?),
+        PlanExpression::Not(inner) => {
+            PlanExpression::Not(Box::new(translate_expression(inner, resolve)?))
+        }
+        PlanExpression::List(items) => PlanExpression::List(
+            items
+                .iter()
+                .map(|item| translate_expression(item, resolve))
+                .collect::<Option<_>>()?,
+        ),
+        PlanExpression::Call(_)
+        | PlanExpression::Literal(
+            PlanConstant::Number(_) | PlanConstant::List(_) | PlanConstant::Map(_),
+        ) => return None,
+    })
+}

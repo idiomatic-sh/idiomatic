@@ -3,7 +3,7 @@
 # move this workspace's members, lock and settings there, switch build, CI and release
 # jobs to it, and remove tmp/ and its references. See README.md for the checks.
 [workspace]
-members = ["../tools/benchmark", "../tools/profiler", "../crates/domain/idiomatic-sh-ryo-table", "../crates/domain/idiomatic-sh-ryo-symbols", "../crates/domain/idiomatic-sh-ryo-tree", "../crates/domain/idiomatic-sh-ryo-relations", "../crates/domain/idiomatic-sh-ryo-operators", "../crates/domain/idiomatic-sh-ryo-ryoql"]
+members = ["../tools/benchmark", "../tools/profiler", "../crates/domain/idiomatic-sh-ryo-table", "../crates/domain/idiomatic-sh-ryo-symbols", "../crates/domain/idiomatic-sh-ryo-tree", "../crates/domain/idiomatic-sh-ryo-relations", "../crates/domain/idiomatic-sh-ryo-operators", "../crates/domain/idiomatic-sh-ryo-ryoql", "../crates/domain/idiomatic-sh-ryo-plan"]
 resolver = "3"
 
 [workspace.package]
@@ -21,6 +21,8 @@ heck = "=0.5.0"
 num-bigint = "=0.4.8"
 unicode-width = "=0.2.2"
 winnow = "=0.7.15"
+regex-syntax = { version = "=0.8.11", default-features = false, features = ["std", "unicode"] }
+regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "meta", "hybrid", "unicode"] }
 sha2 = "=0.10.9"
 dhat = "=0.3.3"
 hashbrown = "=0.17.1"

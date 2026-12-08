@@ -1,0 +1,353 @@
+//! Crossing demand proofs: join domains, walk domains, ancestor domains, and reach bounds.
+
+use crate::expansion::service::{calls, emit, readers, shape};
+use crate::expansion::types::Steps;
+use crate::lower::types::RuleEmit;
+use crate::partition::concepts::columns::service::{
+    equality_columns, find_column_index, find_column_kind, flattened_condition, locality_at,
+    reach_at,
+};
+use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepReach};
+use crate::partition::concepts::demand::types::{DemandTotality, KeyedDemand};
+use crate::partition::concepts::origin::service::{
+    ORIGIN_DEPTH, axis_orientation, native_child_extent, node_origin, union_demands,
+};
+use crate::partition::concepts::origin::types::AxisOrientation;
+use crate::partition::constants::ID_COLUMN;
+use crate::partition::types::NodeDemand;
+use ryo_operators::compare::service::expression;
+use ryo_operators::operator_catalog::service::items as select_items;
+use ryo_operators::{
+    Direction, Function, OperatorCall, PlanConstant, PlanExpression, RowCondition, RuleOrdinal,
+    SelectArguments, SelectedColumns, StepNumber,
+};
+use ryo_table::{CellKind, ColumnNumber, Count};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Prove keyed node domains for crossing inputs driven by 2-way total cross-file selects.
+pub(crate) fn collect_join_domains(
+    steps: &Steps,
+    rule: RuleOrdinal,
+    local: &[Locality],
+    inputs: &BTreeSet<StepNumber>,
+) -> BTreeMap<StepNumber, KeyedDemand> {
+    let mut found = BTreeMap::new();
+    for &source in inputs {
+        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
+            continue;
+        }
+        let mut binding: Option<ColumnNumber> = None;
+        let mut parts = Vec::new();
+        let bounded = readers(steps, source)
+            .iter()
+            .copied()
+            .filter(|&reader| locality_at(local, reader) != Locality::Local)
+            .all(|reader| {
+                let Some(demand) = join_reader_demand(steps, local, source, reader) else {
+                    return false;
+                };
+                parts.push(demand.nodes);
+                *binding.get_or_insert(demand.column) == demand.column
+            });
+        if bounded && let Some(column) = binding {
+            drop(found.insert(
+                source,
+                KeyedDemand {
+                    column,
+                    nodes: union_demands(parts),
+                },
+            ));
+        }
+    }
+    found
+}
+
+/// Prove one 2-way total cross-file select reader's keyed node demand on `source`.
+fn join_reader_demand(
+    steps: &Steps,
+    local: &[Locality],
+    source: StepNumber,
+    reader: StepNumber,
+) -> Option<KeyedDemand> {
+    let OperatorCall::Select(select) = calls(steps).get(usize::from(reader))? else {
+        return None;
+    };
+    let [first_src, second_src] = select.sources.as_slice() else {
+        return None;
+    };
+    if first_src.step == second_src.step || select_is_total(select) != DemandTotality::Total {
+        return None;
+    }
+    let (side_count, other_step) = if second_src.step == source {
+        (Count::from(1_usize), first_src.step)
+    } else {
+        (Count::from(0_usize), second_src.step)
+    };
+    let terms = flattened_condition(&select.condition);
+    terms.iter().find_map(|term| {
+        let EqualityPair { left, right } = equality_columns(steps, select, term)?;
+        if left.kind != CellKind::Node
+            || right.kind != CellKind::Node
+            || left.source == right.source
+        {
+            return None;
+        }
+        let (col, driver_col) = if left.source == side_count {
+            (left.column, right.column)
+        } else {
+            (right.column, left.column)
+        };
+        let nodes = node_origin(steps, local, other_step, driver_col, ORIGIN_DEPTH)?;
+        Some(KeyedDemand { column: col, nodes })
+    })
+}
+
+/// Prove parent-keyed walk domains for native child edges read only by descendant/child axes.
+pub(crate) fn collect_walk_domains(
+    steps: &Steps,
+    rule: RuleOrdinal,
+    local: &[Locality],
+    reached: &[StepReach],
+    inputs: &BTreeSet<StepNumber>,
+) -> BTreeMap<StepNumber, KeyedDemand> {
+    let mut found = BTreeMap::new();
+    for &source in inputs {
+        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
+            continue;
+        }
+        let Some(extent) = native_child_extent(steps, source) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        let bounded = readers(steps, source)
+            .iter()
+            .copied()
+            .filter(|&reader| {
+                reach_at(reached, reader) == StepReach::Reached
+                    && locality_at(local, reader) != Locality::Local
+            })
+            .all(|reader| {
+                let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(reader)) else {
+                    return false;
+                };
+                if axis.relation != source
+                    || axis.from == source
+                    || axis.domain == source
+                    || !matches!(axis.direction, Direction::Descendant | Direction::Child)
+                {
+                    return false;
+                }
+                let Some(id_col) = find_column_index(shape(steps, axis.from), ID_COLUMN) else {
+                    return false;
+                };
+                let Some(start) = node_origin(steps, local, axis.from, id_col, ORIGIN_DEPTH) else {
+                    return false;
+                };
+                parts.push(union_demands(vec![
+                    start.clone(),
+                    NodeDemand::Below(Box::new(start), extent),
+                ]));
+                true
+            });
+        if bounded && !parts.is_empty() {
+            drop(found.insert(
+                source,
+                KeyedDemand {
+                    column: ColumnNumber::from(0_u32),
+                    nodes: union_demands(parts),
+                },
+            ));
+        }
+    }
+    found
+}
+
+/// Prove `BelowAncestorDomain` for native child edges read only by ancestor axes sharing one local domain.
+pub(crate) fn collect_ancestor_domains(
+    steps: &Steps,
+    rule: RuleOrdinal,
+    local: &[Locality],
+    reached: &[StepReach],
+    inputs: &BTreeSet<StepNumber>,
+) -> BTreeMap<StepNumber, StepNumber> {
+    let mut domains = BTreeMap::new();
+    for &source in inputs {
+        if native_child_extent(steps, source).is_none()
+            || matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source)
+        {
+            continue;
+        }
+        let mut common: Option<StepNumber> = None;
+        let bounded = readers(steps, source)
+            .iter()
+            .copied()
+            .filter(|&reader| {
+                reach_at(reached, reader) == StepReach::Reached
+                    && locality_at(local, reader) != Locality::Local
+            })
+            .all(|reader| {
+                let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(reader)) else {
+                    return false;
+                };
+                if axis.direction != Direction::Ancestor
+                    || axis.relation != source
+                    || axis.from == source
+                    || axis.domain == source
+                {
+                    return false;
+                }
+                locality_at(local, axis.domain) == Locality::Local
+                    && find_column_kind(shape(steps, axis.domain), ID_COLUMN)
+                        == Some(CellKind::Node)
+                    && *common.get_or_insert(axis.domain) == axis.domain
+            });
+        if bounded && let Some(domain) = common {
+            let _prev = domains.insert(source, domain);
+        }
+    }
+    domains
+}
+
+/// Prove `Reachable` node bounds for sources read only as `from` or `domain` of native hierarchy axes.
+pub(crate) fn collect_reach_domains(
+    steps: &Steps,
+    rule: RuleOrdinal,
+    local: &[Locality],
+    reached: &[StepReach],
+    inputs: &BTreeSet<StepNumber>,
+) -> BTreeMap<StepNumber, NodeDemand> {
+    let mut found = BTreeMap::new();
+    for &source in inputs {
+        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
+            continue;
+        }
+        let mut parts = Vec::new();
+        let bounded = readers(steps, source)
+            .iter()
+            .copied()
+            .filter(|&reader| {
+                reach_at(reached, reader) == StepReach::Reached
+                    && locality_at(local, reader) != Locality::Local
+            })
+            .all(|reader| {
+                let Some(demand) = reach_reader_demand(steps, local, source, reader) else {
+                    return false;
+                };
+                parts.push(demand);
+                true
+            });
+        if bounded && !parts.is_empty() {
+            drop(found.insert(source, union_demands(parts)));
+        }
+    }
+    found
+}
+
+/// Prove one cross-file axis reader's reach demand on `source`.
+fn reach_reader_demand(
+    steps: &Steps,
+    local: &[Locality],
+    source: StepNumber,
+    reader: StepNumber,
+) -> Option<NodeDemand> {
+    let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+        return None;
+    };
+    let count_in_axis = usize::from(axis.from == source)
+        + usize::from(axis.domain == source)
+        + usize::from(axis.relation == source);
+    if count_in_axis != 1 {
+        return None;
+    }
+    let orientation = axis_orientation(axis.direction)?;
+    let extent = native_child_extent(steps, axis.relation)?;
+    if axis.from != source && axis.domain != source {
+        return None;
+    }
+    let is_start = axis.from == source;
+    let other = if is_start { axis.domain } else { axis.from };
+    let id_col = find_column_index(shape(steps, other), ID_COLUMN)?;
+    let base = node_origin(steps, local, other, id_col, ORIGIN_DEPTH)?;
+    Some(match (is_start, orientation) {
+        (true, AxisOrientation::Ancestor) | (false, AxisOrientation::Descendant) => {
+            NodeDemand::Below(Box::new(base), extent)
+        }
+        (true, AxisOrientation::Descendant) | (false, AxisOrientation::Ancestor) => {
+            NodeDemand::Above(Box::new(base), extent)
+        }
+    })
+}
+
+/// Report whether all condition and projection expressions of `select` are total (cannot fail on rows).
+fn select_is_total(select: &SelectArguments) -> DemandTotality {
+    let cond_ok = match &select.condition {
+        RowCondition::Every => true,
+        RowCondition::Tested(cond) => expr_is_total(expression(cond)) == DemandTotality::Total,
+    };
+    let items_ok = match &select.columns {
+        SelectedColumns::All => true,
+        SelectedColumns::Items(shared) => select_items(shared)
+            .iter()
+            .all(|item| expr_is_total(&item.value) == DemandTotality::Total),
+    };
+    if cond_ok && items_ok {
+        DemandTotality::Total
+    } else {
+        DemandTotality::Partial
+    }
+}
+
+/// Report whether a scalar expression cannot fail dynamically on a row.
+fn expr_is_total(expr: &PlanExpression) -> DemandTotality {
+    let total = match expr {
+        PlanExpression::Call(call) => {
+            let arity = match call.function {
+                Function::Lower => call.arguments.len() == 1,
+                Function::StartsWith | Function::EndsWith | Function::FloatTextGreaterOrEqual => {
+                    call.arguments.len() == 2
+                }
+                Function::Concat => true,
+                Function::Matches | Function::GlobAny => {
+                    call.arguments.len() == 2
+                        && matches!(
+                            call.arguments.get(1),
+                            Some(PlanExpression::Literal(PlanConstant::Text(_)))
+                        )
+                }
+                Function::Camel
+                | Function::IntegerSuccessor
+                | Function::Kebab
+                | Function::NaturalLess
+                | Function::NumericGreaterOrEqual
+                | Function::Pascal
+                | Function::Snake => false,
+            };
+            arity
+                && call
+                    .arguments
+                    .iter()
+                    .all(|arg| expr_is_total(arg) == DemandTotality::Total)
+        }
+        PlanExpression::And(pair)
+        | PlanExpression::Or(pair)
+        | PlanExpression::In(pair)
+        | PlanExpression::NotIn(pair) => {
+            expr_is_total(&pair.left) == DemandTotality::Total
+                && expr_is_total(&pair.right) == DemandTotality::Total
+        }
+        PlanExpression::Compare(cmp) => {
+            expr_is_total(&cmp.left) == DemandTotality::Total
+                && expr_is_total(&cmp.right) == DemandTotality::Total
+        }
+        PlanExpression::Not(inner) => expr_is_total(inner) == DemandTotality::Total,
+        PlanExpression::List(items) => items
+            .iter()
+            .all(|item| expr_is_total(item) == DemandTotality::Total),
+        PlanExpression::Column(_) | PlanExpression::Literal(_) | PlanExpression::Number(_) => true,
+    };
+    if total {
+        DemandTotality::Total
+    } else {
+        DemandTotality::Partial
+    }
+}

@@ -1,0 +1,368 @@
+//! Replay lowering, logical program merging, and typed query judgment across the four corpora.
+
+use crate::suites::expansion::{build_worker_rules, lower_rows};
+use crate::suites::kind_check::{
+    CorpusInputs, Environment, default_inputs, expected_lines, load_inputs, matches_rows, service,
+    text,
+};
+use crate::suites::typing::check_queries;
+use instrumentation::{Instruments, Off};
+use ryo_operators::{PlanNodeId, StepNumber};
+use ryo_plan::lower::service::node;
+use ryo_plan::{
+    BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
+    WorkerRule,
+};
+use ryo_relations::KindVocabularies;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::CheckedQuery;
+use ryo_table::Count;
+use std::collections::BTreeSet;
+use std::hint::black_box;
+use std::marker::PhantomData;
+
+/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
+pub(crate) const BASE_INPUTS: u16 = 4;
+
+/// Replay case measuring full pack lowering, passes, kind checking, and partitioning.
+pub(crate) struct LowerReplay<I>(PhantomData<I>);
+
+/// Prepared state for [`LowerReplay`].
+pub(crate) struct LowerInput<I>
+where
+    I: Instruments,
+{
+    /// Lowering service bound to the active recording kit.
+    service: LowerService<Environment<I>>,
+    /// Restored corpus inputs.
+    inputs: CorpusInputs,
+}
+
+/// Expected oracle lines and rule labels for [`LowerReplay`].
+pub(crate) struct LowerExpected {
+    /// Complete expected capture text.
+    capture: String,
+    /// Rule identifiers in ordinal order.
+    rule_ids: Vec<String>,
+}
+
+impl<I> ReplayCase<I> for LowerReplay<I>
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("plan.lower");
+    type Prepared = LowerInput<I>;
+    type Expected = LowerExpected;
+    type Output<'a>
+        = Plan
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        if capture.operation_count(Self::OPERATION)? != 1_u64 {
+            return Err(ReplayError::new("expected one lower load operation"));
+        }
+        let expected = LowerExpected {
+            capture: text(capture, "expected.capture")?.to_owned(),
+            rule_ids: inputs.rule_ids.clone(),
+        };
+        Ok(Preparation {
+            prepared: LowerInput {
+                service: service(kit),
+                inputs,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.service.lower(LowerRequest {
+            packs: std::slice::from_ref(&state.inputs.pack),
+            hosted: &[],
+            declared: &state.inputs.declared,
+            kinds: &state.inputs.kinds,
+        })
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let rows = lower_rows(&actual, &expected.rule_ids);
+        for (prefix, check_name) in [
+            ("SUMMARY\t", "lower-summary"),
+            ("RULE\t", "lower-planned-rules"),
+            ("RELATION\t", "lower-relations"),
+        ] {
+            let wanted: Vec<String> = expected
+                .capture
+                .lines()
+                .filter(|line| line.starts_with(prefix))
+                .map(str::to_owned)
+                .collect();
+            let found: Vec<String> = rows
+                .iter()
+                .filter(|line| line.starts_with(prefix))
+                .cloned()
+                .collect();
+            matches_rows(checks, check_name, &wanted, &found);
+        }
+    }
+}
+
+/// Replay case measuring logical program merging across planned corpus rules.
+pub(crate) struct LogicalReplay<I>(PhantomData<I>);
+
+/// Prepared state for [`LogicalReplay`].
+pub(crate) struct LogicalInput<I>
+where
+    I: Instruments,
+{
+    /// Lowering service bound to the active recording kit.
+    service: LowerService<Environment<I>>,
+    /// Lowered plan prepared outside timing.
+    plan: Plan,
+    /// Worker rule bindings merged during timing.
+    worker_rules: Vec<WorkerRule>,
+}
+
+/// Expected oracle lines and per-binding step counts for [`LogicalReplay`].
+pub(crate) struct LogicalExpected {
+    /// Expected `LOGICAL` lines.
+    rows: Vec<String>,
+    /// Step counts for each bound rule in binding order.
+    step_counts: Vec<usize>,
+}
+
+impl<I> ReplayCase<I> for LogicalReplay<I>
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("plan.logical");
+    type Prepared = LogicalInput<I>;
+    type Expected = LogicalExpected;
+    type Output<'a>
+        = StepNodes
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        if capture.operation_count(Self::OPERATION)? != 1_u64 {
+            return Err(ReplayError::new("expected one logical merge operation"));
+        }
+        let prep = service(Off);
+        let plan = prep.lower(LowerRequest {
+            packs: std::slice::from_ref(&inputs.pack),
+            hosted: &[],
+            declared: &inputs.declared,
+            kinds: &inputs.kinds,
+        });
+        let (worker_rules, step_counts) = build_worker_rules(&plan);
+        let rows = expected_lines(capture, "LOGICAL\t")?;
+        Ok(Preparation {
+            prepared: LogicalInput {
+                service: service(kit),
+                plan,
+                worker_rules,
+            },
+            expected: LogicalExpected { rows, step_counts },
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .service
+            .logical(&state.plan, &state.worker_rules, |_program, nodes| nodes)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut unique_nodes: BTreeSet<PlanNodeId> = BTreeSet::new();
+        let mut mapped_steps = 0_usize;
+        for (binding_index, &steps) in expected.step_counts.iter().enumerate() {
+            let binding = BindingNumber(Count::from(binding_index));
+            for step_index in 0..steps {
+                let mapped = node(&actual, binding, StepNumber::from(step_index));
+                let _inserted: bool = unique_nodes.insert(mapped);
+                mapped_steps += 1_usize;
+            }
+        }
+        let found = vec![format!(
+            "LOGICAL\trules={}\tnodes={}\tmapped_steps={mapped_steps}",
+            expected.step_counts.len(),
+            unique_nodes.len(),
+        )];
+        matches_rows(checks, "logical-merged-nodes", &expected.rows, &found);
+    }
+}
+
+/// Replay case measuring full typed query judgment over checked corpus queries.
+pub(crate) struct JudgeReplay<I>(PhantomData<I>);
+
+/// Prepared state for [`JudgeReplay`].
+pub(crate) struct JudgeInput<I>
+where
+    I: Instruments,
+{
+    /// Lowering service bound to the active recording kit.
+    service: LowerService<Environment<I>>,
+    /// Front-checked corpus queries.
+    checked: Vec<CheckedQuery>,
+    /// Corpus syntax kind vocabulary.
+    kinds: KindVocabularies,
+}
+
+/// Expected oracle lines and rule labels for [`JudgeReplay`].
+pub(crate) struct JudgeExpected {
+    /// Expected `JUDGE` lines.
+    rows: Vec<String>,
+    /// Rule identifiers matching query order.
+    rule_ids: Vec<String>,
+}
+
+impl<I> ReplayCase<I> for JudgeReplay<I>
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("plan.judge");
+    type Prepared = JudgeInput<I>;
+    type Expected = JudgeExpected;
+    type Output<'a>
+        = Vec<Result<JudgedQuery, PlanError>>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        let checked = check_queries(&inputs.requests)?;
+        if u64::try_from(checked.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
+            return Err(ReplayError::new("judge query count differs from capture"));
+        }
+        let rows = expected_lines(capture, "JUDGE\t")?;
+        Ok(Preparation {
+            prepared: JudgeInput {
+                service: service(kit),
+                checked,
+                kinds: inputs.kinds,
+            },
+            expected: JudgeExpected {
+                rows,
+                rule_ids: inputs.rule_ids,
+            },
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .checked
+            .iter()
+            .map(|query| state.service.judge(query, &state.kinds))
+            .collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::with_capacity(actual.len());
+        for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
+            match verdict {
+                Ok(judged) => {
+                    let headings = judged
+                        .headings
+                        .iter()
+                        .map(AsRef::as_ref)
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    found.push(format!(
+                        "JUDGE\t{rule_id}\tsteps={}\theadings={headings}",
+                        u64::from(judged.steps),
+                    ));
+                }
+                Err(error) => found.push(format!("JUDGE\t{rule_id}\trefused={error}")),
+            }
+        }
+        matches_rows(checks, "judge-steps-and-headings", &expected.rows, &found);
+    }
+}
+
+/// Measure [`LowerService::lower`] per pack across `size` iterations.
+pub(crate) fn lower(
+    bencher: divan::Bencher<'_, '_>,
+    size: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let inputs = default_inputs()?;
+    let planner = service(Off);
+    bencher.bench_local(|| {
+        for _iteration in 0..size {
+            let plan = planner.lower(LowerRequest {
+                packs: black_box(std::slice::from_ref(&inputs.pack)),
+                hosted: &[],
+                declared: black_box(&inputs.declared),
+                kinds: black_box(&inputs.kinds),
+            });
+            drop(black_box(plan));
+        }
+    });
+    Ok(())
+}
+
+/// Measure [`LowerService::logical`] per merge across `size` iterations.
+pub(crate) fn logical(
+    bencher: divan::Bencher<'_, '_>,
+    size: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let inputs = default_inputs()?;
+    let planner = service(Off);
+    let plan = planner.lower(LowerRequest {
+        packs: std::slice::from_ref(&inputs.pack),
+        hosted: &[],
+        declared: &inputs.declared,
+        kinds: &inputs.kinds,
+    });
+    let (worker_rules, _) = build_worker_rules(&plan);
+    bencher.bench_local(|| {
+        for _iteration in 0..size {
+            let nodes = planner.logical(
+                black_box(&plan),
+                black_box(&worker_rules),
+                |program, map| {
+                    let _program = black_box(program);
+                    map
+                },
+            );
+            drop(black_box(nodes));
+        }
+    });
+    Ok(())
+}
+
+/// Measure [`LowerService::judge`] across `size` checked queries.
+pub(crate) fn judge(
+    bencher: divan::Bencher<'_, '_>,
+    size: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let inputs = default_inputs()?;
+    let checked = check_queries(&inputs.requests)?;
+    let planner = service(Off);
+    bencher.bench_local(|| {
+        for query in checked.iter().cycle().take(usize::from(size)) {
+            let verdict = planner.judge(black_box(query), black_box(&inputs.kinds));
+            drop(black_box(verdict));
+        }
+    });
+    Ok(())
+}

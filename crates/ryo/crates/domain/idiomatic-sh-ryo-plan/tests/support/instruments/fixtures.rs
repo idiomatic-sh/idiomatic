@@ -1,0 +1,156 @@
+//! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
+
+use crate::recorder::EventLog;
+use instrumentation::Off;
+use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepNumber};
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, LowerService, PackPrograms, PackRule, RuleContext, RuleId,
+    RuleRole, WorkerRule, WrittenText,
+};
+use ryo_relations::{
+    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
+    TermsService,
+};
+use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
+use ryo_ryoql::{
+    Check as _, CheckEnv, CheckService, CheckedQuery, Parse as _, ParseService, QueryRequest,
+    QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
+};
+use ryo_table::Count;
+
+/// Environment wiring real domain services with [`EventLog`] for contract verification.
+pub(crate) struct PlanEnv;
+
+impl LowerEnv for PlanEnv {
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Passes = PassesService<EventLog>;
+    type Partition = PartitionService<EventLog>;
+    type Instruments = EventLog;
+}
+
+/// Environment wiring `ryo_ryoql::SyntaxService` for fixture parsing.
+struct RyoqlSyntaxEnv;
+
+impl SyntaxEnv for RyoqlSyntaxEnv {
+    type Instruments = Off;
+}
+
+/// Environment wiring `ryo_ryoql::CheckService` for fixture checking.
+struct RyoqlCheckEnv;
+
+impl CheckEnv for RyoqlCheckEnv {
+    type Syntax = SyntaxService<RyoqlSyntaxEnv>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Instruments = Off;
+}
+
+/// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
+pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
+    LowerService::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        OperatorCatalogService::new(Off),
+        PassesService::new(log.clone()),
+        PartitionService::new(log.clone()),
+        log,
+    )
+}
+
+/// Build neutral syntax kind vocabularies containing `alpha_node`.
+pub(crate) fn alpha_kinds() -> KindVocabularies {
+    KindVocabularies(vec![KindVocabulary {
+        language: LanguageName::from(String::from("alpha")),
+        kinds: vec![KindWord::from(String::from("alpha_node"))],
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    }])
+}
+
+/// Build a two-rule pack containing one accepted rule and one unknown-kind refused rule.
+pub(crate) fn mixed_pack(valid_rule: &str, bad_kind_rule: &str) -> PackPrograms {
+    let empty_catalog = query_module_catalog_try_new([]).expect("empty catalog");
+    let empty_modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off)
+        .modules(&empty_catalog)
+        .expect("empty parsed modules");
+    PackPrograms {
+        rules: vec![
+            PackRule {
+                rule: RuleId::try_from(WrittenText::from(String::from("rule-ok")))
+                    .expect("rule id"),
+                source: QuerySourceId::from(QueryView::from("rule-ok")),
+                program: parse_rule(valid_rule),
+                role: RuleRole::Emits,
+                ordinal: RuleOrdinal::from(0_u32),
+                context: RuleContext::default(),
+            },
+            PackRule {
+                rule: RuleId::try_from(WrittenText::from(String::from("rule-bad")))
+                    .expect("rule id"),
+                source: QuerySourceId::from(QueryView::from("rule-bad")),
+                program: parse_rule(bad_kind_rule),
+                role: RuleRole::Emits,
+                ordinal: RuleOrdinal::from(1_u32),
+                context: RuleContext::default(),
+            },
+        ],
+        fragments: empty_modules,
+    }
+}
+
+/// Build a single ordinary [`WorkerRule`] binding for rule ordinal 0.
+pub(crate) fn first_worker_rule() -> Vec<WorkerRule> {
+    vec![WorkerRule {
+        binding: BindingNumber(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        given: Vec::new(),
+        slice: BindingSlice::Ordinary,
+    }]
+}
+
+/// Return binding 0 and step 0 coordinates for slot lookup verification.
+pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
+    (
+        BindingNumber(Count::from(0_usize)),
+        StepNumber::from(0_usize),
+    )
+}
+
+/// Parse one rule string through `ryo_ryoql::ParseService`.
+fn parse_rule(source: &str) -> RuleProgram {
+    let parser = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off);
+    let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
+    parser
+        .rules(&[&rule_text])
+        .into_iter()
+        .next()
+        .expect("one parsed rule")
+}
+
+/// Front-end check one query string through `ryo_ryoql::CheckService`.
+pub(crate) fn check_query(source: &str) -> CheckedQuery {
+    let checker = CheckService::<RyoqlCheckEnv>::new(
+        SyntaxService::<RyoqlSyntaxEnv>::new(Off),
+        CatalogService,
+        OperatorCatalogService::new(Off),
+        Off,
+    );
+    let modules = query_module_catalog_try_new([]).expect("empty module catalog");
+    checker
+        .check(QueryRequest {
+            text: with_modules("contract".into(), source.into(), &modules).expect("query text"),
+            named: Vec::new(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+        })
+        .expect("contract query checks")
+}

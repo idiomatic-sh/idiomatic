@@ -1,0 +1,329 @@
+//! Scalar expressions, filters, projections, and constant argument lowering.
+
+use crate::expansion::concepts::state::service::parameter_name;
+use crate::expansion::concepts::state::types::{AliasText, ColumnText};
+use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
+use crate::lower::types::{PlanLoweringError, WrittenText};
+use ryo_operators::{
+    AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
+    Function, FunctionCall, LiteralText, ParameterName, PlanConstant, PlanExpression, PlanNumber,
+    RowComparison, RowCondition, SelectItem, SelectedColumns, SourceAlias, WholeNumber,
+};
+use ryo_ryoql::syntax::service::{
+    argument_name_text, step_spelling_text, word_text_text, written_literal_text,
+    written_parameter_text,
+};
+use ryo_ryoql::{
+    ArgumentValue, ColumnReference, Columns, Condition, Filter, Joining, Renaming, Select,
+    SelectedValue, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
+};
+use ryo_table::ColumnName;
+
+/// Lower a `select`'s column projection list.
+pub(crate) fn lower_selected_columns(
+    columns: &Columns,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<SelectedColumns, PlanLoweringError> {
+    match columns {
+        Columns::Every => Ok(SelectedColumns::All),
+        Columns::Listed(listed) => {
+            let mut items = Vec::with_capacity(listed.len());
+            for item in listed {
+                let select_item = match (&item.column, &item.rename) {
+                    (SelectedValue::Column(reference), Renaming::Unchanged) => SelectItem {
+                        name: reference.column.clone(),
+                        value: lower_column_ref(reference),
+                    },
+                    (SelectedValue::Column(reference), Renaming::Renamed(name)) => SelectItem {
+                        name: name.clone(),
+                        value: lower_column_ref(reference),
+                    },
+                    (SelectedValue::Applied(applied), Renaming::Renamed(name)) => SelectItem {
+                        name: name.clone(),
+                        value: lower_applied(applied, parameters)?,
+                    },
+                    (SelectedValue::Constant(constant), Renaming::Renamed(name)) => SelectItem {
+                        name: name.clone(),
+                        value: lower_operand(constant, parameters)?,
+                    },
+                    (
+                        SelectedValue::Applied(_) | SelectedValue::Constant(_),
+                        Renaming::Unchanged,
+                    ) => {
+                        return Err(PlanLoweringError::UnnamedColumn);
+                    }
+                };
+                items.push(select_item);
+            }
+            Ok(SelectedColumns::Items(items.into()))
+        }
+    }
+}
+
+/// Lower a `select`'s join keys and `where` filters into a single [`RowCondition`].
+pub(crate) fn lower_select_condition(
+    select: &Select,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<RowCondition, PlanLoweringError> {
+    let keys = match &select.join {
+        Joining::Alone => None,
+        Joining::Joined(join) => fold_expressions(
+            join.on.iter().map(|key| {
+                PlanExpression::Compare(RowComparison {
+                    comparator: Comparator::Equal,
+                    left: Box::new(lower_column_ref(&key.left)),
+                    right: Box::new(lower_column_ref(&key.right)),
+                })
+            }),
+            PlanExpression::And,
+        ),
+    };
+    let filters = lower_conjunction(&select.filters, parameters)?;
+    Ok(
+        match fold_expressions(keys.into_iter().chain(filters), PlanExpression::And) {
+            None => RowCondition::Every,
+            Some(cond) => RowCondition::Tested(cond.into()),
+        },
+    )
+}
+
+/// Fold a slice of expressions left-to-right using `combine`.
+pub(crate) fn fold_expressions(
+    expressions: impl IntoIterator<Item = PlanExpression>,
+    combine: fn(ExpressionPair) -> PlanExpression,
+) -> Option<PlanExpression> {
+    expressions.into_iter().reduce(|left, right| {
+        combine(ExpressionPair {
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    })
+}
+
+/// Lower a list of `where` conditions into a left-to-right conjunction.
+fn lower_conjunction(
+    conditions: &[Condition],
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<Option<PlanExpression>, PlanLoweringError> {
+    let mut lowered = Vec::with_capacity(conditions.len());
+    for condition in conditions {
+        let expr = match condition {
+            Condition::Test(filter) => lower_filter(filter, parameters)?,
+            Condition::Not(negated) => lower_conjunction(negated, parameters)?
+                .map(|inner| PlanExpression::Not(Box::new(inner)))
+                .ok_or_else(|| {
+                    PlanLoweringError::NotGiven(WrittenText::from(
+                        MISSING_NEGATED_CONDITION.to_owned(),
+                    ))
+                })?,
+            Condition::Any(alternatives) => {
+                let mut branches = Vec::with_capacity(alternatives.len());
+                for branch in alternatives {
+                    if let Some(expr) = lower_conjunction(branch, parameters)? {
+                        branches.push(expr);
+                    }
+                }
+                fold_expressions(branches, PlanExpression::Or).ok_or_else(|| {
+                    PlanLoweringError::NotGiven(WrittenText::from(MISSING_ALTERNATIVE.to_owned()))
+                })?
+            }
+        };
+        lowered.push(expr);
+    }
+    Ok(fold_expressions(lowered, PlanExpression::And))
+}
+
+/// Lower one filter test into a [`PlanExpression`].
+fn lower_filter(
+    filter: &Filter,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<PlanExpression, PlanLoweringError> {
+    let left = lower_operand(&filter.left, parameters)?;
+    let right = lower_operand(&filter.right, parameters)?;
+    let cmp = |comparator| {
+        PlanExpression::Compare(RowComparison {
+            comparator,
+            left: Box::new(left.clone()),
+            right: Box::new(right.clone()),
+        })
+    };
+    let pair = |lhs, rhs| ExpressionPair {
+        left: Box::new(lhs),
+        right: Box::new(rhs),
+    };
+    let func = |function, lhs, rhs| {
+        PlanExpression::Call(FunctionCall {
+            function,
+            arguments: vec![lhs, rhs],
+        })
+    };
+    Ok(match filter.test {
+        WrittenTest::Equal => cmp(Comparator::Equal),
+        WrittenTest::NotEqual => cmp(Comparator::NotEqual),
+        WrittenTest::LessThan => cmp(Comparator::Less),
+        WrittenTest::LessThanOrEqual => cmp(Comparator::LessOrEqual),
+        WrittenTest::GreaterThan => cmp(Comparator::Greater),
+        WrittenTest::GreaterThanOrEqual => cmp(Comparator::GreaterOrEqual),
+        WrittenTest::In => PlanExpression::In(pair(left, right)),
+        WrittenTest::NotIn => PlanExpression::NotIn(pair(left, right)),
+        WrittenTest::GlobAny => func(Function::GlobAny, left, right),
+        WrittenTest::NotGlobAny => {
+            PlanExpression::Not(Box::new(func(Function::GlobAny, left, right)))
+        }
+        WrittenTest::FloatTextGreaterThanOrEqual => {
+            func(Function::FloatTextGreaterOrEqual, left, right)
+        }
+        WrittenTest::StartsWith => func(Function::StartsWith, left, right),
+        WrittenTest::EndsWith => func(Function::EndsWith, left, right),
+        WrittenTest::Matches => func(Function::Matches, left, right),
+        WrittenTest::NumericGreaterThanOrEqual => {
+            func(Function::NumericGreaterOrEqual, left, right)
+        }
+        WrittenTest::IntegerSuccessor => func(Function::IntegerSuccessor, left, right),
+        WrittenTest::NaturalLessThan => func(Function::NaturalLess, left, right),
+    })
+}
+
+/// Lower one filter operand (`true`/`false` bare columns become literal text constants).
+fn lower_operand(
+    written: &WrittenOperand,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<PlanExpression, PlanLoweringError> {
+    match written {
+        WrittenOperand::Column(reference) => {
+            if reference.alias == SourceAlias::Unwritten
+                && TRUTH_WORDS.contains(&reference.column.as_ref())
+            {
+                Ok(PlanExpression::Literal(PlanConstant::Text(
+                    LiteralText::from(reference.column.as_ref().to_owned()),
+                )))
+            } else {
+                Ok(lower_column_ref(reference))
+            }
+        }
+        WrittenOperand::Parameter(name) => {
+            let value = lookup_param(&parameter_name(written_parameter_text(name)), parameters)?;
+            Ok(constant_to_expr(value))
+        }
+        WrittenOperand::Text(text) => {
+            let literal: &str = written_literal_text(text).into();
+            Ok(PlanExpression::Literal(PlanConstant::Text(
+                LiteralText::from(literal.to_owned()),
+            )))
+        }
+        WrittenOperand::Number(number) => Ok(PlanExpression::Number(PlanNumber::Whole(
+            WholeNumber::from(i64::from(*number)),
+        ))),
+        WrittenOperand::Function(applied) => lower_applied(applied, parameters),
+    }
+}
+
+/// Lower a scalar function application (`concat`, `pascal`, `camel`, `snake`, `kebab`, `lower`).
+fn lower_applied(
+    applied: &WrittenApplied,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<PlanExpression, PlanLoweringError> {
+    let function = match applied.function {
+        WrittenFunction::Concat => Function::Concat,
+        WrittenFunction::Pascal => Function::Pascal,
+        WrittenFunction::Camel => Function::Camel,
+        WrittenFunction::Snake => Function::Snake,
+        WrittenFunction::Kebab => Function::Kebab,
+        WrittenFunction::Lower => Function::Lower,
+    };
+    let mut arguments = Vec::with_capacity(applied.arguments.len());
+    for arg in &applied.arguments {
+        arguments.push(lower_operand(arg, parameters)?);
+    }
+    Ok(PlanExpression::Call(FunctionCall {
+        function,
+        arguments,
+    }))
+}
+
+/// Convert a bound [`PlanConstant`] into its equivalent [`PlanExpression`].
+fn constant_to_expr(value: PlanConstant) -> PlanExpression {
+    match value {
+        PlanConstant::Number(number) => PlanExpression::Number(number),
+        PlanConstant::List(items) => {
+            PlanExpression::List(items.into_iter().map(constant_to_expr).collect())
+        }
+        PlanConstant::Text(_) | PlanConstant::Map(_) | PlanConstant::Absent => {
+            PlanExpression::Literal(value)
+        }
+    }
+}
+
+/// Lower a [`ColumnReference`] into a [`PlanExpression::Column`].
+fn lower_column_ref(reference: &ColumnReference) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        column: reference.column.clone(),
+        alias: reference.alias.clone(),
+    })
+}
+
+/// Construct an aliased column expression for `join` lowering.
+pub(crate) fn aliased_col(column: ColumnText<'_>, alias: AliasText<'_>) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        column: ColumnName::from(column.0.to_owned()),
+        alias: SourceAlias::Written(AliasName::from(alias.0.to_owned())),
+    })
+}
+
+/// Lower a constant call argument value, resolving `$param` references.
+pub(crate) fn lower_constant(
+    value: &ArgumentValue,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<PlanConstant, PlanLoweringError> {
+    match value {
+        ArgumentValue::Text(text) => {
+            let literal: &str = written_literal_text(text).into();
+            Ok(PlanConstant::Text(LiteralText::from(literal.to_owned())))
+        }
+        ArgumentValue::Number(number) => Ok(PlanConstant::Number(PlanNumber::Whole(
+            WholeNumber::from(i64::from(*number)),
+        ))),
+        ArgumentValue::Word(word) => {
+            let text: &str = word_text_text(word).into();
+            Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
+        }
+        ArgumentValue::Step(step) => {
+            let text: &str = step_spelling_text(&step.0).into();
+            Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
+        }
+        ArgumentValue::Parameter(name) => {
+            lookup_param(&parameter_name(written_parameter_text(name)), parameters)
+        }
+        ArgumentValue::List(items) => {
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                values.push(lower_constant(item, parameters)?);
+            }
+            Ok(PlanConstant::List(values))
+        }
+        ArgumentValue::Map(arguments) => {
+            let mut entries: Vec<ConstantEntry> = Vec::new();
+            for arg in arguments {
+                let key_text: &str = argument_name_text(&arg.name).into();
+                let key = ConstantEntryKey::from(key_text.to_owned());
+                let val = lower_constant(&arg.value, parameters)?;
+                if let Some(existing) = entries.iter_mut().find(|entry| entry.key == key) {
+                    existing.value = val;
+                } else {
+                    entries.push(ConstantEntry { key, value: val });
+                }
+            }
+            Ok(PlanConstant::Map(entries))
+        }
+    }
+}
+
+/// Look up a bound parameter value by name.
+fn lookup_param(
+    name: &ParameterName,
+    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+) -> Result<PlanConstant, PlanLoweringError> {
+    parameters.get(name).cloned().ok_or_else(|| {
+        PlanLoweringError::UnknownParameter(WrittenText::from(name.as_ref().to_owned()))
+    })
+}

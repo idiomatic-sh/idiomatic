@@ -1,0 +1,6 @@
+//! File-anchoring rules, base scopes, and per-file slice eligibility.
+
+pub(crate) mod service;
+#[cfg(test)]
+mod service_test;
+pub(crate) mod types;

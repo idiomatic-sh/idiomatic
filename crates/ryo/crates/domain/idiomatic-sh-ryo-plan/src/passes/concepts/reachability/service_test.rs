@@ -1,0 +1,55 @@
+//! Unit tests for multiplicity blindness and semijoin source analysis.
+
+use crate::cases::single_pack;
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service::{ExpansionService, calls};
+use crate::passes::concepts::reachability::service::{
+    kept_source, multiplicity_view, probed_source, row_behavior,
+};
+use crate::passes::concepts::reachability::types::{
+    JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
+};
+use instrumentation::Off;
+use ryo_operators::{OperatorCall, OperatorCatalogService, SourceOrdinal, StepNumber};
+use ryo_relations::CatalogService;
+
+#[test]
+fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
+    let query = "let a = select id, file, span from \"syntax-tree\";\n\
+                 let b = select id from \"syntax-tree\";\n\
+                 let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.id = b.id;\n\
+                 let p = project(from=j, columns=[\"id\", \"file\", \"span\"]);\n\
+                 emit p subject \"file\" key(\"span\");";
+    let pack = single_pack("r0", query);
+    let expanded = ExpansionService::new(Off).expand(ExpandRequest {
+        pack: &pack,
+        catalog: &CatalogService,
+        operators: &OperatorCatalogService::new(Off),
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let all = calls(&expanded.steps);
+    let (join_idx, select) = all
+        .iter()
+        .enumerate()
+        .find_map(|(pos, call)| {
+            if let OperatorCall::Select(sel) = call
+                && sel.sources.len() == 2
+            {
+                Some((pos, sel))
+            } else {
+                None
+            }
+        })
+        .expect("two-source select");
+    let kept = kept_source(select, JoinTestPolicy::Required).expect("kept source");
+    assert_eq!(kept, KeptSource::First);
+    assert_eq!(probed_source(kept), SourceOrdinal::from(1_usize));
+    let mut memo = vec![Worked::Open; all.len()];
+    assert_eq!(
+        multiplicity_view(&expanded.steps, &mut memo, StepNumber::from(join_idx)),
+        MultiplicityView::Blind
+    );
+    assert_eq!(row_behavior(&all[join_idx]), RowBehavior::Other);
+}

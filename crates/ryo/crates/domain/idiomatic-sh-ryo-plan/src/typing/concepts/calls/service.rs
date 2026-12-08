@@ -1,0 +1,292 @@
+//! Call operator dispatch plus set operations, `antijoin`, `as-of`, `ordered-match`, and `join`.
+
+use crate::expansion::constants::{
+    ARG_BOUND, ARG_LEFT, ARG_LEFT_ON, ARG_LEFT_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON,
+    ARG_RIGHT_ORDER, BOUND_AFTER, BOUND_AT_OR_AFTER, BOUND_AT_OR_BEFORE, BOUND_BEFORE, OP_ANTIJOIN,
+    OP_AS_OF, OP_AXIS, OP_CAPTURE, OP_CLOSURE, OP_CYCLES, OP_DIFFERENCE, OP_EXTEND,
+    OP_FITS_RENDERED, OP_FOLLOW, OP_GROUP_COUNT, OP_GROUP_DIGEST, OP_GROUP_MAX, OP_GROUP_MIN,
+    OP_GROUP_ORDINAL, OP_INTERSECTION, OP_JOIN, OP_ORDER, OP_ORDERED_DFS, OP_ORDERED_MATCH,
+    OP_PREFIXES, OP_PROJECT, OP_RANK, OP_RENDER_SYNTAX, OP_REPLACE, OP_ROWS, OP_SOURCE_MATCHES,
+    OP_SPAN_BETWEEN, OP_SPAN_BOUNDS, OP_SUBTREE_CLASS, OP_UNION, OP_WORDS, OP_WORKLIST,
+};
+use crate::lower::types::WrittenText;
+use crate::typing::concepts::checks::service::{
+    arg_word, arg_words, bad_arg, bad_op_arg, check_span_only_key, find_arg, find_column,
+    join_scopes, kinds_equal_compatible, scope_from_keys, value_word,
+};
+use crate::typing::concepts::graph::service::{
+    type_axis, type_edge_walk, type_ordered_dfs, type_worklist,
+};
+use crate::typing::concepts::grouping::service::type_group_or_order;
+use crate::typing::concepts::grouping::service::{
+    type_fits_rendered, type_render_syntax, type_span_between, type_span_bounds,
+};
+use crate::typing::concepts::patterns::service::{type_replace, type_source_matches};
+use crate::typing::concepts::reshape::service::type_reshape;
+use crate::typing::concepts::resolve::service::call_input;
+use crate::typing::constants::OP_SELECT;
+use crate::typing::errors::TypingError;
+use crate::typing::types::ArgumentFault;
+use crate::typing::types::{
+    ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedColumn, TypedStep, TypingState,
+};
+use ryo_relations::{Catalog, Description, Terms};
+use ryo_ryoql::syntax::service::{argument_name_text, operation_name_text};
+use ryo_ryoql::{ArgumentValue, Call, StepName};
+use ryo_table::{CellKind, ColumnName};
+
+/// Type an operator [`Call`] statement.
+pub(crate) fn type_call<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    let op: &str = operation_name_text(&call.name).into();
+    match op {
+        OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
+        OP_FITS_RENDERED => type_fits_rendered(state, name, call),
+        OP_SPAN_BETWEEN => type_span_between(state, name, call),
+        OP_SPAN_BOUNDS => type_span_bounds(state, name, call),
+        OP_SOURCE_MATCHES => type_source_matches(state, name, call),
+        OP_REPLACE => type_replace(state, name, call),
+        OP_UNION | OP_INTERSECTION | OP_DIFFERENCE => type_set_op(state, name, call),
+        OP_ANTIJOIN => type_antijoin(state, name, call),
+        OP_AS_OF | OP_ORDERED_MATCH | OP_JOIN => {
+            type_ordered_or_join(state, name, OpName(op), call)
+        }
+        OP_AXIS => type_axis(state, name, call),
+        OP_CLOSURE | OP_FOLLOW | OP_CYCLES => type_edge_walk(state, name, OpName(op), call),
+        OP_ORDERED_DFS => type_ordered_dfs(state, name, call),
+        OP_WORKLIST => type_worklist(state, name, call),
+        OP_GROUP_COUNT | OP_GROUP_DIGEST | OP_GROUP_MIN | OP_GROUP_MAX | OP_GROUP_ORDINAL
+        | OP_ORDER => type_group_or_order(state, name, OpName(op), call),
+        OP_PROJECT | OP_EXTEND | OP_ROWS | OP_RANK | OP_WORDS | OP_PREFIXES | OP_CAPTURE
+        | OP_SUBTREE_CLASS => type_reshape(state, name, OpName(op), call),
+        OP_SELECT => Err(bad_op_arg(call, OpName(op), ArgumentFault::NotACall)),
+        _ => Err(bad_op_arg(call, OpName(op), ArgumentFault::NoSuchOperation)),
+    }
+}
+
+/// Type `union`, `intersection`, and `difference` (matching columns by name regardless of order).
+fn type_set_op<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    let left = call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
+    let same = left.fields.len() == right.fields.len()
+        && left.fields.iter().all(|lhs| {
+            right
+                .fields
+                .iter()
+                .any(|rhs| rhs.name == lhs.name && rhs.kind == lhs.kind)
+        });
+    if !same {
+        return Err(bad_arg(
+            call,
+            SlotName(ARG_RIGHT),
+            ArgumentFault::SameColumns,
+        ));
+    }
+    let input_scope = join_scopes(left.scope, right.scope);
+    check_span_only_key(input_scope, &left.fields, state.span)?;
+    let scope = scope_from_keys(input_scope, &left.fields);
+    Ok(TypedStep {
+        name: Some(name.clone()),
+        fields: left.fields,
+        scope,
+        native_edges: NativeEdges::Other,
+    })
+}
+
+/// Type `antijoin`.
+fn type_antijoin<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    let left = call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
+    let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;
+    let right_on = arg_words(call, SlotName(ARG_RIGHT_ON))?;
+    if left_on.is_empty() || left_on.len() != right_on.len() {
+        return Err(bad_arg(
+            call,
+            SlotName(ARG_RIGHT_ON),
+            ArgumentFault::MatchingKeys,
+        ));
+    }
+    let mut key_cols = Vec::with_capacity(left_on.len());
+    for (l_name, r_name) in left_on.iter().zip(&right_on) {
+        let l_col = find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
+        let r_col = find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
+        if kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
+            return Err(TypingError::KindMismatch { span: call.span });
+        }
+        key_cols.push(l_col.clone());
+    }
+    let input_scope = join_scopes(left.scope, right.scope);
+    check_span_only_key(input_scope, &key_cols, state.span)?;
+    let scope = scope_from_keys(input_scope, &key_cols);
+    Ok(TypedStep {
+        name: Some(name.clone()),
+        fields: left.fields,
+        scope,
+        native_edges: NativeEdges::Other,
+    })
+}
+
+/// Type `as-of`, `ordered-match`, and `join`.
+fn type_ordered_or_join<C, D, T>(
+    state: &TypingState<'_, C, D, T>,
+    name: &StepName,
+    op: OpName<'_>,
+    call: &Call,
+) -> Result<TypedStep, TypingError>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    let left = call_input(state, call, SlotName(ARG_LEFT))?;
+    let right = call_input(state, call, SlotName(ARG_RIGHT))?;
+    let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;
+    let right_on = arg_words(call, SlotName(ARG_RIGHT_ON))?;
+    if left_on.is_empty() || left_on.len() != right_on.len() {
+        return Err(bad_arg(
+            call,
+            SlotName(ARG_RIGHT_ON),
+            ArgumentFault::MatchingKeys,
+        ));
+    }
+    let mut key_cols = Vec::with_capacity(left_on.len());
+    for (l_name, r_name) in left_on.iter().zip(&right_on) {
+        let l_col = find_column(&left.fields, ColumnKey(&l_name.0), call.span)?;
+        let r_col = find_column(&right.fields, ColumnKey(&r_name.0), call.span)?;
+        if kinds_equal_compatible(l_col.kind, r_col.kind) == KindCompat::Incompatible {
+            return Err(TypingError::KindMismatch { span: call.span });
+        }
+        key_cols.push(l_col.clone());
+    }
+    if op.0 == OP_AS_OF || op.0 == OP_ORDERED_MATCH {
+        let l_ord = arg_word(call, SlotName(ARG_LEFT_ORDER))?;
+        let r_ord = arg_word(call, SlotName(ARG_RIGHT_ORDER))?;
+        let l_col = find_column(&left.fields, ColumnKey(&l_ord.0), call.span)?;
+        if l_col.kind != CellKind::Number {
+            return Err(TypingError::OrderNotNumber {
+                operator: WrittenText::from(op.0.to_owned()),
+                column: WrittenText::from(l_ord.0),
+                span: call.span,
+            });
+        }
+        let r_col = find_column(&right.fields, ColumnKey(&r_ord.0), call.span)?;
+        if r_col.kind != CellKind::Number {
+            return Err(TypingError::OrderNotNumber {
+                operator: WrittenText::from(op.0.to_owned()),
+                column: WrittenText::from(r_ord.0),
+                span: call.span,
+            });
+        }
+    }
+    if op.0 == OP_AS_OF {
+        let bound = arg_word(call, SlotName(ARG_BOUND))?;
+        if !matches!(
+            bound.0.as_str(),
+            BOUND_BEFORE | BOUND_AT_OR_BEFORE | BOUND_AFTER | BOUND_AT_OR_AFTER
+        ) {
+            return Err(bad_arg(
+                call,
+                SlotName(ARG_BOUND),
+                ArgumentFault::ExpectedBound,
+            ));
+        }
+    }
+    let fields = parse_join_output_map(call, &left.fields, &right.fields)?;
+    let input_scope = join_scopes(left.scope, right.scope);
+    check_span_only_key(input_scope, &key_cols, state.span)?;
+    let scope = scope_from_keys(input_scope, &key_cols);
+    Ok(TypedStep {
+        name: Some(name.clone()),
+        fields,
+        scope,
+        native_edges: NativeEdges::Other,
+    })
+}
+
+/// Parse the `output` map of `as-of`, `ordered-match`, or `join` into projected columns.
+fn parse_join_output_map(
+    call: &Call,
+    left_fields: &[TypedColumn],
+    right_fields: &[TypedColumn],
+) -> Result<Vec<TypedColumn>, TypingError> {
+    let ArgumentValue::Map(entries) = &find_arg(call, SlotName(ARG_OUTPUT))?.value else {
+        return Err(bad_arg(
+            call,
+            SlotName(ARG_OUTPUT),
+            ArgumentFault::ExpectedMap,
+        ));
+    };
+    let mut fields = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let ArgumentValue::List(pair) = &entry.value else {
+            return Err(bad_arg(
+                call,
+                SlotName(ARG_OUTPUT),
+                ArgumentFault::ExpectedSideAndColumn,
+            ));
+        };
+        let [first_val, second_val] = pair.as_slice() else {
+            return Err(bad_arg(
+                call,
+                SlotName(ARG_OUTPUT),
+                ArgumentFault::ExpectedSideAndColumn,
+            ));
+        };
+        let side = value_word(first_val).ok_or_else(|| {
+            bad_arg(
+                call,
+                SlotName(ARG_OUTPUT),
+                ArgumentFault::ExpectedSideAndColumn,
+            )
+        })?;
+        let col_name = value_word(second_val).ok_or_else(|| {
+            bad_arg(
+                call,
+                SlotName(ARG_OUTPUT),
+                ArgumentFault::ExpectedSideAndColumn,
+            )
+        })?;
+        let src_fields = match side.0.as_str() {
+            ARG_LEFT => left_fields,
+            ARG_RIGHT => right_fields,
+            _ => {
+                return Err(bad_arg(
+                    call,
+                    SlotName(ARG_OUTPUT),
+                    ArgumentFault::ExpectedSide,
+                ));
+            }
+        };
+        let mut out_col = find_column(src_fields, ColumnKey(&col_name.0), call.span)?.clone();
+        let entry_name: &str = argument_name_text(&entry.name).into();
+        out_col.name = ColumnName::from(entry_name.to_owned());
+        fields.push(out_col);
+    }
+    Ok(fields)
+}

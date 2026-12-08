@@ -1,0 +1,423 @@
+format = 1
+corpus_matrix = true
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments plus RUF200 lowered, marked, kind-checked, partitioned, logically merged, and judged."
+
+[operations]
+"plan.lower" = 1
+"plan.logical" = 1
+"plan.judge" = 2
+"plan.passes" = 1
+"plan.partition" = 2
+"plan.expansion" = 1
+"plan.kind_check" = 2
+"plan.typing" = 3
+
+[[files]]
+path = "controls/RUF200.ryoql"
+roles = ["input"]
+sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "63c0f7171c79ddd17768058d4a23722ae74eca5934f9f16f8d430f149a281d9c"
+
+[[files]]
+path = "fragments/calls.ryoql"
+roles = ["input"]
+sha256 = "bbb7b3512a86c6a488ab19dbb36d8ab0dedfb43cd5a43a3d781d114eb03b5743"
+
+[[files]]
+path = "fragments/candidate-locations.ryoql"
+roles = ["input"]
+sha256 = "dea837af3143203736d893823b30738ec2ea0efb460b600be558a560e887c4be"
+
+[[files]]
+path = "fragments/directive-active-file.ryoql"
+roles = ["input"]
+sha256 = "530bc20dc531e909caf0979096ad0c92548957d95638e5fff6b3f9aa7e1b5595"
+
+[[files]]
+path = "fragments/directive-comment-seed.ryoql"
+roles = ["input"]
+sha256 = "476be2e1810b7360900be41fda034f25f9e77ebe117214b48733c68d0640208c"
+
+[[files]]
+path = "fragments/noqa-blankets.ryoql"
+roles = ["input"]
+sha256 = "438d927c4ad3bedb056bdede908376ba11b39e27cff9b1d20eef5f0a2ba7bb64"
+
+[[files]]
+path = "fragments/noqa-codes.ryoql"
+roles = ["input"]
+sha256 = "93a60e7ff93e06ec119a96e07659582dc2a007b6e7f5eb0587213df7849422e1"
+
+[[files]]
+path = "fragments/noqa-directive-index.ryoql"
+roles = ["input"]
+sha256 = "984f25462ea44ce8c6795dd37d2b20638ef6537448a0fafa25cb92ccc79394e7"
+
+[[files]]
+path = "fragments/noqa-heads.ryoql"
+roles = ["input"]
+sha256 = "7701f9aabb215abfb5a712875d3bfa86123ac4d579eeff39d2cd41da9eb70119"
+
+[[files]]
+path = "fragments/noqa-line-map.ryoql"
+roles = ["input"]
+sha256 = "6556074d7922d36b5dd1de290e715a22cc2ee227772aa1ad0f396a03723dcdaf"
+
+[[files]]
+path = "fragments/noqa-probe.ryoql"
+roles = ["input"]
+sha256 = "9b5ee439bac0a3f051df4b3344b62f977dd45e672da807bec40d49e64a543094"
+
+[[files]]
+path = "fragments/noqa-ranges.ryoql"
+roles = ["input"]
+sha256 = "9f2cd33bc1c379cea84be7522aeb2cd487c9ac5a5e8d35655e411d7fdac6980e"
+
+[[files]]
+path = "fragments/suppress-matches.ryoql"
+roles = ["input"]
+sha256 = "37f768d278758a193c26c25f6ea862ae3958450bd94c9e50f7864fd654dbab45"
+
+[[files]]
+path = "fragments/suppression-catalog.ryoql"
+roles = ["input"]
+sha256 = "e917274946a55b02ccd1c3a1f96f3c29c3ebd80ffad5ec387440a1da2d30ef19"
+
+[[files]]
+path = "fragments/suppression-code-aliases.ryoql"
+roles = ["input"]
+sha256 = "e1bcd4149bba3b550210080adae3d48b299e1c7853f7225e6598a60d314249a8"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "2982e2b72a352abc04c244b65ca1aab6cf7a12775ca6afd0b94ce875e56d5ddb"
+
+[[files]]
+path = "kinds.list"
+roles = ["input"]
+sha256 = "36696fd062f47109246a6957c9ba0b3ab36227e887417934d0b0aebb75b0da30"
+
+[[files]]
+path = "named-schema.capture"
+roles = ["input"]
+sha256 = "ac6f6992c6a55a4fde0aae6fb7997d024b6bbed1bf20882f0a9f47db64acbcda"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "c25141375a1583f6f456c9b1ccb0b63a3051fa5ded3b86d38c811cb20e25a4a1"
+
+[[files]]
+path = "rule.ryoql"
+roles = ["input"]
+sha256 = "8147feefea05ffe501c86fb33ee7a194e16b8b2874ffaf078d25c718ac67ac05"
+
+[[points]]
+operation = "plan.lower"
+point = "plan.expansion"
+calls = 1
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.kind_check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "plan.lower"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.lower.pack"
+calls = 1
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.partition"
+calls = 2
+counts = { rows_in = 243, rows_out = 0 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.passes.axes"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.passes.counts"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.passes.semijoins"
+calls = 1
+counts = { rows_out = 18 }
+
+[[points]]
+operation = "plan.lower"
+point = "plan.passes.uses"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "plan.logical"
+calls = 1
+counts = { rows_in = 2, rows_out = 243 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.expansion"
+calls = 2
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.judge"
+calls = 2
+counts = { rows_in = 254, rows_out = 243 }
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.kind_check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "plan.passes.axes"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.passes.counts"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.passes.semijoins"
+calls = 2
+counts = { rows_out = 18 }
+
+[[points]]
+operation = "plan.judge"
+point = "plan.passes.uses"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "plan.typing"
+calls = 2
+counts = { rows_in = 254 }
+
+[[points]]
+operation = "plan.passes"
+point = "plan.passes.axes"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.passes"
+point = "plan.passes.counts"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.passes"
+point = "plan.passes.semijoins"
+calls = 1
+counts = { rows_out = 18 }
+
+[[points]]
+operation = "plan.passes"
+point = "plan.passes.uses"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "plan.partition"
+calls = 2
+counts = { rows_in = 243, rows_out = 0 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.expansion"
+calls = 1
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.kind_check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.lower"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.lower.pack"
+calls = 1
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.partition"
+calls = 2
+counts = { rows_in = 243, rows_out = 0 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.passes.axes"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.passes.counts"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.passes.semijoins"
+calls = 1
+counts = { rows_out = 18 }
+
+[[points]]
+operation = "plan.expansion"
+point = "plan.passes.uses"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.expansion"
+calls = 2
+counts = { rows_in = 4, rows_out = 490 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.kind_check"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.lower"
+calls = 2
+counts = { rows_in = 4, rows_out = 3 }
+outcomes = { accepted = 3, refused = 1 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.lower.pack"
+calls = 2
+counts = { rows_in = 4, rows_out = 490 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.partition"
+calls = 3
+counts = { rows_in = 245, rows_out = 0 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.passes.axes"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.passes.counts"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.passes.semijoins"
+calls = 2
+counts = { rows_out = 36 }
+
+[[points]]
+operation = "plan.kind_check"
+point = "plan.passes.uses"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "plan.expansion"
+calls = 2
+counts = { rows_in = 2, rows_out = 245 }
+
+[[points]]
+operation = "plan.typing"
+point = "plan.judge"
+calls = 3
+counts = { rows_in = 255, rows_out = 243 }
+outcomes = { accepted = 2, refused = 1 }
+
+[[points]]
+operation = "plan.typing"
+point = "plan.kind_check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "plan.passes.axes"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.typing"
+point = "plan.passes.counts"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "plan.typing"
+point = "plan.passes.semijoins"
+calls = 2
+counts = { rows_out = 18 }
+
+[[points]]
+operation = "plan.typing"
+point = "plan.passes.uses"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "plan.typing"
+calls = 3
+counts = { rows_in = 254 }

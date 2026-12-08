@@ -1,0 +1,5 @@
+typescript/oxlint/constant-values	fragments/constant-values.ryoql
+typescript/oxlint/eslint-directives	fragments/eslint-directives.ryoql
+typescript/oxlint/parenthesized	fragments/parenthesized.ryoql
+typescript/oxlint/regexp-without-global	fragments/regexp-without-global.ryoql
+typescript/oxlint/unique-bindings	fragments/unique-bindings.ryoql

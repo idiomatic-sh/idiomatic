@@ -1,0 +1,43 @@
+//! Unit tests for per-operator step locality classification.
+
+use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service::{ExpansionService, calls};
+use crate::partition::concepts::anchors::types::AnchorMode;
+use crate::partition::concepts::classify::service::classify_step;
+use crate::partition::concepts::classify::types::{
+    ClassifyContext, LiteralMix, LocalClassCandidate,
+};
+use crate::partition::concepts::columns::types::Locality;
+use instrumentation::Off;
+use ryo_operators::{OperatorCatalogService, StepNumber};
+use ryo_relations::CatalogService;
+use std::collections::BTreeSet;
+
+#[test]
+fn classify_step_marks_file_scoped_base_as_local() {
+    let pack = single_pack("r0", ALPHA_ROOT_QUERY);
+    let expanded = ExpansionService::new(Off).expand(ExpandRequest {
+        pack: &pack,
+        catalog: &CatalogService,
+        operators: &OperatorCatalogService::new(Off),
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let excluded = BTreeSet::new();
+    let local = Vec::new();
+    let ctx = ClassifyContext {
+        steps: &expanded.steps,
+        mode: AnchorMode::Ordinary,
+        sliced_held: &[],
+        excluded: &excluded,
+        local_class: LocalClassCandidate::Absent,
+        local: &local,
+    };
+    let first = &calls(&expanded.steps)[0];
+    assert_eq!(
+        classify_step(&ctx, StepNumber::from(0_usize), first, LiteralMix::Other),
+        Locality::Local
+    );
+}

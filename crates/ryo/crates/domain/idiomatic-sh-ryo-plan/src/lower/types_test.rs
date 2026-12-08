@@ -1,0 +1,218 @@
+//! Sibling type proofs for `lower/types.rs` wrappers and conversions.
+
+use crate::cases::{
+    lower_service, pack_rule, parse_modules, sample_kinds, single_pack, worker_rule,
+};
+use crate::lower::errors::PlanError;
+use crate::lower::errors::RuleIdSchemaError;
+use crate::lower::interface::Lower as _;
+use crate::lower::service::{node, step_nodes};
+use crate::lower::types::{
+    BaseAlias, BindingNumber, BindingSlice, ContextObservation, ContextValue, EmitSubject,
+    LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleId, RuleRole,
+    WrittenText,
+};
+use crate::partition::types::{RuleCut, RuleSlice};
+use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
+use ryo_ryoql::ObservationName;
+use ryo_table::{ColumnName, Count};
+use std::collections::BTreeMap;
+
+#[test]
+fn lower_value_wrappers_round_trip() {
+    let text = WrittenText::from(String::from("alpha"));
+    assert_eq!(text.as_ref(), "alpha");
+    assert_eq!(text.to_string(), "alpha");
+    let rule = RuleId::try_from(text.clone()).expect("non-blank rule id");
+    assert_eq!(rule.to_string(), "alpha");
+    assert_eq!(String::from(text), "alpha");
+    for bad in ["", "   \t\n"] {
+        let err = RuleId::try_from(WrittenText::from(String::from(bad)))
+            .expect_err("blank rule id must be refused");
+        match err {
+            RuleIdSchemaError::Blank => {}
+        }
+        let dyn_err: &dyn std::error::Error = &err;
+        assert_eq!(dyn_err.to_string(), "a rule id is not blank");
+    }
+
+    let subject = EmitSubject::from(String::from("file"));
+    assert_eq!(subject.as_ref(), "file");
+    assert_eq!(String::from(subject), "file");
+
+    let alias = PackAlias::from(String::from("producer 0"));
+    assert_eq!(alias.as_ref(), "producer 0");
+    assert_eq!(String::from(alias), "producer 0");
+
+    let value = ContextValue::from(String::from("cell"));
+    assert_eq!(value.as_ref(), "cell");
+    assert_eq!(String::from(value), "cell");
+
+    let base = BaseAlias::from(9_u32);
+    assert_eq!(u32::from(base), 9_u32);
+
+    let binding = BindingNumber(Count::from(1_usize));
+    let map = step_nodes(BTreeMap::from([(binding, vec![PlanNodeId::from(3_u32)])]));
+    assert_eq!(
+        node(&map, binding, StepNumber::from(0_usize)),
+        PlanNodeId::from(3_u32)
+    );
+}
+
+#[test]
+fn producer_alias_order_independent_emitter_and_scope_only_cut() {
+    let service = lower_service();
+    let kinds = sample_kinds();
+    let ok_prod = "\
+let roots = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
+observe roots as \"seen-roots\";
+emit roots subject \"file\" key(\"span\");";
+    let bad_prod = "\
+let x = select id, file, span from missing_step;
+emit x subject \"file\" key(\"span\");";
+    let observer_src = "\
+let items = select id, file, span from seen_roots;
+emit items subject \"file\" key(\"span\");";
+    let independent_src = "\
+let files = select file from \"filesystem.file\";
+emit files subject \"file\" key(\"file\");";
+
+    let mut prod0 = pack_rule(0, "p0", ok_prod);
+    prod0.role = RuleRole::Observed;
+    let mut prod1 = pack_rule(1, "p1", bad_prod);
+    prod1.role = RuleRole::Observed;
+    let mut observer = pack_rule(2, "obs", observer_src);
+    observer.context = RuleContext {
+        parameters: BTreeMap::new(),
+        tables: Vec::new(),
+        observations: vec![ContextObservation {
+            name: ObservationName::from(String::from("seen_roots")),
+            columns: vec![
+                ColumnName::from(String::from("id")),
+                ColumnName::from(String::from("file")),
+                ColumnName::from(String::from("span")),
+            ],
+            producers: vec![
+                ObservationProducer {
+                    rule: RuleOrdinal::from(0_u32),
+                    output: ObservationName::from(String::from("seen-roots")),
+                },
+                ObservationProducer {
+                    rule: RuleOrdinal::from(1_u32),
+                    output: ObservationName::from(String::from("seen-roots")),
+                },
+            ],
+        }],
+    };
+    let independent = pack_rule(3, "indep", independent_src);
+
+    let plan = service.lower(LowerRequest {
+        packs: &[PackPrograms {
+            rules: vec![prod0, prod1, observer, independent],
+            fragments: parse_modules(&[]),
+        }],
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    });
+    assert_eq!(
+        plan.rules.len(),
+        1,
+        "independent emitting rule must survive"
+    );
+    assert_eq!(plan.rules[0].rule, RuleOrdinal::from(3_u32));
+    assert!(
+        matches!(plan.rules[0].cut, RuleCut::ProjectOnly),
+        "filesystem.file-only rule must be ProjectOnly"
+    );
+    assert_eq!(plan.rules[0].slice, RuleSlice::Unsliced);
+    assert_eq!(plan.unplanned.len(), 1);
+    assert_eq!(plan.unplanned[0].rule, RuleOrdinal::from(2_u32));
+    assert!(matches!(
+        plan.unplanned[0].reason,
+        PlanError::UnplannedPack(_)
+    ));
+    let rendered = plan.unplanned[0].reason.to_string();
+    assert!(
+        rendered.contains("unplanned producer 1"),
+        "failing second producer must be aliased producer 1, got: {rendered}"
+    );
+}
+
+#[test]
+fn logical_merges_equal_steps_at_different_local_indices_and_concat_arg0_reads_right() {
+    let service = lower_service();
+    let kinds = sample_kinds();
+    let q_short = "\
+let a = select id, file, span, kind from \"syntax-tree\" where kind = \"alpha-root\";
+emit a subject \"file\" key(\"span\");";
+    let q_padded = "\
+let pad = select id, file, span, kind from \"syntax-tree\" where kind = \"beta-row\";
+let a = select id, file, span, kind from \"syntax-tree\" where kind = \"alpha-root\";
+let u = union(left=pad, right=a);
+emit u subject \"file\" key(\"span\");";
+    let plan = service.lower(LowerRequest {
+        packs: &[
+            PackPrograms {
+                rules: vec![pack_rule(0, "short", q_short)],
+                fragments: parse_modules(&[]),
+            },
+            PackPrograms {
+                rules: vec![pack_rule(1, "padded", q_padded)],
+                fragments: parse_modules(&[]),
+            },
+        ],
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    });
+    assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    let short_idx = plan.rules[0].steps.len() - 1;
+    let padded_a_idx = plan.rules[1].steps.len() - 2;
+    let bindings = [
+        worker_rule(0, 0, None, BindingSlice::Ordinary),
+        worker_rule(1, 1, None, BindingSlice::Ordinary),
+    ];
+    let nodes = service.logical(&plan, &bindings, |_prog, slots| slots);
+    assert_eq!(
+        node(
+            &nodes,
+            BindingNumber(Count::from(0_usize)),
+            StepNumber::from(short_idx)
+        ),
+        node(
+            &nodes,
+            BindingNumber(Count::from(1_usize)),
+            StepNumber::from(padded_a_idx)
+        ),
+        "equal select steps at different local step numbers must merge to one PlanNodeId"
+    );
+
+    let concat_q = "\
+let a = select id, file, span, kind from \"syntax-tree\" where kind = \"alpha-root\";
+let b = select id, file, span, text from \"syntax-tree\" where kind = \"alpha-item\";
+let j = select l.file, l.span, concat(r.text, l.kind) as label from a as l join b as r on l.id = r.id;
+emit j subject \"file\" key(\"span\");";
+    let concat_plan = service.lower(LowerRequest {
+        packs: &[single_pack("concat-arg0", concat_q)],
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    });
+    assert!(
+        concat_plan.unplanned.is_empty(),
+        "{:?}",
+        concat_plan.unplanned
+    );
+    let right_marked_semijoin = concat_plan.rules[0].steps.iter().any(|call| {
+        if let OperatorCall::Select(args) = call {
+            matches!(args.probe, ryo_operators::ProbeMark::Probed(_))
+        } else {
+            false
+        }
+    });
+    assert!(
+        !right_marked_semijoin,
+        "right column read as concat argument 0 must prevent semijoin probe-only marking"
+    );
+}

@@ -1,0 +1,19 @@
+SUMMARY	planned=2	unplanned=0	relations=7
+RULE	0	self_assignment	steps=168	emit=167	cut=file-local	slice=unsliced
+RULE	1	deprecated_cfg_attr	steps=113	emit=112	cut=file-local	slice=unsliced
+RELATION	0	syntax-tree	catalog
+RELATION	1	syntax-child	catalog
+RELATION	2	expression-shape	catalog
+RELATION	3	numeric-literal	catalog
+RELATION	4	decorates	catalog
+RELATION	5	attribute-path	catalog
+RELATION	6	semantic-child	catalog
+LOGICAL	rules=2	nodes=180	mapped_steps=281
+JUDGE	self_assignment	steps=168	headings=id,file,span
+JUDGE	deprecated_cfg_attr	steps=113	headings=id,file,span
+PASSES	steps=180	probed=25	filtered=2	counted=0	exists=0
+PARTITION	0	self_assignment	cut=file-local	slice=unsliced	scopes=168:0
+PARTITION	1	deprecated_cfg_attr	cut=file-local	slice=unsliced	scopes=113:0
+EXPANSION	rules=2	unplanned=0	relations=7	total_rule_steps=281
+KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=0	empty_unknown_kind=2
+TYPING	accepted=2	refused=1
