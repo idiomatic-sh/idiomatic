@@ -297,8 +297,7 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 
 ## 5. The drafted public interface
 
-The 47 public listing lines cover 2 traits, 6 trait methods, 7 types, 8 service functions, 11 implementations,
-4 enum variants and 9 root re-exports.
+The [signed API listing](api.txt) covers the two traits, their methods and data types, the service functions, trait implementations, enum variants and root re-exports.
 
 A layer shares its frozen base by identity. The mutable fact and named additions belong to one reader.
 
@@ -359,11 +358,10 @@ pub trait Intern: Lookup {
 serve the two dictionaries build 139 keeps, never one instance for both:
 
 - **A worker's run dictionary.** For each target and compatible load, including unclaimed, seed from Programs::symbols(),
-  bind and prepare screens with that same interner, then freeze before spread. Each worker copies its slots and
-  ordinary membership with seeded
+  bind and prepare screens with that same interner, then freeze before spread. Each worker shares its immutable slots and
+  ordinary membership through seeded, and owns its subsequent writes
   (upgrades.md §4; 89d13a19ee finisher/worker.rs:102-103). Build 139 similarly declares its initial words
-  (`check_session/project.rs:291-298`). Its base is the empty frozen dictionary, so `intern` probes one table, as
-  `Run::sym` does (`finish.rs:360-369`). It is never cleared. For the cross-file ("closed") workers the coordinator
+  (`check_session/project.rs:291-298`). Its base is the empty frozen dictionary. Ordinary lookup probes the private suffix and shared prefix (the run-index bound is in spec §5.4). Execute keeps this run across files. For the cross-file ("closed") workers the coordinator
   calls `share()` once (the tip's `share_words`, `closed_workers.rs:249`) and each closed worker
   `intern::service::seeded(&shared)` (the tip's `install`, `closed_workers.rs:267`); the words a worker adds past that prefix
   are read back with `count`/`text` and re-interned by the coordinator in path order (`frontier.rs:498-529`,
@@ -403,7 +401,7 @@ ordinary misses per source world.
   only (store decision 9). No answer dictionary here, and no moves.tsv row of this crate claims answer.rs.
 - **Layout** (private, both values): the parked byte buffer plus offsets and one `hashbrown::HashTable<u32>` hashed
   with FxBuildHasher. Share retains immutable backing, with zero spelling-byte copies; detach on later mutation.
-  Each closed worker independently copies its seed. Compare share addresses and peak heap at worker startup.
+  Each closed worker shares its immutable seed and owns its writable suffix. Compare share addresses and peak heap at worker startup.
 
 `base` is the frozen dictionary a layer reads below its count (`base().count()` is the language's `base_count`); `same`
 says two frozen dictionaries are one body (the tip's `base_changed` by `Arc::ptr_eq`, packet.rs:108), so this worker can
@@ -493,7 +491,7 @@ The scalar values keep their fields private and expose conversions through stand
 - Apply the current domain role placements to `intern` and `lookup`. Keep `Intern` and `Lookup` in their interfaces and their trait implementations and operations in their respective services.
 
 **Files** (PATTERN.md section 3). Two concepts; every file named by its primitive; placed by `domain-symbols`
-(`idiomatic.arch/domain@0.2.2`, `collections = []`).
+(`idiomatic.arch/domain@0.2.6`, `collections = []`).
 
 See the complete [package directory tree](spec.md#symbols-crate-directory-structure) and its source role ownership table.
 
@@ -518,8 +516,7 @@ executor/src/check_session/pairs.rs:249–252. Keep those public. The eight impo
 byte constructor caller. Population's byte decoder at executor/src/finish/population.rs:76–78 reads numeric cells.
 TextId::from_le_bytes is crate-private. Execute's count-boundary probe names lookup::service::count_from_le_bytes.
 
-**Surface.** Owner: "the ONLY contracts that we should see are the use cases". The listing has 47 public lines and
-one crate-private constructor. USE CASES 47, PORTS 0, FACTORIES 0. `Lookup` and `Intern` with their types; the
+**Surface.** Owner: "the ONLY contracts that we should see are the use cases". The signed listing defines the public surface. No port or factory is required. `Lookup` and `Intern` with their types; the
 values that implement them,
 with the calls other crates make: `intern::service::layer` (outbound/language, fact and named layers per reader),
 `intern::service::clear` (a
@@ -551,7 +548,7 @@ Every row of `perf-gains.tsv` whose crate column names `domain/symbols`: 13, 21,
 
 | Row | State, crates (tsv) | Measured (tsv) | What the tsv says the interface must keep | What in the draft keeps it |
 |---|---|---|---|---|
-| 13 | upgrades.md §4 | fastapi six-shard bindings 2,472 to 412, six/one Ir within its shard-specific NF, ten-worker prep 1.637 to 0.351 CPU-s | call-level prepared set frozen before spread | seeded copies literal ids; ten-worker CPU, wall and heap better than build 139 beyond NF on measured workloads |
+| 13 | upgrades.md §4 | fastapi six-shard bindings 2,472 to 412, six/one Ir within its shard-specific NF, ten-worker prep 1.637 to 0.351 CPU-s | call-level prepared set frozen before spread | seeded preserves literal IDs and shares immutable backing; ten-worker CPU, wall and heap better than build 139 beyond NF on measured workloads |
 | 21 | live; operators, symbols, screen | 57.226 -> 36.237 CPU-s; 133,606,432 prepared glob calls in the control | "its answer reused per interned text (symbol id)" | `TextId` dense from zero, one text one id within the worker's dictionary, which is never cleared: what the answer pages index (`id / 512`, `symbol_predicate.rs:43`). The pages hold a `RefCell`, so they stay per worker. The binding and the cache are operators'; the screen's typed test is screen's |
 | 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (paired -5.645 CPU-s); regex calls 325.3 M -> 8.7 M (paired -2.338 CPU-s) | "symbol tests bound once per distinct text" | the same property of `TextId`, same condition; the column and index half is the store's (`matching`), the bound test operators' |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | build 139's translation (decision 3, M13): `intern::service::base` (`base().count()`), `lookup::service::same` with `BodyMatch` (translate the base once per base), `Lookup::count`/`text` and the run dictionary's `Intern::intern`, all public; the word cache is its caller's |
@@ -681,7 +678,7 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
    id < count; U6 checks new file and run IDs fit u32; counts are u64. Capture checks width and
    count and returns its original refusal. See section 5 for reserved ids.
 8. **Prepared seed.** Accepted (mechanism), owner D7: "i thought we were aligning on moving the speed upgrades in
-   right off the bat". Freeze call-level words after binding; each worker seeds its private copy (upgrades.md §4).
+   right off the bat". Freeze call-level words after binding; each worker shares that seed with an independent write suffix (upgrades.md §4).
 
 9. **Test dependencies.** Accepted, D8: "crates should be self contained". Symbols exports no test code.
    LocalWords and all dictionary test cases stay inside its test binaries.

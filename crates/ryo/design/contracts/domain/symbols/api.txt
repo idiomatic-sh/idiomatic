@@ -13,7 +13,7 @@
 # fixed words a reader interns, file paths and the answers' words are NOT here (sheet section 5, "What leaves").
 # For each target and compatible load, including unclaimed, seed from Programs::symbols(), bind and prepare screens
 # with the same interner, then freeze before homogeneous jobs spread.
-# Each worker copies the frozen slots and ordinary membership once with seeded and keeps that run across files.
+# Each worker shares immutable frozen slots and ordinary membership with seeded and keeps that run across files.
 # Closed workers seed from a coordinator share. Each finished Rows answer carries execute's own AnswerWords.
 # For a nonempty symbol column's first slot bind after fill, execute refreshes the base ids on identity change,
 # extends the file's own ids from base + cached own length and snapshots the map once for that relation.
@@ -57,6 +57,8 @@ pub struct ryo_symbols::lookup::types::FrozenDictionary  [derives: Debug]
 pub fn ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary) -> ryo_symbols::intern::types::Dictionary
 pub fn ryo_symbols::lookup::service::same(&ryo_symbols::FrozenDictionary, &ryo_symbols::lookup::types::FrozenDictionary) -> ryo_symbols::lookup::types::BodyMatch
 pub struct ryo_symbols::intern::types::Dictionary  [derives: Debug]
+# Dropping the worker releases its publication. Externally retained views keep their spelling bytes.
+impl core::ops::drop::Drop for ryo_symbols::intern::types::Dictionary
 pub fn ryo_symbols::intern::service::base(&ryo_symbols::Dictionary) -> &ryo_symbols::lookup::types::FrozenDictionary
 pub fn ryo_symbols::intern::service::clear(&mut ryo_symbols::Dictionary)
 pub fn ryo_symbols::intern::service::freeze(ryo_symbols::Dictionary) -> ryo_symbols::lookup::types::FrozenDictionary
@@ -126,7 +128,7 @@ pub fn ryo_executor::finish::Run::sym(&mut self, &[u8]) -> u32  -- `Intern::inte
 pub fn ryo_executor::finish::Run::text(&self, u32) -> &[u8]  -- `Lookup::text`
 pub struct ryo_executor::finish::population::SharedWords<'a>(Vec<(&'a [u8], bool)>)  -- a `FrozenDictionary` made by `Dictionary::share` (reserved words marked, as the `bool` marks them)
 pub fn ryo_executor::finish::Run::share_words(&self) -> SharedWords<'_>  -- `Dictionary::share` (M12)
-pub fn ryo_executor::finish::population::SharedWords::install(&self, &mut Run)  -- `Dictionary::seeded`, the copy kept (M12)
+pub fn ryo_executor::finish::population::SharedWords::install(&self, &mut Run)  -- `Dictionary::seeded`, the independent worker retains shared seed backing (M12)
 pub fn ryo_executor::reader::public_words(&mut Run, &[UnknownName]) -> HashMap<u32, u32>  -- its two pushes become `Intern::reserve`; the rest (which reasons, the published-term map) is application/execute's
 pub fn ryo_executor::reader::symbol(&mut Run, &HashMap<u32, u32>, &Symbols, &[u8], Symbol) -> u32  -- the per-file -> run translation; application/execute's (sheet section 4)
 pub lower_symbols: FxHashMap<u32, u32>  -- the `lower` function's cache: domain/operators (functions), not the dictionary

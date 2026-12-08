@@ -20,7 +20,8 @@ named tests, budgets and native harnesses below into the updated inventory. The
 
 ## 1. Inputs
 
-Run the check blocks in Bash from the Cargo workspace root (crates/ryo on the joined checkout). Set these paths in Bash.
+Run the check blocks in Bash from `crates/ryo`. Cargo selects the refactor workspace with
+`--manifest-path tmp/Cargo.toml`. Set these paths in Bash.
 
 ```bash
 E=/workspaces/ryo-poc-evidence/next
@@ -66,8 +67,8 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (item 9) (against stubs) |
-| S2 | Public interface equals api.txt | 47 listing lines match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s root_contract | Builder (item 9) (against stubs) |
-| S3 | Every tests.tsv test passes | all pass, none ignored | the 25 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the repeat run at join |
+| S2 | Public interface equals api.txt | all signed declarations match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s Cargo `fit` target | Builder (item 9) (against stubs) |
+| S3 | Every tests.tsv test passes | all pass, none ignored | the independently prescribed cases in tests.tsv, native Cargo and doc tests | Builder; Integrator for the repeat run at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 2, "Same answers") | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
 | S6 | Instructions in ryo_symbols (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, item 9) (at join, gate) |
@@ -105,12 +106,10 @@ replay cell without its floor gives no
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row for `Cargo.toml`):
-   - `[package]` name `idiomatic-sh-ryo-symbols`; `[lib]` name `ryo_symbols`; an empty `[workspace]` table while you
-     build
-     against the stubs, build 139's lock beside it, resolved offline.
+   - `[package]` name `idiomatic-sh-ryo-symbols`; `[lib]` name `ryo_symbols`; register in the temporary refactor workspace at `crates/ryo/tmp/Cargo.toml` and resolve its lockfile offline.
    - `[dependencies]`: `hashbrown = "=0.17.1"`, `rustc-hash = "=2.1.3"`. No Ryo crate.
    - `[dev-dependencies]`: `dhat = "=0.3.3"` (build 139's allocation counter, workspace Cargo.toml:40),
-     `divan = "=0.1.21"`. No Ryo crate.
+     `divan = "=0.1.21"`, the product-neutral `instrumentation` trait for generic replay cases, and `ryo_replay` from `crates/ryo/tools/benchmark` for the native replay target and the contract test that decodes the same verified Django capture.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    - Features: none.
    The [symbols package layout](spec.md#symbols-crate-directory-structure) lists the target source and suite files.
@@ -118,7 +117,7 @@ replay cell without its floor gives no
    The hash table and byte buffer are private to the dictionary records in the two `types.rs` files.
 
 2. MOVE THE CODE (moves.tsv, 58 rows)
-   Counts by kind: 1 copied, 6 signature, 36 rewritten, 3 from-branch and 3 left-behind and 9 new = 58.
+   Counts by kind: 1 copied, 6 signature, 37 rewritten, 3 from-branch and 3 left-behind and 8 new = 58.
 
    `lookup/` (reading)
 
@@ -150,7 +149,7 @@ replay cell without its floor gives no
    | 2a207464c:language/src/domain/facts/service.rs:260-280 | intern/service.rs | signature | `intern(words, NameText) -> CellWord` becomes `Intern::intern(TextBytes) -> TextId` |
    | 2a207464c:executor/src/finish.rs:360-369 | intern/service.rs | rewritten | Hash incoming bytes once; probe membership, reuse hash for insertion on miss, rehash resident ids on growth. |
    | 2a207464c:executor/src/reader.rs:33-41 | intern/service.rs | rewritten | the hand pushes of the absent word and each unresolved name, outside the hash index, become `Intern::reserve` (text reads back, `intern` never finds it) |
-   | 2a207464c:executor/src/finish/population.rs:12-35 | intern/types.rs | rewritten | `SharedWords`, `share_words`, `install` become `intern::service::share(&self) -> FrozenDictionary` (every word in order, each marked interned or reserved, `self` kept) and `intern::service::seeded(&FrozenDictionary) -> Dictionary` (a copy under the same numbers, reserved kept reserved, base empty); their callers (closed_workers.rs:249, :267) are cross_file's |
+   | 2a207464c:executor/src/finish/population.rs:12-35 | intern/types.rs | rewritten | `SharedWords`, `share_words`, `install` become `intern::service::share(&self) -> FrozenDictionary` (every word in order, each marked interned or reserved, `self` kept) and `intern::service::seeded(&FrozenDictionary) -> Dictionary` (shared immutable backing under the same numbers, reserved kept reserved, base empty); their callers (closed_workers.rs:249, :267) are cross_file's |
    | b4210de05c:engine/benches/vec/finish.rs:365-400,411-412 | intern/types.rs | from-branch | `Texts`: one byte buffer plus offsets and a `HashTable<u32>`: the private layout of both values (parked, no branch) |
    | b4210de05c:engine/benches/vec/finish.rs:466-475 | intern/service.rs | from-branch | Insert with saved incoming hash. |
    | (new) | intern/interface.rs | rewritten | Intern offers intern, reserve and ordered fallible intern_all. |
@@ -207,6 +206,9 @@ replay cell without its floor gives no
    - `FrozenDictionary` is Send + Sync and its Clone shares, never copies; `Dictionary` is Send. A compile-time
      assertion
      holds both (tests.tsv).
+   - Exercise both ordinary index encodings with a forced equal hash. Include zero bytes, distinct equal-length
+     spellings, a large reserved spelling that moves the next ordinary address past 65,535, and more than
+     256 local IDs. Verify exact byte reads and reservation visibility before and after promotion.
    - File and run words use TextId (u32). On an ordinary hit return the existing ID before checking capacity.
 For a new slot, check the combined base-plus-own length before changing bytes, offsets or membership.
 Old length u32::MAX succeeds. At 2^32, ordinary insertion panics via expect("word ID") and reserve via
@@ -250,7 +252,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | none (FACTORIES: none) | - | - |
-   | `FrozenDictionary::default()`, `intern::service::layer(&self)`, `intern::service::seeded(&FrozenDictionary)`, `intern::service::share(&self)`, `intern::service::freeze(self)` (value calls, not services) | the words they copy, layer or freeze; no collaborator, no `I: Instruments` | execute (freeze call-level words before spread; seeded at open), outbound/language (`layer`, `freeze`, `clear`), cross_file (`share`, `seeded`), programs' load (`freeze`) |
+   | `FrozenDictionary::default()`, `intern::service::layer(&self)`, `intern::service::seeded(&FrozenDictionary)`, `intern::service::share(&self)`, `intern::service::freeze(self)` (value calls, not services) | the words they share, layer or freeze; no collaborator, no `I: Instruments` | execute (freeze call-level words before spread; seeded at open), outbound/language (`layer`, `freeze`, `clear`), cross_file (`share`, `seeded`), programs' load (`freeze`) |
 
    Callers take `&impl Lookup` / `&mut impl Intern` as generic parameters or name the two concrete values; never `dyn`.
    b) This crate never builds or reaches for: a store, a scheduler, a clock, a timer, another crate's service, a global
@@ -267,8 +269,8 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
       listing (`seeded` and `layer`), so the caller picks one (levers.md L8: one crate, no line changes).
    d) Measuring: no point in this crate; the callers place the points. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 25 rows)
-   Counts: 0 carried, 6 restated, 19 new = 25. The six restated cases build their mixed base locally.
+5. WRITE THE TESTS (the complete tests.tsv inventory)
+   The executable inventory includes the carried contract behavior and the separately named package fit and Django cases. Build the mixed base locally.
    To check stable IDs, intern empty, next-token, matching-delimiter, print, eval, print. Freeze, layer and check
 [3, 4] for print and eval. Run generic_dictionary_contract against LocalWords and real layer (tests.tsv).
 
@@ -319,10 +321,11 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
          (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`),
             over N
          and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent
-   Each operation above uses the prebuilt dictionary fixture at N and 4N through the registered performance target.
-   Read both keyed growth locks. I9 collects build, bench, exercising and zero-file profiles. I10 joins each workload.
+   The default performance target verifies the captured Django intern and lookup cases and the sibling-snapshot case derived from their spellings before measuring all 16 subjects,
+   including retained shares, shared seeds across workers and single-child layers, on prebuilt inputs from the captured spellings at N and 4N.
+   The existing joined-build check runs the same-session comparison and independently evaluates per-element scaling for every subject. An observed relative improvement cannot qualify a missed or inconclusive scaling target. No elapsed-time observation has been seeded as a numerical baseline. I9 collects build, bench, exercising and zero-file profiles. I10 joins each workload.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: none; external hashbrown and rustc-hash; dev only: DHAT, Divan and shared replay tooling
+   MAY IMPORT: none; external hashbrown and rustc-hash; dev only: DHAT, Divan, the shared instrumentation trait and replay tooling
    DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
@@ -332,13 +335,13 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | 21 (live): a literal glob's answer reused per interned text; 57.226 -> 36.237 CPU-s | `TextId` dense from zero, one text one id within the worker's seeded dictionary, never cleared: what operators' answer pages index (`id / 512`) | `TextId`, `Intern::intern`, `intern::service::seeded` |
    | 22 (live): symbol tests bound once per distinct text; set-ups 557,238 -> 24,973, regex calls 325.3 M -> 8.7 M | the same property of `TextId` | `TextId`, `Lookup::find` |
    | 39 (live): text cells to symbol ids through a word cache; django 16.29 -> 13.93 CPU-s, native_get 229.2 M -> 12.5 M calls | build 139's translation kept (M13): the caller translates a lent Symbol column through the word cache, reading `base().count()` and asking `same` once per qualifying slot bind | `intern::service::base`, `lookup::service::same`, `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
-   | 13 (upgrades.md §4) | execute freezes the call dictionary for each target/load group including unclaimed after binding and preparing screens with the same interner, before spread; open copies frozen ids and ordinary membership into each worker | intern::service::freeze, intern::service::seeded |
+   | 13 (upgrades.md §4) | execute freezes the call dictionary for each target/load group including unclaimed after binding and preparing screens with the same interner, before spread; each worker shares frozen slots and membership with its own write suffix | intern::service::freeze, intern::service::seeded |
 
    Lookup cost to hold: a lookup hashes once (FxBuildHasher, as `Run::sym`) and probes one table in a seeded dictionary,
       two
    in a file's layer (as `facts::intern`).
    M2 keeps execute's AnswerWords beside each Rows answer. §4 shares preparation per call and language;
-   M12 retains the private worker copy. M13 retains independent file words, sparse reads and threshold-based column
+   M12 keeps worker writes private and shares immutable seed storage. M13 retains independent file words, sparse reads and threshold-based column
    installation.
 
    | Criterion | Command and workload | Who |
@@ -346,20 +349,20 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | G1 per crate | `PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG` for fastapi, dagster, hono, ripgrep, root (item 9) | Integrator |
    | G1 total, G3 | the same traces: `price-root-split.py` TOTAL line; `python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p` per workload | Integrator, gate |
    | Bar cells | `gate-window.py gate<rev> b139=$R new=<images>@<rev>` then `gate-compare.py gate<rev>` (gate-outcome.md:76-78) | gate |
-   | Allocations independent of N | `cargo nextest run -p idiomatic-sh-ryo-symbols --test allocations` | Integrator |
-   | Growth per method | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | Integrator |
+   | Allocations independent of N | `cargo nextest run --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --test allocations` | Integrator |
+   | Growth per method | `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | Integrator |
 
    The benchmarks that prove it:
 
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
-   | The crate's `benches/performance.rs` (divan, every method at N and 4N, Asymptote lock `performance/symbols`) | each call is no slower and grows no worse than linearly | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench; the lock holds | Builder compiles it (`cargo check --all-targets`); Integrator runs it |
+   | The crate's `benches/performance.rs` (Divan, every registered subject at N and 4N) | independent frozen-reference checks and at most 2% higher candidate time per element at 4N than at N in all fourteen comparisons per operation | `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | prints ns-per-element, ns-per-element-4n and growth-percent per subject; run the separate `--compare-growth` check for a same-session regression decision | Builder compiles it (`cargo check --all-targets`); Integrator runs it |
    | Python provider fillers bench (`languages/python/benchmarks/provider/performance/fillers/bench.rs:61`) | it calls `intern::service::clear` in place of `facts::clear_words`, measuring the same thing (sheet.md section 8) | run by the languages' integrator line (languages/brief.md) | builds against this listing, same measure | Integrator |
    | Ruff, Oxlint, Clippy parity | every rule gives the reference linter's answers (the dictionary numbers every text a rule compares) | `benchmark-collector bench crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff && benchmark-collector bench crates/languages/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint && benchmark-collector bench crates/languages/idiomatic-sh-ryo-rust/benchmarks/linters/clippy`, then `three-scores.py gate<rev>` (benchmarks/brief.md) | same PASS, FAIL, DEFERRED counts as build 139; SCORES ruff 12770 of 13167, oxlint 2644 of 2687, clippy 1015 of 1015 | Integrator, gate |
    | 12-workload findings | findings identical to build 139 | `bash $E/build/ports/short-check.sh <rev>` | every step PASS, exit 0 | Integrator after the domain layer, gate |
    | Bar-table window (`window-nine.sh`: quiet-nine, startup-nine) | the cpu1, wall10, heap1, heap10 cells above | `for r in 1 2 3; do bash $E/build/codex/lane.sh window bash $E/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done` | every cell at build 139 or better beyond its NF | gate |
    | Price line by crate (Callgrind) | G1 for `ryo_symbols` and the total, G3 | item 9 INTEGRATOR `PRICE_BY_CRATE=1` line; `price-malloc-calls.py` | within +0.2% / +0.5% | Integrator, gate |
-   | Allocation test | a file's words allocate per buffer growth, not per word | `cargo nextest run -p idiomatic-sh-ryo-symbols` (tests/suites/intern/allocations.rs) | `intern_allocations_independent_of_n` passes | Integrator |
+   | Allocation test | a file's words allocate per buffer growth, not per word | `cargo nextest run --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols` (tests/suites/intern/allocations.rs) | `intern_allocations_independent_of_n` passes | Integrator |
 
    The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) exercise the crate end to end; no benchmark names the run
       dictionary.
@@ -369,8 +372,8 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | Entry | What it holds |
    |---|---|
    | `crate-symbols` | the crate entry, package idiomatic-sh-ryo-symbols, library ryo_symbols (`idiomatic.arch/crate`, tm-entries.md:99) |
-   | `domain-symbols` | the domain spec placement, `collections = []` (`idiomatic.arch/domain@0.2.2`, tm-entries.md:100) |
-   | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = []` for normal dependencies and the shared runner in the dev graph |
+   | `domain-symbols` | the domain spec placement, `collections = []` (`idiomatic.arch/domain@0.2.6`, tm-entries.md:100) |
+   | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = []` for normal dependencies and the instrumentation trait and replay runner in the dev graph |
    | `static-domain-interfaces`, `no-cell-copies` | workspace rules that hold this crate |
    | `instruments-composed-at-edge`, `no-local-timing`, `service-takes-instruments` | profiling rules; `service-takes-instruments` holds with nothing to check (tm-entries.md:679) |
 
@@ -397,7 +400,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
    | C6 | only edges name concrete implementations | names no concrete collaborator (no Ryo dependency) | Builder |
    | C7 | a fixture can implement each use case in a few lines; a test drives the crate | generic_dictionary_contract drives LocalWords and Dictionary through both traits, recording poll/emit order | Builder |
-   | D1 | spec matches namespace (`domain`) | tm-entries.md:100 `idiomatic.arch/domain@0.2.2` | Integrator (`tm check`) |
+   | D1 | spec matches namespace (`domain`) | tm-entries.md:100 `idiomatic.arch/domain@0.2.6` | Integrator (`tm check`) |
    | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
    | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | src/lookup and src/intern each hold interface.rs + service.rs; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
    | D4 | no file over the length rule, no catch-all names | Integrator's `tm check` prints no finding under the crate | Integrator |
@@ -418,7 +421,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | H4 | minimal surface | Compare the 47 items with the caller and source audit in sheet section 5t. | Builder |
    | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/symbols` prints nothing | Builder |
    | I2 | moves.tsv covers every file; sources real | every one of the 58 rows done as item 2; copy LICENSE; outbound/language owns its source | Builder |
-   | I3 | tests.tsv carries every old test or says why | item 5: 25 rows present (item 9 MISSING loop) | Builder |
+   | I3 | tests.tsv carries every old test or says why | every case in the current inventory (item 9 MISSING loop) | Builder |
    | I4 | every DONE WHEN command runs as written with its expected result | item 9: `$SHEETS`, `$E`, `$TAG` defined at the top | Builder |
    | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
    | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
@@ -472,7 +475,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | N33 | rows in and out per point | n/a: makes no rows at a point | - |
    | N34 | outcomes per point | n/a: no point | - |
    | N35 | growth: N and 4N, three measures, Asymptote lock | BENCH line; `cargo bench ... --sample-count 3` prints the three per bench | Builder writes, Integrator runs |
-   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (13 including intern_all) | Builder |
+   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (13 including intern_all), plus three retained-snapshot subjects | Builder |
    | N37 | per-rule compile and case times | n/a: compiles no rules | - |
    | N38 | binary size by crate (P39) | build profile: P39-binary-bytes for each linked image matched to nm sizes | Integrator |
    | N39 | compile time by crate (P40) | build profile: P40-compile-s and Cargo unit timing for ryo_symbols | Integrator |
@@ -487,9 +490,9 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | N48 | run counters only through the kit | n/a: reads no run counter (OWNS none) | - |
    | N49 | every crossed constructor takes the kit | n/a: no service and no constructor of one (api.txt:91-92) | - |
    | N50 | typed points enum | n/a: POINTS none, so no `SymbolsPoint`; no `PointName(` in src | - |
-   | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 6; `grep -rn 'ryo_measure' src` prints nothing | Builder |
+   | N51 | no point in a per-cell, per-row, per-element or per-token loop | The shipped Cargo graph has only hashbrown and rustc-hash as direct dependencies. Run `cargo tree --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols -e normal --depth 1` from `crates/ryo`. | Builder |
    | N52 | every part worth swapping injected | SWAPPABLE PARTS equals spec.md section 9 | Builder (read) |
-   | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing | Builder |
+   | N53 | only edges pick the tools | The same normal dependency graph excludes profiling and replay tools. The manifest declares `ryo_replay` only for development. | Builder |
    | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
    | N55 | per-step point landing-gate line | n/a: no per-step point | - |
    | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/symbols` prints nothing | Builder |
@@ -510,39 +513,22 @@ affected migrated consumers before stacking dependent work. Keep generated-inter
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | listing diff empty and real-crate root_contract passes |
-| B3 | all applicable package tests pass | `cargo nextest run -p idiomatic-sh-ryo-symbols --no-fail-fast` | exits 0, every registered test passes and none is ignored |
-| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-symbols --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B3 | all applicable package tests pass | `cargo nextest run --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --no-fail-fast` | exits 0, every registered test passes and none is ignored |
+| B4 | the doc tests pass | `cargo test --manifest-path tmp/Cargo.toml --doc -p idiomatic-sh-ryo-symbols --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
-| B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings` | passes |
+| B6 | clippy is clean | `cargo clippy --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings` | passes |
 | B7 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/symbols` | prints nothing |
 
 ```bash
 # B1: the crate compiles with every warning as an error.
-RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline
+RUSTFLAGS=-Dwarnings cargo check --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline
 # B2: the public interface equals api.txt.
-cargo public-api -p idiomatic-sh-ryo-symbols --all-features -sss > /tmp/ryo_symbols.api \
+cargo public-api --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --all-features -sss > /tmp/ryo_symbols.api \
   && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
-cargo test -p idiomatic-sh-ryo-symbols --test contracts root_contract
-# Exactly one passing test, zero failures, plus empty listing diff.
+cargo test --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --test fit
+# Three external consumer tests pass against the compiled workspace library. The signed listing diff is empty.
 # B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
-bash -eu -s -- "$C" <<'SYMBOL_CASES'
-C=$1
-pkg=idiomatic-sh-ryo-symbols
-manifest=$(cargo metadata --no-deps --offline --format-version 1 | jq -er --arg p "$pkg" \
-  '.packages[] | select(.name==$p) | .manifest_path')
-pkgdir=$(dirname "$manifest")
-cargo test -p "$pkg" --tests -- --list > /tmp/ryo_symbols.tests
-cargo test -p "$pkg" --doc -- --list > /tmp/ryo_symbols.docs
-while IFS=$'\t' read -r rev source name dest fate proof; do
-  if [ "$name" = the_layout_cannot_be_reached ]; then
-    line=$(awk '/the_layout_cannot_be_reached/{seen=1;next} seen && /```compile_fail/{print NR;exit}' "$pkgdir/${dest#*/idiomatic-sh-ryo-symbols/}")
-    test -n "$line"
-    grep -F "lookup/types.rs -" /tmp/ryo_symbols.docs | grep -F "(line $line)" >/dev/null
-  else
-    grep -Eq "(^|::)${name}: test$" /tmp/ryo_symbols.tests
-  fi
-done < <(tail -n +3 "$C/domain/symbols/tests.tsv")
-SYMBOL_CASES
+python3 scripts/verify-domain-suites.py --package idiomatic-sh-ryo-symbols
 
 ```
 
@@ -550,14 +536,14 @@ SYMBOL_CASES
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv test passes against the real crates | `cargo nextest run -p idiomatic-sh-ryo-symbols` | passes |
-| I2 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-symbols` | passes |
-| I3 | the crate depends on exactly the listed crates | `cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1` | lists hashbrown and rustc-hash only |
+| I1 | every tests.tsv test passes against the real crates | `cargo nextest run --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols` | passes |
+| I2 | the doc tests pass | `cargo test --manifest-path tmp/Cargo.toml --doc -p idiomatic-sh-ryo-symbols` | passes |
+| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols -e normal --depth 1` | lists hashbrown and rustc-hash only |
 | I4 | Tastemaker passes on the crate | `tm check` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols |
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | exits 0 and prints nothing |
 | I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | prints a CRATE ryo_symbols line within +0.2% when baseline share is at least 1%, otherwise below floor; TOTAL within +0.2% on every project |
 | I7 | allocator calls within +0.5% of build 139 (gate G3) | see I7 below | prints MALLOC delta no more than +0.5% on each and exit 0 on all five workloads |
-| I8 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0; all thirteen named operations produce N and 4N times and growth, and both sizes pass their keyed locks |
+| I8 | the crate bench runs at N and 4N | `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | all sixteen subjects emit N and 4N measurements; the separate joined-build comparison must confirm the reference and directional targets |
 | I9 | the crate appears in every per-crate measure | see I9 below | all collectors exit 0 with nonempty by-crate.json and original raw receipts in each directory |
 | I10 | no per-crate measure is missing | see I10 below | every workload join exits 0 silently and raw receipts meet the checks below |
 
@@ -615,8 +601,7 @@ Match revision, workload, image, library, unit, components and raw values. Rejec
 zero attributed CPU samples, duplicate rows and all diagnostics. Reconcile P21-alloc-calls and P22-alloc-bytes
 against allocation receipts; I7 separately prices five matched three-pass G3 traces. Require P29 and P30 zero.
 Match each linked image's P39 size to its nm symbols and each P40 unit to its Cargo timing. Inspect the original
-meter.txt and trace for caller points. Symbols owns zero points. Require the keyed performance/symbols locks
-for both fixture sizes and all three growth measures for each of the thirteen operations.
+meter.txt and trace for caller points. Symbols owns zero points. Record both fixture sizes and all three growth measures for each of the sixteen subjects. Run the [comparison and qualification](build-notes.md#compare-package-growth-in-one-session) as part of joined-build. Withhold any initial accepted numerical record until the applicable target is demonstrated.
 
 ## 6. If the work order is wrong
 
@@ -634,9 +619,9 @@ for both fixture sizes and all three growth measures for each of the thirteen op
 | Seal `Lookup` or `Intern`; give either a default body or a `dyn` use. |
 | Answer `Option` anywhere. |
 | Panic in `text` for an id at or above `count()`; it answers the empty text. |
-| Give a worker's run dictionary a frozen base under it (M12: `seeded` copies, its base is empty). |
+| Give a worker's run dictionary a frozen base under it (M12: `seeded` shares the seed but has an empty base). |
 | Make one `Dictionary` both a file's words and the run's. |
 | Remove a contract. |
-| Time, count or trace anything; import `ryo_measure` or `ryo_profile` anywhere; build a kit or a tool. |
+| Time, count or trace anything; import `instrumentation`, `ryo_profiler` or `ryo_replay` in the shipped source; build a kit or a tool. |
 | Put a point inside a per-cell, per-row, per-element or per-token loop. |
 | Touch any file outside this crate's folder and the files moves.tsv names; write build 139's `answer::Words` anywhere (application/execute's `AnswerWords`). |

@@ -66,13 +66,17 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-symbols"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-symbols"]
 [specs.params]
-local-contracts = []
-contracts = []
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+composed-services = []
+services = []
+declarations = []
+data-children = []
+trait-services = []
+collections = []
+normal-packages = []
+dev-packages = ["idiomatic-instrumentation", "idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -711,6 +715,11 @@ original-sources = ["crates/relations/**", "crates/values/**", "crates/query_lan
 signed-forwarders = [
 ]
 native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"intern/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"lookup/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs", arguments = '"intern/allocations_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"row_lookup/contracts_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"store_factory/contracts_suite.rs"' },
@@ -733,6 +742,9 @@ immutable-path-inputs = [
 test-contracts = [
   { path = "ryo_table::CellKind::Number" },
   { path = "ryo_table::Shape::from" },
+  { path = "ryo_symbols::Lookup" },
+  { path = "ryo_symbols::FrozenDictionary::default" },
+  { path = "ryo_symbols::FrozenDictionary" },
   { path = "ryo_table::table::service::run_word" },
   { path = "ryo_table::table::service::columns" },
   { path = "ryo_table::WorkerShare" },
@@ -760,10 +772,15 @@ test-contracts = [
   { path = "ryo_table::ColumnName" },
   { path = "ryo_table::AnswerWrite" },
   { path = "ryo_table::AnswerLocation" },
+  { path = "ryo_symbols::TextId" },
+  { path = "ryo_symbols::TextBytes" },
+  { path = "ryo_symbols::Intern" },
+  { path = "ryo_symbols::Dictionary" },
   { path = "ryo_table::CellKind" },
   { path = "ryo_table::Shape" },
   { path = "ryo_table::ShapeColumn" },
   { path = "ryo_table::StoredRead" },
+  { path = "ryo_symbols::intern::service::layer" },
   { path = "ryo_table::CellWord" },
   { path = "ryo_table::ByteSpan" },
   { path = "ryo_table::Position" },
@@ -811,6 +828,7 @@ test-contracts = [
   { path = "ryo::linter::cache::at" },
   { path = "ryo::linter::cache::memory_with" },
   { path = "ryo::linter::cache::at_with" },
+  { path = "ryo_symbols::intern::service::seeded" },
   { path = "ryo_table::Count" },
 ]
 apart = "crates/languages"
@@ -892,7 +910,7 @@ include = ["crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = []
-dev-packages = []
+dev-packages = ["idiomatic-instrumentation", "idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1842,12 +1860,92 @@ inventory = [
 ]
 
 [[rules]]
+alias = "domain-symbols-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-symbols/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-symbols/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/history.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/intern.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/history.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/history/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/history/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/history/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fit.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/dagster/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/dagster/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/ruff/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/ruff/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/vscode/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/vscode/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/fake.rs" },
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/fit.rs"
+description = "Cargo integration target exercising the public symbols API from an external caller."
+
+[[specs]]
+alias = "symbols-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-symbols"]
+
+[[rules]]
 rule = "idiomatic.ryo/must-use-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
 
 [[rules]]
 rule = "idiomatic.ryo/nonblank-ignore-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
+
+[[rules]]
+alias = "domain-symbols-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-symbols/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs",
+]
 
 [[rules]]
 alias = "domain-table-native-module-declarations"
