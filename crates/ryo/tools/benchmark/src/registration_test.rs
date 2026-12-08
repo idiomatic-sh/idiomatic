@@ -152,7 +152,7 @@ fn django_adapter_records_one_build_and_rejects_an_empty_observation() {
 #[test]
 fn refuses_an_identical_source_or_interrupted_stock_request() -> std::io::Result<()> {
     use crate::benches::{comparison, worker};
-    let receipt = comparison::receipt_directory()?;
+    let receipt = crate::benches::receipt_directory()?;
     let error = comparison::qualify(&["one"], 256, &receipt, &receipt, &receipt).unwrap_err();
     std::fs::remove_dir(receipt)?;
     assert!(error.to_string().contains("distinct source binaries"));
