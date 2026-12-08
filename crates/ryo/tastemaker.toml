@@ -40,18 +40,29 @@ include = ["crates/domain/idiomatic-sh-ryo-tree"]
 [specs.params]
 package = "idiomatic-sh-ryo-tree"
 library = "ryo_tree"
+folder = "domain"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "tree-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-tree"]
+
+[[specs]]
 alias = "domain-tree"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-tree"]
 [specs.params]
-local-contracts = []
-contracts = []
-item-trait = []
-domain-packages = { variable = "domain-packages" }
+composed-services = []
+services = []
+declarations = []
+data-children = []
+trait-services = [{ concept = "locate", owner = "LocateService", contract = "Locate", dependency = "instruments", invoke = "enter", state = "starts" }]
+collections = []
+normal-packages = ["idiomatic-sh-ryo-table", "idiomatic-instrumentation"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -715,6 +726,17 @@ original-sources = ["crates/relations/**", "crates/values/**", "crates/query_lan
 signed-forwarders = [
 ]
 native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-tree/benches/performance.rs", arguments = '"../tests/support/tree_write/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/allocations.rs", arguments = '"support/tree_read/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs", arguments = '"locate/contract.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs", arguments = '"tree_read/contract.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs", arguments = '"tree_text/contract.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs", arguments = '"tree_write/contract.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/allocations.rs", arguments = '"tree_read/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/allocations.rs", arguments = '"tree_write/allocations.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"intern/contracts_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"lookup/contracts_suite.rs"' },
@@ -742,9 +764,15 @@ immutable-path-inputs = [
 test-contracts = [
   { path = "ryo_table::CellKind::Number" },
   { path = "ryo_table::Shape::from" },
+  { path = "ryo_tree::tree_write::service::writer" },
+  { path = "ryo_tree::tree_write::service::finished" },
+  { path = "ryo_tree::FileTree::default" },
+  { path = "ryo_tree::TreeWrite" },
+  { path = "ryo_tree::TreeRead" },
   { path = "ryo_symbols::Lookup" },
   { path = "ryo_symbols::FrozenDictionary::default" },
   { path = "ryo_symbols::FrozenDictionary" },
+  { path = "ryo_tree::FileTree" },
   { path = "ryo_table::table::service::run_word" },
   { path = "ryo_table::table::service::columns" },
   { path = "ryo_table::WorkerShare" },
@@ -851,6 +879,9 @@ allowed-paths = [
 
   # Catalog descriptors and diagnostic names are the signed external spellings.
   # Definitions of externally observed tree point names and fallback diagnostic code.
+  "crates/domain/idiomatic-sh-ryo-tree/src/locate/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/constants.rs",
+  "crates/domain/idiomatic-sh-ryo-tree/src/cases.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -902,7 +933,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-instrumentation",
 ]
-dev-packages = []
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1995,6 +2026,121 @@ description = "Ryo's development runner, validated capture source, Ryo observati
 spec = "idiomatic.ryo/profiler-tool"
 include = ["tools/profiler"]
 description = "Ryo profiler composition, its command, and evidence for the real captured integration call."
+
+[[rules]]
+alias = "domain-tree-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-tree/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-tree/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs",
+]
+
+[[rules]]
+alias = "domain-tree-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-tree/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-tree/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-tree/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/Cargo.toml.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/compare_python.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/growth_reference.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/operations.rs.in" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites/locate.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites/numbering.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites/tree_read.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites/tree_text.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/benches/suites/tree_write.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/cases.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/locate/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/numbering.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/numbering/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/numbering/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/numbering/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/schema_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/types/conversions.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_read/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_text.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_text/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_text/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_text/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/schema_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/src/tree_write/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/dagster/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/dagster/tree.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/django/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/django/tree.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/ruff/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/ruff/tree.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/vscode/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/vscode/tree.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/writer-reference/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/fixtures/tree_write/writer-reference/writer-reference.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/locate/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/tree_read/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/tree_read/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/tree_text/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/tree_write/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/suites/tree_write/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/support/instruments/recorder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/support/tree_read/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-tree/tests/support/tree_write/builder.rs" },
+]
+
+
+
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/Cargo.toml.in"
+description = "Compiled archive benchmark source, exercised by the domain reference comparison."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/compare_python.rs.in"
+description = "Compiled archive benchmark source, exercised by the domain reference comparison."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/growth_reference.rs.in"
+description = "Compiled archive benchmark source, exercised by the domain reference comparison."
+
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-tree/benches/archive/sources/operations.rs.in"
+description = "Compiled archive benchmark input or process boundary."
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"

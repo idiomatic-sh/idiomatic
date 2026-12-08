@@ -40,5 +40,5 @@ fn main() {
         dhat::HeapStats::get().total_blocks - before
     });
     assert!(counts.iter().all(|count| *count > 0));
-    println!("256\t{}\n1024\t{}", counts[0], counts[1]);
+    println!("[[samples]]\nelements = 256\nallocation_requests = {}\n\n[[samples]]\nelements = 1024\nallocation_requests = {}", counts[0], counts[1]);
 }

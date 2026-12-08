@@ -7,58 +7,87 @@ idiomatic-sh-ryo-tree/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
-├── src/
-│   ├── cases.rs
-│   ├── lib.rs
-│   ├── locate.rs
-│   ├── locate/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── numbering.rs
-│   ├── numbering/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── tree_read.rs
-│   ├── tree_read/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── tree_text.rs
-│   ├── tree_text/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── tree_write.rs
-│   └── tree_write/
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       └── types.rs
 ├── benches/
+│   ├── archive/
+│   │   └── sources/
+│   │       ├── Cargo.toml.in
+│   │       ├── compare_python.rs.in
+│   │       ├── growth_reference.rs.in
+│   │       └── operations.rs.in
 │   ├── performance.rs
+│   ├── suites.rs
 │   └── suites/
 │       ├── locate.rs
 │       ├── numbering.rs
 │       ├── tree_read.rs
 │       ├── tree_text.rs
 │       └── tree_write.rs
+├── src/
+│   ├── cases.rs
+│   ├── lib.rs
+│   ├── locate.rs
+│   ├── numbering.rs
+│   ├── tree_read.rs
+│   ├── tree_text.rs
+│   ├── tree_write.rs
+│   ├── locate/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── numbering/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── tree_read/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── schema.rs
+│   │   ├── schema_test.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   ├── types_test.rs
+│   │   └── types/
+│   │       └── conversions.rs
+│   ├── tree_text/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   └── tree_write/
+│       ├── constants.rs
+│       ├── interface.rs
+│       ├── schema.rs
+│       ├── schema_test.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── types_test.rs
 └── tests/
     ├── allocations.rs
     ├── contracts.rs
     ├── fixtures/
     │   └── tree_write/
-    │       ├── django-file/
+    │       ├── dagster/
+    │       │   ├── case.toml
+    │       │   └── tree.bin
+    │       ├── django/
+    │       │   ├── case.toml
+    │       │   └── tree.bin
+    │       ├── ruff/
+    │       │   ├── case.toml
+    │       │   └── tree.bin
+    │       ├── vscode/
     │       │   ├── case.toml
     │       │   └── tree.bin
     │       └── writer-reference/
     │           ├── case.toml
-    │           └── writer-reference.tsv
+    │           └── writer-reference.toml
     ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
     │   ├── locate/
     │   │   └── contract.rs
     │   ├── tree_read/
@@ -70,8 +99,12 @@ idiomatic-sh-ryo-tree/
     │       ├── allocations.rs
     │       └── contract.rs
     └── support/
-        └── instruments/
-            └── recorder.rs
+        ├── instruments/
+        │   └── recorder.rs
+        ├── tree_read/
+        │   └── builder.rs
+        └── tree_write/
+            └── builder.rs
 ```
 
 ### Source role ownership
@@ -91,7 +124,7 @@ suite also runs `tree_enters_every_point` against the private instrument recorde
 
 The allocation target runs `tree_reads_cross_no_owned_cell` for tree reads and both
 `constant_file_allocations` and `writer_growth_on_reused_columns` for tree writes.
-Keep the two keyed reference counts for N=256 and 4N=1024 in `writer-reference.tsv`.
+Keep the two keyed reference counts for N=256 and 4N=1024 in `writer-reference.toml`.
 Pin its producing revision and digest in the sibling manifest. Load both budgets before
 starting DHAT and retain the existing per-size comparisons and fixed-depth equality check.
 
@@ -145,7 +178,7 @@ the table contract, which was measured on its own.
 | implied node | a node the grammar implies with no text of its own (`enter_implied_node`) |
 | embedded segment | a region of the file parsed as another tree inside its host node (`embed`) |
 | `KindSet` | four words of bits naming a set of kinds, used to number a structured column |
-| `Instruments` | the measuring kit from domain/measure, handed to a service through `new`; `InstrumentsOff` does nothing |
+| `Instruments` | the shared `instrumentation::Instruments` capability, fixed when the worker is constructed; `instrumentation::Off` performs no recording |
 | point | a named place a service reports to the kit (`tree.locate.next_file`) |
 | build 139 | the perf branch tip, commit 2a207464c, the baseline every gate compares against |
 | gate | the final measurement of the whole build against build 139 (gate-outcome.md, gate-nocopy.md) |
@@ -263,25 +296,26 @@ pub trait Locate {
     fn next_file(&mut self);
 }
 
-/// Per-file storage derives Default to initialize empty reusable columns.
-#[derive(Default)]
-pub struct FileTree(FileTreeColumns);
+/// Per-worker reusable columns and the builder for its lazy start/end indexes.
+pub struct FileTree<I = instrumentation::Off> { /* private */ }
+pub struct FileTreeWriter<'t, I = instrumentation::Off> { /* private */ }
+pub fn with_indexes<I>(indexes: ryo_table::IndexBuilder<I>) -> FileTree<I>;
 
 // src/tree_write/service.rs
 /// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
 /// for `kinds` kinds.
-pub fn writer(file_tree: &mut FileTree, kinds: Count) -> FileTreeWriter<'_>;
+pub fn writer<I: Instruments>(file_tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I>;
 /// As `writer`, numbering a structured column per enclosing kind set.
-pub fn structured_writer<'t>(file_tree: &'t mut FileTree, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'t>;
+pub fn structured_writer<'t, I: Instruments>(file_tree: &'t mut FileTree<I>, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'t, I>;
 // src/tree_read/service.rs
 /// The kind column as typed words; the one raw column, for a language's walk.
-pub fn kind_codes(file_tree: &FileTree) -> &[KindBits];
+pub fn kind_codes<I>(file_tree: &FileTree<I>) -> &[KindBits];
 
 // src/tree_write/service.rs
 /// Ends the pass and lends the finished tree.
-pub fn finished<'w>(file_tree_writer: &'w mut FileTreeWriter<'_>) -> &'w FileTree;
+pub fn finished<'w, I: Instruments>(file_tree_writer: &'w mut FileTreeWriter<'_, I>) -> &'w FileTree<I>;
 /// Classifies provisional elements. Discard callback caches before restoring fields or appending.
-pub fn classify_written_fields(file_tree_writer: &mut FileTreeWriter<'_>, field: impl Fn(&FileTree, Position) -> FieldCode);
+pub fn classify_written_fields<I: Instruments>(file_tree_writer: &mut FileTreeWriter<'_, I>, field: impl Fn(&FileTree<I>, Position) -> FieldCode);
 
 // src/tree_read/service.rs
 /// Each kind the tree holds, in code order (the screen's kind walk).
@@ -294,20 +328,20 @@ pub fn intersects(kinds_present: &KindsPresent, clause: &KindsPresent) -> Presen
 
 ### 5.2 Ports (what the crate needs or implements)
 
-LocateService takes domain/measure’s Instruments contract. Tree reads also use domain/table’s ColumnIndex and
+LocateService takes the shared instrumentation library’s Instruments contract. Tree reads also use domain/table’s ColumnIndex and
 IndexSpare.
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
 impl<I: Instruments> LocateService<I> {
-    /// Builds the one implementation of `Locate` from the measuring kit (`InstrumentsOff` in default builds), which it
+    /// Builds the one implementation of `Locate` from the measuring kit (`instrumentation::Off` in default builds), which it
     /// enters at `tree.locate.next_file` and `tree.locate.line_starts`. Composed by the edges for execute and project.
     pub fn new(instruments: I) -> Self;
 }
 ```
 
-`FileTree` and `FileTreeWriter` are values made by `FileTree::default` and `writer`; they need no factory.
+A worker constructs `FileTree<I>` with `tree_read::service::with_indexes(IndexBuilder::new(instruments))`. Both lazy indexes share that builder. `FileTree::default()` delegates to the same constructor with `Off`. The writer borrows the tree and inherits its instrument type. Neither per-element calls nor the writer constructor accepts configuration.
 
 ### 5.4 Key types
 
@@ -492,7 +526,7 @@ The file and each embedded segment number opening nodes first and pending tokens
 first-token boundary and exclusive end; node_count counts file-segment nodes only.
 
 Discard provisional start/end and child/root indexes after every classifier callback, before restoring fields,
-and on each writer mutation. Recycle ColumnIndex buffers. Finished reads initialize each requested index once.
+and when a writer resumes after lending a finished tree. The writer has exclusive access while appending. Recycle ColumnIndex buffers. Finished reads initialize each requested index once.
 
 ElementSets::default() has empty masks, parent kind zero and root Child; its size and alignment are 64 bytes.
 

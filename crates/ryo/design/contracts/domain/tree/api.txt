@@ -89,7 +89,7 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::embed(&mut self, ryo_table::P
 pub fn ryo_tree::tree_write::interface::TreeWrite::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
 pub fn ryo_tree::tree_write::interface::TreeWrite::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result
 pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)
-# `FileTree` is the value `tree_read/types.rs` (its `Default` derive, `writer`, `structured_writer`,
+# `FileTree` is the value `tree_read/types.rs` (its uninstrumented `Default` implementation, `writer`, `structured_writer`,
 # `kind_codes` there; `ordinal_of` is a `TreeRead` read, in `service.rs`); `impl TreeRead for FileTree` is `tree_read/service.rs`. `FileTreeWriter` is the value
 # `tree_write/types.rs` (`finished`, `classify_written_fields`); `impl TreeWrite for FileTreeWriter<'_>`
 # is `tree_write/service.rs`. `KindSet` is data, in `tree_read/types.rs`. The method lines under each impl are its generated form.
@@ -98,16 +98,21 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut se
 # names it or reads it through `TreeRead`; in domain, a language reaches it without importing outbound/store, which
 # leaves the language -> store edge and the store -> relations edge with nothing to carry. Opening and closing a tree are
 # writer-service operations `writer`, `structured_writer` and `finished`: no port line opens a tree (store decision 4 (c) settled).
-pub struct ryo_tree::tree_read::types::FileTree  [derives: Default]
-pub fn ryo_tree::tree_write::service::structured_writer<'t>(&'t mut ryo_tree::FileTree, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'t>
-pub fn ryo_tree::tree_write::service::writer(&mut ryo_tree::FileTree, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_>
-pub fn ryo_tree::tree_read::service::kind_codes(&ryo_tree::FileTree) -> &[ryo_tree::KindBits]
-impl ryo_tree::TreeRead for ryo_tree::FileTree
-impl ryo_tree::TreeText for ryo_tree::FileTree
-pub struct ryo_tree::tree_write::types::FileTreeWriter<'t>
-pub fn ryo_tree::tree_write::service::finished<'w, 't>(&'w mut ryo_tree::FileTreeWriter<'t>) -> &'w ryo_tree::FileTree
-pub fn ryo_tree::tree_write::service::classify_written_fields<'t>(&mut ryo_tree::FileTreeWriter<'t>, impl Fn(&ryo_tree::FileTree, ryo_table::Position) -> ryo_tree::FieldCode)
-impl ryo_tree::TreeWrite for ryo_tree::FileTreeWriter<'_>
+# The worker supplies the typed index builder via with_indexes. Default delegates with Off; each writer borrows that tree.
+pub struct ryo_tree::tree_read::types::FileTree<I = instrumentation::Off>
+impl<I> core::fmt::Debug for ryo_tree::FileTree<I>  [hand-written]
+impl<I> core::fmt::Debug for ryo_tree::FileTreeWriter<'_, I>  [hand-written]
+impl core::default::Default for ryo_tree::FileTree<instrumentation::Off>  [hand-written]
+pub fn ryo_tree::tree_read::service::with_indexes<I>(ryo_table::IndexBuilder<I>) -> ryo_tree::FileTree<I>
+pub fn ryo_tree::tree_write::service::structured_writer<'t, I>(&'t mut ryo_tree::FileTree<I>, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'t, I> where I: instrumentation::Instruments
+pub fn ryo_tree::tree_write::service::writer<I>(&mut ryo_tree::FileTree<I>, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_, I> where I: instrumentation::Instruments
+pub fn ryo_tree::tree_read::service::kind_codes<I>(&ryo_tree::FileTree<I>) -> &[ryo_tree::KindBits]
+impl<I: instrumentation::Instruments> ryo_tree::TreeRead for ryo_tree::FileTree<I>
+impl<I> ryo_tree::TreeText for ryo_tree::FileTree<I>
+pub struct ryo_tree::tree_write::types::FileTreeWriter<'t, I = instrumentation::Off>
+pub fn ryo_tree::tree_write::service::finished<'w, I>(&'w mut ryo_tree::FileTreeWriter<'_, I>) -> &'w ryo_tree::FileTree<I> where I: instrumentation::Instruments
+pub fn ryo_tree::tree_write::service::classify_written_fields<I>(&mut ryo_tree::FileTreeWriter<'_, I>, impl Fn(&ryo_tree::FileTree<I>, ryo_table::Position) -> ryo_tree::FieldCode) where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_tree::TreeWrite for ryo_tree::FileTreeWriter<'_, I>
 pub struct ryo_tree::tree_read::types::AttachedRoot { pub field: ryo_tree::FieldCode, pub root: ryo_table::Position }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_tree::tree_read::types::ElementSets { pub child_kinds: ryo_tree::KindSet, pub child_fields: ryo_tree::FieldSet, pub parent_kind: ryo_tree::KindBits, pub root: ryo_tree::Rootedness }  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
 pub struct ryo_tree::tree_read::types::MaskWord  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
@@ -271,8 +276,8 @@ pub use ryo_tree::locate::interface::Locate
 # no local port: LocateService receives instrumentation::Instruments (`NodeColumn` is a word, under USE CASES)
 
 # FACTORIES (not a contract)
-# `LocateService`, the measured service implementing `Locate`; execute and project hold one each (dataflow.md D14). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
-pub struct ryo_tree::locate::service::LocateService<I>  [derives: Clone]
+# `LocateService` implements `Locate` and retains the per-file coordinate state for a worker.
+pub struct ryo_tree::locate::service::LocateService<I>  [derives: Clone, Debug]
 impl<I: instrumentation::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
 pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: instrumentation::Instruments
 pub use ryo_tree::locate::service::LocateService

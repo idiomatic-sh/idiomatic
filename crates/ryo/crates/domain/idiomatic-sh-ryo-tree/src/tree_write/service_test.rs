@@ -1,0 +1,226 @@
+//! Writer form, completion and event-order controls.
+use crate::{
+    tree_write::service::{finished, writer},
+    *,
+};
+#[test]
+fn form_of_answers_as_is_token_did() {
+    let mut tree = FileTree::default();
+    let mut writer_state = small(&mut tree);
+    let read = finished(&mut writer_state);
+    assert_eq!(read.form_of(1.into()), ElementForm::Node);
+    assert_eq!(read.form_of(2.into()), ElementForm::Token);
+}
+#[test]
+fn an_unlocated_node_spans_no_span() {
+    let mut tree = FileTree::default();
+    let mut writer_state = writer(&mut tree, 2.into());
+    writer_state.enter_unlocated_node(1.into(), 0.into());
+    writer_state.leave_node(7.into());
+    assert_eq!(
+        finished(&mut writer_state).span_of(0.into()),
+        ryo_table::NO_SPAN
+    );
+}
+#[test]
+fn finished_answers_the_tree_it_wrote() {
+    let mut tree = FileTree::default();
+    let mut writer_state = writer(&mut tree, 2.into());
+    writer_state.enter_node(1.into(), 0.into(), 0.into());
+    writer_state.token(0.into(), 0.into(), 0.into(), 2.into());
+    let read = finished(&mut writer_state);
+    assert_eq!(usize::from(read.element_count()), 2);
+    assert_eq!(read.span_of(0.into()).end, 2.into());
+    assert_eq!(
+        finished(&mut writer_state).children_of(0.into()),
+        [1.into()]
+    );
+}
+
+/// Build the historical five-element mixed tree from the original parser suite.
+pub(crate) fn small(tree: &mut FileTree) -> FileTreeWriter<'_> {
+    let mut w = writer(tree, 16.into());
+    w.enter_node(1.into(), 0.into(), 0.into());
+    w.token(10.into(), 0.into(), 0.into(), 1.into());
+    w.enter_node(2.into(), 3.into(), 2.into());
+    w.decoded_token(11.into(), 0.into(), 2.into(), 3.into(), "bee".into());
+    w.leave_node(3.into());
+    w.token(12.into(), 0.into(), 4.into(), 5.into());
+    w.leave_node(5.into());
+    w
+}
+
+use ryo_table::{NameText, Offset, Position};
+/// Records generic traversal calls in this probe so ordering can be asserted.
+#[derive(Default)]
+struct CallLog(Vec<&'static str>);
+
+impl TreeWrite for CallLog {
+    fn diagnose(&mut self, _: Offset, _: Offset, _: NameText<'_>) {
+        self.0.push("diagnose");
+    }
+
+    fn enter_node(&mut self, _: KindBits, _: FieldCode, _: Offset) {
+        self.0.push("enter_node");
+    }
+
+    fn enter_implied_node(&mut self, _: KindBits, _: FieldCode) {
+        self.0.push("enter_implied_node");
+    }
+
+    fn leave_node(&mut self, _: Offset) {
+        self.0.push("leave_node");
+    }
+
+    fn node_property(&mut self, _: PropertyId, _: NameText<'_>) {
+        self.0.push("node_property");
+    }
+
+    fn token(&mut self, _: KindBits, _: FieldCode, _: Offset, _: Offset) {
+        self.0.push("token");
+    }
+
+    fn decoded_token(&mut self, _: KindBits, _: FieldCode, _: Offset, _: Offset, _: NameText<'_>) {
+        self.0.push("decoded_token");
+    }
+
+    fn diagnose_with_metadata(
+        &mut self,
+        _: Offset,
+        _: Offset,
+        _: NameText<'_>,
+        _: DiagnosticMetadata,
+    ) {
+        self.0.push("diagnose_with_metadata");
+    }
+
+    fn embed(&mut self, host: Position, _: EmbeddedText<'_>) -> EmbeddedRoot {
+        self.0.push("embed");
+        EmbeddedRoot(host)
+    }
+
+    fn enter_unlocated_node(&mut self, _: KindBits, _: FieldCode) {
+        self.0.push("enter_unlocated_node");
+    }
+
+    fn node_property_fmt(&mut self, _: PropertyId, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        self.0.push("node_property_fmt");
+        Ok(())
+    }
+
+    fn set_syntax_acceptance(&mut self, _: SyntaxAcceptance) {
+        self.0.push("set_syntax_acceptance");
+    }
+}
+
+#[test]
+fn a_recorded_walk_replays_its_calls() {
+    fn walk(writer: &mut impl TreeWrite) {
+        writer.enter_node(1.into(), 0.into(), 0.into());
+        writer.token(2.into(), 0.into(), 0.into(), 1.into());
+        writer.leave_node(1.into());
+    }
+    let mut recorded = CallLog::default();
+    walk(&mut recorded);
+    assert_eq!(recorded.0, ["enter_node", "token", "leave_node"]);
+    let mut tree = FileTree::default();
+    let mut sink = writer(&mut tree, 3.into());
+    walk(&mut sink);
+    let read = finished(&mut sink);
+    assert_eq!(read.children_of(0.into()), [1.into()]);
+    assert_eq!(read.kind_of(1.into()), 2.into());
+}
+
+#[test]
+fn tokens_without_an_open_node_leave_the_tree_empty() {
+    let mut tree = FileTree::default();
+    let mut out = writer(&mut tree, 2.into());
+    out.token(1.into(), 0.into(), 0.into(), 1.into());
+    out.decoded_token(1.into(), 0.into(), 0.into(), 1.into(), "orphan".into());
+    assert_eq!(usize::from(finished(&mut out).element_count()), 0);
+}
+
+#[test]
+fn abandoned_tokens_do_not_publish_decoded_text() {
+    let mut tree = FileTree::default();
+    {
+        let mut out = writer(&mut tree, 3.into());
+        out.enter_node(1.into(), 0.into(), 0.into());
+        out.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "first".into());
+    }
+    assert_eq!(tree.decoded_of(0.into()), TokenText::AsWritten);
+    let mut out = writer(&mut tree, 3.into());
+    out.enter_node(1.into(), 0.into(), 0.into());
+    out.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "second".into());
+    out.leave_node(1.into());
+    assert_eq!(
+        finished(&mut out).decoded_of(1.into()),
+        TokenText::Decoded("second".into())
+    );
+}
+
+#[test]
+fn embedded_roots_under_one_host_follow_its_original_children() {
+    let mut tree = FileTree::default();
+    let mut out = writer(&mut tree, 3.into());
+    out.enter_node(1.into(), 0.into(), 0.into());
+    out.token(2.into(), 0.into(), 0.into(), 1.into());
+    out.leave_node(1.into());
+    for expected in [2, 4] {
+        let root = out.embed(
+            0.into(),
+            EmbeddedText {
+                text: "X".into(),
+                mapping: EmbeddedMapping::WholeHost,
+            },
+        );
+        assert_eq!(root.0, expected.into());
+        out.enter_node(1.into(), 0.into(), 0.into());
+        out.token(2.into(), 0.into(), 0.into(), 1.into());
+        out.leave_node(1.into());
+    }
+    let read = finished(&mut out);
+    assert_eq!(
+        read.child_rows(0.into()).collect::<Vec<_>>(),
+        [1.into(), 2.into(), 4.into()]
+    );
+    assert_eq!(u32::from(read.ordinal_of(2.into())), 1);
+    assert_eq!(u32::from(read.ordinal_of(4.into())), 2);
+    assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("X".into()));
+    assert_eq!(read.decoded_of(5.into()), TokenText::Decoded("X".into()));
+}
+
+#[test]
+fn embedded_text_distinguishes_split_characters_from_missing_bytes() {
+    for mapping in [EmbeddedMapping::Exact(0.into()), EmbeddedMapping::WholeHost] {
+        let mut tree = FileTree::default();
+        let mut out = writer(&mut tree, 3.into());
+        out.enter_node(1.into(), 0.into(), 0.into());
+        out.leave_node(3.into());
+        let _root = out.embed(
+            0.into(),
+            EmbeddedText {
+                mapping,
+                text: "éx".into(),
+            },
+        );
+        out.enter_node(1.into(), 0.into(), 0.into());
+        for (from, to) in [(0, 1), (1, 2), (1, 1), (0, 2), (2, 4), (2, 1)] {
+            out.token(2.into(), 0.into(), from.into(), to.into());
+        }
+        out.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "explicit".into());
+        out.leave_node(3.into());
+        let read = finished(&mut out);
+        for id in [2, 3, 4] {
+            assert_eq!(read.decoded_of(id.into()), TokenText::Decoded("".into()));
+        }
+        assert_eq!(read.decoded_of(5.into()), TokenText::Decoded("é".into()));
+        for id in [6, 7] {
+            assert_eq!(read.decoded_of(id.into()), TokenText::AsWritten);
+        }
+        assert_eq!(
+            read.decoded_of(8.into()),
+            TokenText::Decoded("explicit".into())
+        );
+    }
+}

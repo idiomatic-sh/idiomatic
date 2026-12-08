@@ -1,0 +1,9 @@
+format = 1
+corpus = "build-139 writer allocation reference"
+corpus_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+workload = "The pinned tree/reference.rs runs N/4N writes with DHAT after warmup."
+[[files]]
+path = "writer-reference.toml"
+roles = ["input", "expected"]
+sha256 = "9ce39894cb1ef2b42056be95074d77b3f9374cffa3cdee6372d6dcde9ca4ad72"

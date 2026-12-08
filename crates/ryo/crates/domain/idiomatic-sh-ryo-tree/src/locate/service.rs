@@ -1,0 +1,116 @@
+//! Cache line starts while a caller visits offsets in a single file.
+
+use super::constants::{LINE_STARTS, NEXT_FILE};
+use super::interface::Locate;
+use super::types::EncodedColumn;
+use super::types::EncodedLine;
+use super::types::{Line, LineColumn, LineIndex, Place, PlaceBytes, wrap_column, wrap_line};
+use instrumentation::Instruments;
+use ryo_table::Offset;
+
+/// Turn a little-endian coordinate into a line.
+#[must_use = "the decoded line identifies a source location"]
+pub const fn line_from_le_bytes(bytes: EncodedLine) -> Line {
+    wrap_line(u32::from_le_bytes(bytes))
+}
+
+/// Turn a little-endian coordinate into a character column.
+#[must_use = "the decoded column identifies a character position"]
+pub const fn line_column_from_le_bytes(bytes: EncodedColumn) -> LineColumn {
+    wrap_column(u32::from_le_bytes(bytes))
+}
+
+/// Source-coordinate service for a worker visiting one file at a time.
+#[derive(Clone, Debug)]
+pub struct LocateService<I> {
+    /// The kit selected by the caller.
+    instruments: I,
+    /// Zero-based byte addresses of line starts, including the first line.
+    starts: LineIndex,
+}
+
+impl<I: Instruments> LocateService<I> {
+    /// Start a worker with an empty line index.
+    pub const fn new(instruments: I) -> Self {
+        Self {
+            instruments,
+            starts: LineIndex {
+                offsets: Vec::new(),
+                last: 0,
+            },
+        }
+    }
+}
+
+impl<I: Instruments> Locate for LocateService<I> {
+    fn place_of(&mut self, bytes: PlaceBytes<'_>, at: Offset) -> Place {
+        let source = <&[u8]>::from(bytes);
+        let offset = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+        if offset > source.len() {
+            return Place::Missing;
+        }
+        if self.starts.offsets.is_empty() {
+            let span = self.instruments.enter(LINE_STARTS);
+            self.starts.offsets.push(Offset::from(0));
+            self.starts
+                .offsets
+                .extend(memchr::memchr_iter(b'\n', source).map(|index| {
+                    Offset::from(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1))
+                }));
+            self.instruments.leave(span, &[]);
+        }
+        // Findings commonly arrive on the same or next line. Retain binary search for arbitrary order.
+        let next = self.starts.last + 1;
+        let line = if self
+            .starts
+            .offsets
+            .get(self.starts.last)
+            .is_some_and(|start| *start <= at)
+        {
+            match self.starts.offsets.get(next) {
+                None => self.starts.last,
+                Some(start) if *start > at => self.starts.last,
+                Some(_)
+                    if self
+                        .starts
+                        .offsets
+                        .get(next + 1)
+                        .is_none_or(|start| *start > at) =>
+                {
+                    next
+                }
+                Some(_) => self
+                    .starts
+                    .offsets
+                    .partition_point(|start| *start <= at)
+                    .saturating_sub(1),
+            }
+        } else {
+            self.starts
+                .offsets
+                .partition_point(|start| *start <= at)
+                .saturating_sub(1)
+        };
+        self.starts.last = line;
+        let start = self.starts.offsets.get(line).map_or(0, |start| {
+            usize::try_from(u32::from(*start)).unwrap_or(usize::MAX)
+        });
+        let prefix = source.get(start..offset).unwrap_or_default();
+        let column = if prefix.is_empty() {
+            0
+        } else {
+            String::from_utf8_lossy(prefix).chars().count()
+        };
+        Place::At {
+            line: Line::from(u32::try_from(line).unwrap_or(u32::MAX).saturating_add(1)),
+            column: LineColumn::from(u32::try_from(column).unwrap_or(u32::MAX).saturating_add(1)),
+        }
+    }
+
+    fn next_file(&mut self) {
+        let span = self.instruments.enter(NEXT_FILE);
+        self.starts.offsets.clear();
+        self.starts.last = 0;
+        self.instruments.leave(span, &[]);
+    }
+}

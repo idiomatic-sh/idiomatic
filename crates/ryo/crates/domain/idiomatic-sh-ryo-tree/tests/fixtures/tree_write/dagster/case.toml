@@ -1,0 +1,31 @@
+format = 1
+corpus_matrix = true
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+workload = "Build-139 public Python Walk with Ruff targeting Python 3.10 and empty relation needs. Record its outer writer calls, then query the independent finished NodeTable. Place its distinct byte span boundaries, EOF and one past EOF using the source."
+schema = "RYOTREE1 plus UTF-8 JSON separating observed inputs, finished-tree values, properties, and independently calculated positions."
+[[files]]
+path = "tree.bin"
+roles = ["input", "expected"]
+sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
+[operations]
+"tree.tree_write.walk" = 63309
+"tree.tree_read.indexes" = 46761
+"tree.tree_text.read" = 46764
+"tree.numbering.place" = 16452
+"tree.locate.place" = 29831
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.next_file"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.line_starts"
+calls = 1
+counts = {}

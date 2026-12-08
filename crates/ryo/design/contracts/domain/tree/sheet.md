@@ -160,7 +160,7 @@ The file and each embedded segment number opening nodes first and pending tokens
 first-token boundary and exclusive end; node_count counts file-segment nodes only.
 
 Discard provisional start/end and child/root indexes after every classifier callback, before restoring fields,
-and on each writer mutation. Recycle ColumnIndex buffers. Finished reads initialize each requested index once.
+and when a writer resumes after lending a finished tree. The writer has exclusive access while appending. Recycle ColumnIndex buffers. Finished reads initialize each requested index once.
 
 Each finished-tree lazy is held in a `std::sync::OnceLock` (build 139's `RefCell` and `OnceCell` in their `Sync`
 form), built on the
@@ -426,7 +426,7 @@ The dedicated constant_allocations test prices complete fixed-depth files at bot
 |---|---|---|
 | the tree's 10 case rows | `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91` and siblings | **carried** into this crate's `service_test.rs`, over FileTree/FileTreeWriter. The high-kind case reads membership and enumeration; six storage words are checked inside kinds_present |
 | the tree-index test | `@2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:132` | **restated** here over `child_rows`: the parent probe is an index of the tree; **new** beside it, `start_and_end_probes_answer_each_element_at_its_offset` over `starting_at`/`ending_at` |
-| writer allocation growth | new | Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using the two keyed counts in tests/fixtures/tree_write/writer-reference/writer-reference.tsv. |
+| writer allocation growth | new | Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using the two keyed counts in tests/fixtures/tree_write/writer-reference/writer-reference.toml. |
 | a read hands out no owned column | none | **new**: `tree_reads_cross_no_owned_cell` in `tests/suites/tree_read/allocations.rs`, the seven ordinary reads in tests.tsv and warmed probe reads at N and 4N make 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
 | an unlocated node keeps `NO_SPAN` | none (service.rs:352-361 has no example) | **new**: `an_unlocated_node_spans_no_span` |
 | the doc examples of the public calls | `node_table/service.rs` at the tip (35 of its 37 public functions have one; `structured` and `enter_unlocated_node` have none) | **restated** as the methods' doc examples; a new one for each call that had none and each new read; the examples of the five calls private here go |
