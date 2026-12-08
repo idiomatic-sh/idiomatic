@@ -330,13 +330,15 @@ pub fn qualify(
     candidate: &Path,
     directory: &Path,
 ) -> io::Result<()> {
-    if names.is_empty() || reference.canonicalize()? == candidate.canonicalize()? {
+    let reference = reference.canonicalize()?;
+    let candidate = candidate.canonicalize()?;
+    if names.is_empty() || reference == candidate {
         return Err(io::Error::other(
             "expected signed operations and two distinct source binaries",
         ));
     }
     let control = invoke(
-        reference,
+        &reference,
         &["--divan-samples", "31"],
         directory,
         "reference-stock",
@@ -346,7 +348,7 @@ pub fn qualify(
     let mut bytes = [0_u8; 14];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     calibrate(
-        [reference, candidate],
+        [&reference, &candidate],
         directory,
         &mut plan,
         usize::from(bytes[0]) * 16,
@@ -374,8 +376,8 @@ pub fn qualify(
     compare_with_two_percent_scaling(
         names,
         small,
-        run(reference, "reference"),
-        run(candidate, "candidate"),
+        run(&reference, "reference"),
+        run(&candidate, "candidate"),
         &mut io::stdout(),
     )
 }

@@ -160,3 +160,24 @@ fn refuses_an_identical_source_or_interrupted_stock_request() -> std::io::Result
     assert_eq!(interrupted.kind(), std::io::ErrorKind::UnexpectedEof);
     Ok(())
 }
+
+/// A relative filename denotes the caller's file, even when a command of that name exists on PATH.
+#[cfg(all(feature = "paired-inputs", target_os = "linux"))]
+#[test]
+fn comparison_runs_the_resolved_relative_file() -> std::io::Result<()> {
+    use crate::benches::comparison;
+    let receipt = comparison::receipt_directory()?;
+    let result = comparison::qualify(&["one"], 8, Path::new("Cargo.toml"), &receipt, &receipt);
+    let errors = std::fs::read_to_string(receipt.join("reference-stock.stderr"))?;
+    std::fs::remove_dir_all(receipt)?;
+    assert!(result.is_err());
+    assert!(
+        errors.contains(
+            Path::new("Cargo.toml")
+                .canonicalize()?
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+    Ok(())
+}
