@@ -25,6 +25,7 @@ templates = [
   { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {}" } },
   { alias = "stock-entry", template = "role", file = "src/benches.rs", description = "Expose paired native qualification and its worker.", params = { declaration = "pub mod worker;" } },
   { alias = "stock-comparison", template = "role", file = "src/benches/comparison.rs", description = "Preserve resident input sizes and check matched native measurements.", params = { declaration = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}" } },
+  { alias = "stock-process", template = "role", file = "src/benches/process.rs", description = "Bound native subprocess resources and retain complete stdout and diagnostics.", params = { declaration = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}" } },
   { alias = "stock-worker", template = "role", file = "src/benches/worker.rs", description = "Run registered native workloads at verified stack positions.", params = { declaration = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}" } },
   { alias = "stock-evidence-proof", template = "role", file = "src/benches/comparison/tests.rs", description = "Require complete native evidence and preserve frozen residence and registration order.", params = { declaration = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}" } },
   { alias = "stock-worker-proof", template = "role", file = "tests/stock_worker.rs", description = "Exercise the original registered workloads and reject invalid requests.", params = { declaration = "#[test] fn invalid_requests_do_not_launch_registrations() {}" } },
@@ -68,6 +69,7 @@ given.files."runner/src/recording.rs" = "impl Instruments for RecordingKit {}"
 given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {}"
 given.files."runner/src/benches.rs" = "pub mod worker;"
 given.files."runner/src/benches/comparison.rs" = "pub fn qualify(names: &[&str], small: u32, reference: &Path, candidate: &Path, directory: &Path) -> io::Result<()> {}"
+given.files."runner/src/benches/process.rs" = "pub(super) fn invoke(program: &Path, args: &[&str], directory: &Path, tag: &str, input: Stdio) -> io::Result<String> {}"
 given.files."runner/src/benches/worker.rs" = "pub fn run(subjects: &[&str], size: u32, root: &str, input: impl io::BufRead) -> io::Result<()> {}"
 given.files."runner/tests/stock_worker.rs" = "#[test] fn invalid_requests_do_not_launch_registrations() {}"
 given.files."runner/src/benches/comparison/tests.rs" = "#[test] fn stock_order_and_resident_input_counts_come_from_the_frozen_table() -> io::Result<()> {}"

@@ -1,38 +1,24 @@
 //! Preserve the frozen native input batches and compare both sizes at the same stack position.
+use super::process::invoke;
 use crate::report::{checks::nanoseconds, compare_with_two_percent_scaling};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
-/// Store the complete output even when a worker fails or exceeds its resource limit.
-fn invoke(
-    program: &Path,
-    args: &[&str],
-    directory: &Path,
-    tag: &str,
-    input: Stdio,
-) -> io::Result<String> {
-    let raw = directory.join(format!("{tag}.raw"));
-    let errors = directory.join(format!("{tag}.stderr"));
-    let status = Command::new("timeout")
-        .args(["--kill-after=5s", "300s", "prlimit", "--as=536870912", "--"])
-        .arg(program)
-        .args(args)
-        .stdin(input)
-        .stdout(File::create_new(&raw)?)
-        .stderr(File::create_new(&errors)?)
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other(format!(
-            "{} {args:?} failed ({status}); see {}",
-            program.display(),
-            errors.display()
-        )));
-    }
-    fs::read_to_string(raw)
+/// Make an exclusive directory for the raw native tables and workload schedules.
+///
+/// # Errors
+/// Returns a filesystem error if the random source or fresh directory is unavailable.
+pub fn receipt_directory() -> io::Result<PathBuf> {
+    let mut salt = [0_u8; 8];
+    File::open("/dev/urandom")?.read_exact(&mut salt)?;
+    let directory =
+        std::env::temp_dir().join(format!("ryo-growth-{:016x}", u64::from_le_bytes(salt)));
+    fs::DirBuilder::new().create(&directory)?;
+    Ok(directory)
 }
 
 /// Remove the tree structure around a terminal Divan row.
