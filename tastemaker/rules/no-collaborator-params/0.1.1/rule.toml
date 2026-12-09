@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait as a parameter or generic/where bound, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on associated types of `*Env` traits, `*Env` traits themselves, traits bound on generic type parameters stored as non-`PhantomData` fields of service structs (`**/service.rs`, `**/use_case.rs`), and facade/mirror traits implemented by any collaborator-holding struct across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, or carried only in `PhantomData<T>`) remain allowed as parameters. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs), `*Env` traits themselves, traits bound on generic type parameters stored as non-`PhantomData` fields of service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type, or carried only in `PhantomData<T>`) remain allowed as parameters. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -24,6 +24,7 @@ let type-args = select * from tree-nodes where kind = "type-arg";
 let param-lists = select * from tree-nodes where kind = "param-list";
 let param-nodes = select * from tree-nodes where kind = "param";
 let self-param-nodes = select * from tree-nodes where kind = "self-param";
+let type-anchors = select * from tree-nodes where kind = "type-anchor";
 let amp-tokens = select * from tree-tokens where kind = "amp";
 let ptype-child-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
 let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-child-edges as l join paths as r on l."child" = r."id";
@@ -51,13 +52,6 @@ let blist-ref-res = union(left=blist-ref-imp, right=blist-ref-unimp-proj);
 let blist-traits = replace(from=blist-ref-res, text="target", pattern="^.*::", replacement="", output="trait_name");
 let env-traits = select l."id" as "id", l."name" as "trait_name" from "defines" as l where l."kind" = "trait" and ends_with(l."name", "Env") and l."name" != "Env";
 let env-trait-names = project(from=env-traits, columns=["trait_name"]);
-let env-list-edges = select r."child" as "child" from env-traits as l join "syntax-child" as r on l."id" = r."parent";
-let env-lists = select r."id" as "id" from env-list-edges as l join assoc-lists as r on l."child" = r."id";
-let env-alias-edges = select r."child" as "child" from env-lists as l join "syntax-child" as r on l."id" = r."parent";
-let env-aliases = select r."id" as "id" from env-alias-edges as l join type-aliases as r on l."child" = r."id";
-let env-blist-edges = select r."child" as "child" from env-aliases as l join "syntax-child" as r on l."id" = r."parent";
-let env-blists = select r."id" as "blist" from env-blist-edges as l join bound-lists as r on l."child" = r."id";
-let env-bound-names = select r."trait_name" as "trait_name" from env-blists as l join blist-traits as r on l."blist" = r."blist";
 let prod-structs-raw = select l."id" as "sid", l."file" as "file" from tree-nodes as l where l."kind" = "struct" and not glob_any(l."file", "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
 let prod-struct-children = select l."sid" as "sid", l."file" as "file", r."child" as "child" from prod-structs-raw as l join "syntax-child" as r on l."sid" = r."parent";
 let prod-struct-nnodes = select l."sid" as "sid", l."file" as "file", r."id" as "name_node" from prod-struct-children as l join name-nodes as r on l."child" = r."id";
@@ -81,7 +75,35 @@ let phantom-ptypes = select l."ptype" as "id" from ptype-leaf as l where l."leaf
 let phantom-desc = axis(from=phantom-ptypes, relation="syntax-child", direction=descendant, domain=tree-nodes);
 let phantom-nodes = select l."related" as "node" from phantom-desc as l;
 let non-phantom-field-nodes = antijoin(left=prod-field-nodes, right=phantom-nodes, left-on=["node"], right-on=["node"]);
+let type-anchor-roots = select l."id" as "id" from type-anchors as l;
+let type-anchor-desc = axis(from=type-anchor-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let type-anchor-nodes = select l."related" as "node" from type-anchor-desc as l;
+let non-phantom-non-anchor-field-nodes = antijoin(left=non-phantom-field-nodes, right=type-anchor-nodes, left-on=["node"], right-on=["node"]);
 let field-refs = select l."sid" as "sid", r."target" as "param_name" from non-phantom-field-nodes as l join "reference" as r on l."node" = r."occurrence";
+let field-direct-refs = select l."sid" as "sid", r."target" as "target" from non-phantom-non-anchor-field-nodes as l join "reference" as r on l."node" = r."occurrence";
+let qual-field-refs = select l."sid" as "sid", l."target" as "target" from field-direct-refs as l where glob_any(l."target", "*::*");
+let qual-field-prefix = replace(from=qual-field-refs, text="target", pattern="::.*$", replacement="", output="prefix");
+let qual-field-assoc = replace(from=qual-field-prefix, text="target", pattern="^.*::", replacement="", output="assoc_name");
+let stored-tp-assocs = select l."assoc_name" as "assoc_name" from qual-field-assoc as l join prod-tp-with-struct as r on l."sid" = r."sid" and l."prefix" = r."param_name";
+let field-type-anchors = select l."sid" as "sid", r."id" as "anchor" from non-phantom-field-nodes as l join type-anchors as r on l."node" = r."id";
+let field-anchor-segs = select l."sid" as "sid", r."parent" as "seg" from field-type-anchors as l join "syntax-child" as r on l."anchor" = r."child";
+let field-anchor-qpaths = select l."sid" as "sid", r."parent" as "qpath" from field-anchor-segs as l join "syntax-child" as r on l."seg" = r."child";
+let field-anchor-opaths = select l."sid" as "sid", r."parent" as "opath" from field-anchor-qpaths as l join "syntax-child" as r on l."qpath" = r."child";
+let stored-anchor-assocs = select r."target" as "assoc_name" from field-anchor-opaths as l join "reference" as r on l."opath" = r."occurrence";
+let stored-env-assocs-union = union(left=stored-tp-assocs, right=stored-anchor-assocs);
+let stored-env-assocs = project(from=stored-env-assocs-union, columns=["assoc_name"]);
+let env-list-edges = select r."child" as "child" from env-traits as l join "syntax-child" as r on l."id" = r."parent";
+let env-lists = select r."id" as "id" from env-list-edges as l join assoc-lists as r on l."child" = r."id";
+let env-alias-edges = select r."child" as "child" from env-lists as l join "syntax-child" as r on l."id" = r."parent";
+let env-aliases = select r."id" as "id" from env-alias-edges as l join type-aliases as r on l."child" = r."id";
+let env-alias-children = select l."id" as "alias", r."child" as "child" from env-aliases as l join "syntax-child" as r on l."id" = r."parent";
+let env-alias-nnodes = select l."alias" as "alias", r."id" as "name_node" from env-alias-children as l join name-nodes as r on l."child" = r."id";
+let env-alias-names = select l."alias" as "alias", r."text" as "assoc_name" from env-alias-nnodes as l join token-edges as r on l."name_node" = r."parent";
+let stored-env-aliases = select l."alias" as "id", l."assoc_name" as "assoc_name" from env-alias-names as l join stored-env-assocs as r on l."assoc_name" = r."assoc_name";
+let env-blist-edges = select l."assoc_name" as "assoc_name", r."child" as "child" from stored-env-aliases as l join "syntax-child" as r on l."id" = r."parent";
+let env-blists = select l."assoc_name" as "assoc_name", r."id" as "blist" from env-blist-edges as l join bound-lists as r on l."child" = r."id";
+let stored-env-alias-bounds-raw = select l."assoc_name" as "assoc_name", r."trait_name" as "trait_name" from env-blists as l join blist-traits as r on l."blist" = r."blist";
+let env-bound-names = project(from=stored-env-alias-bounds-raw, columns=["trait_name"]);
 let stored-prod-tps = select l."sid" as "sid", l."sname" as "sname", l."file" as "file", l."tp" as "tp", l."param_name" as "param_name" from prod-tp-with-struct as l join field-refs as r on l."sid" = r."sid" and l."param_name" = r."param_name";
 let phantom-only-prod-tps = antijoin(left=prod-tp-with-struct, right=stored-prod-tps, left-on=["sid", "param_name"], right-on=["sid", "param_name"]);
 let prod-with-phantom = project(from=phantom-only-prod-tps, columns=["sname"]);
@@ -149,10 +171,15 @@ let base-collabs-a = union(left=env-bound-names, right=env-trait-names);
 let base-collabs-raw = union(left=base-collabs-a, right=svc-bound-names);
 let base-collabs-filtered = select * from base-collabs-raw where not glob_any(trait_name, "{Send,Sync,Sized,Unpin,Copy,Clone,Debug,Display,Default,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Fn,FnMut,FnOnce,From,Into,TryFrom,TryInto,AsRef,AsMut,Deref,DerefMut,Iterator,IntoIterator,Error}");
 let base-collaborators = project(from=base-collabs-filtered, columns=["trait_name"]);
+let stored-env-alias-bounds = select l."assoc_name" as "assoc_name", l."trait_name" as "trait_name" from stored-env-alias-bounds-raw as l join base-collaborators as r on l."trait_name" = r."trait_name";
+let defined-traits = select l."name" as "trait_name", l."file" as "file" from "defines" as l where l."kind" = "trait";
+let defined-trait-pkgs = select l."trait_name" as "trait_name", r."package" as "package" from defined-traits as l join "file-package" as r on l."file" = r."path";
 let collab-structs-raw = select l."sname" as "sname" from prod-struct-bound-traits as l join base-collaborators as r on l."trait_name" = r."trait_name";
 let collab-structs = project(from=collab-structs-raw, columns=["sname"]);
-let collab-trait-impls = select l."impl_id" as "impl_id" from trait-impl-targets as l join collab-structs as r on l."sname" = r."sname";
-let facade-traits-raw = select r."trait_name" as "trait_name" from collab-trait-impls as l join trait-impl-traits as r on l."impl_id" = r."impl_id";
+let collab-trait-impls = select l."impl_id" as "impl_id", l."file" as "file" from trait-impl-targets as l join collab-structs as r on l."sname" = r."sname";
+let collab-trait-impl-pkgs = select l."impl_id" as "impl_id", r."package" as "package" from collab-trait-impls as l join "file-package" as r on l."file" = r."path";
+let collab-impl-named = select l."package" as "package", r."trait_name" as "trait_name" from collab-trait-impl-pkgs as l join trait-impl-traits as r on l."impl_id" = r."impl_id";
+let facade-traits-raw = select l."trait_name" as "trait_name" from collab-impl-named as l join defined-trait-pkgs as r on l."trait_name" = r."trait_name" and l."package" = r."package";
 let facade-traits-filtered = select * from facade-traits-raw where not glob_any(trait_name, "{Send,Sync,Sized,Unpin,Copy,Clone,Debug,Display,Default,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Fn,FnMut,FnOnce,From,Into,TryFrom,TryInto,AsRef,AsMut,Deref,DerefMut,Iterator,IntoIterator,Error}");
 let facade-traits = project(from=facade-traits-filtered, columns=["trait_name"]);
 let collaborators-union = union(left=base-collaborators, right=facade-traits);
@@ -228,6 +255,55 @@ let ret-targ-desc = axis(from=ret-targ-roots, relation="syntax-child", direction
 let ret-targ-nodes = select l."fn" as "fn", r."related" as "node" from ret-targs as l join ret-targ-desc as r on l."targ" = r."id";
 let ret-targ-refs = select l."fn" as "fn", r."target" as "param_name" from ret-targ-nodes as l join "reference" as r on l."node" = r."occurrence";
 let combinator-params = select l."fn" as "fn", l."param_name" as "param_name" from by-value-params as l join ret-targ-refs as r on l."fn" = r."fn" and l."param_name" = r."param_name";
+let cand-plists-full = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "plist" from cand-children as l join param-lists as r on l."child" = r."id";
+let cand-pl-param-edges = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from cand-plists-full as l join "syntax-child" as r on l."plist" = r."parent";
+let cand-pl-params = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "param" from cand-pl-param-edges as l join param-nodes as r on l."child" = r."id";
+let type-nodes = select * from tree-nodes where glob_any(kind, "{path-type,ref-type,paren-type,tuple-type,slice-type,array-type,impl-trait-type,dyn-trait-type,ptr-type,for-type}");
+let cand-param-top-edges = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from cand-pl-params as l join "syntax-child" as r on l."param" = r."parent";
+let cand-param-top-types = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "ty" from cand-param-top-edges as l join type-nodes as r on l."child" = r."id";
+let cand-param-top-roots = select l."ty" as "id" from cand-param-top-types as l;
+let cand-param-type-desc = axis(from=cand-param-top-roots, relation="syntax-child", direction=descendant, domain=type-nodes);
+let cand-param-desc-ids = select l."related" as "id" from cand-param-type-desc as l;
+let cand-param-scope-union = union(left=cand-param-top-roots, right=cand-param-desc-ids);
+let cand-param-scope-ids = project(from=cand-param-scope-union, columns=["id"]);
+let direct-wrap-nodes = select l."id" as "id" from tree-nodes as l join cand-param-scope-ids as r on l."id" = r."id" where glob_any(l."kind", "{ref-type,paren-type,tuple-type,slice-type,array-type,ptr-type,for-type}");
+let direct-wrap-children = select l."id" as "from", r."child" as "child" from direct-wrap-nodes as l join "syntax-child" as r on l."id" = r."parent";
+let direct-wrap-edges = select l."from" as "from", r."id" as "to" from direct-wrap-children as l join type-nodes as r on l."child" = r."id";
+let container-ptypes-all = select l."ptype" as "ptype" from ptype-leaf as l where glob_any(l."leaf_name", "{Option,Box,Arc,Rc}");
+let container-ptypes = select l."ptype" as "ptype" from container-ptypes-all as l join cand-param-scope-ids as r on l."ptype" = r."id";
+let container-segs = select l."ptype" as "from", r."seg" as "seg" from container-ptypes as l join ptype-segs as r on l."ptype" = r."ptype";
+let container-seg-kids = select l."from" as "from", r."child" as "child" from container-segs as l join "syntax-child" as r on l."seg" = r."parent";
+let container-alists = select l."from" as "from", r."id" as "alist" from container-seg-kids as l join arg-lists as r on l."child" = r."id";
+let container-alist-kids = select l."from" as "from", r."child" as "child" from container-alists as l join "syntax-child" as r on l."alist" = r."parent";
+let container-targs = select l."from" as "from", r."id" as "targ" from container-alist-kids as l join type-args as r on l."child" = r."id";
+let container-targ-kids = select l."from" as "from", r."child" as "child" from container-targs as l join "syntax-child" as r on l."targ" = r."parent";
+let container-wrap-edges = select l."from" as "from", r."id" as "to" from container-targ-kids as l join type-nodes as r on l."child" = r."id";
+let wrap-edges = union(left=direct-wrap-edges, right=container-wrap-edges);
+let wrap-reach = closure(edges=wrap-edges, source="from", destination="to");
+let cand-param-nested-types = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."to" as "ty" from cand-param-top-types as l join wrap-reach as r on l."ty" = r."from";
+let cand-param-unwrapped = union(left=cand-param-top-types, right=cand-param-nested-types);
+let trait-obj-types = select * from tree-nodes where glob_any(kind, "{impl-trait-type,dyn-trait-type}");
+let param-trait-objs = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "obj" from cand-param-unwrapped as l join trait-obj-types as r on l."ty" = r."id";
+let param-obj-children = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from param-trait-objs as l join "syntax-child" as r on l."obj" = r."parent";
+let param-obj-blists = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "blist" from param-obj-children as l join bound-lists as r on l."child" = r."id";
+let param-obj-traits = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."trait_name" as "trait_name" from param-obj-blists as l join blist-traits as r on l."blist" = r."blist";
+let plist-trait-obj-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from param-obj-traits as l join collaborators as r on l."trait_name" = r."trait_name";
+let anchor-segs = select r."parent" as "seg" from type-anchors as l join "syntax-child" as r on l."id" = r."child";
+let anchor-qpaths = select r."parent" as "qpath" from anchor-segs as l join "syntax-child" as r on l."seg" = r."child";
+let anchor-opaths-1 = select r."parent" as "opath" from anchor-qpaths as l join "syntax-child" as r on l."qpath" = r."child";
+let anchor-opaths-2 = select r."parent" as "opath" from anchor-opaths-1 as l join "syntax-child" as r on l."opath" = r."child";
+let anchor-opaths = union(left=anchor-opaths-1, right=anchor-opaths-2);
+let anchored-ptypes = select r."ptype" as "ptype" from anchor-opaths as l join ptype-paths as r on l."opath" = r."path";
+let param-ptypes-all = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."ptype" as "ptype", r."leaf_name" as "leaf_name" from cand-param-unwrapped as l join ptype-leaf as r on l."ty" = r."ptype";
+let param-direct-ptypes = antijoin(left=param-ptypes-all, right=anchored-ptypes, left-on=["ptype"], right-on=["ptype"]);
+let plist-ptype-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "trait_name" from param-direct-ptypes as l join collaborators as r on l."leaf_name" = r."trait_name";
+let plist-direct-matched = union(left=plist-trait-obj-matched, right=plist-ptype-matched);
+let param-direct-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "leaf_name", r."target" as "raw_target" from param-direct-ptypes as l join ptype-refs as r on l."ptype" = r."ptype";
+let param-bare-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."raw_target" as "param_name" from param-direct-raw as l where not glob_any(l."raw_target", "*::*");
+let param-qual-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."raw_target" as "raw_target" from param-direct-raw as l where glob_any(l."raw_target", "*::*");
+let param-qual-prefix = replace(from=param-qual-raw, text="raw_target", pattern="::.*$", replacement="", output="prefix");
+let param-qual-assoc = replace(from=param-qual-prefix, text="raw_target", pattern="^.*::", replacement="", output="assoc_name");
+let param-stored-assoc = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."prefix" as "prefix", l."assoc_name" as "assoc_name", r."trait_name" as "trait_name" from param-qual-assoc as l join stored-env-alias-bounds as r on l."assoc_name" = r."assoc_name";
 let cand-gpls = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "gpl" from cand-children as l join gen-param-lists as r on l."child" = r."id";
 let cand-tp-edges = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from cand-gpls as l join "syntax-child" as r on l."gpl" = r."parent";
 let cand-tps = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "tp" from cand-tp-edges as l join type-params as r on l."child" = r."id";
@@ -237,27 +313,25 @@ let cand-tp-names = select l."fn" as "fn", l."file" as "file", l."span" as "span
 let cand-tp-blists = select l."tp" as "tp", r."id" as "blist" from cand-tp-children as l join bound-lists as r on l."child" = r."id";
 let cand-tp-traits = select l."tp" as "tp", r."trait_name" as "trait_name" from cand-tp-blists as l join blist-traits as r on l."blist" = r."blist";
 let fn-gpl-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-tp-names as l join cand-tp-traits as r on l."tp" = r."tp";
+let fn-own-tp-names = project(from=cand-tp-names, columns=["fn", "param_name"]);
+let fn-bare-param-names = project(from=param-bare-raw, columns=["fn", "param_name"]);
+let fn-stored-prefix-names = select l."fn" as "fn", l."prefix" as "param_name" from param-stored-assoc as l;
+let fn-stored-assoc-names = select l."fn" as "fn", l."assoc_name" as "param_name" from param-stored-assoc as l;
+let fn-wc-elig-a = union(left=fn-own-tp-names, right=fn-bare-param-names);
+let fn-wc-elig-b = union(left=fn-stored-prefix-names, right=fn-stored-assoc-names);
+let fn-wc-eligible = union(left=fn-wc-elig-a, right=fn-wc-elig-b);
 let cand-wcs = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "wc" from cand-children as l join where-clauses as r on l."child" = r."id";
 let cand-wp-edges = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from cand-wcs as l join "syntax-child" as r on l."wc" = r."parent";
 let cand-wps = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "wp" from cand-wp-edges as l join where-preds as r on l."child" = r."id";
 let cand-wp-children = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", r."child" as "child" from cand-wps as l join "syntax-child" as r on l."wp" = r."parent";
 let cand-wp-names = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", r."leaf_name" as "param_name" from cand-wp-children as l join ptype-leaf as r on l."child" = r."ptype";
+let cand-wp-eligible = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", l."param_name" as "param_name" from cand-wp-names as l join fn-wc-eligible as r on l."fn" = r."fn" and l."param_name" = r."param_name";
 let cand-wp-blists = select l."wp" as "wp", r."id" as "blist" from cand-wp-children as l join bound-lists as r on l."child" = r."id";
 let cand-wp-traits = select l."wp" as "wp", r."trait_name" as "trait_name" from cand-wp-blists as l join blist-traits as r on l."blist" = r."blist";
-let fn-wc-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-wp-names as l join cand-wp-traits as r on l."wp" = r."wp";
+let fn-wc-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-wp-eligible as l join cand-wp-traits as r on l."wp" = r."wp";
 let fn-param-bounds = union(left=fn-gpl-bounds, right=fn-wc-bounds);
 let fn-non-comb-bounds = antijoin(left=fn-param-bounds, right=combinator-params, left-on=["fn", "param_name"], right-on=["fn", "param_name"]);
 let bound-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from fn-non-comb-bounds as l join collaborators as r on l."trait_name" = r."trait_name";
-let cand-plists-full = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "plist" from cand-children as l join param-lists as r on l."child" = r."id";
-let plist-all-roots = select l."plist" as "id" from cand-plists-full as l;
-let plist-all-desc = axis(from=plist-all-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
-let plist-all-nodes = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."related" as "node" from cand-plists-full as l join plist-all-desc as r on l."plist" = r."id";
-let plist-all-refs = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."occurrence" as "occurrence", r."target" as "target" from plist-all-nodes as l join "reference" as r on l."node" = r."occurrence";
-let plist-ref-imp = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."occurrence" as "occurrence", r."resolved" as "target" from plist-all-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
-let plist-ref-unimp = antijoin(left=plist-all-refs, right=plist-ref-imp, left-on=["fn", "occurrence"], right-on=["fn", "occurrence"]);
-let plist-ref-res = union(left=plist-ref-imp, right=plist-ref-unimp);
-let plist-ref-stripped = replace(from=plist-ref-res, text="target", pattern="^.*::", replacement="", output="trait_name");
-let plist-direct-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from plist-ref-stripped as l join collaborators as r on l."trait_name" = r."trait_name";
 let impl-gpl = select l."impl_id" as "impl_id", r."id" as "gpl" from impl-children as l join gen-param-lists as r on l."child" = r."id";
 let impl-tp-edges = select l."impl_id" as "impl_id", r."child" as "child" from impl-gpl as l join "syntax-child" as r on l."gpl" = r."parent";
 let impl-tps = select l."impl_id" as "impl_id", r."id" as "tp" from impl-tp-edges as l join type-params as r on l."child" = r."id";
@@ -279,9 +353,12 @@ let impl-wp-collab = select l."impl_id" as "impl_id", l."wp" as "wp", l."trait_n
 let where-collab-params = select l."impl_id" as "impl_id", l."param_name" as "param_name", r."trait_name" as "trait_name" from impl-wp-ptypes as l join impl-wp-collab as r on l."impl_id" = r."impl_id" and l."wp" = r."wp";
 let impl-collab-params = union(left=inline-collab-params, right=where-collab-params);
 let cand-impl-fns = select l."impl_id" as "impl_id", r."fn" as "fn", r."file" as "file", r."span" as "span", r."fn_name" as "fn_name" from impl-fns as l join candidate-fns as r on l."fn" = r."fn";
-let cand-impl-refs = select l."impl_id" as "impl_id", l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."target" as "param_name" from cand-impl-fns as l join plist-all-refs as r on l."fn" = r."fn";
-let cand-impl-non-comb = antijoin(left=cand-impl-refs, right=combinator-params, left-on=["fn", "param_name"], right-on=["fn", "param_name"]);
-let inherited-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."trait_name" as "trait_name" from cand-impl-non-comb as l join impl-collab-params as r on l."impl_id" = r."impl_id" and l."param_name" = r."param_name";
+let cand-impl-bare = select l."impl_id" as "impl_id", l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."param_name" as "param_name" from cand-impl-fns as l join param-bare-raw as r on l."fn" = r."fn";
+let cand-impl-non-comb = antijoin(left=cand-impl-bare, right=combinator-params, left-on=["fn", "param_name"], right-on=["fn", "param_name"]);
+let inherited-bare-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."trait_name" as "trait_name" from cand-impl-non-comb as l join impl-collab-params as r on l."impl_id" = r."impl_id" and l."param_name" = r."param_name";
+let cand-impl-assoc = select l."impl_id" as "impl_id", l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."prefix" as "prefix", r."trait_name" as "trait_name" from cand-impl-fns as l join param-stored-assoc as r on l."fn" = r."fn";
+let inherited-assoc-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from cand-impl-assoc as l join impl-collab-params as r on l."impl_id" = r."impl_id" and l."prefix" = r."param_name";
+let inherited-matched = union(left=inherited-bare-matched, right=inherited-assoc-matched);
 let collab-all-impls = select l."impl_id" as "impl_id" from all-impl-targets as l join collab-structs as r on l."sname" = r."sname";
 let collab-impl-edges = select l."impl_id" as "impl_id", r."child" as "child" from collab-all-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
 let collab-impl-lists = select r."id" as "list" from collab-impl-edges as l join assoc-lists as r on l."child" = r."id";
@@ -327,6 +404,12 @@ help = "Inject collaborators through a constructed service struct (`Service::new
 
 [given]
 include = ['**/*.rs']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
 files.'src/pool/interface.rs' = '''
 pub trait ColumnPool {
     fn allocate(&self, count: usize) -> usize;
@@ -767,7 +850,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'method-drills-env-associated-type-bound'
-scenario = 'A method taking a trait bound on an *Env associated type is reported, while standard marker bounds like Send + Sync are not.'
+scenario = 'A method taking a trait bound on a stored *Env associated type is reported, while standard marker bounds like Send + Sync are not.'
 given.files.'src/catalog.rs' = '''
 pub trait Catalog {
     fn lookup(&self, id: usize) -> usize;
@@ -782,8 +865,8 @@ pub trait QueryEnv: Send + Sync {
 
 pub struct Data;
 
-pub struct QueryService<E> {
-    env: E,
+pub struct QueryService<E: QueryEnv> {
+    catalog: E::Catalog,
 }
 
 impl<E: QueryEnv> QueryService<E> {
@@ -847,3 +930,249 @@ pub fn seed<P: ColumnPool>(pool: &P) -> usize {
     pool.allocate(2)
 }
 '''
+
+[[scenarios]]
+id = 'cross-package-adapter-impl-allowed-same-package-facade-flagged'
+scenario = 'A cross-package adapter holding collaborators and implementing an upstream data trait (Tables) does not taint Tables in other packages, while a same-package facade trait is still reported.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/store", "crates/operators"]
+resolver = "3"
+
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/store/src/lib.rs' = '''
+use fixture::instruments::interface::Instruments;
+use fixture::pool::interface::ColumnPool;
+use fixture::tables::interface::{TableFill, TableRead, Tables};
+
+pub struct AdapterStore<P, I> {
+    pool: P,
+    instruments: I,
+}
+
+impl<P: ColumnPool, I: Instruments> Tables for AdapterStore<P, I> {
+    type Reader<'t> = DummyReader where Self: 't;
+    type Filler = DummyFiller;
+    fn read(&self) -> Self::Reader<'_> { DummyReader }
+    fn fill(&mut self) -> Self::Filler { DummyFiller }
+}
+
+pub struct DummyReader;
+impl TableRead for DummyReader {
+    fn rows(&self) -> usize { 0 }
+}
+
+pub struct DummyFiller;
+impl TableFill for DummyFiller {
+    fn column(&mut self, _cells: Vec<u64>) {}
+}
+'''
+given.files.'crates/operators/Cargo.toml' = '''
+[package]
+name = "operators"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/operators/src/service.rs' = '''
+use fixture::instruments::interface::Instruments;
+use fixture::tables::interface::Tables;
+
+pub trait LocalOps {
+    fn step(&self);
+}
+
+pub struct OpsService<I> {
+    instruments: I,
+}
+
+impl<I: Instruments> LocalOps for OpsService<I> {
+    fn step(&self) {
+        self.instruments.record("step");
+    }
+}
+
+pub fn run_on_tables(tables: &mut impl Tables) {
+    let _ = tables.read();
+}
+
+pub fn run_on_local_facade(ops: &impl LocalOps) {
+    ops.step();
+}
+'''
+then.findings = [
+  { path = 'crates/operators/src/service.rs', line = 22 },
+]
+
+[[scenarios]]
+id = 'unstored-env-assoc-type-allowed-stored-assoc-flagged'
+scenario = 'An unstored *Env associated type (never stored in a non-PhantomData field) is allowed as a parameter, while a stored *Env associated type is still reported.'
+given.files.'src/host/interface.rs' = '''
+pub trait HostTables {
+    fn host_count(&self) -> usize;
+}
+
+pub trait Telemetry {
+    fn emit(&self, label: &str);
+}
+'''
+given.files.'src/runner/service.rs' = '''
+use std::marker::PhantomData;
+use crate::host::interface::{HostTables, Telemetry};
+
+pub trait RunEnv: Send + Sync {
+    type Host: HostTables;
+    type Telemetry: Telemetry + Send + Sync;
+}
+
+pub struct RunnerService<E: RunEnv> {
+    telemetry: E::Telemetry,
+    _host: PhantomData<E::Host>,
+}
+
+impl<E: RunEnv> RunnerService<E> {
+    pub fn on_host_assoc(&self, host: &E::Host) -> usize {
+        host.host_count()
+    }
+
+    pub fn on_host_generic<H: HostTables>(&self, host: &H) -> usize {
+        host.host_count()
+    }
+
+    pub fn drill_stored_assoc(&self, t: &E::Telemetry) {
+        t.emit("assoc");
+    }
+
+    pub fn drill_stored_generic<T: Telemetry>(&self, t: &T) {
+        t.emit("generic");
+    }
+}
+'''
+then.findings = [
+  { path = 'src/runner/service.rs', line = 23 },
+  { path = 'src/runner/service.rs', line = 27 },
+]
+
+[[scenarios]]
+id = 'method-where-bound-on-self-param-allowed-fn-generic-still-flagged'
+scenario = 'A &self method whose where clause constrains selfs own impl type parameter over a method-local type passes, while a function generic or direct param where bound is still reported.'
+given.files.'src/completeness/interface.rs' = '''
+pub trait Run<S> {
+    fn exec(&self, state: &mut S);
+}
+'''
+given.files.'src/completeness/service.rs' = '''
+use super::interface::Run;
+use crate::tables::interface::Tables;
+
+pub struct CompletenessService<R> {
+    run: R,
+}
+
+impl<R: Run<usize>> CompletenessService<R> {
+    pub fn new(run: R) -> Self {
+        Self { run }
+    }
+}
+
+impl<R> CompletenessService<R> {
+    pub fn restrict_uncertain<S>(&self, s: &mut S)
+    where
+        S: Tables,
+        R: Run<S>,
+    {
+        self.run.exec(s);
+    }
+
+    pub fn drill_direct_param<S>(&self, r: &R, s: &mut S)
+    where
+        S: Tables,
+        R: Run<S>,
+    {
+        r.exec(s);
+    }
+}
+
+pub fn helper<R, S>(r: &R, s: &mut S)
+where
+    S: Tables,
+    R: Run<S>,
+{
+    r.exec(s);
+}
+'''
+then.findings = [
+  { path = 'src/completeness/service.rs', line = 23 },
+  { path = 'src/completeness/service.rs', line = 32 },
+]
+
+[[scenarios]]
+id = 'nominal-generic-and-qualified-assoc-params-allowed-direct-collab-flagged'
+scenario = 'A &self method taking a nominal scratch struct parameterized by impl type params or a qualified associated-type projection passes, while direct &I, Option<&I>, and &E::Instruments params still fail.'
+given.files.'src/engine/interface.rs' = '''
+pub trait StoreFactory {
+    type Store;
+    fn open(&self) -> Self::Store;
+}
+
+pub trait Layout {
+    fn width(&self) -> usize;
+}
+'''
+given.files.'src/engine/service.rs' = '''
+use std::marker::PhantomData;
+use super::interface::{Layout, StoreFactory};
+use crate::instruments::interface::Instruments;
+use crate::tables::interface::Tables;
+
+pub trait EngineEnv: Send + Sync {
+    type Stores: StoreFactory;
+    type Store: Tables;
+    type Instruments: Instruments;
+}
+
+pub struct Scratch<S, L, I>(pub PhantomData<(S, L, I)>);
+
+pub struct EngineService<E: EngineEnv, L, I> {
+    stores: E::Stores,
+    instruments: E::Instruments,
+    layout: L,
+    extra: I,
+}
+
+impl<E: EngineEnv, L: Layout, I: Instruments> EngineService<E, L, I> {
+    pub fn ok_scratch_and_projection(
+        &self,
+        _scratch: &mut Scratch<E::Store, L, I>,
+        _store: &mut <E::Stores as StoreFactory>::Store,
+    ) {}
+
+    pub fn bad_direct_i(&self, kit: &I) {
+        kit.record("i");
+    }
+
+    pub fn bad_direct_env_assoc(&self, kit: &E::Instruments) {
+        kit.record("env_assoc");
+    }
+
+    pub fn bad_wrapped_option(&self, kit: Option<&I>) {
+        if let Some(k) = kit {
+            k.record("opt");
+        }
+    }
+}
+'''
+then.findings = [
+  { path = 'src/engine/service.rs', line = 28 },
+  { path = 'src/engine/service.rs', line = 32 },
+  { path = 'src/engine/service.rs', line = 36 },
+]
