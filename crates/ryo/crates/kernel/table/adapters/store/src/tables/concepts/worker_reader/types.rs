@@ -61,7 +61,7 @@ impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
 
 #[expect(
     clippy::expl_impl_clone_on_copy,
-    reason = "public contract bounds Clone on I: Instruments rather than I: Clone"
+    reason = "api.txt requires hand-written Clone bounded on I: Instruments (not deriving I: Clone)"
 )]
 impl<P: ColumnPool, I: Instruments> Clone for WorkerReader<'_, P, I> {
     #[inline]

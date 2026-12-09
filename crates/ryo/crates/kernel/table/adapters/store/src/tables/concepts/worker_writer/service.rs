@@ -42,6 +42,7 @@ where
     WorkerWriter::from_parts(
         prepared.shape().clone(),
         cols.into_vec(),
+        room,
         pool.clone(),
         instruments.clone(),
         Rc::clone(worker_room),
@@ -64,12 +65,14 @@ where
     let total_width = Count::from(columns(prepared.shape()).len());
     let prefix_width = source.width();
     let mut cols = pool.list(total_width);
+    let source_rows = source.rows();
     if usize::from(prefix_width) > 0 {
-        pool.take(source.rows(), prefix_width, &mut cols);
+        pool.take(source_rows, prefix_width, &mut cols);
     }
     WorkerWriter::from_parts(
         prepared.shape().clone(),
         cols.into_vec(),
+        source_rows,
         pool.clone(),
         instruments.clone(),
         Rc::clone(worker_room),
@@ -97,6 +100,7 @@ where
     WorkerWriter::from_parts(
         prepared.shape().clone(),
         cols,
+        room,
         pool.clone(),
         instruments.clone(),
         Rc::clone(worker_room),
@@ -110,9 +114,9 @@ where
     P: ColumnPool,
     I: Instruments,
 {
-    let mut available = take_spare(prepared);
-    available.reverse();
     let width = Count::from(columns(prepared.shape()).len());
+    let mut available = take_spare(prepared, width);
+    available.reverse();
     WorkerFiller::from_parts(
         prepared.shape().clone(),
         Rc::clone(prepared.spare()),
@@ -206,16 +210,7 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
     fn column(&mut self, cells: Vec<CellWord>) {
         let len = RowCount::from(cells.len());
         let start = self.instruments().enter(StorePoint::WriterColumn.into());
-        let filled = usize::from(self.filled_columns());
-        if filled == 0 {
-            self.set_rows(len);
-        }
-        if let Some(slot) = self.columns_mut().get_mut(filled) {
-            *slot = cells;
-        } else {
-            self.columns_mut().push(cells);
-        }
-        self.set_filled_columns(Count::from(filled.saturating_add(1)));
+        install_writer_column(self, cells);
         leave_rows(self.instruments(), start, len, len);
     }
 
@@ -291,28 +286,59 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
 impl<P: ColumnPool, I: Instruments> TableFill for WorkerWriter<P, I> {
     fn take(&mut self) -> Vec<CellWord> {
         let start = self.instruments().enter(StorePoint::FillTake.into());
-        let mut single = PoolColumns::with_capacity(Count::from(1));
-        self.pool().take(self.rows(), Count::from(1), &mut single);
-        let buffer = single.into_vec().pop().unwrap_or_default();
+        let idx = usize::from(self.next_take()).max(usize::from(self.filled_columns()));
+        let buffer = if idx < usize::from(self.pre_acquired())
+            && let Some(slot) = self.columns_mut().get_mut(idx)
+        {
+            let mut taken = core::mem::take(slot);
+            taken.clear();
+            taken
+        } else {
+            let effective_room = if usize::from(self.rows()) > 0 {
+                self.rows()
+            } else {
+                self.room_hint()
+            };
+            let mut single = PoolColumns::with_capacity(Count::from(1));
+            self.pool()
+                .take(effective_room, Count::from(1), &mut single);
+            single.into_vec().pop().unwrap_or_default()
+        };
+        self.set_next_take(Count::from(idx.saturating_add(1)));
         self.instruments().leave(start, &[]);
         buffer
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
         let start = self.instruments().enter(StorePoint::FillColumn.into());
-        let len = RowCount::from(cells.len());
-        let filled = usize::from(self.filled_columns());
-        if filled == 0 {
-            self.set_rows(len);
-        }
-        if let Some(slot) = self.columns_mut().get_mut(filled) {
-            *slot = cells;
-        } else {
-            self.columns_mut().push(cells);
-        }
-        self.set_filled_columns(Count::from(filled.saturating_add(1)));
+        install_writer_column(self, cells);
         self.instruments().leave(start, &[]);
     }
+}
+
+/// Installs `cells` into the next writer slot, returning any displaced pre-acquired buffer to the pool.
+fn install_writer_column<P, I>(writer: &mut WorkerWriter<P, I>, cells: Vec<CellWord>)
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let len = RowCount::from(cells.len());
+    let filled = usize::from(writer.filled_columns());
+    if filled == 0 {
+        writer.set_rows(len);
+    }
+    let displaced = if let Some(slot) = writer.columns_mut().get_mut(filled) {
+        core::mem::replace(slot, cells)
+    } else {
+        writer.columns_mut().push(cells);
+        Vec::new()
+    };
+    if displaced.capacity() > 0 {
+        let mut returned = writer.pool().list(Count::from(1));
+        returned.as_mut_vec().push(displaced);
+        writer.pool().give(returned);
+    }
+    writer.set_filled_columns(Count::from(filled.saturating_add(1)));
 }
 
 impl<P: ColumnPool, I: Instruments> TableFill for WorkerFiller<P, I> {

@@ -50,4 +50,19 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
         Err(error) => panic!("assemble 2 failed: {error:?}"),
     };
     assert_eq!(same_population(&pop, &pop2), PopulationEquality::Same);
+
+    // Two empty populations with different prepared shapes compare as Same.
+    let other_decl = test_shape(&[("other", CellKind::Number)]);
+    let empty_a = match assemble(&decl, &[], &room) {
+        Ok(assembled) => assembled,
+        Err(error) => panic!("empty_a failed: {error:?}"),
+    };
+    let empty_b = match assemble(&other_decl, &[], &room) {
+        Ok(assembled) => assembled,
+        Err(error) => panic!("empty_b failed: {error:?}"),
+    };
+    assert_eq!(
+        same_population(&empty_a, &empty_b),
+        PopulationEquality::Same
+    );
 }

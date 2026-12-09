@@ -160,3 +160,32 @@ fn a_retained_table_takes_no_pooled_column() {
     store.release(pooled_table);
     store.release(retained_table);
 }
+
+#[test]
+fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+
+    // Put a capacity-32 (class 5) and a capacity-64 (class 6) column into the pool.
+    let small = Vec::<CellWord>::with_capacity(32);
+    let fit = Vec::<CellWord>::with_capacity(64);
+    let fit_ptr = fit.as_ptr();
+    pool.give(PoolColumns::from_vec(vec![small, fit]));
+
+    // Requesting 64 must pick the capacity-64 column (zero reallocation), leaving capacity-32 pooled.
+    let mut taken = pool.list(Count::from(1));
+    pool.take(RowCount::from(64), Count::from(1), &mut taken);
+    let col = taken.into_vec().pop().expect("one column");
+    assert_eq!(col.as_ptr(), fit_ptr);
+    assert_eq!(current_pooled_cells(), CellBudget(32));
+
+    // Out-of-order PoolShare drops keep the remaining active share limit and restore POOL_CELLS at end.
+    let share_two = pool.share(WorkerShare(Count::from(2)));
+    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 2));
+    let share_four = pool.share(WorkerShare(Count::from(4)));
+    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 4));
+    drop(share_two);
+    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 4));
+    drop(share_four);
+    assert_eq!(current_limit(), CellBudget(POOL_CELLS));
+}

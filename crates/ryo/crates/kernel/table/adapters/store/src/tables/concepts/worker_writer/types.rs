@@ -2,6 +2,7 @@
 
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
+use crate::tables::concepts::prepared_shape::service::return_spare;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::types::FilledInner;
 use instrumentation::Instruments;
@@ -26,6 +27,12 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     shape: Shape,
     /// Acquired or retained column buffers.
     columns: Vec<Vec<CellWord>>,
+    /// Number of columns pre-acquired in `columns` at open time.
+    pre_acquired: Count,
+    /// Next column slot eligible for `TableFill::take` without extra pool borrowing.
+    next_take: Count,
+    /// Initial row-room hint supplied at open time.
+    room_hint: RowCount,
     /// Count of columns populated so far.
     filled_columns: Count,
     /// Number of rows written so far.
@@ -46,13 +53,18 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
     pub(crate) fn from_parts(
         shape: Shape,
         columns: Vec<Vec<CellWord>>,
+        room_hint: RowCount,
         pool: P,
         instruments: I,
         room: Rc<WorkerRoom>,
     ) -> Self {
+        let pre_acquired = Count::from(columns.len());
         Self {
             shape,
             columns,
+            pre_acquired,
+            next_take: Count::from(0),
+            room_hint,
             filled_columns: Count::from(0),
             rows: RowCount::from(0),
             pool,
@@ -70,6 +82,26 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
     /// Borrows the writer's mutable column buffers.
     pub(crate) const fn columns_mut(&mut self) -> &mut Vec<Vec<CellWord>> {
         &mut self.columns
+    }
+
+    /// Returns how many columns were pre-acquired at open time.
+    pub(crate) const fn pre_acquired(&self) -> Count {
+        self.pre_acquired
+    }
+
+    /// Returns the next column index eligible for `TableFill::take`.
+    pub(crate) const fn next_take(&self) -> Count {
+        self.next_take
+    }
+
+    /// Updates the next column index eligible for `TableFill::take`.
+    pub(crate) const fn set_next_take(&mut self, index: Count) {
+        self.next_take = index;
+    }
+
+    /// Returns the row-room hint supplied when this writer was opened.
+    pub(crate) const fn room_hint(&self) -> RowCount {
+        self.room_hint
     }
 
     /// Returns how many columns have been populated so far.
@@ -136,17 +168,38 @@ pub(crate) struct FillerParts {
     pub submitted: Vec<Vec<CellWord>>,
 }
 
+/// Internal RAII guard returning unused spare columns to `PreparedShape` when a `WorkerFiller` drops.
+#[derive(Debug)]
+struct FillerBuffers {
+    /// Per-shape spare column pool.
+    spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
+    /// Spare columns popped and ready for `TableFill::take` (reversed for O(1) pop).
+    available: Vec<Vec<CellWord>>,
+    /// Columns submitted via `TableFill::column`.
+    submitted: Vec<Vec<CellWord>>,
+}
+
+impl Drop for FillerBuffers {
+    fn drop(&mut self) {
+        let mut unused = core::mem::take(&mut self.available);
+        if !unused.is_empty() {
+            unused.reverse();
+            return_spare(&self.spare, unused);
+        }
+        let unsubmitted = core::mem::take(&mut self.submitted);
+        if !unsubmitted.is_empty() {
+            return_spare(&self.spare, unsubmitted);
+        }
+    }
+}
+
 /// A language's fill being written column by column over a `PreparedShape`'s spare.
 #[derive(Debug)]
 pub struct WorkerFiller<P, I> {
     /// Declared shape being filled.
     shape: Shape,
-    /// Per-shape spare column pool.
-    spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
-    /// Spare columns popped and ready for `TableFill::take`.
-    available: Vec<Vec<CellWord>>,
-    /// Columns submitted via `TableFill::column`.
-    submitted: Vec<Vec<CellWord>>,
+    /// Owned spare and submitted column buffers with automatic spare return on drop.
+    buffers: FillerBuffers,
     /// Measuring adapter for fill operations.
     instruments: I,
     /// Phantom marker tying the filler to the store's pool type.
@@ -165,9 +218,11 @@ impl<P, I> WorkerFiller<P, I> {
     ) -> Self {
         Self {
             shape,
-            spare,
-            available,
-            submitted: Vec::with_capacity(usize::from(width)),
+            buffers: FillerBuffers {
+                spare,
+                available,
+                submitted: Vec::with_capacity(usize::from(width)),
+            },
             instruments,
             _pool: PhantomData,
         }
@@ -175,14 +230,14 @@ impl<P, I> WorkerFiller<P, I> {
 
     /// Pops one reusable cleared column vector from the fill spare.
     pub(crate) fn pop_available(&mut self) -> Vec<CellWord> {
-        let mut buffer = self.available.pop().unwrap_or_default();
+        let mut buffer = self.buffers.available.pop().unwrap_or_default();
         buffer.clear();
         buffer
     }
 
     /// Appends a completed column vector to the submitted fill.
     pub(crate) fn push_submitted(&mut self, cells: Vec<CellWord>) {
-        self.submitted.push(cells);
+        self.buffers.submitted.push(cells);
     }
 
     /// Borrows the measuring adapter.
@@ -190,12 +245,17 @@ impl<P, I> WorkerFiller<P, I> {
         &self.instruments
     }
 
-    /// Consumes the filler into its shape, spare cell, and submitted columns.
-    pub(crate) fn into_parts(self) -> FillerParts {
+    /// Consumes the filler into its shape, spare cell, and submitted columns, returning unused spares.
+    pub(crate) fn into_parts(mut self) -> FillerParts {
+        let mut unused = core::mem::take(&mut self.buffers.available);
+        if !unused.is_empty() {
+            unused.reverse();
+            return_spare(&self.buffers.spare, unused);
+        }
         FillerParts {
             shape: self.shape,
-            spare: self.spare,
-            submitted: self.submitted,
+            spare: Rc::clone(&self.buffers.spare),
+            submitted: core::mem::take(&mut self.buffers.submitted),
         }
     }
 }

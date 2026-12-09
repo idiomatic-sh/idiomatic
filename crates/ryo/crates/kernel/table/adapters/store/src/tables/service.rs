@@ -24,9 +24,10 @@ use super::constants::{OK, REFUSED, ROWS_IN, ROWS_OUT};
 use super::types::StorePoint;
 use crate::column_pool::interface::ColumnPool;
 use instrumentation::{Instruments, MeasurementCount};
+use ryo_table::table::service::columns;
 use ryo_table::{
-    CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount, RowNumber,
-    Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
+    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
+    RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
 };
 use std::rc::Rc;
 
@@ -120,7 +121,27 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn bind_words(&mut self, slot: &ValidatedFill<P, I>, make: impl FnOnce() -> WordMap) {
-        let _map = slot.inner().word_map.get_or_init(make);
+        let inner = slot.inner();
+        let stale_symbol_cache = columns(&inner.shape).iter().enumerate().any(|(idx, decl)| {
+            decl.kind == CellKind::Symbol
+                && (inner
+                    .indexes
+                    .slots
+                    .get(idx)
+                    .is_some_and(|cell| cell.get().is_some())
+                    || inner
+                        .cache
+                        .cells
+                        .get(idx)
+                        .is_some_and(|cell| cell.get().is_some()))
+        });
+        debug_assert!(
+            inner.word_map.get().is_some() || !stale_symbol_cache,
+            "bind_words called after Symbol column cache or index was built on an unbound fill"
+        );
+        if !stale_symbol_cache {
+            let _map = inner.word_map.get_or_init(make);
+        }
     }
 
     fn bound(&self, slot: &ValidatedFill<P, I>) -> WorkerTable<P, I> {

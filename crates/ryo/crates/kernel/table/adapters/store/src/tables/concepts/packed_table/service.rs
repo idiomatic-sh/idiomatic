@@ -63,6 +63,11 @@ pub(crate) fn renumber(
         );
     }
     let declared = columns(&shape);
+    debug_assert_eq!(
+        packed.columns().len(),
+        declared.len(),
+        "packed column count must match declared shape width"
+    );
     let mut next_columns = Vec::with_capacity(packed.columns().len());
     for (col_words, col_decl) in packed.columns().iter().zip(declared.iter()) {
         if !matches!(
@@ -82,10 +87,9 @@ pub(crate) fn renumber(
             | Words::Int(_, _)
             | Words::Full(_) => {
                 let mut dst = Vec::with_capacity(row_len);
-                for row in 0..row_len {
-                    let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
-                    let raw = words_service::at(col_words, ord);
-                    dst.push(remap_word(col_decl.kind, raw, files, words));
+                words_service::append(col_words, row_count, &mut dst);
+                for cell in &mut dst {
+                    *cell = remap_word(col_decl.kind, *cell, files, words);
                 }
                 words_service::pack_owned(dst)
             }
@@ -118,12 +122,10 @@ fn remap_word(
         }
         CellKind::Node => {
             let file_half = usize::try_from(raw >> NODE_FILE_SHIFT).unwrap_or(usize::MAX);
-            let mapped = files
-                .0
-                .get(file_half)
-                .copied()
-                .map_or(0, |half| u64::from(u32::from(half)));
-            CellWord::from((mapped << NODE_FILE_SHIFT) | (raw & NODE_LOW_MASK))
+            files.0.get(file_half).copied().map_or(NULL_WORD, |half| {
+                let mapped = u64::from(u32::from(half));
+                CellWord::from((mapped << NODE_FILE_SHIFT) | (raw & NODE_LOW_MASK))
+            })
         }
         CellKind::Symbol => {
             let index = usize::try_from(raw).unwrap_or(usize::MAX);
@@ -154,6 +156,9 @@ impl StoredRead for PackedTable {
     }
 
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        if !usize::try_from(u32::from(row)).is_ok_and(|idx| idx < usize::from(self.row_count())) {
+            return NULL_WORD;
+        }
         let col_index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         self.columns()
             .get(col_index)

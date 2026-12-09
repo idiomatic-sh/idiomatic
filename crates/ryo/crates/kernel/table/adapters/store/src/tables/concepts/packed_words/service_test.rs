@@ -1,6 +1,6 @@
 //! Unit tests for `packed_words` compact encodings, payload byte widths, and zero-copy transfer.
 
-use super::service::{at, full_ptr, pack_owned, pack_slice, payload_bytes};
+use super::service::{append, at, full_ptr, pack_owned, pack_slice, payload_bytes};
 use super::types::Words;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::PackedTable;
@@ -155,5 +155,29 @@ fn every_packed_form_reads_back_the_word_written() {
     assert_eq!(
         at(&slice_packed, RowNumber::from(3)),
         at(&owned_packed, RowNumber::from(3))
+    );
+
+    // Out-of-range `at` and `append` agree across Byte, Short, Int, and Full encodings.
+    let [_, _, b_col, s_col, i_col, f_col] = discriminating_columns();
+    for encoded in [
+        pack_owned(b_col),
+        pack_owned(s_col),
+        pack_owned(i_col),
+        pack_owned(f_col),
+    ] {
+        assert_eq!(at(&encoded, RowNumber::from(10)), NULL_WORD);
+        let mut buf = Vec::new();
+        append(&encoded, RowCount::from(6), &mut buf);
+        assert_eq!(buf.len(), 6);
+        assert_eq!(buf[4], NULL_WORD);
+        assert_eq!(buf[5], NULL_WORD);
+    }
+    assert_eq!(
+        packed.cell(RowNumber::from(10), ColumnNumber::from(0)),
+        NULL_WORD
+    );
+    assert_eq!(
+        packed.cell(RowNumber::from(10), ColumnNumber::from(1)),
+        NULL_WORD
     );
 }

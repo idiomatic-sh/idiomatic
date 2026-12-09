@@ -270,3 +270,29 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
     assert_eq!(empty_remapped.home(), HomeFile(0));
     assert_eq!(empty_remapped.rows(), RowCount::from(0));
 }
+
+#[test]
+fn renumber_maps_out_of_range_node_file_to_null() {
+    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[("node", CellKind::Node)]);
+    let prepared = store.prepare(&shape);
+    let mut writer = store.write(&prepared, RowCount::from(2));
+    writer.row(&[test_node(0, 11)]);
+    writer.row(&[test_node(99, 22)]);
+    let table = writer.finish();
+    let packed = match store.pack(&table, CellWord::from(0_u64), [PackedColumn::Original]) {
+        Ok(block) => block,
+        Err(error) => panic!("pack failed: {error:?}"),
+    };
+    let file_map = [Half::from(7)];
+    let remapped = store.renumber(packed, FileRenumbering(&file_map), WordRenumbering(&[]));
+    assert_eq!(
+        remapped.cell(RowNumber::from(0), ColumnNumber::from(0)),
+        test_node(7, 11)
+    );
+    assert_eq!(
+        remapped.cell(RowNumber::from(1), ColumnNumber::from(0)),
+        NULL_WORD
+    );
+}

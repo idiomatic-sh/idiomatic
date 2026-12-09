@@ -1,14 +1,14 @@
 //! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
 
 use super::service::{open_filler, validate_fill};
-use crate::column_pool::service::ColumnPoolService;
+use crate::column_pool::service::{ColumnPoolService, clear_thread_pool, current_pooled_cells};
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, RowNumber, StoreFactory as _, StoredRead as _,
-    TableError, TableFill as _, Tables as _, WorkerShare,
+    CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoreFactory as _,
+    StoredRead as _, TableError, TableFill, TableWrite, Tables as _, WorkerShare,
 };
 use std::rc::Rc;
 
@@ -39,18 +39,10 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     store.release(first_table);
     assert_eq!(prepared.spare().borrow().len(), 2);
 
-    // 2. A malformed fill refused by `filled` drops its own submitted columns and leaves the
-    //    earlier reclaimed spare intact for the next file.
+    // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
+    //    returns its unused available spares back to `prepared.spare`.
     let room = Rc::new(WorkerRoom::default());
     let mut bad_fill = open_filler::<ColumnPoolService<Off>, Off>(&prepared, &Off);
-    // Do NOT take from spare; submit mismatched fresh columns (simulating an aborted visit).
-    let saved_after_open = bad_fill.take();
-    let saved_after_open_2 = bad_fill.take();
-    // Return them directly to simulate a fresh bad fill while spare already holds reclaimed buffers.
-    prepared
-        .spare()
-        .borrow_mut()
-        .extend([saved_after_open, saved_after_open_2]);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = validate_fill(bad_fill, &pool, &Off, &room);
     assert_eq!(
@@ -83,4 +75,58 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
             .cell(RowNumber::from(0), ColumnNumber::from(1)),
         CellWord::from(8_u64)
     );
+}
+
+#[test]
+fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+    let stores = Stores::new(pool.clone(), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    // Prewarm pool with two 64-word buffers and verify write -> take -> column keeps them intact.
+    let mut first = store.write(&prepared, RowCount::from(64));
+    let mut c0 = TableFill::take(&mut first);
+    let mut c1 = TableFill::take(&mut first);
+    assert!(c0.capacity() >= 64);
+    assert!(c1.capacity() >= 64);
+    let ptr0 = c0.as_ptr();
+    let ptr1 = c1.as_ptr();
+    c0.push(CellWord::from(10_u64));
+    c1.push(CellWord::from(20_u64));
+    TableFill::column(&mut first, c0);
+    TableFill::column(&mut first, c1);
+    let table1 = first.finish();
+    assert_eq!(current_pooled_cells().0, 0);
+    store.release(table1);
+    assert!(current_pooled_cells().0 >= 128);
+
+    // Second write -> take -> column reuses the exact pooled buffers without allocating.
+    let mut second = store.write(&prepared, RowCount::from(64));
+    let mut r0 = TableFill::take(&mut second);
+    let mut r1 = TableFill::take(&mut second);
+    assert!(r0.as_ptr() == ptr0 || r0.as_ptr() == ptr1);
+    assert!(r1.as_ptr() == ptr0 || r1.as_ptr() == ptr1);
+    assert_ne!(r0.as_ptr(), r1.as_ptr());
+    r0.push(CellWord::from(30_u64));
+    r1.push(CellWord::from(40_u64));
+    TableFill::column(&mut second, r0);
+    TableFill::column(&mut second, r1);
+    let table2 = second.finish();
+    assert_eq!(
+        store
+            .read(&table2)
+            .cell(RowNumber::from(0), ColumnNumber::from(1)),
+        CellWord::from(40_u64)
+    );
+    store.release(table2);
+
+    // Displacing a pre-acquired slot with a fresh Vec returns the displaced buffer to the pool.
+    let mut third = store.write(&prepared, RowCount::from(64));
+    let pooled_before = current_pooled_cells().0;
+    TableWrite::column(&mut third, vec![CellWord::from(1_u64)]);
+    assert!(current_pooled_cells().0 >= pooled_before + 64);
+    drop(third);
 }

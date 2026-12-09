@@ -197,10 +197,12 @@ where
     match matching_piece_indices(pop, column, key) {
         PieceSelection::All => {
             for (piece_idx, piece) in pop.pieces.iter().enumerate() {
-                let base = offsets.get(piece_idx).copied().map_or(0, u32::from);
+                let Some(base) = offsets.get(piece_idx).copied().map(u32::from) else {
+                    continue;
+                };
                 let result = find_in_piece(piece, column, key, instruments, |local_row| {
-                    let global = base.wrapping_add(u32::from(local_row));
-                    hit(RowNumber::from(global))
+                    base.checked_add(u32::from(local_row))
+                        .map_or(RowHit::Miss, |global| hit(RowNumber::from(global)))
                 });
                 if result == RowHit::Hit {
                     return RowHit::Hit;
@@ -208,11 +210,12 @@ where
             }
         }
         PieceSelection::One(piece_idx) => {
-            if let Some(piece) = pop.pieces.get(piece_idx.0) {
-                let base = offsets.get(piece_idx.0).copied().map_or(0, u32::from);
+            if let Some(piece) = pop.pieces.get(piece_idx.0)
+                && let Some(base) = offsets.get(piece_idx.0).copied().map(u32::from)
+            {
                 let result = find_in_piece(piece, column, key, instruments, |local_row| {
-                    let global = base.wrapping_add(u32::from(local_row));
-                    hit(RowNumber::from(global))
+                    base.checked_add(u32::from(local_row))
+                        .map_or(RowHit::Miss, |global| hit(RowNumber::from(global)))
                 });
                 if result == RowHit::Hit {
                     return RowHit::Hit;
@@ -221,11 +224,12 @@ where
         }
         PieceSelection::Slice(indices) => {
             for &piece_idx in indices {
-                if let Some(piece) = pop.pieces.get(piece_idx.0) {
-                    let base = offsets.get(piece_idx.0).copied().map_or(0, u32::from);
+                if let Some(piece) = pop.pieces.get(piece_idx.0)
+                    && let Some(base) = offsets.get(piece_idx.0).copied().map(u32::from)
+                {
                     let result = find_in_piece(piece, column, key, instruments, |local_row| {
-                        let global = base.wrapping_add(u32::from(local_row));
-                        hit(RowNumber::from(global))
+                        base.checked_add(u32::from(local_row))
+                            .map_or(RowHit::Miss, |global| hit(RowNumber::from(global)))
                     });
                     if result == RowHit::Hit {
                         return RowHit::Hit;
@@ -305,7 +309,6 @@ pub(crate) fn same_population(left: &Population, right: &Population) -> Populati
     }
     if left.rows != right.rows
         || left.original_schema != right.original_schema
-        || left.shape != right.shape
         || left.pieces.len() != right.pieces.len()
     {
         return PopulationEquality::Different;
@@ -361,7 +364,7 @@ fn piece_offsets(pop: &Population) -> &[RowNumber] {
             .map(|piece| {
                 let offset = RowNumber::from(cursor);
                 let piece_len = u32::try_from(usize::from(piece.rows)).unwrap_or(u32::MAX);
-                cursor = cursor.wrapping_add(piece_len);
+                cursor = cursor.saturating_add(piece_len);
                 offset
             })
             .collect()

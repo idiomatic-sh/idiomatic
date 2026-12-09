@@ -88,18 +88,15 @@ pub(crate) fn at(words: &Words, row: RowNumber) -> CellWord {
         Words::Sequence(base) => {
             CellWord::from(u64::from(*base).wrapping_add(u64::from(u32::from(row))))
         }
-        Words::Byte(base, deltas) => {
-            let delta = deltas.get(index).copied().unwrap_or_default();
+        Words::Byte(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
             CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
-        }
-        Words::Short(base, deltas) => {
-            let delta = deltas.get(index).copied().unwrap_or_default();
+        }),
+        Words::Short(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
             CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
-        }
-        Words::Int(base, deltas) => {
-            let delta = deltas.get(index).copied().unwrap_or_default();
+        }),
+        Words::Int(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
             CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
-        }
+        }),
         Words::Full(cells) => cells.get(index).copied().unwrap_or(NULL_WORD),
     }
 }
@@ -118,32 +115,42 @@ pub(crate) fn append(words: &Words, rows: RowCount, target: &mut Vec<CellWord>) 
         }
         Words::Byte(base, deltas) => {
             let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
             target.extend(
                 deltas
                     .iter()
-                    .take(count)
+                    .take(emitted)
                     .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
             );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
         }
         Words::Short(base, deltas) => {
             let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
             target.extend(
                 deltas
                     .iter()
-                    .take(count)
+                    .take(emitted)
                     .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
             );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
         }
         Words::Int(base, deltas) => {
             let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
             target.extend(
                 deltas
                     .iter()
-                    .take(count)
+                    .take(emitted)
                     .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
             );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
         }
-        Words::Full(cells) => target.extend_from_slice(cells.get(..count).unwrap_or(cells)),
+        Words::Full(cells) => {
+            let emitted = cells.len().min(count);
+            target.extend_from_slice(cells.get(..emitted).unwrap_or(cells));
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
+        }
     }
 }
 

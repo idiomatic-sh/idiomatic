@@ -126,7 +126,7 @@ fn words_wait_in_a_bucket_until_the_finish() {
 }
 
 #[test]
-fn a_worker_finished_on_its_own_holds_what_it_kept_and_reads_in_place() {
+fn a_worker_finished_on_its_own_holds_what_it_kept() {
     let mut store = open_store();
     let prepared = store.prepare(&pair_shape());
     let mut writer = store.write(&prepared, RowCount::from(3));
@@ -148,6 +148,28 @@ fn a_worker_finished_on_its_own_holds_what_it_kept_and_reads_in_place() {
     assert_eq!(packed.width(), Count::from(2));
     assert_eq!(packed.rows(), RowCount::from(3));
     assert_eq!(packed.kind(ColumnNumber::from(0)), CellKind::Number);
+}
+
+#[test]
+fn packed_words_come_back_as_the_words_kept() {
+    let mut store = open_store();
+    let prepared = store.prepare(&pair_shape());
+    let mut writer = store.write(&prepared, RowCount::from(3));
+    writer.row(&[CellWord::from(100_u64), CellWord::from(7_u64)]);
+    writer.row(&[CellWord::from(101_u64), CellWord::from(7_u64)]);
+    writer.row(&[CellWord::from(102_u64), CellWord::from(7_u64)]);
+    let table = writer.finish();
+    let packed = match store.pack(
+        &table,
+        CellWord::from(2_u64),
+        [
+            PackedColumn::Original,
+            PackedColumn::Constant(CellWord::from(7_u64)),
+        ],
+    ) {
+        Ok(block) => block,
+        Err(error) => panic!("pack failed: {error:?}"),
+    };
     for row in 0_u32..3 {
         assert_eq!(
             packed.cell(RowNumber::from(row), ColumnNumber::from(0)),

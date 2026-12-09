@@ -20,6 +20,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     let mut writer = WorkerWriter::from_parts(
         shape.clone(),
         Vec::new(),
+        RowCount::from(0),
         pool.clone(),
         Off,
         Rc::clone(&room),

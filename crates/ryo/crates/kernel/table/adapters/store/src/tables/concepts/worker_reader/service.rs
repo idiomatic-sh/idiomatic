@@ -11,7 +11,7 @@ use crate::tables::concepts::population::service::{
 };
 use crate::tables::concepts::worker_column::service as column_service;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
-use crate::tables::concepts::worker_room::service::find_in_piece;
+use crate::tables::concepts::worker_room::service::{find_in_piece, rows_of_piece};
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable, WorkerTableInner};
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
@@ -79,19 +79,13 @@ impl<'t, P: ColumnPool, I: Instruments> Iterator for WorkerPieces<'t, P, I> {
                 ..
             } => {
                 let current = usize::from(*index);
-                let piece = match *selection {
-                    PieceSelection::All => population.pieces.get(current)?,
-                    PieceSelection::One(piece_idx) => {
-                        if current != 0 {
-                            return None;
-                        }
-                        population.pieces.get(piece_idx.0)?
-                    }
-                    PieceSelection::Slice(indices) => {
-                        let &piece_idx = indices.get(current)?;
-                        population.pieces.get(piece_idx.0)?
-                    }
+                let piece_pos = match *selection {
+                    PieceSelection::All => current,
+                    PieceSelection::One(idx) if current == 0 => idx.0,
+                    PieceSelection::One(_) => return None,
+                    PieceSelection::Slice(indices) => indices.get(current)?.0,
                 };
+                let piece = population.pieces.get(piece_pos)?;
                 *index = Count::from(current.saturating_add(1));
                 Some(WorkerReader::from_source(ReaderSource::Piece {
                     block: piece,
@@ -108,28 +102,16 @@ impl<P: ColumnPool, I: Instruments> StoredRead for WorkerReader<'_, P, I> {
         match self.source() {
             ReaderSource::Empty => Count::from(0),
             ReaderSource::Piece { block, .. } => Count::from(columns(&block.shape).len()),
-            ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Owned(owned) => Count::from(columns(&owned.shape).len()),
-                TableStorage::Filled(filled) => Count::from(columns(&filled.shape).len()),
-                TableStorage::Population(pop) => Count::from(columns(&pop.shape).len()),
-            },
+            ReaderSource::Table(inner) => Count::from(columns(inner_shape(inner)).len()),
         }
     }
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let shape = match self.source() {
-            ReaderSource::Empty => return CellKind::Number,
-            ReaderSource::Piece { block, .. } => &block.shape,
-            ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Owned(owned) => &owned.shape,
-                TableStorage::Filled(filled) => &filled.shape,
-                TableStorage::Population(pop) => &pop.shape,
-            },
-        };
-        columns(shape)
-            .get(index)
-            .map_or(CellKind::Number, |decl| decl.kind)
+        match self.source() {
+            ReaderSource::Empty => CellKind::Number,
+            ReaderSource::Piece { block, .. } => shape_kind(&block.shape, column),
+            ReaderSource::Table(inner) => shape_kind(inner_shape(inner), column),
+        }
     }
 
     fn rows(&self) -> RowCount {
@@ -149,12 +131,40 @@ impl<P: ColumnPool, I: Instruments> StoredRead for WorkerReader<'_, P, I> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         match self.source() {
             ReaderSource::Empty => NULL_WORD,
-            ReaderSource::Piece { block, .. } => block
-                .columns
-                .get(col_idx)
-                .map_or(NULL_WORD, |words| words_service::at(words, row)),
+            ReaderSource::Piece { block, .. } => {
+                if usize::try_from(u32::from(row)).is_ok_and(|idx| idx < usize::from(block.rows)) {
+                    block
+                        .columns
+                        .get(col_idx)
+                        .map_or(NULL_WORD, |words| words_service::at(words, row))
+                } else {
+                    NULL_WORD
+                }
+            }
             ReaderSource::Table(inner) => cell_of_inner(inner, row, column),
         }
+    }
+}
+
+/// Returns the declared `CellKind` at `column` of `shape`, defaulting to `CellKind::Number`.
+#[inline]
+fn shape_kind(shape: &ryo_table::Shape, column: ColumnNumber) -> CellKind {
+    let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+    columns(shape)
+        .get(index)
+        .map_or(CellKind::Number, |decl| decl.kind)
+}
+
+/// Borrows the declared `Shape` of a `WorkerTableInner`.
+#[inline]
+fn inner_shape<P, I>(inner: &WorkerTableInner<P, I>) -> &ryo_table::Shape
+where
+    P: ColumnPool,
+{
+    match &inner.storage {
+        TableStorage::Owned(owned) => &owned.shape,
+        TableStorage::Filled(filled) => &filled.shape,
+        TableStorage::Population(pop) => &pop.shape,
     }
 }
 
@@ -185,9 +195,7 @@ where
             let Some(col) = filled.columns.get(col_idx) else {
                 return NULL_WORD;
             };
-            let kind = columns(&filled.shape)
-                .get(col_idx)
-                .map_or(CellKind::Number, |decl| decl.kind);
+            let kind = shape_kind(&filled.shape, column);
             column_service::lent_cell(
                 &filled.cache,
                 column,
@@ -248,9 +256,7 @@ where
             let Some(col) = filled.columns.get(col_idx) else {
                 return column_service::wrap(ColumnCursor::Empty);
             };
-            let kind = columns(&filled.shape)
-                .get(col_idx)
-                .map_or(CellKind::Number, |decl| decl.kind);
+            let kind = shape_kind(&filled.shape, column);
             column_service::lent_column(
                 &filled.cache,
                 column,
@@ -299,7 +305,10 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         match self.source() {
-            ReaderSource::Empty | ReaderSource::Piece { .. } => MatchedRows(&[]),
+            ReaderSource::Empty => MatchedRows(&[]),
+            ReaderSource::Piece {
+                block, instruments, ..
+            } => rows_of_piece(block, column, key, instruments),
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Owned(owned) => owned_rows_of(owned, column, key, &inner.instruments),
                 TableStorage::Filled(filled) => {
@@ -311,16 +320,13 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
                         return MatchedRows(&[]);
                     };
                     let row_len = usize::from(full.rows);
-                    let Some(index) =
-                        get_or_build(&full.indexes, column, &inner.instruments, || {
-                            col.iter()
-                                .take(row_len)
-                                .map(|&word| IndexKey::from(u64::from(word)))
-                        })
-                    else {
-                        return MatchedRows(&[]);
+                    let iter = || {
+                        col.iter()
+                            .take(row_len)
+                            .map(|&word| IndexKey::from(u64::from(word)))
                     };
-                    rows_for(index, key)
+                    get_or_build(&full.indexes, column, &inner.instruments, iter)
+                        .map_or(MatchedRows(&[]), |index| rows_for(index, key))
                 }
             },
         }
@@ -358,18 +364,12 @@ impl StoredRead for RawFillReader<'_> {
     fn width(&self) -> Count {
         Count::from(columns(&self.filled.shape).len())
     }
-
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        columns(&self.filled.shape)
-            .get(index)
-            .map_or(CellKind::Number, |decl| decl.kind)
+        shape_kind(&self.filled.shape, column)
     }
-
     fn rows(&self) -> RowCount {
         self.filled.rows
     }
-
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
         let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
@@ -387,14 +387,11 @@ impl TableColumns for RawFillReader<'_> {
         = WorkerColumn<'c>
     where
         Self: 'c;
-
     fn column(&self, column: ColumnNumber) -> WorkerColumn<'_> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        self.filled
-            .columns
-            .get(col_idx)
-            .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
-                column_service::wrap(ColumnCursor::Numbers(col.as_slice()))
-            })
+        self.filled.columns.get(col_idx).map_or_else(
+            || column_service::wrap(ColumnCursor::Empty),
+            |col| column_service::wrap(ColumnCursor::Numbers(col.as_slice())),
+        )
     }
 }

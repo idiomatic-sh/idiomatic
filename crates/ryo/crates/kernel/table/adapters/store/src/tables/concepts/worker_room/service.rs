@@ -1,6 +1,8 @@
 //! Operations on `WorkerRoom` and `PieceBlock` postings.
 
-use super::types::{BlockAddr, EmptyPackEntry, PieceBlock, Posting, WorkerRoom};
+use super::types::{
+    BlockAddr, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, WorkerRoom,
+};
 use crate::tables::concepts::packed_table::service::{intern_shape, shape_hash};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
@@ -9,8 +11,8 @@ use crate::tables::constants::{NULL_WORD, ROWS_IN, ROWS_OUT};
 use crate::tables::types::StorePoint;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::columns;
-use ryo_table::{CellWord, ColumnNumber, Count, RowCount, RowHit, RowNumber, Shape};
-use std::cell::RefCell;
+use ryo_table::{CellWord, ColumnNumber, Count, MatchedRows, RowCount, RowHit, RowNumber, Shape};
+use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -45,7 +47,8 @@ pub(crate) fn piece_block(room: &WorkerRoom, packed: &PackedTable) -> Rc<PieceBl
         rows: packed.row_count(),
         home: packed.home(),
         columns: Arc::clone(packed.columns()),
-        postings: RefCell::default(),
+        postings: OnceCell::new(),
+        identity_rows: OnceCell::new(),
     });
     let _previous = blocks.insert(key, Rc::clone(&block));
     block
@@ -118,8 +121,91 @@ where
         Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {}
     }
 
-    let mut postings = block.postings.borrow_mut();
-    let posting = postings.entry(column).or_insert_with(|| {
+    let Some(posting) = get_or_init_posting(block, column, words, instruments) else {
+        return RowHit::Miss;
+    };
+    let range = posting_bounds(words, posting, block.rows, key);
+    for pos in usize::from(range.start)..usize::from(range.end) {
+        let row = posting_ordinal(posting, Count::from(pos), block.rows);
+        if hit(row) == RowHit::Hit {
+            return RowHit::Hit;
+        }
+    }
+    RowHit::Miss
+}
+
+/// Returns a borrowed slice of row ordinals matching `key` in `block`'s `column`.
+#[must_use = "discarding the matched rows drops the piece lookup result"]
+pub(crate) fn rows_of_piece<'a, I>(
+    block: &'a PieceBlock,
+    column: ColumnNumber,
+    key: CellWord,
+    instruments: &I,
+) -> MatchedRows<'a>
+where
+    I: Instruments,
+{
+    let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+    let Some(words) = block.columns.get(col) else {
+        return MatchedRows(&[]);
+    };
+    let row_len = usize::from(block.rows);
+    if row_len == 0 {
+        return MatchedRows(&[]);
+    }
+    match words.as_ref() {
+        Words::Constant(value) => {
+            if *value == key {
+                MatchedRows(identity_rows(block))
+            } else {
+                MatchedRows(&[])
+            }
+        }
+        Words::Sequence(first) => {
+            if let Some(delta) = u64::from(key).checked_sub(u64::from(*first))
+                && let Ok(offset) = usize::try_from(delta)
+                && offset < row_len
+            {
+                return MatchedRows(identity_rows(block).get(offset..=offset).unwrap_or(&[]));
+            }
+            MatchedRows(&[])
+        }
+        Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
+            let Some(posting) = get_or_init_posting(block, column, words, instruments) else {
+                return MatchedRows(&[]);
+            };
+            let range = posting_bounds(words, posting, block.rows, key);
+            let (lo, hi) = (usize::from(range.start), usize::from(range.end));
+            if lo >= hi {
+                return MatchedRows(&[]);
+            }
+            match posting {
+                Posting::Ordered => MatchedRows(identity_rows(block).get(lo..hi).unwrap_or(&[])),
+                Posting::Sorted(order) => MatchedRows(order.get(lo..hi).unwrap_or(&[])),
+            }
+        }
+    }
+}
+
+/// Lazily initializes and borrows the posting for `column` without holding any `RefCell`.
+fn get_or_init_posting<'a, I>(
+    block: &'a PieceBlock,
+    column: ColumnNumber,
+    words: &Words,
+    instruments: &I,
+) -> Option<&'a Posting>
+where
+    I: Instruments,
+{
+    let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+    let slots = block.postings.get_or_init(|| {
+        core::iter::repeat_with(OnceCell::new)
+            .take(block.columns.len())
+            .collect()
+    });
+    let slot = slots.get(col)?;
+    let row_len = usize::from(block.rows);
+    Some(slot.get_or_init(|| {
         let start = instruments.enter(StorePoint::PopulationPostings.into());
         let built = build_posting(words, block.rows);
         instruments.leave(
@@ -136,39 +222,65 @@ where
             ],
         );
         built
-    });
+    }))
+}
 
-    let ordinal_at = |position: Count| {
-        let pos = usize::from(position);
-        match &*posting {
-            Posting::Ordered => RowNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)),
-            Posting::Sorted(order) => order
-                .get(pos)
-                .copied()
-                .unwrap_or_else(|| RowNumber::from(u32::try_from(row_len).unwrap_or(u32::MAX))),
-        }
-    };
+/// Returns lazily initialized identity row ordinals `0..block.rows` for `rows_of_piece`.
+fn identity_rows(block: &PieceBlock) -> &[RowNumber] {
+    block.identity_rows.get_or_init(|| {
+        (0..usize::from(block.rows))
+            .map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)))
+            .collect()
+    })
+}
 
+/// Returns the row ordinal at `position` inside `posting`.
+#[inline]
+fn posting_ordinal(posting: &Posting, position: Count, rows: RowCount) -> RowNumber {
+    let pos = usize::from(position);
+    let row_len = usize::from(rows);
+    match posting {
+        Posting::Ordered => RowNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)),
+        Posting::Sorted(order) => order
+            .get(pos)
+            .copied()
+            .unwrap_or_else(|| RowNumber::from(u32::try_from(row_len).unwrap_or(u32::MAX))),
+    }
+}
+
+/// Binary-searches the half-open `[start, end)` range of `posting` entries matching `key`.
+fn posting_bounds(
+    words: &Words,
+    posting: &Posting,
+    rows: RowCount,
+    key: CellWord,
+) -> PiecePostingBounds {
+    let row_len = usize::from(rows);
     let (mut lo, mut hi) = (0_usize, row_len);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if words_service::at(words, ordinal_at(Count::from(mid))) < key {
+        let row = posting_ordinal(posting, Count::from(mid), rows);
+        if words_service::at(words, row) < key {
             lo = mid + 1;
         } else {
             hi = mid;
         }
     }
-
-    for pos in lo..row_len {
-        let row = ordinal_at(Count::from(pos));
-        if words_service::at(words, row) != key {
-            break;
-        }
-        if hit(row) == RowHit::Hit {
-            return RowHit::Hit;
+    let start = lo;
+    let (mut end_lo, mut end_hi) = (start, row_len);
+    while end_lo < end_hi {
+        let mid = end_lo + (end_hi - end_lo) / 2;
+        let row = posting_ordinal(posting, Count::from(mid), rows);
+        if words_service::at(words, row) <= key {
+            end_lo = mid + 1;
+        } else {
+            end_hi = mid;
         }
     }
-    RowHit::Miss
+    PiecePostingBounds {
+        start: Count::from(start),
+        end: Count::from(end_lo),
+    }
 }
 
 /// Builds a posting for one packed column (detecting already-ordered columns without allocating).

@@ -1,7 +1,7 @@
 //! Build 139's thread-local size-class column pool and worker share guard.
 
 use super::interface::ColumnPool;
-use super::types::{CellBudget, PoolColumns, SizeClass};
+use super::types::{CellBudget, PoolColumns, ShareEntry, ShareId, SizeClass};
 use crate::tables::constants::{
     CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, ROWS_IN, ROWS_OUT,
     UNKNOWN_ROOM_MAX_CLASS,
@@ -19,6 +19,8 @@ type PoolState = ([Vec<Vec<CellWord>>; CLASSES], usize);
 thread_local! {
     static POOL: RefCell<PoolState> = const { RefCell::new(([const { Vec::new() }; CLASSES], 0)) };
     static POOL_LIMIT: Cell<usize> = const { Cell::new(POOL_CELLS) };
+    static POOL_SHARES: RefCell<Vec<ShareEntry>> = const { RefCell::new(Vec::new()) };
+    static NEXT_SHARE_ID: Cell<u64> = const { Cell::new(1) };
     static COLS: RefCell<Vec<Vec<Vec<CellWord>>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -57,15 +59,22 @@ impl<I: Instruments> ColumnPoolService<I> {
 /// ```
 #[derive(Debug)]
 pub struct PoolShare {
-    /// Previous thread-local cell budget restored on drop.
-    previous: CellBudget,
+    /// Unique identifier of this active share entry on its thread so out-of-order drops restore cleanly.
+    share_id: ShareId,
     /// Marker preventing `PoolShare` from crossing threads.
     _not_send: PhantomData<Rc<()>>,
 }
 
 impl Drop for PoolShare {
     fn drop(&mut self) {
-        if let Ok(()) = POOL_LIMIT.try_with(|limit| limit.set(self.previous.0)) {}
+        let _restored = POOL_SHARES.try_with(|shares| {
+            let mut stack = shares.borrow_mut();
+            if let Some(pos) = stack.iter().rposition(|entry| entry.id == self.share_id) {
+                let _removed = stack.remove(pos);
+            }
+            let next_limit = stack.last().map_or(POOL_CELLS, |entry| entry.limit.0);
+            let _updated = POOL_LIMIT.try_with(|limit| limit.set(next_limit));
+        });
     }
 }
 
@@ -76,7 +85,18 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let workers = usize::from(share.0).max(1);
         let next_limit = POOL_CELLS / workers;
         let start = self.kit.enter(StorePoint::PoolShare.into());
-        let previous = CellBudget(POOL_LIMIT.with(|limit| limit.replace(next_limit)));
+        let share_id = ShareId(NEXT_SHARE_ID.with(|next| {
+            let current = next.get();
+            next.set(current.wrapping_add(1));
+            current
+        }));
+        POOL_SHARES.with(|shares| {
+            shares.borrow_mut().push(ShareEntry {
+                id: share_id,
+                limit: CellBudget(next_limit),
+            });
+        });
+        POOL_LIMIT.with(|limit| limit.set(next_limit));
         self.kit.leave(
             start,
             &[
@@ -91,7 +111,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             ],
         );
         PoolShare {
-            previous,
+            share_id,
             _not_send: PhantomData,
         }
     }
@@ -202,21 +222,38 @@ fn size_class(capacity: CellBudget) -> SizeClass {
     SizeClass(usize::try_from(shift).unwrap_or(0).min(CLASSES - 1))
 }
 
-/// Pops a fitting pooled column from its size-class range, or allocates one with exact room.
+/// Pops a fitting pooled column from its size-class range without undersized reallocation.
 fn take_column(state: &mut PoolState, room: RowCount) -> Vec<CellWord> {
     let requested = usize::from(room);
-    let (lo, hi) = if requested == 0 {
-        (0, UNKNOWN_ROOM_MAX_CLASS)
-    } else {
-        let bits = usize::BITS.saturating_sub((requested - 1).leading_zeros());
-        let class = usize::try_from(bits).unwrap_or(CLASSES - 1);
-        (
-            class.saturating_sub(1),
-            class.saturating_add(4).min(CLASSES - 1),
-        )
-    };
-    let end = hi.min(CLASSES - 1);
-    for class in lo..=end {
+    if requested == 0 {
+        let end = UNKNOWN_ROOM_MAX_CLASS.min(CLASSES - 1);
+        for class in 0..=end {
+            if let Some(bucket) = state.0.get_mut(class)
+                && let Some(column) = bucket.pop()
+            {
+                state.1 = state.1.saturating_sub(column.capacity());
+                return column;
+            }
+        }
+        return Vec::new();
+    }
+    let floor_class = size_class(CellBudget(requested)).0;
+    let ceil_bits = usize::BITS.saturating_sub((requested - 1).leading_zeros());
+    let ceil_class = usize::try_from(ceil_bits)
+        .unwrap_or(CLASSES - 1)
+        .min(CLASSES - 1);
+    if floor_class < ceil_class
+        && let Some(bucket) = state.0.get_mut(floor_class)
+        && bucket
+            .last()
+            .is_some_and(|column| column.capacity() >= requested)
+        && let Some(column) = bucket.pop()
+    {
+        state.1 = state.1.saturating_sub(column.capacity());
+        return column;
+    }
+    let end = ceil_class.saturating_add(4).min(CLASSES - 1);
+    for class in ceil_class..=end {
         if let Some(bucket) = state.0.get_mut(class)
             && let Some(mut column) = bucket.pop()
         {
@@ -267,4 +304,6 @@ pub(crate) fn clear_thread_pool() {
         *cells = 0;
     });
     COLS.with(|lists| lists.borrow_mut().clear());
+    POOL_SHARES.with(|shares| shares.borrow_mut().clear());
+    POOL_LIMIT.with(|limit| limit.set(POOL_CELLS));
 }

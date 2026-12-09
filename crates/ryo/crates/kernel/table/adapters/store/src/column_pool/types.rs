@@ -10,6 +10,19 @@ pub(crate) struct CellBudget(pub usize);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SizeClass(pub usize);
 
+/// Unique identifier for one active `PoolShare` on its thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShareId(pub u64);
+
+/// One active `PoolShare` entry recorded on its thread so out-of-order drops restore cleanly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShareEntry {
+    /// Identifier of the active share guard.
+    pub id: ShareId,
+    /// Pool cell limit installed by this share guard.
+    pub limit: CellBudget,
+}
+
 /// A table's list of columns, as the pool hands out and reclaims it.
 #[derive(Debug, Default)]
 pub struct PoolColumns(Vec<Vec<CellWord>>);

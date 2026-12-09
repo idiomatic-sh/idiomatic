@@ -3,14 +3,23 @@
 use crate::tables::concepts::packed_table::types::{HomeFile, SchemaHash, SchemaInterner};
 use crate::tables::concepts::packed_words::types::Words;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::{CellWord, ColumnNumber, IndexSpare, RowCount, RowNumber, Shape};
-use std::cell::RefCell;
+use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// Stable address key identifying one packed block's shared column slice on a worker store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlockAddr(pub usize);
+
+/// Half-open `[start, end)` range of matching entries inside one piece column posting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PiecePostingBounds {
+    /// Inclusive lower bound in the posting order.
+    pub start: Count,
+    /// Exclusive upper bound in the posting order.
+    pub end: Count,
+}
 
 /// Posting order cached lazily per column on a worker's `PieceBlock`.
 #[derive(Debug)]
@@ -32,8 +41,10 @@ pub(crate) struct PieceBlock {
     pub home: HomeFile,
     /// Shared compact per-column word storage.
     pub columns: Arc<[Arc<Words>]>,
-    /// Lazily built postings keyed by column number.
-    pub postings: RefCell<FxHashMap<ColumnNumber, Posting>>,
+    /// Lazily built per-column postings (`OnceCell` per column avoids holding any `RefCell` across callbacks).
+    pub postings: OnceCell<Box<[OnceCell<Posting>]>>,
+    /// Lazily built identity row ordinals (`0..rows`) for `rows_of` on constant, sequence, or ordered columns.
+    pub identity_rows: OnceCell<Box<[RowNumber]>>,
 }
 
 /// Reusable scratch buffers for `Tables::distinct`.

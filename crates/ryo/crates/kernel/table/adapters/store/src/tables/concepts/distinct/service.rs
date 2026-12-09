@@ -18,8 +18,8 @@ use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, Sh
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Deduplicates rows of `table` in input order, reusing `WorkerRoom::distinct` scratch.
-/// Returns `table` unchanged when every row is already distinct.
+/// Deduplicates rows of `table` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
+/// Returns `table` unchanged (zero heap allocations) when every row is already distinct.
 #[must_use = "discarding the deduplicated table drops its pooled columns"]
 pub(crate) fn distinct_table<P, I>(
     table: WorkerTable<P, I>,
@@ -34,96 +34,128 @@ where
     let Some(inner) = table.inner() else {
         return table;
     };
-    let (shape, rows, col_slices): (Shape, RowCount, Vec<Vec<CellWord>>) = match &inner.storage {
-        TableStorage::Owned(owned) => {
-            if usize::from(owned.rows) <= 1 {
-                return table;
-            }
-            let kept = compute_distinct_rows(&owned.columns, owned.rows, room);
-            if kept.len() == usize::from(owned.rows) {
-                return table;
-            }
-            return build_distinct_output(
-                &owned.shape,
-                &owned.columns,
-                &kept,
-                pool,
-                instruments,
-                room,
-            );
-        }
-        TableStorage::Filled(filled) => {
-            if usize::from(filled.rows) <= 1 {
-                return table;
-            }
-            let translated = materialize_filled(filled);
-            (filled.shape.clone(), filled.rows, translated)
-        }
+    let output = match &inner.storage {
+        TableStorage::Owned(owned) => distinct_columns(
+            &owned.shape,
+            Count::from(owned.columns.len()),
+            owned.rows,
+            pool,
+            instruments,
+            room,
+            |col, row| slice_cell_at(&owned.columns, col, row),
+        ),
+        TableStorage::Filled(filled) => distinct_columns(
+            &filled.shape,
+            Count::from(filled.columns.len()),
+            filled.rows,
+            pool,
+            instruments,
+            room,
+            |col, row| filled_cell_at(filled, col, row),
+        ),
         TableStorage::Population(pop) => {
             if usize::from(pop.rows) <= 1 {
                 return table;
             }
             let full = materialize(pop, room, instruments);
-            let kept = compute_distinct_rows(&full.columns, full.rows, room);
-            if kept.len() == usize::from(full.rows) {
-                return table;
-            }
-            return build_distinct_output(
+            distinct_columns(
                 &pop.shape,
-                &full.columns,
-                &kept,
+                Count::from(full.columns.len()),
+                full.rows,
                 pool,
                 instruments,
                 room,
-            );
+                |col, row| slice_cell_at(&full.columns, col, row),
+            )
         }
     };
-    let kept = compute_distinct_rows(&col_slices, rows, room);
-    if kept.len() == usize::from(rows) {
-        return table;
-    }
-    build_distinct_output(&shape, &col_slices, &kept, pool, instruments, room)
+    output.unwrap_or(table)
 }
 
-/// Computes distinct row ordinals in original source order using `room.distinct` scratch.
+/// Returns `Some(deduped)` when duplicates exist, or `None` when every row is already distinct.
+fn distinct_columns<P, I>(
+    shape: &Shape,
+    width: Count,
+    rows: RowCount,
+    pool: &P,
+    instruments: &I,
+    room: &Rc<WorkerRoom>,
+    cell: impl Fn(ColumnNumber, RowNumber) -> CellWord,
+) -> Option<WorkerTable<P, I>>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    if usize::from(rows) <= 1 {
+        return None;
+    }
+    let kept = compute_distinct_rows(width, rows, room, &cell);
+    let output = if kept.len() == usize::from(rows) {
+        None
+    } else {
+        Some(build_distinct_output(
+            shape,
+            width,
+            &kept,
+            pool,
+            instruments,
+            room,
+            cell,
+        ))
+    };
+    let mut returned = kept;
+    returned.clear();
+    room.distinct.borrow_mut().kept = returned;
+    output
+}
+
+/// Reads one cell from a columnar slice table, defaulting to `NULL_WORD` out of range.
+#[inline]
+fn slice_cell_at(columns: &[Vec<CellWord>], col: ColumnNumber, row: RowNumber) -> CellWord {
+    let col_idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+    let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+    columns
+        .get(col_idx)
+        .and_then(|cells| cells.get(row_idx))
+        .copied()
+        .unwrap_or(NULL_WORD)
+}
+
+/// Computes distinct row ordinals in original source order by moving `room.distinct.kept` without cloning.
 fn compute_distinct_rows(
-    cols: &[Vec<CellWord>],
+    width: Count,
     rows: RowCount,
     room: &WorkerRoom,
+    cell: impl Fn(ColumnNumber, RowNumber) -> CellWord,
 ) -> Vec<RowNumber> {
+    let col_len = usize::from(width);
     let row_len = usize::from(rows);
     let mut scratch = room.distinct.borrow_mut();
     scratch.kept.clear();
-    if cols.is_empty() {
+    if col_len == 0 {
         if row_len > 0 {
             scratch.kept.push(RowNumber::from(0));
         }
-        return scratch.kept.clone();
+        return core::mem::take(&mut scratch.kept);
     }
-    if cols.len() == 1 {
+    if col_len == 1 {
         scratch.seen.clear();
-        if let Some(first_col) = cols.first() {
-            for (row, &word) in first_col.iter().take(row_len).enumerate() {
-                if scratch.seen.insert(word) {
-                    scratch
-                        .kept
-                        .push(RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)));
-                }
+        for row in 0..row_len {
+            let row_num = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+            if scratch.seen.insert(cell(ColumnNumber::from(0), row_num)) {
+                scratch.kept.push(row_num);
             }
         }
-        return scratch.kept.clone();
+        return core::mem::take(&mut scratch.kept);
     }
     scratch.order.clear();
     scratch
         .order
         .extend((0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))));
     scratch.order.sort_unstable_by(|&left_row, &right_row| {
-        let idx_left = usize::try_from(u32::from(left_row)).unwrap_or(usize::MAX);
-        let idx_right = usize::try_from(u32::from(right_row)).unwrap_or(usize::MAX);
-        for col in cols {
-            let left = col.get(idx_left).copied().unwrap_or(NULL_WORD);
-            let right = col.get(idx_right).copied().unwrap_or(NULL_WORD);
-            match left.cmp(&right) {
+        for col in 0..col_len {
+            let col_num = ColumnNumber::from(u32::try_from(col).unwrap_or(u32::MAX));
+            match cell(col_num, left_row).cmp(&cell(col_num, right_row)) {
                 Ordering::Equal => {}
                 Ordering::Less => return Ordering::Less,
                 Ordering::Greater => return Ordering::Greater,
@@ -134,11 +166,11 @@ fn compute_distinct_rows(
     let mut prev: Option<RowNumber> = None;
     let order = core::mem::take(&mut scratch.order);
     for &row in &order {
-        let idx_row = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         let same = prev.is_some_and(|prior| {
-            let idx_prior = usize::try_from(u32::from(prior)).unwrap_or(usize::MAX);
-            cols.iter()
-                .all(|col| col.get(idx_prior).copied() == col.get(idx_row).copied())
+            (0..col_len).all(|col| {
+                let col_num = ColumnNumber::from(u32::try_from(col).unwrap_or(u32::MAX));
+                cell(col_num, prior) == cell(col_num, row)
+            })
         });
         if !same {
             scratch.kept.push(row);
@@ -147,17 +179,18 @@ fn compute_distinct_rows(
     }
     scratch.order = order;
     scratch.kept.sort_unstable();
-    scratch.kept.clone()
+    core::mem::take(&mut scratch.kept)
 }
 
 /// Copies the kept distinct row ordinals into a pooled output `WorkerTable`.
 fn build_distinct_output<P, I>(
     shape: &Shape,
-    source_cols: &[Vec<CellWord>],
+    source_width: Count,
     kept: &[RowNumber],
     pool: &P,
     instruments: &I,
     room: &Rc<WorkerRoom>,
+    cell: impl Fn(ColumnNumber, RowNumber) -> CellWord,
 ) -> WorkerTable<P, I>
 where
     P: ColumnPool,
@@ -170,11 +203,13 @@ where
         pool.take(out_rows, width, &mut out_cols);
     }
     let mut dst_cols = out_cols.into_vec();
-    for (src, dst) in source_cols.iter().zip(dst_cols.iter_mut()) {
-        dst.extend(kept.iter().map(|&row| {
-            let index = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-            src.get(index).copied().unwrap_or(NULL_WORD)
-        }));
+    for (col_idx, dst) in dst_cols
+        .iter_mut()
+        .enumerate()
+        .take(usize::from(source_width))
+    {
+        let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+        dst.extend(kept.iter().map(|&row| cell(col_num, row)));
     }
     from_owned(
         shape.clone(),
@@ -186,40 +221,27 @@ where
     )
 }
 
-/// Materializes a `FilledInner` into run-namespace columns for multi-column distinct.
-fn materialize_filled(filled: &FilledInner) -> Vec<Vec<CellWord>> {
-    let declared = columns(&filled.shape);
-    let row_len = usize::from(filled.rows);
-    filled
+/// Translates one cell of a `FilledInner` in place without allocating or copying columns.
+#[inline]
+fn filled_cell_at(filled: &FilledInner, col: ColumnNumber, row: RowNumber) -> CellWord {
+    let col_idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+    let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+    let Some(raw) = filled
         .columns
-        .iter()
-        .enumerate()
-        .map(|(col_idx, col)| {
-            let kind = declared
-                .get(col_idx)
-                .map_or(CellKind::Number, |decl| decl.kind);
-            match kind {
-                CellKind::Node => col
-                    .iter()
-                    .take(row_len)
-                    .copied()
-                    .map(translate_node)
-                    .collect(),
-                CellKind::Symbol => match filled.word_map.get() {
-                    Some(map) => col
-                        .iter()
-                        .take(row_len)
-                        .copied()
-                        .map(|word| run_word(map, word))
-                        .collect(),
-                    None => col.iter().take(row_len).copied().collect(),
-                },
-                CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                    col.iter().take(row_len).copied().collect()
-                }
-            }
-        })
-        .collect()
+        .get(col_idx)
+        .and_then(|cells| cells.get(row_idx))
+        .copied()
+    else {
+        return NULL_WORD;
+    };
+    let kind = columns(&filled.shape)
+        .get(col_idx)
+        .map_or(CellKind::Number, |decl| decl.kind);
+    match kind {
+        CellKind::Node => translate_node(raw),
+        CellKind::Symbol => filled.word_map.get().map_or(raw, |map| run_word(map, raw)),
+        CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+    }
 }
 
 /// Builds a sorted unique `DistinctKeys` iterator for `column` of `table`.
@@ -234,24 +256,17 @@ where
     I: Instruments,
 {
     let Some(inner) = table.inner() else {
-        return DistinctKeys::from_storage(DistinctKeysStorage::Inline {
-            word: NULL_WORD,
-            len: Count::from(0),
-        });
+        return empty_distinct_keys();
     };
     let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
     match &inner.storage {
-        TableStorage::Population(pop) if pop.pieces.len() == 1 => {
-            if let Some(piece) = pop.pieces.first()
-                && let Some(words) = piece.columns.get(col_idx)
-            {
-                return keys_from_packed_words(words, piece.rows, room);
-            }
-            DistinctKeys::from_storage(DistinctKeysStorage::Inline {
-                word: NULL_WORD,
-                len: Count::from(0),
-            })
-        }
+        TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
+            .pieces
+            .first()
+            .and_then(|piece| piece.columns.get(col_idx).map(|w| (w, piece.rows)))
+            .map_or_else(empty_distinct_keys, |(words, rows)| {
+                keys_from_packed_words(words, rows, room)
+            }),
         TableStorage::Owned(owned) => {
             let mut buf = take_key_scratch(room);
             let row_len = usize::from(owned.rows);
@@ -263,29 +278,13 @@ where
         TableStorage::Filled(filled) => {
             let mut buf = take_key_scratch(room);
             let row_len = usize::from(filled.rows);
-            if let Some(col) = filled.columns.get(col_idx) {
-                let kind = columns(&filled.shape)
-                    .get(col_idx)
-                    .map_or(CellKind::Number, |decl| decl.kind);
-                match kind {
-                    CellKind::Node => {
-                        buf.extend(col.iter().take(row_len).copied().map(translate_node));
-                    }
-                    CellKind::Symbol => match filled.word_map.get() {
-                        Some(map) => {
-                            buf.extend(
-                                col.iter()
-                                    .take(row_len)
-                                    .copied()
-                                    .map(|word| run_word(map, word)),
-                            );
-                        }
-                        None => buf.extend_from_slice(col.get(..row_len).unwrap_or(col)),
-                    },
-                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                        buf.extend_from_slice(col.get(..row_len).unwrap_or(col));
-                    }
-                }
+            buf.reserve(row_len);
+            for row in 0..row_len {
+                buf.push(filled_cell_at(
+                    filled,
+                    column,
+                    RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX)),
+                ));
             }
             finalize_sorted_keys(buf, room)
         }
@@ -302,14 +301,20 @@ where
     }
 }
 
+/// Returns an empty `DistinctKeys` iterator without allocating.
+#[inline]
+fn empty_distinct_keys() -> DistinctKeys {
+    DistinctKeys::from_storage(DistinctKeysStorage::Inline {
+        word: NULL_WORD,
+        len: Count::from(0),
+    })
+}
+
 /// Fast path for `DistinctKeys` over a single packed column (`Constant` / `Sequence` avoid sorting).
 fn keys_from_packed_words(words: &Words, rows: RowCount, room: &Rc<WorkerRoom>) -> DistinctKeys {
     let row_len = usize::from(rows);
     if row_len == 0 {
-        return DistinctKeys::from_storage(DistinctKeysStorage::Inline {
-            word: NULL_WORD,
-            len: Count::from(0),
-        });
+        return empty_distinct_keys();
     }
     match words {
         Words::Constant(value) => DistinctKeys::from_storage(DistinctKeysStorage::Inline {

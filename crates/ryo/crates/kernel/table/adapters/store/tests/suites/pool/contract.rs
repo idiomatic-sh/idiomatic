@@ -75,14 +75,29 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
             CellWord::from(400_u64)
         );
 
-        // 3. Explicit TableFill::take on WorkerWriter acquires its own column.
-        let mut explicit = store.write(&prep_one, RowCount::from(1));
-        let takes_before_explicit = pool.calls().takes;
-        let mut col = TableFill::take(&mut explicit);
-        assert_eq!(pool.calls().takes, takes_before_explicit + 1);
-        col.push(CellWord::from(5_u64));
-        TableFill::column(&mut explicit, col);
-        let explicit_table = explicit.finish();
+        // 3. Explicit TableFill::take on a write_prefix tail column acquires its own column from the pool,
+        //    while write -> TableFill::take -> TableFill::column reuses the pre-acquired slot without extra take.
+        let mut tail_writer = store.write_prefix(&prep_three, &src_reader);
+        tail_writer.append(&src_reader);
+        let takes_before_tail = pool.calls().takes;
+        let mut tail_col = TableFill::take(&mut tail_writer);
+        assert_eq!(pool.calls().takes, takes_before_tail + 1);
+        tail_col.extend_from_slice(&[CellWord::from(5_u64), CellWord::from(6_u64)]);
+        TableFill::column(&mut tail_writer, tail_col);
+        TableWrite::column(
+            &mut tail_writer,
+            vec![CellWord::from(7_u64), CellWord::from(8_u64)],
+        );
+        let tail_table = tail_writer.finish();
+
+        let mut reuse_writer = store.write(&prep_one, RowCount::from(4));
+        let takes_before_reuse = pool.calls().takes;
+        let mut reused_col = TableFill::take(&mut reuse_writer);
+        assert_eq!(pool.calls().takes, takes_before_reuse);
+        reused_col.push(CellWord::from(5_u64));
+        TableFill::column(&mut reuse_writer, reused_col);
+        let explicit_table = reuse_writer.finish();
+        store.release(tail_table);
 
         // 4. Empty 1-column source still opens source.width() == 1 column on write_prefix.
         let empty_src = store.write(&prep_one, RowCount::from(0)).finish();
