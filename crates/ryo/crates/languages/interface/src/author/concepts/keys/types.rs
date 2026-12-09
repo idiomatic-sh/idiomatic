@@ -56,16 +56,16 @@ impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
     }
 }
 
-impl<Class, Word> RetainedKeyIndex<Class, Word> {
-    /// Borrows the internal storage for read access inside the crate.
+impl<Class, Word> AsRef<RetainedKeyStorage<Class, Word>> for RetainedKeyIndex<Class, Word> {
     #[inline]
-    pub(crate) const fn storage(&self) -> &RetainedKeyStorage<Class, Word> {
+    fn as_ref(&self) -> &RetainedKeyStorage<Class, Word> {
         &self.0
     }
+}
 
-    /// Borrows the internal storage mutably inside the crate.
+impl<Class, Word> AsMut<RetainedKeyStorage<Class, Word>> for RetainedKeyIndex<Class, Word> {
     #[inline]
-    pub(crate) const fn storage_mut(&mut self) -> &mut RetainedKeyStorage<Class, Word> {
+    fn as_mut(&mut self) -> &mut RetainedKeyStorage<Class, Word> {
         &mut self.0
     }
 }

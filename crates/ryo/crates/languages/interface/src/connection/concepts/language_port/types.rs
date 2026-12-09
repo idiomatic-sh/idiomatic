@@ -8,20 +8,13 @@ use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ManifestFile;
 use ryo_relations::{LanguageName, Relation};
 
-/// Four little-endian bytes encoding a 32-bit language index.
-type LeWordBytes = [u8; 4];
-
 /// Zero-based index of a linked language in `LanguagePort::connections()` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LanguageNumber(u32);
 
-impl LanguageNumber {
-    /// Constructs a `LanguageNumber` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded language number drops the index"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a `u32` as a `LanguageNumber` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_language_number(value: u32) -> LanguageNumber {
+    LanguageNumber(value)
 }
 
 impl From<u32> for LanguageNumber {
@@ -112,28 +105,7 @@ pub struct ProjectAnswer {
 #[derive(Debug)]
 pub(crate) struct LanguageLinkedAdapter<I> {
     /// Ordered linked languages.
-    languages: Languages,
+    pub languages: Languages,
     /// Measuring adapter injected by the edge.
-    instruments: I,
-}
-
-/// Constructs a `LanguageLinkedAdapter` from its linked languages and instruments kit.
-pub(super) const fn make_adapter<I>(
-    languages: Languages,
-    instruments: I,
-) -> LanguageLinkedAdapter<I> {
-    LanguageLinkedAdapter {
-        languages,
-        instruments,
-    }
-}
-
-/// Borrows the linked languages held by `adapter`.
-pub(super) const fn adapter_languages<I>(adapter: &LanguageLinkedAdapter<I>) -> &Languages {
-    &adapter.languages
-}
-
-/// Borrows the measuring instruments held by `adapter`.
-pub(super) const fn adapter_instruments<I>(adapter: &LanguageLinkedAdapter<I>) -> &I {
-    &adapter.instruments
+    pub instruments: I,
 }

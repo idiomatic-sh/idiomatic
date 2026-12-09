@@ -40,6 +40,6 @@ pub(crate) fn add_flow_member(builder: &mut TableBuilder<'_>, member: FlowMember
 
 /// Borrows the control-flow graph recorded on `elements`.
 #[must_use = "discarding the flow graph drops the borrowed control-flow view"]
-pub(crate) const fn flow_of(elements: &Elements) -> &FlowGraph {
+pub(crate) fn flow_of(elements: &Elements) -> &FlowGraph {
     &elements.inner().engine.flow
 }

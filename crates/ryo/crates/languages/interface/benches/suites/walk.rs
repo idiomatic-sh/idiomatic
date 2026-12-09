@@ -4,6 +4,7 @@
 use super::author::{
     FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
 };
+use crate::store_table::{PreparedShape, Store, catalog_shape, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -11,24 +12,21 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, CellKind, Cells as _, CellsService, ColumnNumber,
-    ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree,
-    FileTreeWriter, FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
-    LanguageNaming, NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
-    Position, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
-    RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
-    TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _,
-    TypedReader as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    AbsenceCause, ByteSlice, ByteSpan, Bytes, Cells as _, CellsService, ColumnNumber, ColumnSet,
+    Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode, DiagnosticMetadata,
+    DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest, FileCompleteness, FileFacts,
+    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
+    Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits, LanguageNaming, NO_FIELD,
+    NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk,
+    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, Position, ProjectSearchScope,
+    ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, Rows,
+    SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
+    TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _, TypedReader as _,
+    UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, PreparedShape, Store, Stores};
 use ryo_symbols::Dictionary;
-use ryo_table::{
-    Count, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
-};
+use ryo_table::{Count, Shape, StoredRead as _, Tables as _};
 use ryo_tree::tree_write;
 use std::collections::HashMap;
 use std::hint::black_box;
@@ -323,34 +321,13 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    Shape::from(vec![
-        ShapeColumn {
-            name: "source".to_owned().into(),
-            kind: CellKind::Node,
-        },
-        ShapeColumn {
-            name: "target".to_owned().into(),
-            kind: CellKind::Node,
-        },
-        ShapeColumn {
-            name: "link_kind".to_owned().into(),
-            kind: CellKind::Symbol,
-        },
-        ShapeColumn {
-            name: "file".to_owned().into(),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: "span".to_owned().into(),
-            kind: CellKind::Span,
-        },
-    ])
+    catalog_shape(Relation::TokenLink)
 }
 
-/// `NumberedConsumer` filling `Relation::TokenLink` into a pooled `ryo_store` `WorkerFiller`.
+/// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
 struct StoreWalkConsumer<'s> {
-    /// Pooled worker store accepting `WorkerFiller` columns.
-    store: &'s mut Store<ColumnPoolService<Off>, Off>,
+    /// Pooled worker store accepting filled columns.
+    store: &'s mut Store<Off>,
     /// Prepared 5-column `token-link` shape.
     shape: &'s PreparedShape,
     /// Demand passed to `FactSource::fill`.
@@ -397,7 +374,7 @@ pub(crate) struct WalkObserved {
     elements: u64,
     /// Total non-`NO_SYMBOL` token words interned by `NumberedWalk`.
     token_words: u64,
-    /// Total `token-link` rows filled into `ryo_store` during single-parse visits.
+    /// Total `token-link` rows filled into the local pooled table mock during single-parse visits.
     filled_rows: u64,
 }
 
@@ -465,8 +442,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         std::thread::scope(|scope| {
             scope
                 .spawn(move || {
-                    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-                    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+                    let mut store = open_worker(Off);
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);
@@ -604,7 +580,7 @@ fn synthetic_walk_file(idx: u32) -> FixtureFile {
 }
 
 /// Divan growth workload timing `NumberedWalk` single-parse visits across `count` files
-/// into reused `FileTree`, `Symbols`, and pooled `ryo_store` `WorkerFiller`.
+/// into reused `FileTree`, `Symbols`, and local pooled mock `TableFill`.
 pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let file_count = usize::try_from(count).unwrap_or(usize::MAX);
     let mut files_map = HashMap::with_capacity(file_count);
@@ -623,8 +599,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     ) else {
         return;
     };
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(Off);
     let shape = store.prepare(&token_link_shape());
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);

@@ -1,13 +1,45 @@
 //! Stateless service implementing `Trees` lossless event writing and UTF-8 slicing.
 
 use super::interface::Trees;
-use super::types::{Lossless, ReadableText};
+use super::types::{Lossless, LosslessState, ReadableText};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::TableBuilder;
 use crate::author::types::ByteSlice;
 use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
+
+impl<'b, 'w> Lossless<'b, 'w> {
+    /// Creates a `Lossless` cursor starting at byte offset `start`.
+    #[inline]
+    pub(super) fn new(builder: &'b mut TableBuilder<'w>, start: Offset) -> Self {
+        Self::from(LosslessState {
+            builder,
+            end: start,
+        })
+    }
+
+    /// Returns the exclusive ending offset reached so far.
+    #[inline]
+    pub(super) fn end(&self) -> Offset {
+        let state: &LosslessState<'b, 'w> = self.as_ref();
+        state.end
+    }
+
+    /// Updates the exclusive ending offset reached so far.
+    #[inline]
+    pub(super) fn set_end(&mut self, end: Offset) {
+        let state: &mut LosslessState<'b, 'w> = self.as_mut();
+        state.end = end;
+    }
+
+    /// Borrows the underlying `TableBuilder` mutably.
+    #[inline]
+    pub(super) fn builder_mut(&mut self) -> &mut TableBuilder<'w> {
+        let state: &mut LosslessState<'b, 'w> = self.as_mut();
+        state.builder
+    }
+}
 
 /// Stateless unit service for `Trees` operations.
 #[derive(Clone, Copy, Debug, Default)]

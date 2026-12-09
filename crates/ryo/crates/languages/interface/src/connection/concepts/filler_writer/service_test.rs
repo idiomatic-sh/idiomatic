@@ -1,17 +1,17 @@
-//! Unit tests for `FillerWriter` and `run_fill` backed by `ryo_store`.
+//! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 
 use super::service::run_fill;
 use super::types::FillRunner;
+use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
 use ryo_relations::syntax_error::{SyntaxError, SyntaxErrorRow};
 use ryo_relations::{
     AbsenceCause, Cells as _, CellsService, FileId, Missing, ReportText, RowKind, Rows, Symbol,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnNumber, Count, Offset, RowNumber, Shape, ShapeColumn,
-    StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
+    ByteSpan, CellKind, CellWord, ColumnNumber, Offset, RowNumber, Shape, ShapeColumn,
+    StoredRead as _, Tables as _,
 };
 use ryo_tree::ChildOrdinal;
 use std::sync::Arc;
@@ -154,8 +154,7 @@ impl FillRunner<SyntaxError> for FillCase {
 #[test]
 fn filler_writer_preserves_columns_and_partials() {
     let probe = FillProbe::default();
-    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
@@ -209,8 +208,7 @@ fn filler_writer_preserves_columns_and_partials() {
 #[test]
 fn absent_fill_leaves_table_fill_untouched() {
     let probe = FillProbe::default();
-    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
@@ -227,8 +225,7 @@ fn absent_fill_leaves_table_fill_untouched() {
 #[test]
 fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let probe = FillProbe::default();
-    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(probe);
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 

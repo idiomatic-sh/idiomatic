@@ -20,34 +20,27 @@ pub(crate) enum ChildCursorState {
     Exhausted,
 }
 
-/// Direct children of one parent element in order, skipping each child's subtree.
+/// Internal cursor state backing `Children`.
 #[derive(Clone, Debug)]
-pub struct Children<'a> {
+pub(super) struct ChildrenState<'a> {
     /// Element table being traversed.
-    elements: &'a Elements,
+    pub elements: &'a Elements,
     /// Next candidate child position.
-    next: Position,
+    pub next: Position,
     /// Inclusive last position inside the parent's subtree.
-    last: Position,
+    pub last: Position,
     /// Whether iteration has already terminated (prevents `u32::MAX` wraparound).
-    state: ChildCursorState,
+    pub state: ChildCursorState,
 }
 
-impl<'a> Children<'a> {
-    /// Constructs a direct-child iterator over `[next, last]` in `elements`.
+/// Direct children of one parent element in order, skipping each child's subtree.
+#[derive(Clone, Debug)]
+pub struct Children<'a>(ChildrenState<'a>);
+
+impl<'a> From<ChildrenState<'a>> for Children<'a> {
     #[inline]
-    pub(crate) const fn new(
-        elements: &'a Elements,
-        next: Position,
-        last: Position,
-        state: ChildCursorState,
-    ) -> Self {
-        Self {
-            elements,
-            next,
-            last,
-            state,
-        }
+    fn from(state: ChildrenState<'a>) -> Self {
+        Self(state)
     }
 }
 
@@ -55,19 +48,19 @@ impl Iterator for Children<'_> {
     type Item = Position;
 
     fn next(&mut self) -> Option<Position> {
-        if self.state == ChildCursorState::Exhausted || self.next > self.last {
-            self.state = ChildCursorState::Exhausted;
+        if self.0.state == ChildCursorState::Exhausted || self.0.next > self.0.last {
+            self.0.state = ChildCursorState::Exhausted;
             return None;
         }
-        let child = self.next;
+        let child = self.0.next;
         let Ok(slot) = usize::try_from(u32::from(child)) else {
             return None;
         };
-        let size = *self.elements.inner().size.values.get(slot)?;
+        let size = *self.0.elements.inner().size.values.get(slot)?;
         let step = u32::from(size).checked_add(1_u32);
         match step.and_then(|delta| u32::from(child).checked_add(delta)) {
-            Some(following) => self.next = Position::from(following),
-            None => self.state = ChildCursorState::Exhausted,
+            Some(following) => self.0.next = Position::from(following),
+            None => self.0.state = ChildCursorState::Exhausted,
         }
         Some(child)
     }
@@ -86,16 +79,16 @@ pub enum FirstToken {
 #[derive(Debug, Default)]
 pub struct Elements(ElementsInner);
 
-impl Elements {
-    /// Borrows the internal columns and engine state for crate reads.
+impl AsRef<ElementsInner> for Elements {
     #[inline]
-    pub(crate) const fn inner(&self) -> &ElementsInner {
+    fn as_ref(&self) -> &ElementsInner {
         &self.0
     }
+}
 
-    /// Borrows the internal columns and engine state mutably for crate writes.
+impl AsMut<ElementsInner> for Elements {
     #[inline]
-    pub(crate) const fn inner_mut(&mut self) -> &mut ElementsInner {
+    fn as_mut(&mut self) -> &mut ElementsInner {
         &mut self.0
     }
 }
@@ -104,16 +97,16 @@ impl Elements {
 #[derive(Debug)]
 pub struct TableBuilder<'a>(BuilderEngine<'a>);
 
-impl<'a> TableBuilder<'a> {
-    /// Wraps a `BuilderEngine` inside an opaque `TableBuilder`.
+impl<'a> From<BuilderEngine<'a>> for TableBuilder<'a> {
     #[inline]
-    pub(crate) const fn from_engine(engine: BuilderEngine<'a>) -> Self {
+    fn from(engine: BuilderEngine<'a>) -> Self {
         Self(engine)
     }
+}
 
-    /// Borrows the underlying `BuilderEngine` mutably inside the crate.
+impl<'a> AsMut<BuilderEngine<'a>> for TableBuilder<'a> {
     #[inline]
-    pub(crate) const fn engine_mut(&mut self) -> &mut BuilderEngine<'a> {
+    fn as_mut(&mut self) -> &mut BuilderEngine<'a> {
         &mut self.0
     }
 }
@@ -144,14 +137,6 @@ impl<T> Default for Numbers<T> {
             values: Vec::new(),
             added: Count::from(0_usize),
         }
-    }
-}
-
-impl<T> Numbers<T> {
-    /// Number of elements belonging to the file's own tree (excluding trailing adopted rows).
-    #[inline]
-    pub(crate) fn own_len(&self) -> Count {
-        Count::from(self.values.len().saturating_sub(usize::from(self.added)))
     }
 }
 
@@ -203,18 +188,6 @@ pub(crate) enum SourceOrder {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct KindSum(pub u64);
-
-/// Opaque per-file parser scratch kept for optional downstream consumers.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct LanguageScratch(pub Option<Box<dyn std::any::Any + Send>>);
-
-#[cfg(test)]
-impl std::fmt::Debug for LanguageScratch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Scratch")
-    }
-}
 
 /// Scalar property or decoded token value recorded for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,9 +243,6 @@ pub(crate) struct ElementsEngine {
     pub embedded: Vec<EmbeddedSource>,
     /// Active open-node stack during tree construction.
     pub open: Vec<OpenElement>,
-    /// Retained parser scratch (test-only).
-    #[cfg(test)]
-    pub retained: LanguageScratch,
     /// Control-flow graphs retained with the element table.
     pub flow: FlowGraph,
     /// Auxiliary language-private note bytes.
@@ -323,22 +293,7 @@ pub(crate) struct BuilderEngine<'a> {
 /// Completion handle for finishing an element table in private completion tests.
 #[cfg(test)]
 #[derive(Debug)]
-pub(crate) struct ElementCompletion<'a>(CompletionEngine<'a>);
-
-#[cfg(test)]
-impl<'a> ElementCompletion<'a> {
-    /// Wraps a `CompletionEngine` inside an `ElementCompletion`.
-    #[inline]
-    pub(crate) const fn from_engine(engine: CompletionEngine<'a>) -> Self {
-        Self(engine)
-    }
-
-    /// Borrows the underlying `CompletionEngine` mutably.
-    #[inline]
-    pub(crate) const fn engine_mut(&mut self) -> &mut CompletionEngine<'a> {
-        &mut self.0
-    }
-}
+pub(crate) struct ElementCompletion<'a>(pub CompletionEngine<'a>);
 
 /// Internal state held by `ElementCompletion`.
 #[cfg(test)]

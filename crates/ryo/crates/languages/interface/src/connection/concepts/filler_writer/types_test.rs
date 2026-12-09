@@ -1,13 +1,14 @@
-//! Unit tests for `FillerWriter` storage helpers.
+//! Unit tests for `FillerWriter` storage fields.
 
-use super::types::{PartialState, create_writer, partial_state, push_words, record_partial};
+use super::types::FillerWriter;
 use crate::connection::types::{FillerSentence, PartialRows};
+use core::marker::PhantomData;
 use ryo_relations::Missing;
 use ryo_relations::syntax_error::SyntaxError;
 use ryo_table::CellWord;
 
 #[test]
-fn filler_writer_helpers_forward_words_and_keep_first_partial() {
+fn filler_writer_storage_forwards_words_and_records_partial() {
     let mut seen = Vec::new();
     let mut partial = None;
     {
@@ -19,37 +20,25 @@ fn filler_writer_helpers_forward_words_and_keep_first_partial() {
                     .collect::<Vec<_>>(),
             );
         };
-        let mut writer = create_writer::<SyntaxError, _>(&mut push, &mut partial);
-        assert_eq!(
-            partial_state(&writer),
-            PartialState::Empty,
+        let writer = FillerWriter::<SyntaxError, _> {
+            push: &mut push,
+            partial: &mut partial,
+            relation: PhantomData,
+        };
+        assert!(
+            writer.partial.is_none(),
             "fresh writer has no recorded partial evidence"
         );
-        push_words(&mut writer, &[CellWord::from(1_u64), CellWord::from(2_u64)]);
-        record_partial(
-            &mut writer,
-            PartialRows {
-                cause: FillerSentence::from("first".to_owned()),
-                missing: Missing::Any,
-            },
-        );
-        assert_eq!(
-            partial_state(&writer),
-            PartialState::Recorded,
-            "partial_state reports Recorded immediately after first partial"
-        );
-        record_partial(
-            &mut writer,
-            PartialRows {
-                cause: FillerSentence::from("second".to_owned()),
-                missing: Missing::Any,
-            },
-        );
+        (writer.push)(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
+        *writer.partial = Some(PartialRows {
+            cause: FillerSentence::from("first".to_owned()),
+            missing: Missing::Any,
+        });
     }
     assert_eq!(
         seen,
         vec![vec![1_u64, 2_u64]],
-        "push_words forwards row words through the static closure"
+        "push forwards row words through the static closure"
     );
     assert_eq!(
         partial,
@@ -57,6 +46,6 @@ fn filler_writer_helpers_forward_words_and_keep_first_partial() {
             cause: FillerSentence::from("first".to_owned()),
             missing: Missing::Any,
         }),
-        "record_partial preserves first partial evidence"
+        "partial retains recorded evidence"
     );
 }

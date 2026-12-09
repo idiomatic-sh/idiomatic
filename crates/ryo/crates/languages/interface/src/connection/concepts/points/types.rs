@@ -1,18 +1,6 @@
 //! Measuring point identifiers and their stable `PointName` conversions.
 
-use super::constants::{
-    POINT_CONSUME, POINT_NAMED, POINT_NOTES, POINT_OPEN, POINT_OPEN_LAYER, POINT_PROJECT,
-    POINT_PROJECT_ENTRIES, POINT_PROJECT_FILE_ENTRIES, POINT_PROJECT_FILE_ROWS,
-    POINT_PROJECT_RESOLVE, POINT_TOKEN_WORDS, POINT_VOCABULARY, POINT_VOCABULARY_FREEZE,
-    POINT_WALK, POINT_WALK_CLEAR, POINT_WALK_WRITER, fill_point_name,
-};
-#[cfg(test)]
-use super::constants::{
-    POINT_PROJECT_CONTEXT, POINT_PROJECT_MANIFEST, POINT_PROJECT_SPREAD, POINT_WALK_FINISHED,
-    POINT_WALK_MODEL, POINT_WALK_RECOGNIZE, POINT_WALK_SYNTAX, POINT_WALK_TREE,
-    projection_point_name,
-};
-use instrumentation::PointName;
+use instrumentation::{PointName, point_literal};
 use ryo_relations::Relation;
 
 /// Stable measuring points entered by the language contract and services.
@@ -83,42 +71,68 @@ pub(crate) enum LanguagePoint {
 
 impl From<LanguagePoint> for PointName {
     fn from(point: LanguagePoint) -> Self {
+        macro_rules! relation_point_fns {
+            ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+                const fn fill_point_name(relation: Relation) -> PointName {
+                    match relation {
+                        $( $( Relation::$variant => const {
+                            point_literal(concat!("language.fill.", stringify!($module)).as_bytes())
+                        }, )* )*
+                    }
+                }
+                #[cfg(test)]
+                const fn projection_point_name(relation: Relation) -> PointName {
+                    match relation {
+                        $( $( Relation::$variant => const {
+                            point_literal(concat!("language.projection.", stringify!($module)).as_bytes())
+                        }, )* )*
+                    }
+                }
+            };
+        }
+        ryo_relations::each_relation!(relation_point_fns);
         match point {
-            LanguagePoint::Vocabulary => POINT_VOCABULARY,
-            LanguagePoint::VocabularyFreeze => POINT_VOCABULARY_FREEZE,
-            LanguagePoint::Open => POINT_OPEN,
-            LanguagePoint::OpenLayer => POINT_OPEN_LAYER,
-            LanguagePoint::Walk => POINT_WALK,
-            LanguagePoint::WalkClear => POINT_WALK_CLEAR,
-            LanguagePoint::WalkWriter => POINT_WALK_WRITER,
+            LanguagePoint::Vocabulary => const { point_literal(b"language.vocabulary") },
+            LanguagePoint::VocabularyFreeze => {
+                const { point_literal(b"language.vocabulary.freeze") }
+            }
+            LanguagePoint::Open => const { point_literal(b"language.open") },
+            LanguagePoint::OpenLayer => const { point_literal(b"language.open.layer") },
+            LanguagePoint::Walk => const { point_literal(b"language.walk") },
+            LanguagePoint::WalkClear => const { point_literal(b"language.walk.clear") },
+            LanguagePoint::WalkWriter => const { point_literal(b"language.walk.writer") },
             #[cfg(test)]
-            LanguagePoint::WalkSyntax => POINT_WALK_SYNTAX,
+            LanguagePoint::WalkSyntax => const { point_literal(b"language.walk.syntax") },
             #[cfg(test)]
-            LanguagePoint::WalkTree => POINT_WALK_TREE,
+            LanguagePoint::WalkTree => const { point_literal(b"language.walk.tree") },
             #[cfg(test)]
-            LanguagePoint::WalkModel => POINT_WALK_MODEL,
+            LanguagePoint::WalkModel => const { point_literal(b"language.walk.model") },
             #[cfg(test)]
-            LanguagePoint::WalkRecognize => POINT_WALK_RECOGNIZE,
+            LanguagePoint::WalkRecognize => const { point_literal(b"language.walk.recognize") },
             #[cfg(test)]
-            LanguagePoint::WalkFinished => POINT_WALK_FINISHED,
-            LanguagePoint::Consume => POINT_CONSUME,
-            LanguagePoint::TokenWords => POINT_TOKEN_WORDS,
-            LanguagePoint::Notes => POINT_NOTES,
+            LanguagePoint::WalkFinished => const { point_literal(b"language.walk.finished") },
+            LanguagePoint::Consume => const { point_literal(b"language.consume") },
+            LanguagePoint::TokenWords => const { point_literal(b"language.token_words") },
+            LanguagePoint::Notes => const { point_literal(b"language.notes") },
             LanguagePoint::Fill(relation) => fill_point_name(relation),
-            LanguagePoint::Named => POINT_NAMED,
+            LanguagePoint::Named => const { point_literal(b"language.named") },
             #[cfg(test)]
             LanguagePoint::Projection(relation) => projection_point_name(relation),
-            LanguagePoint::Project => POINT_PROJECT,
-            LanguagePoint::ProjectEntries => POINT_PROJECT_ENTRIES,
-            LanguagePoint::ProjectResolve => POINT_PROJECT_RESOLVE,
-            LanguagePoint::ProjectFileRows => POINT_PROJECT_FILE_ROWS,
-            LanguagePoint::ProjectFileEntries => POINT_PROJECT_FILE_ENTRIES,
+            LanguagePoint::Project => const { point_literal(b"language.project") },
+            LanguagePoint::ProjectEntries => const { point_literal(b"language.project_entries") },
+            LanguagePoint::ProjectResolve => const { point_literal(b"language.project.resolve") },
+            LanguagePoint::ProjectFileRows => {
+                const { point_literal(b"language.project.file_rows") }
+            }
+            LanguagePoint::ProjectFileEntries => {
+                const { point_literal(b"language.project.file_entries") }
+            }
             #[cfg(test)]
-            LanguagePoint::ProjectContext => POINT_PROJECT_CONTEXT,
+            LanguagePoint::ProjectContext => const { point_literal(b"language.project.context") },
             #[cfg(test)]
-            LanguagePoint::ProjectManifest => POINT_PROJECT_MANIFEST,
+            LanguagePoint::ProjectManifest => const { point_literal(b"language.project.manifest") },
             #[cfg(test)]
-            LanguagePoint::ProjectSpread => POINT_PROJECT_SPREAD,
+            LanguagePoint::ProjectSpread => const { point_literal(b"language.project.spread") },
         }
     }
 }

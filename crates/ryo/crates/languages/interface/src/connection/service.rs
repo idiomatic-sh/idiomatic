@@ -233,7 +233,7 @@ macro_rules! file_source_answers {
                 relation: Relation,
                 demand: &Demand,
                 words: &mut Dictionary,
-                out: &mut dyn TableFill,
+                out: &mut (impl TableFill + ?Sized),
             ) -> FillResult {
                 let file = &mut *self.file;
                 $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out); )* )*
@@ -258,6 +258,7 @@ macro_rules! file_source_answers {
                 relation: Relation,
                 demand: &Demand,
                 words: &mut Dictionary,
+                // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
                 out: &mut dyn TableFill,
             ) -> FactAnswer {
                 let point = PointName::from(LanguagePoint::Fill(relation));
@@ -285,6 +286,7 @@ macro_rules! file_source_answers {
             fn named(
                 &mut self,
                 request: NamedRequest<'_, '_>,
+                // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
                 out: &mut [&mut dyn TableFill],
             ) -> Vec<Result<FileRows, WalkError>> {
                 let point = PointName::from(LanguagePoint::Named);

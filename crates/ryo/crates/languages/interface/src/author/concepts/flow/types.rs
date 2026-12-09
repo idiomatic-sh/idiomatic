@@ -3,20 +3,13 @@
 use ryo_relations::Flag;
 use ryo_table::Position;
 
-/// Four little-endian bytes encoding a 32-bit flow ordinal.
-type FlowOrdinalBytes = [u8; 4];
-
 /// Zero-based basic-block number within a file's control-flow graphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockNumber(u32);
 
-impl BlockNumber {
-    /// Constructs a `BlockNumber` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded block number drops the handle"]
-    pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a raw `u32` as a `BlockNumber` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_block_number(value: u32) -> BlockNumber {
+    BlockNumber(value)
 }
 
 impl From<u32> for BlockNumber {
@@ -37,13 +30,9 @@ impl From<BlockNumber> for u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StepOrdinal(u32);
 
-impl StepOrdinal {
-    /// Constructs a `StepOrdinal` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded step ordinal drops the handle"]
-    pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a raw `u32` as a `StepOrdinal` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_step_ordinal(value: u32) -> StepOrdinal {
+    StepOrdinal(value)
 }
 
 impl From<u32> for StepOrdinal {
@@ -64,13 +53,9 @@ impl From<StepOrdinal> for u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EdgeOrdinal(u32);
 
-impl EdgeOrdinal {
-    /// Constructs an `EdgeOrdinal` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded edge ordinal drops the handle"]
-    pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a raw `u32` as an `EdgeOrdinal` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_edge_ordinal(value: u32) -> EdgeOrdinal {
+    EdgeOrdinal(value)
 }
 
 impl From<u32> for EdgeOrdinal {

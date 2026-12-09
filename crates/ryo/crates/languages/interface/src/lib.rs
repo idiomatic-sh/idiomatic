@@ -106,7 +106,9 @@ pub use walk::concepts::numbered::interface::LanguageRegistration;
 pub use walk::concepts::numbered::types::NumberedWalk;
 pub use walk::constants::UNAVAILABLE_CAPABILITY;
 
-pub use instrumentation::{CountName, Instruments, MeasurementCount, Off, OutcomeName, PointName};
+pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
+// ignore: idiomatic.arch/no-concrete-collaborator-in-core - outbound/language/api.txt mandates re-exporting instrumentation::Off so language adapters import ryo_language alone
+pub use instrumentation::Off;
 pub use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };

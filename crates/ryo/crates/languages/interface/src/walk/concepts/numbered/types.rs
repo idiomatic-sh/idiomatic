@@ -12,20 +12,48 @@ use ryo_relations::Symbol;
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::Count;
 
-/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
-pub struct NumberedWalk<W, I>
+/// Internal state wrapped by `NumberedWalk`.
+pub(super) struct NumberedWalkState<W, I>
 where
     W: WalkUseCase,
     I: Instruments,
 {
     /// Underlying language walk implementation.
-    walk: W,
+    pub walk: W,
     /// Static grammar field names captured once from `W::vocabulary()`.
-    fields: FieldNames,
+    pub fields: FieldNames,
     /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    base: FrozenDictionary,
+    pub base: FrozenDictionary,
     /// Measuring adapter injected at link time.
-    instruments: I,
+    pub instruments: I,
+}
+
+/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
+pub struct NumberedWalk<W, I>(NumberedWalkState<W, I>)
+where
+    W: WalkUseCase,
+    I: Instruments;
+
+impl<W, I> From<NumberedWalkState<W, I>> for NumberedWalk<W, I>
+where
+    W: WalkUseCase,
+    I: Instruments,
+{
+    #[inline]
+    fn from(state: NumberedWalkState<W, I>) -> Self {
+        Self(state)
+    }
+}
+
+impl<W, I> AsRef<NumberedWalkState<W, I>> for NumberedWalk<W, I>
+where
+    W: WalkUseCase,
+    I: Instruments,
+{
+    #[inline]
+    fn as_ref(&self) -> &NumberedWalkState<W, I> {
+        &self.0
+    }
 }
 
 impl<W, I> fmt::Debug for NumberedWalk<W, I>
@@ -90,59 +118,5 @@ where
 }
 
 /// Adapts an erased `FnMut` callback into a `NumberedConsumer` for `NumberedReader::visit`.
+// ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
 pub(super) struct ClosureConsumer<'c>(pub &'c mut dyn FnMut(NumberedFile<'_>, &mut Symbols));
-
-/// Constructs a `NumberedWalk` from its validated parts.
-pub(super) const fn make_numbered<W, I>(
-    walk: W,
-    fields: FieldNames,
-    base: FrozenDictionary,
-    instruments: I,
-) -> NumberedWalk<W, I>
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    NumberedWalk {
-        walk,
-        fields,
-        base,
-        instruments,
-    }
-}
-
-/// Borrows the underlying `WalkUseCase` from `numbered`.
-pub(super) const fn walk_ref<W, I>(numbered: &NumberedWalk<W, I>) -> &W
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    &numbered.walk
-}
-
-/// Borrows the static field names from `numbered`.
-pub(super) const fn fields_ref<W, I>(numbered: &NumberedWalk<W, I>) -> &FieldNames
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    &numbered.fields
-}
-
-/// Borrows the frozen base dictionary from `numbered`.
-pub(super) const fn base_ref<W, I>(numbered: &NumberedWalk<W, I>) -> &FrozenDictionary
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    &numbered.base
-}
-
-/// Borrows the injected instruments kit from `numbered`.
-pub(super) const fn instruments_ref<W, I>(numbered: &NumberedWalk<W, I>) -> &I
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    &numbered.instruments
-}

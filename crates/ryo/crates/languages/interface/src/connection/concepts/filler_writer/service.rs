@@ -1,10 +1,8 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
-use super::types::{
-    FillResult, FillRunner, FillerWriter, PartialState, create_writer, partial_state, push_words,
-    record_partial,
-};
+use super::types::{FillResult, FillRunner, FillerWriter};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
+use core::marker::PhantomData;
 use instrumentation::CountAmount;
 use ryo_relations::{CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows};
 use ryo_table::{CellWord, TableFill};
@@ -38,7 +36,11 @@ where
                 column.push(word);
             }
         };
-        let mut writer = create_writer::<R, _>(&mut push, &mut partial);
+        let mut writer = FillerWriter::<R, _> {
+            push: &mut push,
+            partial: &mut partial,
+            relation: PhantomData,
+        };
         run.call(&mut writer)
     };
     match outcome {
@@ -96,30 +98,24 @@ where
     #[inline]
     fn write(&mut self, row: R::Row) {
         let words = R::words(row);
-        push_words(self, words.as_ref());
+        (self.push)(words.as_ref());
     }
 
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        if partial_state(self) == PartialState::Empty {
-            record_partial(
-                self,
-                PartialRows {
-                    cause: FillerSentence::from(<&str>::from(report).to_owned()),
-                    missing,
-                },
-            );
+        if self.partial.is_none() {
+            *self.partial = Some(PartialRows {
+                cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                missing,
+            });
         }
     }
 
     fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        if partial_state(self) == PartialState::Empty {
-            record_partial(
-                self,
-                PartialRows {
-                    cause: FillerSentence::from(<&str>::from(report).to_owned()),
-                    missing,
-                },
-            );
+        if self.partial.is_none() {
+            *self.partial = Some(PartialRows {
+                cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                missing,
+            });
         }
     }
 }

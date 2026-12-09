@@ -6,16 +6,12 @@ use ryo_table::Count;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameStart(Count);
 
-impl NameStart {
-    /// Wraps a derived buffer length as a `NameStart`.
-    #[inline]
-    pub(super) const fn from_count(offset: Count) -> Self {
-        Self(offset)
-    }
+/// Wraps a `Count` offset into a `NameStart` for sibling `service.rs`.
+pub(super) const fn wrap_name_start(offset: Count) -> NameStart {
+    NameStart(offset)
+}
 
-    /// Extracts the underlying byte offset as a `Count`.
-    #[inline]
-    pub(super) const fn as_count(self) -> Count {
-        self.0
-    }
+/// Unwraps a `NameStart` into its underlying `Count` offset for sibling `service.rs`.
+pub(super) const fn unwrap_name_start(start: NameStart) -> Count {
+    start.0
 }

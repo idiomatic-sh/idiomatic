@@ -2,8 +2,8 @@
 
 use super::interface::Shapes;
 use super::types::{
-    KeyGrowth, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey,
-    ShapeStep,
+    KeyGrowth, PreparedShapes, ShapeCell, ShapeClass, ShapeClasses, ShapeClassesState, ShapeExtent,
+    ShapeIndex, ShapeKey, ShapeKeyState, ShapeStep,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
@@ -13,9 +13,80 @@ use crate::author::concepts::element_reads::service::{
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::interface::Keys as _;
 use crate::author::concepts::keys::service::{KeysService, key_class_at};
-use crate::author::concepts::keys::types::{KeyState, KeyWordPush, ShapeWord};
+use crate::author::concepts::keys::types::{KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
 use ryo_table::Position;
 use ryo_tree::TOKEN;
+use std::cell::{Ref, RefCell};
+
+impl ShapeIndex {
+    /// Borrows the internal `RefCell` for service operations inside this concept.
+    #[inline]
+    pub(super) fn cell(&self) -> &RefCell<RetainedKeyIndex<Position, ShapeWord>> {
+        let cell: &ShapeCell = self.as_ref();
+        &cell.0
+    }
+
+    /// Borrows the inner `RetainedKeyIndex` mutably when the caller owns `&mut ShapeIndex`.
+    #[inline]
+    pub(super) fn get_mut(&mut self) -> &mut RetainedKeyIndex<Position, ShapeWord> {
+        let cell: &mut ShapeCell = self.as_mut();
+        cell.0.get_mut()
+    }
+}
+
+impl<'a> ShapeClasses<'a> {
+    /// Wraps a borrowed `Ref` over a complete key index.
+    #[inline]
+    pub(super) fn from_ref(held: Ref<'a, RetainedKeyIndex<Position, ShapeWord>>) -> Self {
+        Self::from(ShapeClassesState(held))
+    }
+
+    /// Borrows the underlying key index for class lookup.
+    #[inline]
+    pub(super) fn index(&self) -> &RetainedKeyIndex<Position, ShapeWord> {
+        let state: &ShapeClassesState<'a> = self.as_ref();
+        &state.0
+    }
+}
+
+impl<'a> ShapeKey<'a> {
+    /// Creates a fresh `ShapeKey` borrowing `index`.
+    #[inline]
+    pub(super) fn new(index: &'a mut RetainedKeyIndex<Position, ShapeWord>) -> Self {
+        Self::from(ShapeKeyState {
+            index,
+            growth: KeyGrowth::Whole,
+        })
+    }
+
+    /// Borrows the underlying key index for reading child classes.
+    #[inline]
+    pub(super) fn index(&self) -> &RetainedKeyIndex<Position, ShapeWord> {
+        let state: &ShapeKeyState<'a> = self.as_ref();
+        state.index
+    }
+
+    /// Borrows the underlying key index mutably.
+    #[inline]
+    pub(super) fn index_mut(&mut self) -> &mut RetainedKeyIndex<Position, ShapeWord> {
+        let state: &mut ShapeKeyState<'a> = self.as_mut();
+        state.index
+    }
+
+    /// Records that a key word push failed due to allocation refusal.
+    #[inline]
+    pub(super) fn mark_refused(&mut self) {
+        let state: &mut ShapeKeyState<'a> = self.as_mut();
+        state.growth = KeyGrowth::Refused;
+    }
+
+    /// Returns whether all pushes into this key succeeded.
+    #[inline]
+    pub(super) fn growth(&self) -> KeyGrowth {
+        let state: &ShapeKeyState<'a> = self.as_ref();
+        state.growth
+    }
+}
 
 /// Stateless unit service for `Shapes` operations.
 #[derive(Clone, Copy, Debug, Default)]

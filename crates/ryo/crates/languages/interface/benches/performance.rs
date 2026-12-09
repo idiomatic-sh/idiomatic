@@ -1,5 +1,8 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
 
+/// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
+#[path = "../tests/support/tables/fake.rs"]
+mod store_table;
 /// Replay cases and Divan growth workloads for `author`, `connection`, `project`, and `walk`.
 mod suites;
 
@@ -45,13 +48,13 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     author::build_and_index(bencher, count);
 }
 
-/// Time `ConnectionService` `fill` and `named` writes backed by pooled `ryo_store` tables.
+/// Time `ConnectionService` `fill` and `named` writes backed by local pooled mock tables.
 #[divan::bench(name = "connection/fill_and_read", args = [SIZE, 4 * SIZE])]
 fn bench_connection_fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     connection::fill_and_read(bencher, count);
 }
 
-/// Time `NumberedWalk` single-parse batch visits into `FileTree`, `Symbols`, and `ryo_store`.
+/// Time `NumberedWalk` single-parse batch visits into `FileTree`, `Symbols`, and local pooled mock tables.
 #[divan::bench(name = "walk/visit_batch", args = [SIZE, 4 * SIZE])]
 fn bench_walk_visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     walk::visit_batch(bencher, count);

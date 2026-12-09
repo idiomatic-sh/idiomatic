@@ -3,11 +3,25 @@
 use super::interface::Keys;
 use super::types::{
     KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex, KeyWordPush,
-    RetainedKeyIndex, WordRange,
+    RetainedKeyIndex, RetainedKeyStorage, WordRange,
 };
 use rustc_hash::FxHasher;
 use ryo_table::Position;
 use std::hash::{Hash, Hasher as _};
+
+impl<Class, Word> RetainedKeyIndex<Class, Word> {
+    /// Borrows the internal storage for read access inside the crate.
+    #[inline]
+    pub(crate) fn storage(&self) -> &RetainedKeyStorage<Class, Word> {
+        self.as_ref()
+    }
+
+    /// Borrows the internal storage mutably inside the crate.
+    #[inline]
+    pub(crate) fn storage_mut(&mut self) -> &mut RetainedKeyStorage<Class, Word> {
+        self.as_mut()
+    }
+}
 
 /// Stateless unit service for `Keys` operations.
 #[derive(Clone, Copy, Debug, Default)]

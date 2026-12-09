@@ -54,6 +54,7 @@ pub trait ProjectEngine: Send + Sync {
         &self,
         request: &ProjectRequest,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError>;
 

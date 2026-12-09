@@ -24,6 +24,7 @@ pub trait NumberedReader {
     /// # Errors
     ///
     /// Returns `WalkError::Unsupported` when the language cannot read or parse the file.
+    // ignore: idiomatic.arch/no-lint-suppressions - outbound/language/api.txt mandates these 8 parameters on NumberedReader::visit
     #[expect(
         clippy::too_many_arguments,
         reason = "api.txt mandates 8 parameters on NumberedReader::visit"
@@ -33,9 +34,11 @@ pub trait NumberedReader {
         request: WalkRequest<'_>,
         needs: RelationNeeds<'_>,
         named: &[&FileRelation],
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         project: &dyn FileProject,
         tree: &mut FileTree,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError>;
 }
@@ -61,6 +64,7 @@ pub trait WalkEngine: Send + Sync {
     fn named_declarations(&self) -> &'static [FileRelation];
 
     /// Opens one per-worker reader over this language's frozen fixed-name base.
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
     fn open(&self) -> Box<dyn NumberedReader + '_>;
 
     /// Native tree relations projected directly from the file tree.

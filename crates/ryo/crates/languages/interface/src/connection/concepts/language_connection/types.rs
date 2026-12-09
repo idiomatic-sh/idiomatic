@@ -7,73 +7,53 @@ use core::fmt;
 use ryo_relations::LanguageName;
 use std::sync::Arc;
 
-/// A single linked language carrying its name, build, walk engine, and project engine.
-pub struct LanguageConnection {
+/// Internal fields of a linked `LanguageConnection`.
+pub(super) struct LanguageConnectionState {
     /// Logical language name.
-    name: LanguageName,
+    pub name: LanguageName,
     /// Package build version of the linked language crate.
-    build: LanguageBuild,
+    pub build: LanguageBuild,
     /// Erased per-file walk engine.
-    walk: Arc<dyn WalkEngine>,
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
+    pub walk: Arc<dyn WalkEngine>,
     /// Erased repository project engine.
-    project: Arc<dyn ProjectEngine>,
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
+    pub project: Arc<dyn ProjectEngine>,
+}
+
+/// A single linked language carrying its name, build, walk engine, and project engine.
+pub struct LanguageConnection(LanguageConnectionState);
+
+impl From<LanguageConnectionState> for LanguageConnection {
+    #[inline]
+    fn from(state: LanguageConnectionState) -> Self {
+        Self(state)
+    }
+}
+
+impl AsRef<LanguageConnectionState> for LanguageConnection {
+    #[inline]
+    fn as_ref(&self) -> &LanguageConnectionState {
+        &self.0
+    }
 }
 
 impl Clone for LanguageConnection {
     fn clone(&self) -> Self {
-        Self {
-            name: self.name.clone(),
-            build: self.build.clone(),
-            walk: Arc::clone(&self.walk),
-            project: Arc::clone(&self.project),
-        }
+        Self(LanguageConnectionState {
+            name: self.0.name.clone(),
+            build: self.0.build.clone(),
+            walk: Arc::clone(&self.0.walk),
+            project: Arc::clone(&self.0.project),
+        })
     }
 }
 
 impl fmt::Debug for LanguageConnection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LanguageConnection))
-            .field(stringify!(name), &self.name)
-            .field(stringify!(build), &self.build)
+            .field(stringify!(name), &self.0.name)
+            .field(stringify!(build), &self.0.build)
             .finish_non_exhaustive()
     }
-}
-
-/// Constructs a `LanguageConnection` from its validated parts.
-pub(super) fn construct<W, P>(
-    name: LanguageName,
-    build: LanguageBuild,
-    walk: W,
-    project: P,
-) -> LanguageConnection
-where
-    W: WalkEngine + 'static,
-    P: ProjectEngine + 'static,
-{
-    LanguageConnection {
-        name,
-        build,
-        walk: Arc::new(walk),
-        project: Arc::new(project),
-    }
-}
-
-/// Borrows the language name from `connection`.
-pub(super) const fn get_name(connection: &LanguageConnection) -> &LanguageName {
-    &connection.name
-}
-
-/// Borrows the language build from `connection`.
-pub(super) const fn get_build(connection: &LanguageConnection) -> &LanguageBuild {
-    &connection.build
-}
-
-/// Borrows the walk engine from `connection`.
-pub(super) fn get_walk(connection: &LanguageConnection) -> &dyn WalkEngine {
-    connection.walk.as_ref()
-}
-
-/// Borrows the project engine from `connection`.
-pub(super) fn get_project(connection: &LanguageConnection) -> &dyn ProjectEngine {
-    connection.project.as_ref()
 }

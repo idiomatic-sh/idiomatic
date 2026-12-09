@@ -39,7 +39,7 @@ pub(crate) fn encode_kind(kind: CellKind, out: &mut Vec<NoteWord>) {
 }
 
 /// Reads the next `CellKind` tag word from `words`.
-pub(crate) fn decode_kind(words: &mut dyn Iterator<Item = NoteWord>) -> Option<CellKind> {
+pub(crate) fn decode_kind(words: &mut impl Iterator<Item = NoteWord>) -> Option<CellKind> {
     kind_from_word(words.next()?)
 }
 
@@ -88,7 +88,7 @@ fn high(word: NoteWord) -> Half {
 }
 
 /// Decodes one tagged `Value` from `words`.
-pub(crate) fn decode_value(words: &mut dyn Iterator<Item = NoteWord>) -> Option<Value> {
+pub(crate) fn decode_value(words: &mut impl Iterator<Item = NoteWord>) -> Option<Value> {
     let mut next = || words.next();
     Some(match u64::from(next()?) {
         0_u64 => Value::Node(NodeId::from(u64::from(next()?))),
@@ -135,7 +135,7 @@ pub(crate) fn encode_places(places: &[NamePlace], out: &mut Vec<NoteWord>) {
 
 /// Decodes `NamePlace` entries written by `encode_places` onto `into`.
 pub(crate) fn decode_places(
-    words: &mut dyn Iterator<Item = NoteWord>,
+    words: &mut impl Iterator<Item = NoteWord>,
     into: &mut Vec<NamePlace>,
 ) -> Option<()> {
     let count = u64::from(words.next()?);

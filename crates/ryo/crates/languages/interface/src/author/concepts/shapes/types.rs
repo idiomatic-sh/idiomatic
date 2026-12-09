@@ -4,38 +4,46 @@ use crate::author::concepts::keys::types::{RetainedKeyIndex, ShapeWord};
 use ryo_table::Position;
 use std::cell::{Ref, RefCell};
 
+/// Internal cell wrapper backing `ShapeIndex`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ShapeCell(pub RefCell<RetainedKeyIndex<Position, ShapeWord>>);
+
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShapeIndex(RefCell<RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeIndex(ShapeCell);
 
-impl ShapeIndex {
-    /// Borrows the internal `RefCell` for service operations inside this concept.
+impl AsRef<ShapeCell> for ShapeIndex {
     #[inline]
-    pub(super) const fn cell(&self) -> &RefCell<RetainedKeyIndex<Position, ShapeWord>> {
+    fn as_ref(&self) -> &ShapeCell {
         &self.0
-    }
-
-    /// Borrows the inner `RetainedKeyIndex` mutably when the caller owns `&mut ShapeIndex`.
-    #[inline]
-    pub(super) fn get_mut(&mut self) -> &mut RetainedKeyIndex<Position, ShapeWord> {
-        self.0.get_mut()
     }
 }
 
+impl AsMut<ShapeCell> for ShapeIndex {
+    #[inline]
+    fn as_mut(&mut self) -> &mut ShapeCell {
+        &mut self.0
+    }
+}
+
+/// Internal borrowed cell guard backing `ShapeClasses`.
+#[derive(Debug)]
+pub(super) struct ShapeClassesState<'a>(pub Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
+
 /// Shared read-only borrow of a complete expression-shape index.
 #[derive(Debug)]
-pub struct ShapeClasses<'a>(Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeClasses<'a>(ShapeClassesState<'a>);
 
-impl<'a> ShapeClasses<'a> {
-    /// Wraps a borrowed `Ref` over a complete key index.
+impl<'a> From<ShapeClassesState<'a>> for ShapeClasses<'a> {
     #[inline]
-    pub(super) const fn from_ref(held: Ref<'a, RetainedKeyIndex<Position, ShapeWord>>) -> Self {
-        Self(held)
+    fn from(state: ShapeClassesState<'a>) -> Self {
+        Self(state)
     }
+}
 
-    /// Borrows the underlying key index for class lookup.
+impl<'a> AsRef<ShapeClassesState<'a>> for ShapeClasses<'a> {
     #[inline]
-    pub(super) fn index(&self) -> &RetainedKeyIndex<Position, ShapeWord> {
+    fn as_ref(&self) -> &ShapeClassesState<'a> {
         &self.0
     }
 }
@@ -78,47 +86,37 @@ pub(super) enum KeyGrowth {
     Refused,
 }
 
-/// Active key builder passed to the caller's closure for one syntax node.
+/// Internal builder state backing `ShapeKey`.
 #[derive(Debug)]
-pub struct ShapeKey<'a> {
+pub(super) struct ShapeKeyState<'a> {
     /// Mutable reference to the backing key index holding the scratch buffer.
-    index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
+    pub index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
     /// Whether all pushed words succeeded.
-    growth: KeyGrowth,
+    pub growth: KeyGrowth,
 }
 
-impl<'a> ShapeKey<'a> {
-    /// Creates a fresh `ShapeKey` borrowing `index`.
-    #[inline]
-    pub(super) const fn new(index: &'a mut RetainedKeyIndex<Position, ShapeWord>) -> Self {
-        Self {
-            index,
-            growth: KeyGrowth::Whole,
-        }
-    }
+/// Active key builder passed to the caller's closure for one syntax node.
+#[derive(Debug)]
+pub struct ShapeKey<'a>(ShapeKeyState<'a>);
 
-    /// Borrows the underlying key index for reading child classes.
+impl<'a> From<ShapeKeyState<'a>> for ShapeKey<'a> {
     #[inline]
-    pub(super) const fn index(&self) -> &RetainedKeyIndex<Position, ShapeWord> {
-        self.index
+    fn from(state: ShapeKeyState<'a>) -> Self {
+        Self(state)
     }
+}
 
-    /// Borrows the underlying key index mutably.
+impl<'a> AsRef<ShapeKeyState<'a>> for ShapeKey<'a> {
     #[inline]
-    pub(super) const fn index_mut(&mut self) -> &mut RetainedKeyIndex<Position, ShapeWord> {
-        self.index
+    fn as_ref(&self) -> &ShapeKeyState<'a> {
+        &self.0
     }
+}
 
-    /// Records that a key word push failed due to allocation refusal.
+impl<'a> AsMut<ShapeKeyState<'a>> for ShapeKey<'a> {
     #[inline]
-    pub(super) const fn mark_refused(&mut self) {
-        self.growth = KeyGrowth::Refused;
-    }
-
-    /// Returns whether all pushes into this key succeeded.
-    #[inline]
-    pub(super) const fn growth(&self) -> KeyGrowth {
-        self.growth
+    fn as_mut(&mut self) -> &mut ShapeKeyState<'a> {
+        &mut self.0
     }
 }
 

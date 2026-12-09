@@ -1,54 +1,44 @@
 //! Data types for written targets, reach classification, and resolved repository targets.
 
-use super::constants::SEPARATOR;
-use ryo_table::{Count, NameText};
+use ryo_table::NameText;
 
 /// Borrowed target text written inside a file (path, fragment, query, or URL).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrittenTarget<'a>(pub NameText<'a>);
 
+/// Internal owned string storage backing `ResolvedTarget`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ResolvedTargetText(pub String);
+
 /// Resolved repository-relative target path, or the original external target text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResolvedTarget(String);
+pub struct ResolvedTarget(ResolvedTargetText);
 
-impl ResolvedTarget {
-    /// Creates an empty `ResolvedTarget` with preallocated byte capacity.
+impl AsMut<ResolvedTargetText> for ResolvedTarget {
     #[inline]
-    pub(super) fn with_capacity(capacity: Count) -> Self {
-        Self(String::with_capacity(usize::from(capacity)))
-    }
-
-    /// Appends a path segment or suffix text onto this resolved target.
-    #[inline]
-    pub(super) fn push_part(&mut self, part: PathPart<'_>) {
-        self.0.push_str(part.0);
-    }
-
-    /// Appends the canonical `/` path separator onto this resolved target.
-    #[inline]
-    pub(super) fn push_separator(&mut self) {
-        self.0.push(SEPARATOR);
+    fn as_mut(&mut self) -> &mut ResolvedTargetText {
+        &mut self.0
     }
 }
 
 impl From<String> for ResolvedTarget {
     #[inline]
     fn from(value: String) -> Self {
-        Self(value)
+        Self(ResolvedTargetText(value))
     }
 }
 
 impl From<ResolvedTarget> for String {
     #[inline]
     fn from(target: ResolvedTarget) -> Self {
-        target.0
+        target.0.0
     }
 }
 
 impl AsRef<str> for ResolvedTarget {
     #[inline]
     fn as_ref(&self) -> &str {
-        &self.0
+        &self.0.0
     }
 }
 

@@ -1,7 +1,12 @@
 //! Stateless service implementing read-only queries over an `Elements` table.
 
 use super::interface::ElementReads;
-use super::types::{ChildCursorState, Children, Elements, FirstToken, Numbers};
+use super::types::{
+    BuilderEngine, ChildCursorState, Children, ChildrenState, Elements, ElementsInner, FirstToken,
+    Numbers, TableBuilder,
+};
+#[cfg(test)]
+use super::types::{CompletionEngine, ElementCompletion};
 use crate::author::concepts::diagnostics::service::{
     clear as clear_diagnostics, count as diagnostic_count_of, incomplete_syntax, listed,
 };
@@ -10,6 +15,75 @@ use crate::author::concepts::flow::service::clear_flow;
 use ryo_relations::{NO_SYMBOL, Symbol};
 use ryo_table::{Count, Offset, Position};
 use ryo_tree::{ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance, TOKEN};
+
+impl<'a> Children<'a> {
+    /// Constructs a direct-child iterator over `[next, last]` in `elements`.
+    #[inline]
+    pub(crate) fn new(
+        elements: &'a Elements,
+        next: Position,
+        last: Position,
+        state: ChildCursorState,
+    ) -> Self {
+        Self::from(ChildrenState {
+            elements,
+            next,
+            last,
+            state,
+        })
+    }
+}
+
+impl Elements {
+    /// Borrows the internal columns and engine state for crate reads.
+    #[inline]
+    pub(crate) fn inner(&self) -> &ElementsInner {
+        self.as_ref()
+    }
+
+    /// Borrows the internal columns and engine state mutably for crate writes.
+    #[inline]
+    pub(crate) fn inner_mut(&mut self) -> &mut ElementsInner {
+        self.as_mut()
+    }
+}
+
+impl<'a> TableBuilder<'a> {
+    /// Wraps a `BuilderEngine` inside an opaque `TableBuilder`.
+    #[inline]
+    pub(crate) fn from_engine(engine: BuilderEngine<'a>) -> Self {
+        Self::from(engine)
+    }
+
+    /// Borrows the underlying `BuilderEngine` mutably inside the crate.
+    #[inline]
+    pub(crate) fn engine_mut(&mut self) -> &mut BuilderEngine<'a> {
+        self.as_mut()
+    }
+}
+
+impl<T> Numbers<T> {
+    /// Number of elements belonging to the file's own tree (excluding trailing adopted rows).
+    #[inline]
+    pub(crate) fn own_len(&self) -> Count {
+        Count::from(self.values.len().saturating_sub(usize::from(self.added)))
+    }
+}
+
+#[cfg(test)]
+impl<'a> ElementCompletion<'a> {
+    /// Wraps a `CompletionEngine` inside an `ElementCompletion`.
+    #[inline]
+    pub(crate) const fn from_engine(engine: CompletionEngine<'a>) -> Self {
+        Self(engine)
+    }
+
+    /// Borrows the underlying `CompletionEngine` mutably.
+    #[inline]
+    pub(crate) const fn engine_mut(&mut self) -> &mut CompletionEngine<'a> {
+        &mut self.0
+    }
+}
 
 /// Stateless unit service for `ElementReads` operations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -137,7 +211,6 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     let inner = elements.inner_mut();
     #[cfg(test)]
     {
-        inner.engine.retained.0 = None;
         inner.engine.names.clear();
         inner.engine.vocabulary = super::types::KindSum(0_u64);
         inner.engine.kind_start.clear();
@@ -188,14 +261,14 @@ pub(crate) fn child_of_kind(elements: &Elements, of: Position, kind: KindBits) -
 /// Parser acceptance verdict for the current file.
 #[cfg(test)]
 #[must_use = "discarding the verdict drops the parser syntax acceptance state"]
-pub(crate) const fn syntax_acceptance(elements: &Elements) -> SyntaxAcceptance {
+pub(crate) fn syntax_acceptance(elements: &Elements) -> SyntaxAcceptance {
     elements.inner().engine.syntax_acceptance
 }
 
 /// Whether native preorder preserved non-decreasing source start offsets.
 #[cfg(test)]
 #[must_use = "discarding source order drops the monotonicity state"]
-pub(crate) const fn source_order(elements: &Elements) -> super::types::SourceOrder {
+pub(crate) fn source_order(elements: &Elements) -> super::types::SourceOrder {
     elements.inner().engine.source_order
 }
 

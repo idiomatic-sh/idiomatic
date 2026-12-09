@@ -1,6 +1,6 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
 
-use super::types::{instruments_ref, make_linked, project_ref};
+use super::types::{LinkedProject, LinkedProjectState};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -86,12 +86,13 @@ impl ProjectUseCase for EmptyProjectUseCase {
 
 #[test]
 fn linked_project_accessors_and_debug() {
-    let linked = make_linked(EmptyProjectUseCase, Off);
+    let linked = LinkedProject::new(EmptyProjectUseCase, Off);
+    let state: &LinkedProjectState<EmptyProjectUseCase, Off> = linked.as_ref();
     assert!(
-        project_ref(&linked).manifests().is_empty(),
+        state.project.manifests().is_empty(),
         "borrows ProjectUseCase"
     );
-    let _instruments: &Off = instruments_ref(&linked);
+    assert_eq!(format!("{:?}", state.instruments), "Off");
     assert!(
         format!("{linked:?}").contains("LinkedProject"),
         "Debug names LinkedProject"

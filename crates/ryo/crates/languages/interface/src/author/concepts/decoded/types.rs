@@ -3,26 +3,16 @@
 use super::constants::FLOAT_TEXT_CAPACITY;
 use ryo_table::NameText;
 
-/// Eight little-endian bytes representing an IEEE-754 binary64 bit pattern.
-type FloatRawBytes = [u8; 8];
-
 /// Stack byte array backing `FloatBuffer`.
 type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];
-
-/// Borrowed byte slice over a `FloatBuffer`'s stack storage.
-type FloatTextSlice = [u8];
 
 /// Raw 64-bit IEEE-754 binary64 bit pattern decoded by a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FloatBits(u64);
 
-impl FloatBits {
-    /// Constructs `FloatBits` from eight little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded float bits drops the value"]
-    pub const fn from_le_bytes(bytes: FloatRawBytes) -> Self {
-        Self(u64::from_le_bytes(bytes))
-    }
+/// Wraps raw binary64 bits into `FloatBits` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_float_bits(bits: u64) -> FloatBits {
+    FloatBits(bits)
 }
 
 impl From<u64> for FloatBits {
@@ -50,21 +40,24 @@ pub enum DecodedText<'e> {
     NotUtf8,
 }
 
+/// Internal stack storage wrapped by `FloatBuffer`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FloatBufferStorage(pub FloatTextStorage);
+
 /// Bounded stack buffer for formatting one canonical binary64 spelling without allocation.
 #[derive(Clone, Copy, Debug)]
-pub struct FloatBuffer(FloatTextStorage);
+pub struct FloatBuffer(FloatBufferStorage);
 
 impl Default for FloatBuffer {
     #[inline]
     fn default() -> Self {
-        Self([0_u8; FLOAT_TEXT_CAPACITY])
+        Self(FloatBufferStorage([0_u8; FLOAT_TEXT_CAPACITY]))
     }
 }
 
-impl FloatBuffer {
-    /// Borrows the underlying stack byte slice mutably inside the concept.
+impl AsMut<FloatBufferStorage> for FloatBuffer {
     #[inline]
-    pub(super) const fn as_mut_slice(&mut self) -> &mut FloatTextSlice {
+    fn as_mut(&mut self) -> &mut FloatBufferStorage {
         &mut self.0
     }
 }

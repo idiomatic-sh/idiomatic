@@ -13,6 +13,27 @@ use ryo_table::{ByteSpan, NameText, Offset};
 use ryo_tree::KindBits;
 use std::hash::Hasher as _;
 
+impl Symbols {
+    /// Borrows the internal engine for read access inside the crate.
+    #[inline]
+    pub(crate) fn engine(&self) -> &SymbolsEngine {
+        self.as_ref()
+    }
+
+    /// Borrows the internal engine mutably inside the crate.
+    #[inline]
+    pub(crate) fn engine_mut(&mut self) -> &mut SymbolsEngine {
+        self.as_mut()
+    }
+
+    /// Wraps a constructed engine inside `Symbols` for crate tests.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn from_engine(engine: SymbolsEngine) -> Self {
+        Self::from(engine)
+    }
+}
+
 /// Stateless unit service for `SymbolTable` operations.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SymbolTableService;

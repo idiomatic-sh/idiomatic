@@ -10,6 +10,7 @@ pub enum SourceWords {
     /// Language declares an identifier classifier and screened columns.
     Declared {
         /// Classifier distinguishing identifiers from other words.
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         identifier: &'static dyn IdentifierTest,
         /// Columns whose cells carry source words.
         columns: &'static [DeclaredColumn],

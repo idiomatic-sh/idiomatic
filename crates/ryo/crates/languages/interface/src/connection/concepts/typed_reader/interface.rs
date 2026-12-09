@@ -23,6 +23,7 @@ pub trait TypedReader {
     /// # Errors
     ///
     /// Returns `WalkError::Unsupported` when the language cannot read or parse the file.
+    // ignore: idiomatic.arch/no-lint-suppressions - outbound/language/api.txt mandates these 8 parameters on TypedReader::visit
     #[expect(
         clippy::too_many_arguments,
         reason = "api.txt mandates 8 parameters on NumberedReader::visit"
@@ -32,6 +33,7 @@ pub trait TypedReader {
         request: WalkRequest<'_>,
         needs: RelationNeeds<'_>,
         named: &[&FileRelation],
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         project: &dyn FileProject,
         tree: &mut FileTree,
         symbols: &mut Symbols,

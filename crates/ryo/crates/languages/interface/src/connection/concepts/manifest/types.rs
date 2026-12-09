@@ -122,6 +122,7 @@ where
     CatalogMembership: From<[R; 0]>,
 {
     /// Emits rows of relation `R` and interns names into `Symbols`.
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
     pub read: fn(&ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
     /// Phantom marker tying this reader to catalog relation `R`.
     pub relation: PhantomData<fn() -> R>,
@@ -168,22 +169,14 @@ pub(crate) enum SupportAnswer<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Support<T>(SupportAnswer<T>);
 
-impl<T> Support<T> {
-    /// Constructs a supported verdict inside the crate.
-    #[inline]
-    pub(crate) const fn reads(value: T) -> Self {
-        Self(SupportAnswer::Reads(value))
-    }
+/// Wraps a `SupportAnswer` into `Support` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_support<T>(answer: SupportAnswer<T>) -> Support<T> {
+    Support(answer)
+}
 
-    /// Constructs an absent verdict inside the crate.
+impl<T> AsRef<SupportAnswer<T>> for Support<T> {
     #[inline]
-    pub(crate) const fn absent(cause: AbsenceCause) -> Self {
-        Self(SupportAnswer::NotInThisLanguage(cause))
-    }
-
-    /// Borrows the internal verdict inside the crate.
-    #[inline]
-    pub(crate) const fn as_answer(&self) -> &SupportAnswer<T> {
+    fn as_ref(&self) -> &SupportAnswer<T> {
         &self.0
     }
 }

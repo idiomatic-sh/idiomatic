@@ -4,21 +4,6 @@
 use ryo_table::NameText;
 use std::sync::Arc;
 
-/// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
-type ByteBuffer = Vec<u8>;
-
-/// Four little-endian bytes encoding a 32-bit word (`NameNote`, `FixedWord`).
-type LeWordBytes = [u8; 4];
-
-/// Static byte array passed to `const fn literal` constructors.
-type StaticBytes<const N: usize> = &'static [u8; N];
-
-/// Empty static string constructed without a string literal for `const fn` fallbacks.
-const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
-    Ok(text) => text,
-    Err(_) => panic!("empty slice is valid UTF-8"),
-};
-
 /// Implements bidirectional `From` conversions for a single-field tuple wrapper.
 macro_rules! impl_from_pair {
     ($wrapper:ident, $inner:ty) => {
@@ -68,38 +53,49 @@ impl<'a> From<ByteSlice<'a>> for &'a [u8] {
     }
 }
 
+/// Internal byte buffer wrapped by `Bytes`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct BytesStorage(pub Vec<u8>);
+
 /// Owned byte buffer for per-file notes or derived symbol text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Bytes(Vec<u8>);
+pub struct Bytes(BytesStorage);
 
-impl Bytes {
-    /// Borrows this buffer as a `ByteSlice`.
+impl AsRef<BytesStorage> for Bytes {
     #[inline]
-    #[must_use = "discarding the byte slice drops the borrowed view"]
-    pub fn as_slice(&self) -> ByteSlice<'_> {
-        ByteSlice(&self.0)
+    fn as_ref(&self) -> &BytesStorage {
+        &self.0
     }
+}
 
-    /// Borrows the underlying byte vector mutably inside `ryo_language`.
+impl AsMut<BytesStorage> for Bytes {
     #[inline]
-    pub(crate) const fn as_mut_vec(&mut self) -> &mut ByteBuffer {
+    fn as_mut(&mut self) -> &mut BytesStorage {
         &mut self.0
     }
 }
 
-impl_from_pair!(Bytes, Vec<u8>);
+impl From<Vec<u8>> for Bytes {
+    #[inline]
+    fn from(value: Vec<u8>) -> Self {
+        Self(BytesStorage(value))
+    }
+}
+
+impl From<Bytes> for Vec<u8> {
+    #[inline]
+    fn from(value: Bytes) -> Self {
+        value.0.0
+    }
+}
 
 /// A 32-bit note word attached to a symbol in a file's `Symbols`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameNote(u32);
 
-impl NameNote {
-    /// Constructs a `NameNote` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded name note drops the word"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a `u32` as a `NameNote` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_name_note(word: u32) -> NameNote {
+    NameNote(word)
 }
 
 impl_from_pair!(NameNote, u32);
@@ -139,25 +135,9 @@ impl_owned_text!(FilePath);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ManifestName(&'static str);
 
-impl ManifestName {
-    /// Constructs a `ManifestName` from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the manifest name literal drops the identifier"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(
-            decoded.is_ok(),
-            "ManifestName::literal requires valid UTF-8 bytes",
-        );
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
+/// Wraps a static string as a `ManifestName` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_manifest_name(name: &'static str) -> ManifestName {
+    ManifestName(name)
 }
 
 impl_from_pair!(ManifestName, &'static str);
@@ -199,22 +179,24 @@ pub struct EntryObservation {
     pub state: ObservedEntryState,
 }
 
+/// Internal shared observation batch backing `ObservedEntries`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ObservedEntriesStorage(pub Arc<[EntryObservation]>);
+
 /// Immutable batch of entry observations stably sorted by path, retaining duplicate paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ObservedEntries(Arc<[EntryObservation]>);
+pub struct ObservedEntries(ObservedEntriesStorage);
 
-impl ObservedEntries {
-    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
-    #[must_use = "discarding the observed entries drops the sorted observation batch"]
-    pub fn new(mut entries: Vec<EntryObservation>) -> Self {
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Self(Arc::from(entries))
-    }
-
-    /// Borrows the stably sorted observation slice.
+impl From<ObservedEntriesStorage> for ObservedEntries {
     #[inline]
-    #[must_use = "discarding the observation slice drops the borrowed entries"]
-    pub fn as_slice(&self) -> &[EntryObservation] {
+    fn from(storage: ObservedEntriesStorage) -> Self {
+        Self(storage)
+    }
+}
+
+impl AsRef<ObservedEntriesStorage> for ObservedEntries {
+    #[inline]
+    fn as_ref(&self) -> &ObservedEntriesStorage {
         &self.0
     }
 }
@@ -297,22 +279,9 @@ impl_owned_text!(ToolMessage);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Why(&'static str);
 
-impl Why {
-    /// Constructs a `Why` from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the reason literal drops the explanation"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
+/// Wraps a static string as a `Why` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_why(reason: &'static str) -> Why {
+    Why(reason)
 }
 
 impl_from_pair!(Why, &'static str);
@@ -321,13 +290,9 @@ impl_from_pair!(Why, &'static str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FixedWord(u32);
 
-impl FixedWord {
-    /// Constructs a `FixedWord` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the fixed word drops the handle"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
+/// Wraps a `u32` as a `FixedWord` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_fixed_word(word: u32) -> FixedWord {
+    FixedWord(word)
 }
 
 impl_from_pair!(FixedWord, u32);
@@ -340,16 +305,12 @@ pub struct FixedNames(pub Vec<NameText<'static>>);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckedNames<'n>(&'n [NameText<'n>]);
 
-impl<'n> CheckedNames<'n> {
-    /// Wraps a validated fixed-name slice inside the `author` module.
-    #[inline]
-    pub(super) const fn new(names: &'n [NameText<'n>]) -> Self {
-        Self(names)
-    }
+/// Wraps a validated fixed-name slice as `CheckedNames` for sibling `service.rs`.
+pub(super) const fn wrap_checked_names<'n>(names: &'n [NameText<'n>]) -> CheckedNames<'n> {
+    CheckedNames(names)
+}
 
-    /// Borrows the validated fixed-name slice inside the crate.
-    #[inline]
-    pub(crate) const fn as_slice(self) -> &'n [NameText<'n>] {
-        self.0
-    }
+/// Unwraps `CheckedNames` into its underlying validated slice for sibling `service.rs`.
+pub(super) const fn unwrap_checked_names(checked: CheckedNames<'_>) -> &[NameText<'_>] {
+    checked.0
 }

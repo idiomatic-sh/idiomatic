@@ -4,10 +4,7 @@ use super::constants::{
     COUNT_BYTES, COUNT_ELEMENTS, EMPTY_BYTES, OUTCOME_LIBRARY, OUTCOME_UNSUPPORTED, OUTCOME_WALKED,
     PROJECTIONS,
 };
-use super::types::{
-    ClosureConsumer, Lend, NumberedWalk, TypedWalkReader, base_ref, fields_ref, instruments_ref,
-    make_numbered, walk_ref,
-};
+use super::types::{ClosureConsumer, Lend, NumberedWalk, NumberedWalkState, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -31,7 +28,12 @@ use crate::connection::types::{
     WalkRequest,
 };
 use crate::walk::interface::WalkUseCase;
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+
+/// Builds a single measurement count entry for `Instruments::leave`.
+const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
+    [MeasurementCount { name, value }]
+}
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
@@ -69,7 +71,12 @@ where
         let base = ryo_symbols::intern::service::freeze(base_words);
         instruments.leave(freeze_start, &[]);
 
-        Ok(make_numbered(walk, fields, base, instruments))
+        Ok(Self::from(NumberedWalkState {
+            walk,
+            fields,
+            base,
+            instruments,
+        }))
     }
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
@@ -80,11 +87,12 @@ where
 
     /// Allocates one worker reader with independent fact and named dictionary layers.
     fn open_reader(&self) -> TypedWalkReader<'_, W, I> {
-        let instruments = instruments_ref(self);
+        let state: &NumberedWalkState<W, I> = self.as_ref();
+        let instruments = &state.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
-        let fact_words = ryo_symbols::intern::service::layer(base_ref(self));
-        let named_words = ryo_symbols::intern::service::layer(base_ref(self));
+        let fact_words = ryo_symbols::intern::service::layer(&state.base);
+        let named_words = ryo_symbols::intern::service::layer(&state.base);
         instruments.leave(layer_start, &[]);
         instruments.leave(open_start, &[]);
         TypedWalkReader {
@@ -115,25 +123,27 @@ where
                 RelationPromise::Optional(capability) => Some(capability),
             })
             .collect();
-        promised.extend_from_slice(walk_ref(self).capabilities());
+        let state: &NumberedWalkState<W, I> = self.as_ref();
+        promised.extend_from_slice(state.walk.capabilities());
         promised
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        walk_ref(self).configuration_identity()
+        self.as_ref().walk.configuration_identity()
     }
     fn coverage(&self, relation: Relation) -> Coverage {
         W::coverage(relation)
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
-        walk_ref(self).includes_expansions(relation)
+        self.as_ref().walk.includes_expansions(relation)
     }
     fn kind_count(&self) -> Count {
         W::KIND_COUNT
     }
     fn named_declarations(&self) -> &'static [FileRelation] {
-        walk_ref(self).named_declarations()
+        self.as_ref().walk.named_declarations()
     }
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
     fn open(&self) -> Box<dyn NumberedReader + '_> {
         Box::new(self.open_reader())
     }
@@ -141,22 +151,22 @@ where
         PROJECTIONS
     }
     fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        walk_ref(self).recognizes(path, naming)
+        self.as_ref().walk.recognizes(path, naming)
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
-        walk_ref(self).skips()
+        self.as_ref().walk.skips()
     }
     fn source_words(&self) -> SourceWords {
-        walk_ref(self).source_words()
+        self.as_ref().walk.source_words()
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         W::spells(kind)
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        walk_ref(self).unknown_reasons()
+        self.as_ref().walk.unknown_reasons()
     }
     fn uses_project(&self) -> ProjectUse {
-        walk_ref(self).uses_project()
+        self.as_ref().walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
         W::vocabulary()
@@ -185,7 +195,7 @@ where
             facts,
             ..
         } = file;
-        let instruments = instruments_ref(self.walk);
+        let instruments = &self.walk.as_ref().instruments;
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
@@ -195,32 +205,24 @@ where
             self.words.reserve(count);
             for index in 0..count {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let kind = tree.kind_of(at);
-                self.words
-                    .push(token_word::<W>(tree, source, self.symbols, at, kind));
+                self.words.push(token_word::<W>(
+                    tree,
+                    source,
+                    self.symbols,
+                    at,
+                    tree.kind_of(at),
+                ));
             }
-            let word_count = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
-            instruments.leave(
-                token_start,
-                &[MeasurementCount {
-                    name: COUNT_ELEMENTS,
-                    value: word_count,
-                }],
-            );
+            let value = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
+            instruments.leave(token_start, &count_metric(COUNT_ELEMENTS, value));
         }
         self.notes.as_mut_vec().clear();
         if self.request.notes == NoteRequest::Wanted {
             let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
             facts.notes(tree, source, self.notes);
             let bytes = <&[u8]>::from(self.notes.as_slice()).len();
-            let byte_count = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
-            instruments.leave(
-                notes_start,
-                &[MeasurementCount {
-                    name: COUNT_BYTES,
-                    value: byte_count,
-                }],
-            );
+            let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
+            instruments.leave(notes_start, &count_metric(COUNT_BYTES, value));
         }
 
         let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
@@ -230,7 +232,7 @@ where
                 words: self.words,
                 fact_words: self.fact_words,
                 named_words: self.named_words,
-                fields: fields_ref(self.walk),
+                fields: &self.walk.as_ref().fields,
                 completeness,
                 notes: self.notes,
                 facts,
@@ -251,12 +253,13 @@ where
         request: WalkRequest<'_>,
         needs: RelationNeeds<'_>,
         _named: &[&FileRelation],
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         _project: &dyn FileProject,
         tree: &mut FileTree,
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
-        let instruments = instruments_ref(self.walk);
+        let instruments = &self.walk.as_ref().instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
 
@@ -282,8 +285,8 @@ where
             elements: CountAmount::from(0_u64),
             visits: Count::from(0_usize),
         };
-        let outcome =
-            walk_ref(self.walk).walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
+        let walk = &self.walk.as_ref().walk;
+        let outcome = walk.walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
         let checked = match outcome {
             Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
             other => other,
@@ -291,11 +294,7 @@ where
         match checked {
             Ok(()) => {
                 instruments.outcome(walk_point, OUTCOME_WALKED);
-                let count = MeasurementCount {
-                    name: COUNT_ELEMENTS,
-                    value: lend.elements,
-                };
-                instruments.leave(walk_start, &[count]);
+                instruments.leave(walk_start, &count_metric(COUNT_ELEMENTS, lend.elements));
                 Ok(())
             }
             Err(error) => {
@@ -342,9 +341,11 @@ where
         request: WalkRequest<'_>,
         needs: RelationNeeds<'_>,
         named: &[&FileRelation],
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         project: &dyn FileProject,
         tree: &mut FileTree,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);
@@ -372,11 +373,9 @@ pub(super) fn token_word<W>(
 where
     W: WalkUseCase,
 {
-    if W::spells(kind) == TextCarriage::Omitted {
-        return NO_SYMBOL;
-    }
-    let is_leaf = tree.form_of(at) == ElementForm::Token || tree.children_of(at).is_empty();
-    if !is_leaf {
+    if W::spells(kind) == TextCarriage::Omitted
+        || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
+    {
         return NO_SYMBOL;
     }
     let text = match tree.decoded_of(at) {
@@ -385,13 +384,12 @@ where
             let span = tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            let Some(slice) = <&[u8]>::from(source).get(start..end) else {
-                return NO_SYMBOL;
-            };
-            let Ok(valid) = core::str::from_utf8(slice) else {
-                return NO_SYMBOL;
-            };
-            Some(NameText::from(valid))
+            <&[u8]>::from(source).get(start..end).and_then(|slice| {
+                match core::str::from_utf8(slice) {
+                    Ok(valid) => Some(NameText::from(valid)),
+                    Err(_) => None,
+                }
+            })
         }
     };
     text.map_or(NO_SYMBOL, |spelling| {

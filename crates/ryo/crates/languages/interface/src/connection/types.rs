@@ -204,6 +204,7 @@ pub struct NamedRequest<'a, 'w> {
     /// Original walk request for the open file.
     pub request: WalkRequest<'a>,
     /// Project observations borrowed for this file visit.
+    // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
     pub project: &'a dyn FileProject,
     /// Dedicated per-file dictionary for named relation symbol cells.
     pub words: &'w mut Dictionary,

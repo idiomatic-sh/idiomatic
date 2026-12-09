@@ -9,7 +9,7 @@ mod project_fixture;
 mod recorder;
 #[path = "support/peer/fake.rs"]
 mod second_fixture;
-#[path = "support/store/builder.rs"]
+#[path = "support/tables/fake.rs"]
 mod store_table;
 #[path = "suites/contracts.rs"]
 mod suites;

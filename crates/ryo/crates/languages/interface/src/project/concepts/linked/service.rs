@@ -4,7 +4,7 @@ use super::constants::{
     COUNT_ENTRIES, COUNT_REFUSED, OUTCOME_CONTEXT, OUTCOME_MANIFEST, OUTCOME_RESOLVED,
     OUTCOME_UNSUPPORTED,
 };
-use super::types::{LinkedProject, instruments_ref, make_linked, project_ref};
+use super::types::{LinkedProject, LinkedProjectState};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -33,6 +33,7 @@ macro_rules! manifest_readings {
             language: &P,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
+            // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
             out: &mut dyn RowWriter,
         ) where
             P: ProjectUseCase + ?Sized,
@@ -72,8 +73,11 @@ where
 {
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
     #[must_use = "discarding the linked project drops the configured project engine"]
-    pub const fn new(project: P, instruments: I) -> Self {
-        make_linked(project, instruments)
+    pub fn new(project: P, instruments: I) -> Self {
+        Self::from(LinkedProjectState {
+            project,
+            instruments,
+        })
     }
 }
 
@@ -83,7 +87,8 @@ where
     I: Instruments,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        manifest_coverage(project_ref(self), relation)
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        manifest_coverage(&state.project, relation)
     }
 
     fn file_entries(
@@ -93,10 +98,11 @@ where
         bytes: &Bytes,
         entries: &mut ProjectEntries,
     ) {
-        let instruments = instruments_ref(self);
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        let instruments = &state.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
-        project_ref(self).file_entries(request, file, bytes, entries);
+        state.project.file_entries(request, file, bytes, entries);
         let added = u64::try_from(entries.0.len().saturating_sub(before)).unwrap_or(u64::MAX);
         instruments.leave(
             start,
@@ -116,10 +122,13 @@ where
         symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = instruments_ref(self);
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        let instruments = &state.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
-        let outcome = project_ref(self).file_rows(request, file, bytes, observed, symbols, rows);
+        let outcome = state
+            .project
+            .file_rows(request, file, bytes, observed, symbols, rows);
         let verdict = match &outcome {
             Ok(_) => OUTCOME_RESOLVED,
             Err(ProjectError::Context { .. }) => OUTCOME_CONTEXT,
@@ -132,30 +141,34 @@ where
     }
 
     fn manifest_names(&self) -> &'static [ManifestName] {
-        project_ref(self).manifests()
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        state.project.manifests()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        project_ref(self).primary_role(path)
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        state.project.primary_role(path)
     }
 
     fn project(
         &self,
         request: &ProjectRequest,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = instruments_ref(self);
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        let instruments = &state.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
-        let resolved = project_ref(self).resolve(request);
+        let resolved = state.project.resolve(request);
         match resolved {
             Ok(resolved) => {
                 let input = ManifestInput {
                     request,
                     derived: &resolved.derived,
                 };
-                write_wanted(project_ref(self), &input, symbols, out);
+                write_wanted(&state.project, &input, symbols, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
                 instruments.outcome(point, OUTCOME_RESOLVED);
                 instruments.leave(
@@ -187,6 +200,7 @@ where
     }
 
     fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries) {
-        project_ref(self).project_entries(request, entries);
+        let state: &LinkedProjectState<P, I> = self.as_ref();
+        state.project.project_entries(request, entries);
     }
 }

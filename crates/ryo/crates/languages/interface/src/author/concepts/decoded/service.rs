@@ -5,7 +5,7 @@ use super::constants::{
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
 };
 use super::interface::Decoded;
-use super::types::{DecodedText, FloatBits, FloatBuffer};
+use super::types::{DecodedText, FloatBits, FloatBuffer, FloatBufferStorage, wrap_float_bits};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
 use ryo_relations::Flag;
@@ -24,6 +24,30 @@ struct PrefixedDigits<'a> {
     width: DigitBitWidth,
     /// Digit bytes following the `0b`/`0o`/`0x` prefix.
     digits: ByteSlice<'a>,
+}
+
+/// Eight little-endian bytes representing an IEEE-754 binary64 bit pattern.
+type FloatRawBytes = [u8; 8];
+
+/// Borrowed byte slice over a `FloatBuffer`'s stack storage.
+type FloatTextSlice = [u8];
+
+impl FloatBits {
+    /// Constructs `FloatBits` from eight little-endian bytes.
+    #[inline]
+    #[must_use = "discarding the decoded float bits drops the value"]
+    pub const fn from_le_bytes(bytes: FloatRawBytes) -> Self {
+        wrap_float_bits(u64::from_le_bytes(bytes))
+    }
+}
+
+impl FloatBuffer {
+    /// Borrows the underlying stack byte slice mutably inside the concept.
+    #[inline]
+    pub(super) fn as_mut_slice(&mut self) -> &mut FloatTextSlice {
+        let storage: &mut FloatBufferStorage = self.as_mut();
+        &mut storage.0
+    }
 }
 
 /// Stateless unit service for `Decoded` operations.

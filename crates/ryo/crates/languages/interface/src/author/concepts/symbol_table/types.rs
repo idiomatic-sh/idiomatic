@@ -31,24 +31,24 @@ pub enum SymbolText<'a> {
 #[derive(Debug, Default)]
 pub struct Symbols(SymbolsEngine);
 
-impl Symbols {
-    /// Borrows the internal engine for read access inside the crate.
+impl From<SymbolsEngine> for Symbols {
     #[inline]
-    pub(crate) const fn engine(&self) -> &SymbolsEngine {
+    fn from(engine: SymbolsEngine) -> Self {
+        Self(engine)
+    }
+}
+
+impl AsRef<SymbolsEngine> for Symbols {
+    #[inline]
+    fn as_ref(&self) -> &SymbolsEngine {
         &self.0
     }
+}
 
-    /// Borrows the internal engine mutably inside the crate.
+impl AsMut<SymbolsEngine> for Symbols {
     #[inline]
-    pub(crate) const fn engine_mut(&mut self) -> &mut SymbolsEngine {
+    fn as_mut(&mut self) -> &mut SymbolsEngine {
         &mut self.0
-    }
-
-    /// Wraps a constructed engine inside `Symbols` for crate tests.
-    #[cfg(test)]
-    #[inline]
-    pub(crate) const fn from_engine(engine: SymbolsEngine) -> Self {
-        Self(engine)
     }
 }
 

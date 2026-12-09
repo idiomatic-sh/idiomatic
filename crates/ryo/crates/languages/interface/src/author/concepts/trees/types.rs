@@ -3,41 +3,37 @@
 use crate::author::concepts::element_reads::types::TableBuilder;
 use ryo_table::{NameText, Offset};
 
-/// Lossless tree cursor pairing a `TableBuilder` with the exclusive end of the last emitted token.
+/// Internal cursor state backing `Lossless`.
 #[derive(Debug)]
-pub struct Lossless<'b, 'w> {
+pub(super) struct LosslessState<'b, 'w> {
     /// Backing builder receiving nodes, tokens, and gap tokens.
-    builder: &'b mut TableBuilder<'w>,
+    pub builder: &'b mut TableBuilder<'w>,
     /// Exclusive ending byte offset of the last written token.
-    end: Offset,
+    pub end: Offset,
 }
 
-impl<'b, 'w> Lossless<'b, 'w> {
-    /// Creates a `Lossless` cursor starting at byte offset `start`.
-    #[inline]
-    pub(super) const fn new(builder: &'b mut TableBuilder<'w>, start: Offset) -> Self {
-        Self {
-            builder,
-            end: start,
-        }
-    }
+/// Lossless tree cursor pairing a `TableBuilder` with the exclusive end of the last emitted token.
+#[derive(Debug)]
+pub struct Lossless<'b, 'w>(LosslessState<'b, 'w>);
 
-    /// Returns the exclusive ending offset reached so far.
+impl<'b, 'w> From<LosslessState<'b, 'w>> for Lossless<'b, 'w> {
     #[inline]
-    pub(super) const fn end(&self) -> Offset {
-        self.end
+    fn from(state: LosslessState<'b, 'w>) -> Self {
+        Self(state)
     }
+}
 
-    /// Updates the exclusive ending offset reached so far.
+impl<'b, 'w> AsRef<LosslessState<'b, 'w>> for Lossless<'b, 'w> {
     #[inline]
-    pub(super) const fn set_end(&mut self, end: Offset) {
-        self.end = end;
+    fn as_ref(&self) -> &LosslessState<'b, 'w> {
+        &self.0
     }
+}
 
-    /// Borrows the underlying `TableBuilder` mutably.
+impl<'b, 'w> AsMut<LosslessState<'b, 'w>> for Lossless<'b, 'w> {
     #[inline]
-    pub(super) const fn builder_mut(&mut self) -> &mut TableBuilder<'w> {
-        self.builder
+    fn as_mut(&mut self) -> &mut LosslessState<'b, 'w> {
+        &mut self.0
     }
 }
 

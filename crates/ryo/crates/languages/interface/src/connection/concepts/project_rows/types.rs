@@ -46,26 +46,27 @@ pub(super) enum ProjectEntry {
     },
 }
 
-/// Concrete sink passed through `ProjectEngine::file_rows` and drained on success.
+/// Internal entry buffer backing `ProjectFileRows`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectFileRows {
+pub(super) struct ProjectFileRowsState {
     /// Buffered rows and partial reports in emission order.
-    entries: Vec<ProjectEntry>,
+    pub entries: Vec<ProjectEntry>,
 }
 
-/// Constructs an empty `ProjectFileRows` buffer.
-pub(super) const fn empty_buffer() -> ProjectFileRows {
-    ProjectFileRows {
-        entries: Vec::new(),
+/// Concrete sink passed through `ProjectEngine::file_rows` and drained on success.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectFileRows(ProjectFileRowsState);
+
+impl From<ProjectFileRowsState> for ProjectFileRows {
+    #[inline]
+    fn from(state: ProjectFileRowsState) -> Self {
+        Self(state)
     }
 }
 
-/// Pushes one entry into `buffer`.
-pub(super) fn push_entry(buffer: &mut ProjectFileRows, entry: ProjectEntry) {
-    buffer.entries.push(entry);
-}
-
-/// Drains all buffered entries in emission order.
-pub(super) fn drain_entries(buffer: &mut ProjectFileRows) -> std::vec::Drain<'_, ProjectEntry> {
-    buffer.entries.drain(..)
+impl AsMut<ProjectFileRowsState> for ProjectFileRows {
+    #[inline]
+    fn as_mut(&mut self) -> &mut ProjectFileRowsState {
+        &mut self.0
+    }
 }

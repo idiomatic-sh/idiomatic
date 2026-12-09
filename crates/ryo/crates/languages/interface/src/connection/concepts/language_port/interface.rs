@@ -29,6 +29,7 @@ pub trait LanguagePort: Send + Sync {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError>;
 

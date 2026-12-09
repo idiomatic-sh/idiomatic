@@ -1,6 +1,6 @@
-//! Unit tests for `LanguageNumber` and `LanguageLinkedAdapter` storage helpers.
+//! Unit tests for `LanguageNumber` and `LanguageLinkedAdapter` storage.
 
-use super::types::{LanguageNumber, adapter_instruments, adapter_languages, make_adapter};
+use super::types::{LanguageLinkedAdapter, LanguageNumber};
 use crate::connection::concepts::languages::types::Languages;
 use instrumentation::Off;
 
@@ -14,10 +14,13 @@ fn language_number_and_adapter_storage_round_trip() {
         "From<u32> matches from_le_bytes"
     );
 
-    let adapter = make_adapter(Languages::default(), Off);
+    let adapter = LanguageLinkedAdapter {
+        languages: Languages::default(),
+        instruments: Off,
+    };
     assert!(
-        adapter_languages(&adapter).0.is_empty(),
-        "adapter borrows languages"
+        adapter.languages.0.is_empty(),
+        "adapter stores linked languages"
     );
-    let _instruments: &Off = adapter_instruments(&adapter);
+    assert_eq!(format!("{:?}", adapter.instruments), "Off");
 }

@@ -2,6 +2,7 @@
 //! Replay and synthetic growth workloads for `connection`.
 
 use super::author::{FixtureEvent, LanguageFixture, check_operation_count, decode_capture};
+use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -28,11 +29,8 @@ use ryo_language::{
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
-use ryo_table::{
-    Count, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
-};
+use ryo_table::{Count, Shape, ShapeColumn, StoredRead as _, Tables as _};
 use ryo_tree::tree_write;
 use std::hint::black_box;
 use std::path::Path;
@@ -504,11 +502,11 @@ pub(crate) struct ConnectionPrepared<I> {
 /// Observed totals from one `ConnectionReplay` run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConnectionObserved {
-    /// Total whole-relation `token-link` rows filled into `ryo_store`.
+    /// Total whole-relation `token-link` rows filled into the local pooled table mock.
     filled_rows: u64,
     /// Total keyed `token-link` rows filled via `Demand::Key`.
     keyed_rows: u64,
-    /// Total named-relation rows filled into `ryo_store`.
+    /// Total named-relation rows filled into the local pooled table mock.
     named_rows: u64,
     /// Total `syntax-error` rows emitted by `ConnectionService::syntax_error_rows`.
     syntax_errors: u64,
@@ -698,13 +696,12 @@ fn check_fixed_names(count: usize) -> u64 {
     fixed_checked
 }
 
-/// Runs the full connection workload on a fresh worker thread with pooled `ryo_store` tables.
+/// Runs the full connection workload on a fresh worker thread with local pooled mock tables.
 fn run_connection_batch<I>(fixture: &LanguageFixture, kit: &I) -> ConnectionObserved
 where
     I: Instruments,
 {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(Off);
     let link_shape = store.prepare(&token_link_shape());
     let named_prepared = store.prepare(&named_shape());
 
@@ -872,10 +869,9 @@ where
 }
 
 /// Divan growth workload timing `ConnectionService::file_source` `fill` + `named` over `count` rows
-/// backed by pooled `ryo_store` tables.
+/// backed by local pooled mock tables.
 pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(Off);
     let link_shape = store.prepare(&token_link_shape());
     let named_prepared = store.prepare(&named_shape());
     let row_count = usize::try_from(count).unwrap_or(usize::MAX);

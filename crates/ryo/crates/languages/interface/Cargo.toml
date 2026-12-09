@@ -29,8 +29,6 @@ thiserror.workspace = true
 dhat.workspace = true
 divan.workspace = true
 idiomatic-sh-ryo-replay = { path = "../../../../../tools/perf/runners/replay" }
-idiomatic-sh-ryo-store = { path = "../../kernel/table/adapters/store" }
-libtest-mimic.workspace = true
 sha2.workspace = true
 trybuild.workspace = true
 
@@ -41,10 +39,6 @@ harness = true
 [[test]]
 name = "allocations"
 harness = true
-
-[[test]]
-name = "allocation"
-harness = false
 
 [[test]]
 name = "compile_fail"

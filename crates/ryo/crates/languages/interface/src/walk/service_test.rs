@@ -26,6 +26,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::{Connection as _, Fillers};
 use crate::connection::service::ConnectionService;
+use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
     Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
@@ -40,11 +41,9 @@ use ryo_relations::{
     AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter, Rows,
     UnknownName,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::Dictionary;
 use ryo_table::{
-    CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoreFactory as _, StoredRead as _,
-    TableFill, Tables as _, WorkerShare,
+    CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoredRead as _, TableFill, Tables as _,
 };
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::path::Path;
@@ -274,8 +273,7 @@ fn visit_parses_once_per_file() {
         Coverage::Absent(AbsenceCause::NotYetRead),
         "coverage answers before any file is walked"
     );
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let mut store = open_worker(Off);
     let prepared = store.prepare(&syntax_error_shape());
     let mut reader = walk.open();
     let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());

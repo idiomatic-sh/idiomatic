@@ -1,12 +1,8 @@
 //! Static vocabulary and language identity types.
 
-use super::constants::EMPTY_STR;
 use crate::author::types::FixedNames;
 use ryo_relations::{NameRef, UnknownName};
 use ryo_table::NameText;
-
-/// Static byte array passed to `const fn literal` constructors.
-type StaticBytes<const N: usize> = &'static [u8; N];
 
 /// Which build of a language crate is linked (its package version).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -89,25 +85,9 @@ pub struct WalkVocabulary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SkippedDirectory(&'static str);
 
-impl SkippedDirectory {
-    /// Constructs a `SkippedDirectory` from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the directory literal drops the skip entry"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(
-            decoded.is_ok(),
-            "SkippedDirectory::literal requires valid UTF-8 bytes",
-        );
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
+/// Wraps a static directory name for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_skipped_directory(name: &'static str) -> SkippedDirectory {
+    SkippedDirectory(name)
 }
 
 impl From<&'static str> for SkippedDirectory {
@@ -128,25 +108,11 @@ impl From<SkippedDirectory> for &'static str {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ParseConfigurationIdentity<'a>(&'a str);
 
-impl ParseConfigurationIdentity<'static> {
-    /// Constructs a static `ParseConfigurationIdentity` from UTF-8 bytes.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the configuration identity drops the cache key"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(
-            decoded.is_ok(),
-            "ParseConfigurationIdentity::literal requires valid UTF-8 bytes",
-        );
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
+/// Wraps a static configuration identity for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_configuration_identity(
+    identity: &'static str,
+) -> ParseConfigurationIdentity<'static> {
+    ParseConfigurationIdentity(identity)
 }
 
 impl<'a> From<&'a str> for ParseConfigurationIdentity<'a> {

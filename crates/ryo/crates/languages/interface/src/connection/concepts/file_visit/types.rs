@@ -7,6 +7,7 @@ use ryo_relations::FileId;
 use ryo_tree::FileTree;
 
 /// One walked file lent by `WalkUseCase::walk` to `FileVisit::visit`.
+// ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
 pub struct FileFacts<'f, F = dyn FactSource + 'f>
 where
     F: FactSource + ?Sized,

@@ -15,9 +15,134 @@ use super::concepts::symbol_table::service::SymbolTableService;
 use super::concepts::targets::service::TargetsService;
 use super::concepts::trees::service::TreesService;
 use super::errors::FixedNamesError;
-use super::types::{CheckedNames, FixedWord};
+use super::types::{
+    ByteSlice, Bytes, BytesStorage, CheckedNames, EntryObservation, FixedWord, ManifestName,
+    NameNote, ObservedEntries, ObservedEntriesStorage, Why, unwrap_checked_names,
+    wrap_checked_names, wrap_fixed_word, wrap_manifest_name, wrap_name_note, wrap_why,
+};
 use ryo_table::NameText;
 use ryo_tree::KindBits;
+use std::sync::Arc;
+
+/// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
+type ByteBuffer = Vec<u8>;
+
+/// Four little-endian bytes encoding a 32-bit word (`NameNote`, `FixedWord`).
+type LeWordBytes = [u8; 4];
+
+/// Static byte array passed to `const fn literal` constructors.
+type StaticBytes<const N: usize> = &'static [u8; N];
+
+/// Empty static string constructed without a string literal for `const fn` fallbacks.
+const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
+    Ok(text) => text,
+    Err(_) => panic!("empty slice is valid UTF-8"),
+};
+
+impl Bytes {
+    /// Borrows this buffer as a `ByteSlice`.
+    #[inline]
+    #[must_use = "discarding the byte slice drops the borrowed view"]
+    pub fn as_slice(&self) -> ByteSlice<'_> {
+        let storage: &BytesStorage = self.as_ref();
+        ByteSlice::from(storage.0.as_slice())
+    }
+
+    /// Borrows the underlying byte vector mutably inside `ryo_language`.
+    #[inline]
+    pub(crate) fn as_mut_vec(&mut self) -> &mut ByteBuffer {
+        let storage: &mut BytesStorage = self.as_mut();
+        &mut storage.0
+    }
+}
+
+impl NameNote {
+    /// Constructs a `NameNote` from its four little-endian bytes.
+    #[inline]
+    #[must_use = "discarding the decoded name note drops the word"]
+    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
+        wrap_name_note(u32::from_le_bytes(bytes))
+    }
+}
+
+impl ManifestName {
+    /// Constructs a `ManifestName` from a static UTF-8 byte literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes` is not valid UTF-8.
+    #[inline]
+    #[must_use = "discarding the manifest name literal drops the identifier"]
+    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
+        let decoded = core::str::from_utf8(bytes);
+        assert!(
+            decoded.is_ok(),
+            "ManifestName::literal requires valid UTF-8 bytes",
+        );
+        match decoded {
+            Ok(text) => wrap_manifest_name(text),
+            Err(_) => wrap_manifest_name(EMPTY_STR),
+        }
+    }
+}
+
+impl ObservedEntries {
+    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
+    #[must_use = "discarding the observed entries drops the sorted observation batch"]
+    pub fn new(mut entries: Vec<EntryObservation>) -> Self {
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Self::from(ObservedEntriesStorage(Arc::from(entries)))
+    }
+
+    /// Borrows the stably sorted observation slice.
+    #[inline]
+    #[must_use = "discarding the observation slice drops the borrowed entries"]
+    pub fn as_slice(&self) -> &[EntryObservation] {
+        let storage: &ObservedEntriesStorage = self.as_ref();
+        &storage.0
+    }
+}
+
+impl Why {
+    /// Constructs a `Why` from a static UTF-8 byte literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes` is not valid UTF-8.
+    #[inline]
+    #[must_use = "discarding the reason literal drops the explanation"]
+    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
+        let decoded = core::str::from_utf8(bytes);
+        assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
+        match decoded {
+            Ok(text) => wrap_why(text),
+            Err(_) => wrap_why(EMPTY_STR),
+        }
+    }
+}
+
+impl FixedWord {
+    /// Constructs a `FixedWord` from its four little-endian bytes.
+    #[inline]
+    #[must_use = "discarding the fixed word drops the handle"]
+    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
+        wrap_fixed_word(u32::from_le_bytes(bytes))
+    }
+}
+
+impl<'n> CheckedNames<'n> {
+    /// Wraps a validated fixed-name slice inside the `author` module.
+    #[inline]
+    pub(super) const fn new(names: &'n [NameText<'n>]) -> Self {
+        wrap_checked_names(names)
+    }
+
+    /// Borrows the validated fixed-name slice inside the crate.
+    #[inline]
+    pub(crate) const fn as_slice(self) -> &'n [NameText<'n>] {
+        unwrap_checked_names(self)
+    }
+}
 
 /// Two little-endian bytes encoding a `KindBits` value in `const` macro expansions.
 type KindRawBytes = [u8; 2];

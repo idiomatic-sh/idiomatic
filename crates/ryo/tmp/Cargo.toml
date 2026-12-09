@@ -34,7 +34,6 @@ thiserror = "=2.0.20"
 cpu-time = "=1.0.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 trybuild = "=1.0.120"
-libtest-mimic = "=0.8.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

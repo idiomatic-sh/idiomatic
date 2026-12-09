@@ -3,7 +3,7 @@
 
 use ryo_language as subject;
 
-#[path = "support/store/builder.rs"]
+#[path = "support/tables/fake.rs"]
 mod store_table;
 #[path = "suites/allocations.rs"]
 mod suites;

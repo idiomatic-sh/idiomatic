@@ -23,70 +23,15 @@ pub(crate) struct FillResult {
     pub rows: CountAmount,
 }
 
-/// Whether partial-fill evidence has already been recorded for the active fill.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PartialState {
-    /// No partial evidence has been recorded yet.
-    Empty,
-    /// The first partial evidence is already recorded.
-    Recorded,
-}
-
 /// Monomorphized column-by-column `Rows` sink with zero indirect calls per row.
 pub(crate) struct FillerWriter<'o, R, P>
 where
     P: FnMut(&[CellWord]),
 {
     /// Static monomorphized row push closure writing directly into column spares.
-    push: &'o mut P,
+    pub push: &'o mut P,
     /// First partial evidence recorded by either `partial` or `partial_at`.
-    partial: &'o mut Option<PartialRows>,
+    pub partial: &'o mut Option<PartialRows>,
     /// Catalog relation item being filled.
-    relation: PhantomData<fn() -> R>,
-}
-
-/// Constructs a `FillerWriter` borrowing the static row pusher and partial slot.
-pub(super) const fn create_writer<'o, R, P>(
-    push: &'o mut P,
-    partial: &'o mut Option<PartialRows>,
-) -> FillerWriter<'o, R, P>
-where
-    P: FnMut(&[CellWord]),
-{
-    FillerWriter {
-        push,
-        partial,
-        relation: PhantomData,
-    }
-}
-
-/// Appends one encoded row slice via `writer`'s static monomorphized pusher.
-#[inline]
-pub(super) fn push_words<R, P>(writer: &mut FillerWriter<'_, R, P>, words: &[CellWord])
-where
-    P: FnMut(&[CellWord]),
-{
-    (writer.push)(words);
-}
-
-/// Reports whether partial-fill evidence has already been recorded on `writer`.
-#[inline]
-pub(super) const fn partial_state<R, P>(writer: &FillerWriter<'_, R, P>) -> PartialState
-where
-    P: FnMut(&[CellWord]),
-{
-    match writer.partial {
-        Some(_) => PartialState::Recorded,
-        None => PartialState::Empty,
-    }
-}
-
-/// Records the first partial-fill evidence observed on `writer`.
-pub(super) fn record_partial<R, P>(writer: &mut FillerWriter<'_, R, P>, evidence: PartialRows)
-where
-    P: FnMut(&[CellWord]),
-{
-    if writer.partial.is_none() {
-        *writer.partial = Some(evidence);
-    }
+    pub relation: PhantomData<fn() -> R>,
 }

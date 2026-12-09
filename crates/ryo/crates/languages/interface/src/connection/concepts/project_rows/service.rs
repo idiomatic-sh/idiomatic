@@ -1,8 +1,6 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
 
-use super::types::{
-    ProjectEntry, ProjectFileRows, ProjectRow, drain_entries, empty_buffer, push_entry,
-};
+use super::types::{ProjectEntry, ProjectFileRows, ProjectFileRowsState, ProjectRow};
 use crate::connection::types::FillerSentence;
 use ryo_relations::{FileId, Missing, Relation, ReportText, RowWriter, Rows};
 
@@ -12,30 +10,27 @@ macro_rules! project_rows_impls {
         $( $(
             impl Rows<::ryo_relations::$module::$row> for ProjectFileRows {
                 fn write(&mut self, row: ::ryo_relations::$module::$row) {
-                    push_entry(self, ProjectEntry::Row(ProjectRow::$variant(row)));
+                    let state: &mut ProjectFileRowsState = self.as_mut();
+                    state.entries.push(ProjectEntry::Row(ProjectRow::$variant(row)));
                 }
 
                 fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-                    push_entry(
-                        self,
-                        ProjectEntry::Partial {
-                            relation: Relation::$variant,
-                            cause: FillerSentence::from(<&str>::from(report).to_owned()),
-                            missing,
-                        },
-                    );
+                    let state: &mut ProjectFileRowsState = self.as_mut();
+                    state.entries.push(ProjectEntry::Partial {
+                        relation: Relation::$variant,
+                        cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                        missing,
+                    });
                 }
 
                 fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-                    push_entry(
-                        self,
-                        ProjectEntry::PartialAt {
-                            relation: Relation::$variant,
-                            file,
-                            cause: FillerSentence::from(<&str>::from(report).to_owned()),
-                            missing,
-                        },
-                    );
+                    let state: &mut ProjectFileRowsState = self.as_mut();
+                    state.entries.push(ProjectEntry::PartialAt {
+                        relation: Relation::$variant,
+                        file,
+                        cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                        missing,
+                    });
                 }
             }
         )* )*
@@ -92,20 +87,21 @@ ryo_relations::each_relation!(project_rows_impls);
 impl ProjectFileRows {
     /// Creates an empty per-file project row buffer.
     #[must_use = "discarding the row buffer drops the project sink"]
-    pub const fn new() -> Self {
-        empty_buffer()
+    pub fn new() -> Self {
+        Self::from(ProjectFileRowsState {
+            entries: Vec::new(),
+        })
     }
 
     /// Forwards all buffered typed rows and partial reports to `out` in emission order.
     pub fn drain_into(&mut self, out: &mut impl RowWriter) {
-        for entry in drain_entries(self) {
-            dispatch_entry(entry, out);
-        }
+        self.drain_into_writer(out);
     }
 
-    /// Forwards all buffered typed rows and partial reports to a trait-object `RowWriter`.
-    pub(crate) fn drain_into_dyn(&mut self, out: &mut dyn RowWriter) {
-        for entry in drain_entries(self) {
+    /// Forwards all buffered typed rows and partial reports to any `RowWriter` (including unsized).
+    pub(crate) fn drain_into_writer(&mut self, out: &mut (impl RowWriter + ?Sized)) {
+        let state: &mut ProjectFileRowsState = self.as_mut();
+        for entry in state.entries.drain(..) {
             dispatch_entry(entry, out);
         }
     }

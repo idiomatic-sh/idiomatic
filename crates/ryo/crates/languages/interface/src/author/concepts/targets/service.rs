@@ -4,9 +4,33 @@ use super::constants::{
     EMPTY, FRAGMENT, HERE, HOST, QUERY, SCHEME_CHARACTERS, SCHEME_END, SEPARATOR, UP,
 };
 use super::interface::Targets;
-use super::types::{PathPart, ResolvedTarget, Scheme, TargetReach, WrittenTarget};
+use super::types::{
+    PathPart, ResolvedTarget, ResolvedTargetText, Scheme, TargetReach, WrittenTarget,
+};
 use crate::author::types::SourcePath;
 use ryo_table::Count;
+
+impl ResolvedTarget {
+    /// Creates an empty `ResolvedTarget` with preallocated byte capacity.
+    #[inline]
+    pub(super) fn with_capacity(capacity: Count) -> Self {
+        Self::from(String::with_capacity(usize::from(capacity)))
+    }
+
+    /// Appends a path segment or suffix text onto this resolved target.
+    #[inline]
+    pub(super) fn push_part(&mut self, part: PathPart<'_>) {
+        let storage: &mut ResolvedTargetText = self.as_mut();
+        storage.0.push_str(part.0);
+    }
+
+    /// Appends the canonical `/` path separator onto this resolved target.
+    #[inline]
+    pub(super) fn push_separator(&mut self) {
+        let storage: &mut ResolvedTargetText = self.as_mut();
+        storage.0.push(SEPARATOR);
+    }
+}
 
 /// Stateless unit service for `Targets` operations.
 #[derive(Clone, Copy, Debug, Default)]

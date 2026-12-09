@@ -1,27 +1,24 @@
-//! Private language double and DHAT allocation comparison for `tests/allocation.rs` (`tests.tsv:50`).
+//! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Cells as _, CellsService,
-    ColumnNumber, ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand,
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping,
-    EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter,
-    FileVisit, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
-    KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse,
-    Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxAcceptance,
-    SyntaxCompleteness, TableFill, TextCarriage, TreeImpact, TreeRead as _, TreeText as _,
-    TreeWrite as _, TypedReader as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+use crate::isolated;
+use crate::store_table::{catalog_shape, open_worker};
+use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::{
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
+    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
+    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileFacts,
+    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
+    Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, Recognition, Relation,
+    RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage,
+    TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_store::{ColumnPoolService, Stores};
-use ryo_table::{
-    RowCount, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, TableColumns as _,
-    TableWrite as _, Tables, WorkerShare,
-};
+use ryo_table::{RowCount, StoredRead as _, TableColumns as _, TableWrite as _, Tables};
 use std::path::Path;
 
 /// Number of paired warm-up iterations before measuring.
@@ -41,13 +38,13 @@ const KIND_EMBEDDED: u16 = 4;
 
 /// A language whose library parse allocates a scratch buffer in every file, and whose reader allocates per element or not.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct AllocatingLanguage {
+struct AllocatingLanguage {
     /// Whether the reader allocates a heap block for every element it visits.
-    pub greedy_reader: bool,
+    greedy_reader: bool,
 }
 
 /// Per-file state lent to `Function` filling during one walk.
-pub(crate) struct AllocatingFile<'f> {
+struct AllocatingFile<'f> {
     /// Finished file tree lent for this file.
     tree: &'f FileTree,
     /// File identifier being walked.
@@ -213,7 +210,7 @@ impl FileProject for NoProject {
     }
 }
 
-/// Consumer filling `Relation::Function` into a pooled `ryo_store` writer.
+/// Consumer filling `Relation::Function` into a local pooled table writer.
 struct PooledFunctionConsumer<'s, T>
 where
     T: Tables,
@@ -269,20 +266,6 @@ where
     }
 }
 
-/// Builds the `Shape` of `Relation::Function` from the catalog.
-fn function_shape() -> Shape {
-    let cols = CatalogService
-        .columns(Relation::Function)
-        .iter()
-        .map(|&column| ShapeColumn {
-            name: <&str>::from(CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: CatalogService.kind(column),
-        });
-    Shape::from(cols.collect::<Vec<_>>())
-}
-
 /// Runs `step` `count` times, returning total DHAT heap blocks allocated or `None` on failure.
 fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
     let before = dhat::HeapStats::get().total_blocks;
@@ -305,19 +288,14 @@ fn run_baseline(tree: &mut FileTree, source: ByteSlice<'_>) -> bool {
 }
 
 /// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "matches allocation-test template call site passing &AllocatingLanguage"
-)]
-pub(crate) fn held(language: &AllocatingLanguage) -> bool {
+fn held(language: AllocatingLanguage) -> bool {
     let _profiler = dhat::Profiler::builder().testing().build();
-    let Ok(numbered) = NumberedWalk::new(*language, Off) else {
+    let Ok(numbered) = NumberedWalk::new(language, Off) else {
         return false;
     };
     let mut reader = numbered.open_typed();
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
-    let prepared = store.prepare(&function_shape());
+    let mut store = open_worker(Off);
+    let prepared = store.prepare(&catalog_shape(Relation::Function));
     let project = NoProject(ProjectSearchScope::Undeclared);
     let (mut read_tree, mut baseline_tree, mut symbols) =
         (FileTree::default(), FileTree::default(), Symbols::default());
@@ -382,4 +360,26 @@ pub(crate) fn held(language: &AllocatingLanguage) -> bool {
         return false;
     };
     reading_blocks <= parser_blocks
+}
+
+#[test]
+fn reading_allocates_as_the_parser_library_does() {
+    if !isolated(concat!(
+        module_path!(),
+        "::reading_allocates_as_the_parser_library_does"
+    )) {
+        return;
+    }
+    assert!(
+        held(AllocatingLanguage {
+            greedy_reader: false,
+        }),
+        "a library parse that allocates in every file is the library's, and the row holds"
+    );
+    assert!(
+        !held(AllocatingLanguage {
+            greedy_reader: true,
+        }),
+        "a reader that allocates in every element is not the library's, and the row does not hold"
+    );
 }

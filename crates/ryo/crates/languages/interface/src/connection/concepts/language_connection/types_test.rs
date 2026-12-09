@@ -1,7 +1,7 @@
 //! Unit tests for `LanguageConnection` storage, clone, and debug formatting.
 
 use super::interface::{NumberedReader, WalkEngine};
-use super::types::{construct, get_build, get_name, get_project, get_walk};
+use super::types::LanguageConnection;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -128,30 +128,22 @@ impl ProjectEngine for StubProject {
 
 #[test]
 fn language_connection_storage_accessors_and_debug() {
-    let conn = construct(
+    let conn = LanguageConnection::new(
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         StubWalk,
         StubProject,
     );
     let cloned = conn.clone();
+    assert_eq!(cloned.name().as_ref(), "alpha", "preserves language name");
+    assert_eq!(cloned.build().as_ref(), "0.1.0", "preserves build version");
     assert_eq!(
-        get_name(&cloned).as_ref(),
-        "alpha",
-        "preserves language name"
-    );
-    assert_eq!(
-        get_build(&cloned).as_ref(),
-        "0.1.0",
-        "preserves build version"
-    );
-    assert_eq!(
-        usize::from(get_walk(&cloned).kind_count()),
+        usize::from(cloned.walk().kind_count()),
         2_usize,
         "borrows walk engine"
     );
     assert!(
-        get_project(&cloned).manifest_names().is_empty(),
+        cloned.project().manifest_names().is_empty(),
         "borrows project engine"
     );
     assert!(

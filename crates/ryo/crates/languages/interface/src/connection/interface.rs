@@ -93,6 +93,7 @@ pub trait Fillers: Send + Sync + 'static {
     fn named(
         file: &mut Self::File<'_>,
         request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>>;
 
@@ -128,6 +129,7 @@ pub trait FactSource {
         relation: Relation,
         demand: &Demand,
         words: &mut Dictionary,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut dyn TableFill,
     ) -> FactAnswer;
 
@@ -138,6 +140,7 @@ pub trait FactSource {
     fn named(
         &mut self,
         request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>>;
 

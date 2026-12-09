@@ -7,7 +7,7 @@ use super::errors::LanguageError;
 use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageLinkedAdapter, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead,
-    RefusedManifest, adapter_instruments, adapter_languages, make_adapter,
+    RefusedManifest, wrap_language_number,
 };
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
@@ -26,13 +26,28 @@ use ryo_relations::{
     FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
 };
 
+/// Four little-endian bytes encoding a 32-bit language index.
+type LeWordBytes = [u8; 4];
+
+impl LanguageNumber {
+    /// Constructs a `LanguageNumber` from its four little-endian bytes.
+    #[inline]
+    #[must_use = "discarding the decoded language number drops the index"]
+    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
+        wrap_language_number(u32::from_le_bytes(bytes))
+    }
+}
+
 /// Builds the `LanguagePort` adapter over the linked languages and measuring kit.
 #[must_use = "discarding the linked adapter drops the configured language port"]
 pub fn linked<I>(languages: Languages, instruments: I) -> impl LanguagePort
 where
     I: Instruments,
 {
-    make_adapter(languages, instruments)
+    LanguageLinkedAdapter {
+        languages,
+        instruments,
+    }
 }
 
 /// Builds a per-language `ProjectRequest` containing only notes authored by `number`.
@@ -62,14 +77,14 @@ fn run_project<I>(
     adapter: &LanguageLinkedAdapter<I>,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
-    rows: &mut dyn RowWriter,
+    rows: &mut (impl RowWriter + ?Sized),
 ) -> Result<ProjectAnswer, LanguageError> {
     let mut buffered = ProjectFileRows::new();
     let mut refused = Vec::new();
     let mut unlisted: Vec<FilePath> = Vec::new();
     let mut consulted: Vec<ProjectDependency> = Vec::new();
 
-    for (index, language) in adapter_languages(adapter).0.iter().enumerate() {
+    for (index, language) in adapter.languages.0.iter().enumerate() {
         let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
         let request = project_request(project, number);
         let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
@@ -115,7 +130,7 @@ fn run_project<I>(
             .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
     });
     consulted.dedup();
-    buffered.drain_into_dyn(rows);
+    buffered.drain_into_writer(rows);
 
     Ok(ProjectAnswer {
         refused,
@@ -130,12 +145,12 @@ where
     I: Instruments,
 {
     fn connections(&self) -> &[LanguageConnection] {
-        &adapter_languages(self).0
+        &self.languages.0
     }
 
     fn kind_vocabularies(&self) -> KindVocabularies {
         KindVocabularies(
-            adapter_languages(self)
+            self.languages
                 .0
                 .iter()
                 .map(|connection| {
@@ -168,7 +183,7 @@ where
 
     fn linked(&self) -> LinkedNames {
         LinkedNames(
-            adapter_languages(self)
+            self.languages
                 .0
                 .iter()
                 .map(|connection| {
@@ -186,15 +201,18 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError> {
-        let start = adapter_instruments(self).enter(PointName::from(LanguagePoint::Project));
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::Project));
         let outcome = run_project(self, project, symbols, rows);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
         };
-        adapter_instruments(self).leave(
+        self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: COUNT_CONSULTED,
@@ -205,9 +223,11 @@ where
     }
 
     fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries {
-        let start = adapter_instruments(self).enter(PointName::from(LanguagePoint::ProjectEntries));
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::ProjectEntries));
         let mut collected = ProjectEntries::default();
-        for (index, language) in adapter_languages(self).0.iter().enumerate() {
+        for (index, language) in self.languages.0.iter().enumerate() {
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
             let request = project_request(project, number);
             language.project().project_entries(&request, &mut collected);
@@ -215,7 +235,7 @@ where
         collected.0.sort();
         collected.0.dedup();
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
-        adapter_instruments(self).leave(
+        self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: COUNT_ENTRIES,
@@ -232,7 +252,7 @@ where
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or(spelling);
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
-        let reads = adapter_languages(self).0.iter().any(|connection| {
+        let reads = self.languages.0.iter().any(|connection| {
             connection
                 .project()
                 .manifest_names()
@@ -248,7 +268,8 @@ where
 
     fn unknown_reasons(&self) -> UnknownReasons {
         let mut reasons: Vec<UnknownName> = Vec::new();
-        for &reason in adapter_languages(self)
+        for &reason in self
+            .languages
             .0
             .iter()
             .flat_map(|connection| connection.walk().unknown_reasons())
@@ -281,6 +302,7 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError> {
         (**self).project(project, symbols, rows)

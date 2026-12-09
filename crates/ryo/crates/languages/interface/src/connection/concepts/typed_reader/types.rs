@@ -10,6 +10,7 @@ use ryo_symbols::Dictionary;
 use ryo_tree::FileTree;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
+// ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
 pub struct NumberedFile<'a, F = dyn FactSource + 'a>
 where
     F: FactSource + ?Sized,

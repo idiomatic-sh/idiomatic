@@ -1,6 +1,10 @@
 //! Unit tests for `ConnectionService`, `FactSource`, `fixed`, `syntax_error_rows`,
 //! `filled`, `filled_keyed`, `render`, and `named`.
 
+#[cfg(test)]
+#[path = "../../tests/support/tables/fake.rs"]
+pub(crate) mod test_tables;
+
 use super::{
     concepts::{file_project::interface::FileProject, vocabulary::types::WalkVocabulary},
     errors::WalkError,
@@ -28,12 +32,10 @@ use ryo_relations::{
     syntax_error::SyntaxErrorRow,
     token_link::{TokenLink, TokenLinkColumn, TokenLinkRow},
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, Position,
-    RowNumber, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, TableColumns as _,
-    TableFill, Tables as _, WorkerShare,
+    RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns as _, TableFill, Tables as _,
 };
 use ryo_tree::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, TreeImpact,
@@ -102,7 +104,7 @@ compact_methods! {
         Shape::from(columns.iter().map(|&(name, kind)| ShapeColumn { name: name.to_owned().into(), kind }).collect::<Vec<_>>())
     }
     fn token_link_shape() -> Shape {
-        shape_for(&[("source", CellKind::Node), ("target", CellKind::Node), ("link_kind", CellKind::Symbol), ("file", CellKind::File), ("span", CellKind::Span)])
+        test_tables::catalog_shape(Relation::TokenLink)
     }
     fn link_row(file: FileId, pos: u32) -> TokenLinkRow {
         let span = ByteSpan { start: Offset::from(pos), end: Offset::from(pos + 1_u32) };
@@ -184,8 +186,7 @@ compact_methods! {
     }
     fn verify_every_cell_for_demands(demands: &[Demand]) {
         let probe = FillProbe::default();
-        let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
-        let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()));
         let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
@@ -207,8 +208,7 @@ compact_methods! {
     }
     fn verify_crossing_and_keyed_fills() {
         let probe = FillProbe::default();
-        let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
-        let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()));
         let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
@@ -241,8 +241,7 @@ compact_methods! {
             static SCHEMA_B: FileRelation = FileRelation { name: lit(b"beta"), columns: COLS };
         }
         let probe = FillProbe::default();
-        let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
-        let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
         let (tree, project, mut state, mut symbols) = (FileTree::default(), NoProject(ProjectSearchScope::Undeclared), MockState::new(2_u32), Symbols::default());
         let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
