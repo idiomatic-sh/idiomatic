@@ -231,8 +231,10 @@ pub fn ryo_plan::partition::service::partitioned_rule(ryo_plan::RuleCut, ryo_pla
 
 # FACTORIES (not a contract)
 impl<E: ryo_plan::lower::service::LowerEnv> ryo_plan::Lower for ryo_plan::lower::service::LowerService<E>
+pub struct ryo_plan::lower::service::LowerParts<E: ryo_plan::lower::service::LowerEnv> { pub compare: E::Compare, pub catalog: E::Catalog, pub description: E::Description, pub terms: E::Terms, pub operators: E::Operators, pub passes: E::Passes, pub partition: E::Partition, pub instruments: E::Instruments }
+pub use ryo_plan::lower::service::LowerParts
 pub struct ryo_plan::lower::service::LowerService<E: ryo_plan::lower::service::LowerEnv>
-pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Description, E::Terms, E::Operators, E::Passes, E::Partition, E::Instruments) -> Self where E: ryo_plan::lower::service::LowerEnv
+pub fn ryo_plan::lower::service::LowerService::new(ryo_plan::lower::service::LowerParts<E>) -> Self where E: ryo_plan::lower::service::LowerEnv
 pub use ryo_plan::lower::service::LowerService
 pub trait ryo_plan::lower::service::LowerEnv: Send + Sync
 pub type ryo_plan::lower::service::LowerEnv::Compare: ryo_operators::Compare + Send + Sync

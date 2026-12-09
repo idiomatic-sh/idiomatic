@@ -15,14 +15,11 @@ use std::sync::OnceLock;
 /// ```compile_fail,E0603
 /// use ryo_tree::tree_read::schema::Topology;
 /// ```
-pub struct FileTree<I = instrumentation::Off>(FileTreeStorage<I>);
-
-/// Internal storage of a reusable parsed file tree.
-pub(crate) struct FileTreeStorage<I> {
+pub struct FileTree<I = instrumentation::Off> {
     /// Reusable storage and derived indexes for one file.
-    pub columns: FileColumns,
+    pub(crate) columns: FileColumns,
     /// The index service chosen when the worker is composed.
-    pub indexes: ryo_table::IndexBuilder<I>,
+    pub(crate) indexes: ryo_table::IndexBuilder<I>,
 }
 
 /// A self-parented attached root and its classified field.
@@ -244,11 +241,7 @@ pub(super) const fn wrap_kind_bits(value: GrammarWord) -> KindBits {
 
 /// Variable-width bitmap of grammar kinds present in one tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KindsPresent(KindsBitmap);
-
-/// Internal bitmap words for present grammar kinds.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KindsBitmap(pub Vec<MaskWord>);
+pub struct KindsPresent(pub(crate) Vec<MaskWord>);
 
 /// Parser vocabulary code for a scalar node property.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

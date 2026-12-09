@@ -16,8 +16,8 @@ use ryo_operators::{
     PreparedProgram, RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerRequest,
-    LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
+    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
+    LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
     RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
     WorkerRule, WrittenText,
 };
@@ -262,16 +262,16 @@ impl Lower for MockLower {
         then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
         lock(&self.logical_calls).push(rules.to_vec());
-        LowerService::<TestEnv>::new(
-            CompareService::new(Off),
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            OperatorCatalogService::new(Off),
-            ryo_plan::passes::service::PassesService::new(Off),
-            ryo_plan::partition::service::PartitionService::new(Off),
-            Off,
-        )
+        LowerService::<TestEnv>::new(LowerParts {
+            compare: CompareService::new(Off),
+            catalog: CatalogService,
+            description: DescriptionService,
+            terms: TermsService,
+            operators: OperatorCatalogService::new(Off),
+            passes: ryo_plan::passes::service::PassesService::new(Off),
+            partition: ryo_plan::partition::service::PartitionService::new(Off),
+            instruments: Off,
+        })
         .logical(plan, rules, then)
     }
     fn judge(&self, _q: &CheckedQuery, _k: &KindVocabularies) -> Result<JudgedQuery, PlanError> {

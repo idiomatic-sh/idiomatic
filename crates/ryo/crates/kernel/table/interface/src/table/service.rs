@@ -7,11 +7,10 @@ use super::types::{
     CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Position, ReservedWords,
     ShapeColumn, WordMap, WordRenumbering,
 };
-use super::types::{
-    ColumnSpelling, FileDictionary, ReservedDictionary, wrap_cell_word, wrap_count, wrap_name,
-    wrap_position,
-};
 use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
+use super::types::{
+    FileDictionary, ReservedDictionary, wrap_cell_word, wrap_count, wrap_name, wrap_position,
+};
 use std::rc::Rc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -137,13 +136,13 @@ pub const fn name_literal<const N: usize>(bytes: &EncodedColumnName<N>) -> NameT
 
 impl From<String> for ColumnName {
     fn from(value: String) -> Self {
-        Self::from(ColumnSpelling(value.into_boxed_str()))
+        Self(value.into_boxed_str())
     }
 }
 
 impl From<ColumnName> for String {
     fn from(value: ColumnName) -> Self {
-        ColumnSpelling::from(value).0.into_string()
+        value.0.into_string()
     }
 }
 

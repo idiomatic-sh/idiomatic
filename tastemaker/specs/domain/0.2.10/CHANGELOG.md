@@ -1,3 +1,7 @@
+# 0.2.10
+
+- Update `domain-operations` so `composed-services` constructors (`new(...)`) also accept Form B `*Parts<E>` struct-pattern parameter destructuring (`pub fn new(Parts { a, b, ... }: Parts<E>) -> Self { Self { a, b, ... } }`) by extracting shorthand `record-pat-field` bindings from `param-list` of `composed-ctors` alongside top-level `"parameter"` bindings, while still rejecting renamed/swapped or extra destructured bindings.
+
 # 0.2.9
 
 - Wire `idiomatic.arch/schema-shape@0.1.0` on `src/*/schema.rs` and `src/*/concepts/*/schema.rs`.

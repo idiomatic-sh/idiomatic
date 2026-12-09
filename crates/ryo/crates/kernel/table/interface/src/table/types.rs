@@ -213,27 +213,11 @@ impl<'a> From<NameText<'a>> for &'a str {
 
 /// The owned spelling of a column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ColumnName(ColumnSpelling);
-
-/// Internal storage for an owned column spelling.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct ColumnSpelling(pub OwnedColumnSpelling);
-
-impl From<ColumnSpelling> for ColumnName {
-    fn from(value: ColumnSpelling) -> Self {
-        Self(value)
-    }
-}
-
-impl From<ColumnName> for ColumnSpelling {
-    fn from(value: ColumnName) -> Self {
-        value.0
-    }
-}
+pub struct ColumnName(pub(super) OwnedColumnSpelling);
 
 impl AsRef<str> for ColumnName {
     fn as_ref(&self) -> &str {
-        &self.0.0
+        &self.0
     }
 }
 

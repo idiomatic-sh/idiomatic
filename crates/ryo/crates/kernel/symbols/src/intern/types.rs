@@ -16,37 +16,15 @@ use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 /// assert_eq!(base.text(id), name);
 /// ```
 #[derive(Debug)]
-pub struct Dictionary(DictionaryState);
-
-/// Internal storage of a worker dictionary layer.
-#[derive(Debug)]
-pub(crate) struct DictionaryState {
+pub struct Dictionary {
     /// File origin retained by clear.
-    pub base: FrozenDictionary,
+    pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.
-    pub own: Option<std::sync::Arc<SymbolSlots>>,
+    pub(crate) own: Option<std::sync::Arc<SymbolSlots>>,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
-    pub prefix: ReadPrefix,
+    pub(crate) prefix: ReadPrefix,
     /// Exclusive end of all addressable IDs, including reserved slots.
-    pub next: crate::lookup::types::TextCount,
-}
-
-impl From<DictionaryState> for Dictionary {
-    fn from(state: DictionaryState) -> Self {
-        Self(state)
-    }
-}
-
-impl AsRef<DictionaryState> for Dictionary {
-    fn as_ref(&self) -> &DictionaryState {
-        &self.0
-    }
-}
-
-impl AsMut<DictionaryState> for Dictionary {
-    fn as_mut(&mut self) -> &mut DictionaryState {
-        &mut self.0
-    }
+    pub(crate) next: crate::lookup::types::TextCount,
 }
 
 /// Readable shared spelling prefix for a worker.

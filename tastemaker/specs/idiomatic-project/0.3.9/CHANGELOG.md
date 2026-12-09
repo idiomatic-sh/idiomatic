@@ -1,3 +1,7 @@
+# idiomatic-project 0.3.9
+
+- Add `idiomatic.arch/no-throwaway-replay-calls@0.1.0` on `**/benches/suites/**/*.rs` to forbid `black_box` calls outside Divan benchmark timing closures (`bench`, `bench_local`, `bench_values`, `bench_local_values`, `bench_refs`, `bench_local_refs`).
+
 # idiomatic-project 0.3.8
 
 - Update `file-length` from `0.3.0` (single 400-line budget) to `0.4.0` (soft-guideline wording) split into two entries:

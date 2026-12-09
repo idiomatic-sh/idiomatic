@@ -20,11 +20,8 @@ fn the_structured_pass_indexes_its_real_child_kinds() {
     sink.leave_node(1.into());
     let read = finished(&mut sink);
     assert_eq!(kind_codes(read), [1.into(), 3.into()]);
-    assert_eq!(
-        read.as_ref().columns.sets[0].child_kinds.0[0],
-        MaskWord::from(8)
-    );
-    assert_eq!(read.as_ref().columns.topology.enclosing[0][1], 0.into());
+    assert_eq!(read.columns.sets[0].child_kinds.0[0], MaskWord::from(8));
+    assert_eq!(read.columns.topology.enclosing[0][1], 0.into());
     let matches = [3.into()].into_iter().collect();
     let absent = [2.into()].into_iter().collect();
     assert_eq!(

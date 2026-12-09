@@ -1081,3 +1081,97 @@ then.only = ["idiomatic.arch/replay-covers-interface-methods"]
 then.findings = [
   { rule = "idiomatic.arch/replay-covers-interface-methods", path = "engine/src/row_lookup/interface.rs", line = 3 },
 ]
+
+[[scenarios]]
+id = "composed-parts-destructuring-passes"
+scenario = "A Form B composed service constructor destructuring a *Parts<E> struct directly into Self { ... } passes."
+given.files.'engine/src/query/service.rs' = '''
+pub trait Build {
+    type Syntax;
+    type Catalog;
+}
+pub struct CheckerParts<E: Build> {
+    pub syntax: E::Syntax,
+    pub catalog: E::Catalog,
+}
+pub struct Checker<E: Build> {
+    syntax: E::Syntax,
+    catalog: E::Catalog,
+}
+impl<E: Build> Checker<E> {
+    pub fn new(CheckerParts { syntax, catalog }: CheckerParts<E>) -> Self {
+        Self { syntax, catalog }
+    }
+}
+impl<E: Build> Check for Checker<E> {
+    fn check(&self) {
+        self.syntax.read();
+        lookup(&self.catalog);
+    }
+}
+'''
+then.only = ["idiomatic.arch/domain/domain-operations"]
+then.findings = []
+
+[[scenarios]]
+id = "composed-parts-destructuring-swapped-fails"
+scenario = "Renaming or swapping fields in a *Parts<E> destructuring pattern is rejected."
+given.files.'engine/src/query/service.rs' = '''
+pub trait Build {
+    type Syntax;
+    type Catalog;
+}
+pub struct CheckerParts<E: Build> {
+    pub syntax: E::Syntax,
+    pub catalog: E::Catalog,
+}
+pub struct Checker<E: Build> {
+    syntax: E::Syntax,
+    catalog: E::Catalog,
+}
+impl<E: Build> Checker<E> {
+    pub fn new(CheckerParts { syntax: catalog, catalog: syntax }: CheckerParts<E>) -> Self {
+        Self { syntax, catalog }
+    }
+}
+impl<E: Build> Check for Checker<E> {
+    fn check(&self) {
+        self.syntax.read();
+        lookup(&self.catalog);
+    }
+}
+'''
+then.only = ["idiomatic.arch/domain/domain-operations"]
+then.findings = [{ rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/query/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "composed-parts-destructuring-extra-field-fails"
+scenario = "Destructuring an unregistered field from a *Parts<E> struct is rejected."
+given.files.'engine/src/query/service.rs' = '''
+pub trait Build {
+    type Syntax;
+    type Catalog;
+}
+pub struct CheckerParts<E: Build> {
+    pub syntax: E::Syntax,
+    pub catalog: E::Catalog,
+    pub extra: usize,
+}
+pub struct Checker<E: Build> {
+    syntax: E::Syntax,
+    catalog: E::Catalog,
+}
+impl<E: Build> Checker<E> {
+    pub fn new(CheckerParts { syntax, catalog, extra }: CheckerParts<E>) -> Self {
+        Self { syntax, catalog }
+    }
+}
+impl<E: Build> Check for Checker<E> {
+    fn check(&self) {
+        self.syntax.read();
+        lookup(&self.catalog);
+    }
+}
+'''
+then.only = ["idiomatic.arch/domain/domain-operations"]
+then.findings = [{ rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/query/service.rs", line = 1 }]

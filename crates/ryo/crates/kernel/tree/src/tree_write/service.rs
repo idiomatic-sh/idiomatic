@@ -2,9 +2,7 @@
 
 use super::constants::UNSPECIFIED;
 use super::interface::TreeWrite;
-use super::types::{
-    Completion, FileTreeWriter, OpenNode, PendingToken, Segment, Structure, WriterState,
-};
+use super::types::{Completion, FileTreeWriter, OpenNode, PendingToken, Segment, Structure};
 use crate::numbering::{interface::Numbering as _, service::list};
 use crate::tree_read::schema::{SegmentRange, Spelling, TextRecord};
 use crate::tree_read::service::{position, slot};
@@ -23,13 +21,12 @@ type ByteIndex = usize;
 
 /// Append the segment's column blocks, repair its child links and publish decoded text.
 fn close_segment<I>(writer_state: &mut FileTreeWriter<'_, I>) {
-    let state = writer_state.as_mut();
-    let first = state.tree.as_ref().columns.kind.len();
-    if state.segment == Segment::File {
-        state.tree.as_mut().columns.topology.nodes = Count::from(first);
+    let first = writer_state.tree.columns.kind.len();
+    if writer_state.segment == Segment::File {
+        writer_state.tree.columns.topology.nodes = Count::from(first);
     }
-    let mut pending = std::mem::take(&mut state.pending);
-    let columns = &mut state.tree.as_mut().columns;
+    let mut pending = std::mem::take(&mut writer_state.pending);
+    let columns = &mut writer_state.tree.columns;
     let after = first.saturating_add(pending.len());
     columns.kind.extend(pending.iter().map(|token| token.kind));
     columns
@@ -56,7 +53,7 @@ fn close_segment<I>(writer_state: &mut FileTreeWriter<'_, I>) {
         .extend((first..after).map(|index| position(index + 1)));
     for (index, token) in pending.drain(..).enumerate() {
         let id = position(first + index);
-        let topology = &mut writer_state.as_mut().tree.as_mut().columns.topology;
+        let topology = &mut writer_state.tree.columns.topology;
         if let Some(range) = topology.child_range.get(slot(token.parent))
             && let Some(place) = topology.children.get_mut(
                 slot(range.start).saturating_add(slot(Position::from(u32::from(token.ordinal)))),
@@ -66,9 +63,8 @@ fn close_segment<I>(writer_state: &mut FileTreeWriter<'_, I>) {
         }
         writer_state.record_element(id, token.parent, token.kind, token.field);
     }
-    let finalized = writer_state.as_mut();
-    finalized.pending = pending;
-    let decoded = &mut finalized.tree.as_mut().columns.decoded;
+    writer_state.pending = pending;
+    let decoded = &mut writer_state.tree.columns.decoded;
     for record in &mut decoded.pending {
         record.key = position(first.saturating_add(slot(record.key)));
     }
@@ -77,27 +73,26 @@ fn close_segment<I>(writer_state: &mut FileTreeWriter<'_, I>) {
     } else {
         decoded.ready.append(&mut decoded.pending);
     }
-    let segment_end = position(finalized.tree.as_ref().columns.kind.len());
-    if let Segment::Embedded(host, _) = finalized.segment {
-        finalized.tree.as_mut().columns.segments.push(SegmentRange {
+    let segment_end = position(writer_state.tree.columns.kind.len());
+    if let Segment::Embedded(host, _) = writer_state.segment {
+        writer_state.tree.columns.segments.push(SegmentRange {
             host,
-            root: finalized.segment_start,
+            root: writer_state.segment_start,
             end: segment_end,
             tokens: position(first),
         });
     }
-    finalized.segment = Segment::File;
-    finalized.segment_start = segment_end;
+    writer_state.segment = Segment::File;
+    writer_state.segment_start = segment_end;
 }
 
 /// Finish the current node’s ordered children and source byte extent.
 pub(super) fn close_node<I>(writer_state: &mut FileTreeWriter<'_, I>, end: Offset) {
-    let Some(node) = writer_state.as_mut().open.pop() else {
+    let Some(node) = writer_state.open.pop() else {
         return;
     };
     let byte_end = writer_state.map_span(end, end).end;
-    let state = writer_state.as_mut();
-    let columns = &mut state.tree.as_mut().columns;
+    let columns = &mut writer_state.tree.columns;
     let from = columns.topology.children.len();
     let count = slot(Position::from(u32::from(node.next)));
     assert!(
@@ -110,7 +105,7 @@ pub(super) fn close_node<I>(writer_state: &mut FileTreeWriter<'_, I>, end: Offse
         .resize(from + count, Position::from(0));
     // Node IDs are known now. Tokens fill their original ordinals once their
     // segment's node prefix is complete, without a second list of token IDs.
-    for child in state.written.drain(node.written..) {
+    for child in writer_state.written.drain(node.written..) {
         if let Some(ordinal) = columns.ordinal.get(slot(child))
             && let Some(place) = columns
                 .topology
@@ -133,8 +128,8 @@ pub(super) fn close_node<I>(writer_state: &mut FileTreeWriter<'_, I>, end: Offse
     {
         span.end = byte_end.max(span.start);
     }
-    state.cursor = state.cursor.max(end);
-    if state.open.is_empty() {
+    writer_state.cursor = writer_state.cursor.max(end);
+    if writer_state.open.is_empty() {
         close_segment(writer_state);
     }
 }
@@ -165,10 +160,9 @@ fn invalidate(columns: &mut FileColumns) {
 
 /// Exclusive writer access prevents publishing a probe until a reader has seen the columns.
 fn resume<I>(writer: &mut FileTreeWriter<'_, I>) {
-    let state = writer.as_mut();
-    if state.state == Completion::Finished {
-        invalidate(&mut state.tree.as_mut().columns);
-        state.state = Completion::Open;
+    if writer.state == Completion::Finished {
+        invalidate(&mut writer.tree.columns);
+        writer.state = Completion::Open;
     }
 }
 
@@ -180,17 +174,14 @@ fn attach_node<I>(
     start: Offset,
 ) {
     resume(writer_state);
-    let id = position(writer_state.as_ref().tree.as_ref().columns.kind.len());
-    {
-        let state = writer_state.as_mut();
-        if !state.open.is_empty() {
-            state.written.push(id);
-        }
+    let id = position(writer_state.tree.columns.kind.len());
+    if !writer_state.open.is_empty() {
+        writer_state.written.push(id);
     }
     let crate::numbering::interface::ChildPlace { parent, ordinal } = writer_state.assign_child(id);
     let span = writer_state.map_span(start, start);
     {
-        let columns = &mut writer_state.as_mut().tree.as_mut().columns;
+        let columns = &mut writer_state.tree.columns;
         columns.kind.push(kind);
         columns.field.push(field);
         columns.topology.parent.push(parent);
@@ -206,13 +197,12 @@ fn attach_node<I>(
             .push(position(columns.kind.len()));
     }
     writer_state.record_element(id, parent, kind, field);
-    let state = writer_state.as_mut();
-    state.open.push(OpenNode {
+    writer_state.open.push(OpenNode {
         position: id,
         next: ChildOrdinal::from(0),
-        written: state.written.len(),
+        written: writer_state.written.len(),
     });
-    state.cursor = state.cursor.max(start);
+    writer_state.cursor = writer_state.cursor.max(start);
 }
 
 /// Begin a parser pass, preserving the previous file's column capacity.
@@ -224,7 +214,7 @@ fn attach_node<I>(
 /// assert_eq!(finished(&mut sink).kind_of(0.into()), 7.into());
 /// ```
 pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> {
-    let columns = &mut tree.as_mut().columns;
+    let columns = &mut tree.columns;
     invalidate(columns);
     columns.kind.clear();
     columns.topology.parent.clear();
@@ -243,7 +233,7 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
             .by_kind
             .resize_with(usize::from(kinds), Vec::new);
     }
-    columns.present.as_mut().0.clear();
+    columns.present.0.clear();
     let decoded = &mut columns.decoded;
     decoded.ready.clear();
     decoded.pending.clear();
@@ -261,7 +251,7 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
     columns.sets.clear();
     columns.enclosing_sets.clear();
     columns.topology.enclosing.iter_mut().for_each(Vec::clear);
-    FileTreeWriter::from(WriterState {
+    FileTreeWriter {
         tree,
         kinds,
         open: Vec::new(),
@@ -273,7 +263,7 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
         state: Completion::Open,
         logical: String::new(),
         mode: Structure::Plain,
-    })
+    }
 }
 
 /// Build additional structural summaries and nearest enclosing kinds in the same pass.
@@ -290,9 +280,8 @@ pub fn structured_writer<'t, I>(
     sets: &[KindSet],
 ) -> FileTreeWriter<'t, I> {
     let mut writer_state = writer(tree, kinds);
-    let state = writer_state.as_mut();
-    state.mode = Structure::Structured;
-    let columns = &mut state.tree.as_mut().columns;
+    writer_state.mode = Structure::Structured;
+    let columns = &mut writer_state.tree.columns;
     columns.enclosing_sets.extend_from_slice(sets);
     if columns.topology.enclosing.len() < sets.len() {
         columns.topology.enclosing.resize_with(sets.len(), Vec::new);
@@ -309,22 +298,20 @@ fn pend<I>(
     end: Offset,
 ) -> Option<Position> {
     let (parent, ordinal, key) = {
-        let state = writer_state.as_mut();
-        let node = state.open.last_mut()?;
+        let node = writer_state.open.last_mut()?;
         let ordinal = node.next;
         node.next = u32::from(ordinal).saturating_add(1).into();
-        (node.position, ordinal, position(state.pending.len()))
+        (node.position, ordinal, position(writer_state.pending.len()))
     };
     let span = writer_state.map_span(start, end);
-    let state = writer_state.as_mut();
-    state.pending.push(PendingToken {
+    writer_state.pending.push(PendingToken {
         kind,
         field,
         parent,
         ordinal,
         span,
     });
-    state.cursor = state.cursor.max(end);
+    writer_state.cursor = writer_state.cursor.max(end);
     Some(key)
 }
 
@@ -337,17 +324,16 @@ fn pend<I>(
 /// assert_eq!(finished(&mut sink).children_of(0.into()), &[1.into()]);
 /// ```
 pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileTree<I> {
-    if writer_state.as_ref().state == Completion::Open {
-        while !writer_state.as_ref().open.is_empty() {
-            let cursor = writer_state.as_ref().cursor;
+    if writer_state.state == Completion::Open {
+        while !writer_state.open.is_empty() {
+            let cursor = writer_state.cursor;
             close_node(writer_state, cursor);
         }
-        if !writer_state.as_ref().pending.is_empty() {
+        if !writer_state.pending.is_empty() {
             close_segment(writer_state);
         }
-        let state = writer_state.as_mut();
-        let columns = &mut state.tree.as_mut().columns;
-        let width = usize::from(state.kinds).max(
+        let columns = &mut writer_state.tree.columns;
+        let width = usize::from(writer_state.kinds).max(
             columns
                 .topology
                 .by_kind
@@ -355,7 +341,7 @@ pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileT
                 .rposition(|ids| !ids.is_empty())
                 .map_or(0, |index| index + 1),
         );
-        let present = &mut columns.present.as_mut().0;
+        let present = &mut columns.present.0;
         present.clear();
         present.resize(width.div_ceil(64), MaskWord::default());
         for (kind_code, _ids) in columns
@@ -369,9 +355,9 @@ pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileT
                 *mask = MaskWord::from(u64::from(*mask) | (1 << (kind_code % 64)));
             }
         }
-        state.state = Completion::Finished;
+        writer_state.state = Completion::Finished;
     }
-    (*writer_state).as_ref().tree
+    writer_state.tree
 }
 
 /// Classify the completed structure, publishing field postings in traversal order.
@@ -387,18 +373,16 @@ pub fn classify_written_fields<I>(
     writer_state: &mut FileTreeWriter<'_, I>,
     classify: impl Fn(&FileTree<I>, Position) -> FieldCode,
 ) {
-    if writer_state.as_ref().state == Completion::Finished {
+    if writer_state.state == Completion::Finished {
         return;
     }
-    while !writer_state.as_ref().open.is_empty() {
-        let cursor = writer_state.as_ref().cursor;
+    while !writer_state.open.is_empty() {
+        let cursor = writer_state.cursor;
         close_node(writer_state, cursor);
     }
-    let state = writer_state.as_mut();
-    let mut fields = std::mem::take(&mut state.tree.as_mut().columns.field);
-    state
+    let mut fields = std::mem::take(&mut writer_state.tree.columns.field);
+    writer_state
         .tree
-        .as_mut()
         .columns
         .topology
         .by_field
@@ -406,8 +390,8 @@ pub fn classify_written_fields<I>(
         .for_each(Vec::clear);
     for (index, role) in fields.iter_mut().enumerate() {
         let id = position(index);
-        let field = classify(state.tree, id);
-        let columns = &mut state.tree.as_mut().columns;
+        let field = classify(writer_state.tree, id);
+        let columns = &mut writer_state.tree.columns;
         invalidate(columns);
         *role = field;
         list(
@@ -416,7 +400,7 @@ pub fn classify_written_fields<I>(
             id,
         );
     }
-    state.tree.as_mut().columns.field = fields;
+    writer_state.tree.columns.field = fields;
 }
 
 impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
@@ -424,17 +408,17 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
         attach_node(self, kind, field, start);
     }
     fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode) {
-        let id = position(self.as_ref().tree.as_ref().columns.kind.len());
-        let cursor = self.as_ref().cursor;
+        let id = position(self.tree.columns.kind.len());
+        let cursor = self.cursor;
         attach_node(self, kind, field, cursor);
-        let implied = &mut self.as_mut().tree.as_mut().columns.topology.implied;
+        let implied = &mut self.tree.columns.topology.implied;
         if let Some(previous) = implied.latest.replace(id) {
             implied.previous.push(previous);
         }
     }
     fn enter_unlocated_node(&mut self, kind: KindBits, field: FieldCode) {
         self.enter_implied_node(kind, field);
-        if let Some(span) = self.as_mut().tree.as_mut().columns.topology.span.last_mut() {
+        if let Some(span) = self.tree.columns.topology.span.last_mut() {
             *span = NO_SPAN;
         }
     }
@@ -444,17 +428,16 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
     }
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset) {
         let pending = pend(self, kind, field, start, end);
-        let state = self.as_mut();
-        if let Segment::Embedded(..) = state.segment
+        if let Segment::Embedded(..) = self.segment
             && let Some(key) = pending
         {
             let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            if from <= to && to <= state.logical.len() {
+            if from <= to && to <= self.logical.len() {
                 // The historical byte reader records an empty spelling for an
                 // existing range that splits a character. An absent range has no record.
-                let text = state.logical.get(from..to).unwrap_or_default();
-                let columns = &mut state.tree.as_mut().columns;
+                let text = self.logical.get(from..to).unwrap_or_default();
+                let columns = &mut self.tree.columns;
                 let text = append_text(&mut columns.texts, text);
                 columns.decoded.pending.push(TextRecord { key, text });
             }
@@ -469,7 +452,7 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
         text: NameText<'_>,
     ) {
         if let Some(key) = pend(self, kind, field, start, end) {
-            let columns = &mut self.as_mut().tree.as_mut().columns;
+            let columns = &mut self.tree.columns;
             let text = append_text(&mut columns.texts, <&str>::from(text));
             columns.decoded.pending.push(TextRecord { key, text });
         }
@@ -479,12 +462,11 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
         debug_assert!(wrote.is_ok(), "appending literal parser text cannot fail");
     }
     fn node_property_fmt(&mut self, property: PropertyId, text: fmt::Arguments<'_>) -> fmt::Result {
-        let state = self.as_mut();
-        let Some(node) = state.open.last() else {
+        let Some(node) = self.open.last() else {
             return Ok(());
         };
         let element = node.position;
-        let columns = &mut state.tree.as_mut().columns;
+        let columns = &mut self.tree.columns;
         let checkpoint = columns.texts.len();
         if let Err(error) = columns.texts.write_fmt(text) {
             columns.texts.truncate(checkpoint);
@@ -527,7 +509,7 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
         message: NameText<'_>,
         metadata: DiagnosticMetadata,
     ) {
-        let columns = &mut self.as_mut().tree.as_mut().columns;
+        let columns = &mut self.tree.columns;
         let text = append_text(&mut columns.texts, <&str>::from(message));
         columns.diagnostics.push(TextRecord {
             key: ReportRecord {
@@ -538,30 +520,28 @@ impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
         });
     }
     fn set_syntax_acceptance(&mut self, acceptance: SyntaxAcceptance) {
-        self.as_mut().tree.as_mut().columns.acceptance = acceptance;
+        self.tree.columns.acceptance = acceptance;
     }
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
-        let state = self.as_mut();
         debug_assert!(
-            state.open.is_empty(),
+            self.open.is_empty(),
             "an embedded segment starts after its host closes"
         );
-        let root = position(state.tree.as_ref().columns.kind.len());
-        state.segment = Segment::Embedded(host, text.mapping);
-        state.segment_start = root;
-        state.logical.clear();
-        state.logical.push_str(<&str>::from(text.text));
+        let root = position(self.tree.columns.kind.len());
+        self.segment = Segment::Embedded(host, text.mapping);
+        self.segment_start = root;
+        self.logical.clear();
+        self.logical.push_str(<&str>::from(text.text));
         EmbeddedRoot(root)
     }
 }
 
 impl<I> fmt::Debug for FileTreeWriter<'_, I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let state = self.as_ref();
         f.debug_tuple(std::any::type_name::<Self>())
-            .field(&state.tree)
-            .field(&state.open.len())
-            .field(&state.pending.len())
+            .field(&self.tree)
+            .field(&self.open.len())
+            .field(&self.pending.len())
             .finish()
     }
 }

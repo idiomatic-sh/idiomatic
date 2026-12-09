@@ -13,7 +13,7 @@ use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerRequest, LowerService, Plan};
+use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService, Plan};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::VecDeque;
@@ -56,19 +56,19 @@ impl LowerEnv for UnpackEnv {
 
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
-    let runner = LowerService::<UnpackEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        ReplayPartition {
+    let runner = LowerService::<UnpackEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: ReplayPartition {
             queue: Mutex::new(results.into()),
             fallback: PartitionService::new(Off),
         },
-        Off,
-    );
+        instruments: Off,
+    });
     runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],

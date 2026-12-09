@@ -97,23 +97,7 @@ pub(crate) struct WriterFamily(pub u128);
 /// let _ = FrozenDictionary::default().0;
 /// ```
 #[derive(Debug, Default, Clone)]
-pub struct FrozenDictionary(FrozenSnapshot);
-
-/// Shared backing handle for an immutable dictionary.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct FrozenSnapshot(pub Arc<SymbolSnapshot>, pub SnapshotId);
-
-impl From<FrozenSnapshot> for FrozenDictionary {
-    fn from(snapshot: FrozenSnapshot) -> Self {
-        Self(snapshot)
-    }
-}
-
-impl AsRef<FrozenSnapshot> for FrozenDictionary {
-    fn as_ref(&self) -> &FrozenSnapshot {
-        &self.0
-    }
-}
+pub struct FrozenDictionary(pub(crate) Arc<SymbolSnapshot>, pub(crate) SnapshotId);
 
 /// A single immutable packed dictionary or a lookup index over shared packed segments.
 #[derive(Debug, Default)]

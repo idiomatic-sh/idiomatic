@@ -6,7 +6,7 @@ use ryo_table::{ByteSpan, IndexBuilder, Position};
 #[test]
 fn equal_starts_keep_position_order_while_end_queries_use_the_other_column() {
     let mut tree = with_indexes(IndexBuilder::new(instrumentation::Off));
-    tree.as_mut().columns.topology.span.extend([
+    tree.columns.topology.span.extend([
         ByteSpan {
             start: 2.into(),
             end: 3.into(),

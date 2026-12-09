@@ -13,8 +13,8 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, LowerService, RuleCut, RuleId, RuleRole,
-    WorkerRule, WrittenText,
+    BindingNumber, BindingSlice, DeclaredShape, LowerParts, LowerService, RuleCut, RuleId,
+    RuleRole, WorkerRule, WrittenText,
 };
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{LinkedLanguage, Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
@@ -72,16 +72,16 @@ impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
 
 /// Construct the production [`LowerService`] with zero-cost instrumentation.
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(Off),
-        Off,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
 }
 
 /// Construct the production [`LoadService`] over measuring adapter `kit`.

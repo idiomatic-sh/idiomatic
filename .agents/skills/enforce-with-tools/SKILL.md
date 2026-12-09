@@ -25,3 +25,12 @@ Do not rely on `tm check == 0` alone to declare work clean:
 
 1. **Stage 1 — Adversarial self-review (proactive, as you go):** Audit the change yourself against the crate's `spec.md`, `PATTERN.md`, `REVIEW-CHECKLIST.md`, and `DECISIONS.md` (DI discipline, passive `types.rs`/`schema.rs`, local test fakes, real crossing & N/4N allocation proofs, measuring-point completeness, replay coverage, and zero sneaky workarounds). Fix what you catch and report candid feedback immediately.
 2. **Stage 2 — Independent Opus review:** Run an independent read-only adversarial review (`claude --model opus --permission-mode plan`). When a review exposes a workaround that slipped past Tastemaker, tighten the rule first, re-run `tm validate`, and then redo the code fix against the stricter rule.
+
+## Proactively check progress and propose rule or spec improvements
+
+Make this an explicit step at the end of every PR or milestone — never wait to be asked:
+
+- Inspect your own diff and review cycle for:
+  - **Sneaky workarounds or blind spots** that got past existing checks -> propose a general `idiomatic.arch` rule or CI check to close the class permanently.
+  - **Recurring mechanical boilerplate or lint/spec collisions** (for example, a restriction lint fighting a role-file convention, or a spec rule forcing a suppression on a valid pattern) -> propose the cleanest rule or spec improvement before it spreads across more crates.
+- Include a brief **Rule & Spec Improvement Check** section in every PR handoff/review summary (either concrete proposals for the user to approve, or an explicit note that nothing new surfaced).

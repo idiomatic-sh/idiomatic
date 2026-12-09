@@ -236,7 +236,7 @@ fn only_decoded_tokens_receive_text_records_after_numbering() {
     sink.leave_node(2.into());
     super::service::close_node(&mut sink, 2.into());
     let read = finished(&mut sink);
-    assert_eq!(read.as_ref().columns.decoded.ready.len(), 1);
+    assert_eq!(read.columns.decoded.ready.len(), 1);
     assert_eq!(read.decoded_of(2.into()), TokenText::AsWritten);
     assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("two".into()));
 }

@@ -33,7 +33,7 @@ pub const fn count_from_le_bytes(bytes: EncodedTextCount) -> TextCount {
 /// Compare shared backing identity for a caller's cached translation.
 #[must_use = "check for BodyMatch::Shared before reusing a translation tied to the first snapshot"]
 pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
-    if left.as_ref().1 == right.as_ref().1 {
+    if left.1 == right.1 {
         BodyMatch::Shared
     } else {
         BodyMatch::Separate
@@ -223,7 +223,7 @@ fn find_frozen(
     text: TextBytes<'_>,
     hash: SpellingHash,
 ) -> Option<TextId> {
-    match words.as_ref().0.as_ref() {
+    match words.0.as_ref() {
         SymbolSnapshot::Empty => None,
         SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
         SymbolSnapshot::Paired { first, second, .. } => {
@@ -259,7 +259,6 @@ pub(crate) fn find_in_layer(
     text: TextBytes<'_>,
     hash: SpellingHash,
 ) -> TextLookup {
-    let words = words.as_ref();
     let Some(own) = words.own.as_deref() else {
         return find_frozen(read_prefix(&words.base, &words.prefix), text, hash)
             .map_or(TextLookup::Missing, TextLookup::Found);
@@ -304,7 +303,7 @@ pub(crate) fn segment_end(slots: &SymbolSlots) -> TextCount {
 
 impl Lookup for FrozenDictionary {
     fn count(&self) -> TextCount {
-        match self.as_ref().0.as_ref() {
+        match self.0.as_ref() {
             SymbolSnapshot::Empty => TextCount::from(0),
             SymbolSnapshot::Packed(slots) => segment_end(slots),
             SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
@@ -318,7 +317,7 @@ impl Lookup for FrozenDictionary {
     }
 
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        match self.as_ref().0.as_ref() {
+        match self.0.as_ref() {
             SymbolSnapshot::Empty => TextBytes::from(&[][..]),
             SymbolSnapshot::Packed(slots) => spelling(slots, id),
             SymbolSnapshot::Paired { first, second, .. } => {
@@ -351,20 +350,19 @@ impl Lookup for FrozenDictionary {
 
 impl Lookup for Dictionary {
     fn count(&self) -> TextCount {
-        self.as_ref().next
+        self.next
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
         find_in_layer(self, text, hash(text))
     }
     #[inline]
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        let state = self.as_ref();
-        if let Some(own) = state.own.as_deref()
+        if let Some(own) = self.own.as_deref()
             && let Some(local) = u32::from(id).checked_sub(u32::from(own.first))
         {
             return spelling(own, TextId::from(local));
         }
-        read_prefix(&state.base, &state.prefix).text(id)
+        read_prefix(&self.base, &self.prefix).text(id)
     }
 }
 /// Read the requested slot from its historical segment.

@@ -7,8 +7,8 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, LowerService, PackPrograms, PackRule, RuleContext, RuleId,
-    RuleRole, WorkerRule, WrittenText,
+    BindingNumber, BindingSlice, LowerParts, LowerService, PackPrograms, PackRule, RuleContext,
+    RuleId, RuleRole, WorkerRule, WrittenText,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
@@ -54,16 +54,16 @@ impl CheckEnv for RyoqlCheckEnv {
 
 /// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
 pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(log.clone()),
-        PartitionService::new(log.clone()),
-        log,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(log.clone()),
+        partition: PartitionService::new(log.clone()),
+        instruments: log,
+    })
 }
 
 /// Build neutral syntax kind vocabularies containing `alpha_node`.

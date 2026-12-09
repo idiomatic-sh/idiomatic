@@ -79,7 +79,7 @@ fn retained_old_page_releases_future_spelling_storage() {
         drop(share(&worker));
     }
     let final_view = share(&worker);
-    let SymbolSnapshot::Persistent { tail, .. } = final_view.as_ref().0.as_ref() else {
+    let SymbolSnapshot::Persistent { tail, .. } = final_view.0.as_ref() else {
         panic!("expected fragments");
     };
     let released = std::sync::Arc::downgrade(tail);
@@ -231,26 +231,23 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
     let later = body.intern(b"last".as_slice().into());
     let _second = body.intern(b"second ordinary".as_slice().into());
     let parent = freeze(body);
-    assert!(matches!(
-        parent.as_ref().0.as_ref(),
-        SymbolSnapshot::Paired { .. }
-    ));
+    assert!(matches!(parent.0.as_ref(), SymbolSnapshot::Paired { .. }));
     for name in [b"left".as_slice(), b"right"] {
         let mut child = layer(&parent);
         let new_id = child.intern(name.into());
         let frozen = freeze(child);
-        let SymbolSnapshot::Persistent { seed, history, .. } = frozen.as_ref().0.as_ref() else {
+        let SymbolSnapshot::Persistent { seed, history, .. } = frozen.0.as_ref() else {
             panic!("an edited child retains the paired seed");
         };
-        assert!(Arc::ptr_eq(&parent.as_ref().0, &seed.as_ref().0));
+        assert!(Arc::ptr_eq(&parent.0, &seed.0));
         assert!(history.members.node.is_none());
         let mut next = layer(&frozen);
         let _new = next.intern(b"next".as_slice().into());
         let next = freeze(next);
-        let SymbolSnapshot::Persistent { seed: retained, .. } = next.as_ref().0.as_ref() else {
+        let SymbolSnapshot::Persistent { seed: retained, .. } = next.0.as_ref() else {
             panic!("a later generation retains its fixed seed");
         };
-        assert!(Arc::ptr_eq(&parent.as_ref().0, &retained.as_ref().0));
+        assert!(Arc::ptr_eq(&parent.0, &retained.0));
         assert_eq!(
             next.find(b"first".as_slice().into()),
             TextLookup::Found(first)
@@ -395,7 +392,7 @@ fn compact_growth_widens_once_before_relocating_unaddressable_slots() {
         let id = words.intern([n, 0xff].as_slice().into());
         assert_eq!(id, TextId::from(u32::from(n)));
     }
-    let membership = words.as_ref().own.as_ref().map(|slots| &slots.ordinary);
+    let membership = words.own.as_ref().map(|slots| &slots.ordinary);
     assert!(matches!(membership, Some(OrdinaryIndex::Wide(_))));
     for n in 0..=u8::MAX {
         let id = TextId::from(u32::from(n));

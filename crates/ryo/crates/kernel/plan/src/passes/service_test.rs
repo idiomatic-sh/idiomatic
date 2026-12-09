@@ -6,7 +6,7 @@ use crate::cases::{
 use crate::expansion::service::{calls, emit, emitted, readers, shape};
 use crate::expansion::types::Steps;
 use crate::lower::interface::Lower as _;
-use crate::lower::service::{LowerEnv, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::partition::service::PartitionService;
 use crate::passes::interface::Passes;
@@ -177,16 +177,16 @@ emit j subject \"file\" key(\"span\");";
         marked_plan.unplanned
     );
 
-    let noop_service = LowerService::<NoopPassesEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        NoopPasses,
-        PartitionService::new(Off),
-        Off,
-    );
+    let noop_service = LowerService::<NoopPassesEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: NoopPasses,
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    });
     let unmarked_plan = noop_service.lower(LowerRequest {
         packs: &[single_pack("join-noop", query)],
         hosted: &[],
@@ -223,19 +223,19 @@ emit filtered subject \"file\" key(\"span\");";
     };
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
-    let service = LowerService::<InspectingEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        InspectingPasses {
+    let service = LowerService::<InspectingEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: InspectingPasses {
             inner: PassesService::new(log.clone()),
             snapshot: Arc::clone(&snapshot),
         },
-        PartitionService::new(Off),
-        Off,
-    );
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    });
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],

@@ -6,8 +6,8 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    DeclaredShape, Lower as _, LowerRequest, LowerService, PackPrograms, PackRule, Plan, PlanError,
-    RuleContext, RuleId, RuleRole, WrittenText,
+    DeclaredShape, Lower as _, LowerParts, LowerRequest, LowerService, PackPrograms, PackRule,
+    Plan, PlanError, RuleContext, RuleId, RuleRole, WrittenText,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
@@ -83,16 +83,16 @@ pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
 where
     I: Instruments,
 {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(kit.clone()),
-        PartitionService::new(kit.clone()),
-        kit,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(kit.clone()),
+        partition: PartitionService::new(kit.clone()),
+        instruments: kit,
+    })
 }
 
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.

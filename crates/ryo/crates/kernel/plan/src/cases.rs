@@ -1,6 +1,6 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
 
-use crate::lower::service::{LowerEnv, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, GivenBase, PackPrograms, PackRule, RuleContext, RuleId,
     RuleRole, WorkerRule, WrittenText,
@@ -156,30 +156,30 @@ impl Instruments for TestEventLog {
 
 /// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
 pub(crate) fn lower_service() -> LowerService<TestEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(Off),
-        Off,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
 }
 
 /// Build a [`LowerService`] recording all plan events into `log`.
 pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<RecordingEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(log.clone()),
-        PartitionService::new(log.clone()),
-        log,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(log.clone()),
+        partition: PartitionService::new(log.clone()),
+        instruments: log,
+    })
 }
 
 /// Collect every relation name referenced anywhere in `query`.

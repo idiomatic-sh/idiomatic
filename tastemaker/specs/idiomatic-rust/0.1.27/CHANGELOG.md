@@ -1,3 +1,8 @@
+# 0.1.27
+
+- Add `idiomatic.arch/no-automatically-derived@0.1.0` on production Rust source (`**/src/**/*.rs`, excluding tests, benches, fixtures, and acceptance suites) to forbid hand-written `#[automatically_derived]` attributes.
+- Update `idiomatic.arch/mirrored-types` from `0.2.0` to `0.2.1` so Form B `*Parts<E>` constructor structs are excluded alongside `*UseCaseImpl` and `*Ports`.
+
 # 0.1.26
 
 - Add `idiomatic.arch/no-collaborator-params@0.1.0` to forbid drilling injected collaborator traits (`*Env` traits, `*Env` associated-type bounds, stored service struct collaborator bounds, and facade traits implemented by collaborator-holding structs) through non-constructor function parameters (including `impl`-inherited generic collaborator parameters and `self`-capturing closures passed to free helper functions), excluding factories, compositions, tests, benches, fixtures, and acceptance suites.

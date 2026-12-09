@@ -30,8 +30,7 @@ fn mark(words: &mut [MaskWord], code: GrammarBit) {
 
 impl<I> Numbering for FileTreeWriter<'_, I> {
     fn assign_child(&mut self, id: Position) -> ChildPlace {
-        let state = self.as_mut();
-        if let Some(node) = state.open.last_mut() {
+        if let Some(node) = self.open.last_mut() {
             let ordinal = node.next;
             node.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1));
             return ChildPlace {
@@ -39,13 +38,13 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
                 ordinal,
             };
         }
-        match state.segment {
+        match self.segment {
             Segment::File => ChildPlace {
                 parent: id,
                 ordinal: ChildOrdinal::from(0),
             },
             Segment::Embedded(host, _) => {
-                let columns = &state.tree.as_ref().columns;
+                let columns = &self.tree.columns;
                 let previous = columns
                     .segments
                     .iter()
@@ -62,8 +61,7 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
         }
     }
     fn map_span(&self, start: Offset, end: Offset) -> ByteSpan {
-        let state = self.as_ref();
-        match state.segment {
+        match self.segment {
             Segment::File => ByteSpan { start, end },
             Segment::Embedded(_, EmbeddedMapping::Exact(base)) => {
                 let translate =
@@ -74,13 +72,12 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
                 }
             }
             Segment::Embedded(host, EmbeddedMapping::WholeHost) => {
-                span_of_columns(&state.tree.as_ref().columns, host)
+                span_of_columns(&self.tree.columns, host)
             }
         }
     }
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode) {
-        let state = self.as_mut();
-        let columns = &mut state.tree.as_mut().columns;
+        let columns = &mut self.tree.columns;
         list(
             &mut columns.topology.by_kind,
             usize::from(u16::from(kind)),
@@ -91,7 +88,7 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
             usize::from(u16::from(field)),
             id,
         );
-        if state.mode == Structure::Plain {
+        if self.mode == Structure::Plain {
             return;
         }
         let root = if id == parent {

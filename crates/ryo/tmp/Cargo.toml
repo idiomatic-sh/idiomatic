@@ -151,7 +151,7 @@ empty_enum_variants_with_brackets = "warn"
 empty_structs_with_brackets = "warn"
 error_impl_error = "warn"
 exit = "warn"
-field_scoped_visibility_modifiers = "warn"
+# field_scoped_visibility_modifiers is off (also drop in crates/ryo/Cargo.toml at cutover): pub(super)/pub(crate) fields provide concept-scoped encapsulation under types-shape.
 filetype_is_file = "warn"
 float_cmp_const = "warn"
 fn_to_numeric_cast_any = "warn"

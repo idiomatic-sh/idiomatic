@@ -207,7 +207,6 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
         assert_eq!(
             crate::lookup::service::boundary_count(
                 &worker
-                    .as_ref()
                     .own
                     .as_ref()
                     .expect("a write created the suffix")
@@ -220,11 +219,10 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
         );
         let frozen = share(&worker);
         assert_eq!(same(&share(&worker), &frozen), BodyMatch::Shared);
-        if let SymbolSnapshot::Persistent { history, .. } = frozen.as_ref().0.as_ref() {
+        if let SymbolSnapshot::Persistent { history, .. } = frozen.0.as_ref() {
             assert!(history.pending.as_ref().is_none_or(|part| part.count.0 < 8));
             if let Some(earlier) = snapshots.last()
-                && let SymbolSnapshot::Persistent { history: older, .. } =
-                    earlier.as_ref().0.as_ref()
+                && let SymbolSnapshot::Persistent { history: older, .. } = earlier.0.as_ref()
                 && let (Some(new), Some(old)) = (&history.members.node, &older.members.node)
                 && Arc::ptr_eq(old, new)
             {
@@ -271,7 +269,7 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
     let SymbolSnapshot::Persistent {
         history: seed_history,
         ..
-    } = seed.as_ref().0.as_ref()
+    } = seed.0.as_ref()
     else {
         panic!("fragmented seed");
     };
@@ -289,7 +287,7 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
             let view = share(&worker);
             assert_eq!(view.find(text.as_slice().into()), TextLookup::Found(id));
             assert_eq!(<&[u8]>::from(view.text(1022.into())).as_ptr(), original);
-            let SymbolSnapshot::Persistent { history, .. } = view.as_ref().0.as_ref() else {
+            let SymbolSnapshot::Persistent { history, .. } = view.0.as_ref() else {
                 panic!("fragmented child");
             };
             if edit == 0 {
@@ -336,9 +334,9 @@ fn successive_single_child_layers_keep_the_parent_indexes() {
         if let (
             SymbolSnapshot::Persistent { seed: old, .. },
             SymbolSnapshot::Persistent { seed: new, .. },
-        ) = (parent.as_ref().0.as_ref(), child.as_ref().0.as_ref())
+        ) = (parent.0.as_ref(), child.0.as_ref())
         {
-            assert!(std::sync::Arc::ptr_eq(&old.as_ref().0, &new.as_ref().0));
+            assert!(std::sync::Arc::ptr_eq(&old.0, &new.0));
         }
         assert_eq!(<&[u8]>::from(child.text(0.into())).as_ptr(), original);
         assert_eq!(
@@ -360,7 +358,6 @@ fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exa
     let first = words.intern(prefix.as_slice().into());
     assert!(matches!(
         words
-            .as_ref()
             .own
             .as_ref()
             .expect("a write created the suffix")
@@ -370,7 +367,6 @@ fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exa
     let second = words.reserve(b"\0".as_slice().into());
     assert!(matches!(
         words
-            .as_ref()
             .own
             .as_ref()
             .expect("a write created the suffix")
@@ -392,12 +388,12 @@ fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exa
 fn untouched_layers_share_the_original_prefix_until_an_actual_write() {
     let original = vocabulary();
     let mut writer = layer(&original);
-    assert!(writer.as_ref().own.is_none());
+    assert!(writer.own.is_none());
     assert_eq!(same(&share(&writer), &original), BodyMatch::Shared);
-    assert!(writer.as_ref().own.is_none());
+    assert!(writer.own.is_none());
     let name = TextBytes::from(b"new private word".as_slice());
     let assigned = writer.intern(name);
-    assert!(writer.as_ref().own.is_some());
+    assert!(writer.own.is_some());
     assert_eq!(writer.find(name), TextLookup::Found(assigned));
     assert_eq!(original.find(name), TextLookup::Missing);
 }

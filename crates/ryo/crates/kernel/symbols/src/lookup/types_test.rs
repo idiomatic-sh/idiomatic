@@ -50,14 +50,14 @@ fn last_representable_id_is_visible_after_refused_writes() {
     let max = u64::from(u32::MAX);
     // Model a prefix ending two IDs below capacity without allocating billions of spellings.
     let mut words = layer(&FrozenDictionary::default());
-    words.as_mut().next = (max - 1).into();
+    words.next = (max - 1).into();
     let last = b"last".as_slice().into();
     assert_eq!(words.reserve(b"".as_slice().into()), (u32::MAX - 1).into());
     assert_eq!(words.intern(last), u32::MAX.into());
     assert_eq!(words.intern(last), u32::MAX.into());
     assert_eq!(words.count(), (max + 1).into());
     let used = |dictionary: &crate::Dictionary| {
-        let slots = dictionary.as_ref().own.as_ref().expect("allocated suffix");
+        let slots = dictionary.own.as_ref().expect("allocated suffix");
         (
             crate::lookup::service::boundary_count(&slots.boundaries).0,
             slots.bytes.0.len(),
@@ -97,23 +97,13 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     let last = words.intern(short.as_slice().into());
     assert_eq!(u32::from(last), 255);
     assert!(matches!(
-        words
-            .as_ref()
-            .own
-            .as_ref()
-            .expect("allocated suffix")
-            .ordinary,
+        words.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Compact(_)
     ));
     assert_eq!(words.find(short.as_slice().into()), TextLookup::Found(last));
     let _next = words.intern(b"next".as_slice().into());
     assert!(matches!(
-        words
-            .as_ref()
-            .own
-            .as_ref()
-            .expect("allocated suffix")
-            .ordinary,
+        words.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
     assert_eq!(words.find(short.as_slice().into()), TextLookup::Found(last));
@@ -122,12 +112,7 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     let long = [0xff; 256];
     let first = single.intern(long.as_slice().into());
     assert!(matches!(
-        single
-            .as_ref()
-            .own
-            .as_ref()
-            .expect("allocated suffix")
-            .ordinary,
+        single.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
     assert_eq!(
@@ -136,12 +121,7 @@ fn compact_limits_include_the_last_id_byte_length_and_offset() {
     );
     clear(&mut single);
     assert!(matches!(
-        single
-            .as_ref()
-            .own
-            .as_ref()
-            .expect("allocated suffix")
-            .ordinary,
+        single.own.as_ref().expect("allocated suffix").ordinary,
         OrdinaryIndex::Wide(_)
     ));
     assert_eq!(single.find(long.as_slice().into()), TextLookup::Missing);
@@ -178,7 +158,7 @@ fn published_suffix_is_released_when_its_last_owner_leaves() {
         let mut words = layer(&FrozenDictionary::default());
         let name = b"one".as_slice().into();
         let id = words.intern(name);
-        let old = Arc::downgrade(words.as_ref().own.as_ref().expect("owned suffix"));
+        let old = Arc::downgrade(words.own.as_ref().expect("owned suffix"));
         let view = share(&words);
         assert_eq!(view.text(id), name);
         assert!(format!("{words:?}").len() < 5000);
@@ -223,7 +203,7 @@ fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
     let mut words = layer(&FrozenDictionary::default());
     let old = b"old".as_slice().into();
     let id = words.intern(old);
-    let storage = Arc::as_ptr(words.as_ref().own.as_ref().expect("owned storage"));
+    let storage = Arc::as_ptr(words.own.as_ref().expect("owned storage"));
     let readers = Barrier::new(4);
     std::thread::scope(|scope| {
         let views = [(); 4].map(|()| {
@@ -240,13 +220,7 @@ fn simultaneous_shares_publish_once_and_cleared_storage_accepts_a_new_view() {
     });
     clear(&mut words);
     assert_eq!(
-        Arc::as_ptr(
-            words
-                .as_ref()
-                .own
-                .as_ref()
-                .expect("spelling buffers retained")
-        ),
+        Arc::as_ptr(words.own.as_ref().expect("spelling buffers retained")),
         storage
     );
     let new = b"new".as_slice().into();

@@ -9,8 +9,8 @@ use super::schema::{EncodedCode, EncodedField};
 type StorageIndex = usize;
 use super::types::{
     AttachedRoot, ChildOrdinal, DiagnosticCode, ElementForm, FieldCode, FileColumns, FileTree,
-    FileTreeStorage, Implied, KindBits, KindsPresent, MaskWord, Presence, PropertyId,
-    wrap_child_ordinal, wrap_diagnostic_code, wrap_field_code, wrap_kind_bits, wrap_property_id,
+    Implied, KindBits, KindsPresent, MaskWord, Presence, PropertyId, wrap_child_ordinal,
+    wrap_diagnostic_code, wrap_field_code, wrap_kind_bits, wrap_property_id,
 };
 use instrumentation::Instruments;
 use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
@@ -24,10 +24,10 @@ use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
 /// assert_eq!(usize::from(ryo_tree::TreeRead::element_count(&tree)), 0);
 /// ```
 pub fn with_indexes<I>(indexes: IndexBuilder<I>) -> FileTree<I> {
-    FileTree::from(FileTreeStorage {
+    FileTree {
         columns: FileColumns::default(),
         indexes,
-    })
+    }
 }
 
 impl<I: Default + Instruments> Default for FileTree<I> {
@@ -138,7 +138,7 @@ pub const fn diagnostic_code_literal<const N: usize>(
 /// assert_eq!(ryo_tree::tree_read::service::kind_codes(finished(&mut sink)), &[3.into()]);
 /// ```
 pub fn kind_codes<I>(tree: &FileTree<I>) -> &[KindBits] {
-    &tree.as_ref().columns.kind
+    &tree.columns.kind
 }
 
 /// The parser records inferred positions in ascending order.
@@ -154,16 +154,10 @@ pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position)
 
 impl<I: Instruments> TreeRead for FileTree<I> {
     fn kind_of(&self, at: Position) -> KindBits {
-        self.as_ref()
-            .columns
-            .kind
-            .get(slot(at))
-            .copied()
-            .unwrap_or_default()
+        self.columns.kind.get(slot(at)).copied().unwrap_or_default()
     }
     fn parent_of(&self, at: Position) -> Position {
-        self.as_ref()
-            .columns
+        self.columns
             .topology
             .parent
             .get(slot(at))
@@ -171,29 +165,27 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .unwrap_or(at)
     }
     fn span_of(&self, at: Position) -> ByteSpan {
-        span_of_columns(&self.as_ref().columns, at)
+        span_of_columns(&self.columns, at)
     }
     fn field_of(&self, at: Position) -> FieldCode {
-        self.as_ref()
-            .columns
+        self.columns
             .field
             .get(slot(at))
             .copied()
             .unwrap_or(NO_FIELD)
     }
     fn ordinal_of(&self, at: Position) -> ChildOrdinal {
-        self.as_ref()
-            .columns
+        self.columns
             .ordinal
             .get(slot(at))
             .copied()
             .unwrap_or_else(|| ChildOrdinal::from(0))
     }
     fn implied_of(&self, at: Position) -> Implied {
-        implied(&self.as_ref().columns.topology.implied, at)
+        implied(&self.columns.topology.implied, at)
     }
     fn form_of(&self, at: Position) -> ElementForm {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         let segment = columns.segments.partition_point(|seg| seg.end <= at);
         if let Some(seg) = columns.segments.get(segment)
             && at >= seg.root
@@ -210,8 +202,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
         }
     }
     fn subtree_end_of(&self, at: Position) -> Position {
-        self.as_ref()
-            .columns
+        self.columns
             .topology
             .subtree_end
             .get(slot(at))
@@ -219,10 +210,10 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1)))
     }
     fn children_of(&self, at: Position) -> &[Position] {
-        children_of_columns(&self.as_ref().columns, at)
+        children_of_columns(&self.columns, at)
     }
     fn child_rows(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         let attached = columns.topology.attached.get_or_init(|| {
             let mut roots: Vec<_> = columns
                 .segments
@@ -250,7 +241,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .filter(move |child| *child != at && self.parent_of(*child) == at)
     }
     fn attached_roots(&self) -> &[AttachedRoot] {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         columns.roots.get_or_init(|| {
             columns
                 .topology
@@ -268,8 +259,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
         })
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
-        self.as_ref()
-            .columns
+        self.columns
             .topology
             .by_kind
             .get(usize::from(u16::from(kind)))
@@ -277,8 +267,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .unwrap_or_default()
     }
     fn ids_of_field(&self, field: FieldCode) -> &[Position] {
-        self.as_ref()
-            .columns
+        self.columns
             .topology
             .by_field
             .get(usize::from(u16::from(field)))
@@ -286,14 +275,13 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .unwrap_or_default()
     }
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let storage = self.as_ref();
-        let topology = &storage.columns.topology;
+        let topology = &self.columns.topology;
         let index = topology.by_start.get_or_init(|| {
             let mut spare = topology
                 .spare
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            storage.indexes.build(
+            self.indexes.build(
                 topology
                     .span
                     .iter()
@@ -304,14 +292,13 @@ impl<I: Instruments> TreeRead for FileTree<I> {
         positions_at(index, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let storage = self.as_ref();
-        let topology = &storage.columns.topology;
+        let topology = &self.columns.topology;
         let index = topology.by_end.get_or_init(|| {
             let mut spare = topology
                 .spare
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            storage.indexes.build(
+            self.indexes.build(
                 topology
                     .span
                     .iter()
@@ -322,16 +309,16 @@ impl<I: Instruments> TreeRead for FileTree<I> {
         positions_at(index, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
-        &self.as_ref().columns.present
+        &self.columns.present
     }
     fn node_count(&self) -> Count {
-        self.as_ref().columns.topology.nodes
+        self.columns.topology.nodes
     }
     fn element_count(&self) -> Count {
-        Count::from(self.as_ref().columns.kind.len())
+        Count::from(self.columns.kind.len())
     }
     fn own_end(&self) -> Position {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         columns
             .segments
             .first()
@@ -346,7 +333,7 @@ impl<I: Instruments> TreeRead for FileTree<I> {
 /// assert!(ryo_tree::tree_read::service::kinds(&present).eq([1.into(),7.into()]));
 /// ```
 pub fn kinds(set: &KindsPresent) -> impl Iterator<Item = KindBits> + '_ {
-    set.as_ref().0.iter().enumerate().flat_map(|(word, mask)| {
+    set.0.iter().enumerate().flat_map(|(word, mask)| {
         let mut value = u64::from(*mask);
         std::iter::from_fn(move || {
             if value == 0 {
@@ -372,7 +359,6 @@ pub fn kinds(set: &KindsPresent) -> impl Iterator<Item = KindBits> + '_ {
 pub fn presence_of(set: &KindsPresent, kind: KindBits) -> Presence {
     let code = usize::from(u16::from(kind));
     if set
-        .as_ref()
         .0
         .get(code / 64)
         .is_some_and(|mask| u64::from(*mask) & (1 << (code % 64)) != 0)
@@ -393,10 +379,9 @@ pub fn presence_of(set: &KindsPresent, kind: KindBits) -> Presence {
 /// ```
 pub fn intersects(file: &KindsPresent, clause: &KindsPresent) -> Presence {
     if file
-        .as_ref()
         .0
         .iter()
-        .zip(&clause.as_ref().0)
+        .zip(&clause.0)
         .any(|(file_word, clause_word)| u64::from(*file_word) & u64::from(*clause_word) != 0)
     {
         Presence::Present
@@ -407,7 +392,7 @@ pub fn intersects(file: &KindsPresent, clause: &KindsPresent) -> Presence {
 
 impl<I> std::fmt::Debug for FileTree<I> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&columns.kind.len())
             .field(&columns.topology.nodes)
@@ -421,7 +406,7 @@ impl FromIterator<KindBits> for KindsPresent {
         I: IntoIterator<Item = KindBits>,
     {
         let mut set = Self::default();
-        let words = &mut set.as_mut().0;
+        let words = &mut set.0;
         for kind in iter {
             let code = usize::from(u16::from(kind));
             let word = code / 64;

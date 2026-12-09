@@ -16,7 +16,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerRequest, LowerService};
+use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -89,22 +89,22 @@ impl LowerEnv for CaptureEnv {
 pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, ReplayError> {
     let saved_pack = Arc::new(Mutex::new(None));
     let saved_rules = Arc::new(Mutex::new(Vec::new()));
-    let runner = LowerService::<CaptureEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        CapturePasses {
+    let runner = LowerService::<CaptureEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
             inner: PassesService::new(Off),
         },
-        CapturePartition {
+        partition: CapturePartition {
             saved: Arc::clone(&saved_rules),
             inner: PartitionService::new(Off),
         },
-        Off,
-    );
+        instruments: Off,
+    });
     let plan = runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],

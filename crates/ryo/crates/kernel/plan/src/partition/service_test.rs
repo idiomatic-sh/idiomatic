@@ -4,7 +4,7 @@ use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_p
 use crate::expansion::service::{bases, calls, emit, emitted, readers};
 use crate::expansion::types::Steps;
 use crate::lower::interface::Lower as _;
-use crate::lower::service::{LowerEnv, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{LowerRequest, RuleEmit};
 use crate::partition::interface::Partition;
 use crate::partition::service::{PartitionService, bytes, partitioned_rule};
@@ -223,16 +223,16 @@ emit j subject \"file\" key(\"span\");";
 
 #[test]
 fn fixture_partition_is_carried() {
-    let service = LowerService::<AlwaysFileLocalEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        AlwaysFileLocal,
-        Off,
-    );
+    let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: AlwaysFileLocal,
+        instruments: Off,
+    });
     let hosted = vec![project_hosted("ext-tags")];
     let project_q = "\
 let p = select tag, group from \"ext-tags\" where tag = \"x\";
@@ -251,16 +251,16 @@ emit p subject \"tag\" key(\"group\");";
 #[test]
 fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
-    let service = LowerService::<RecordingPartitionEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(log.clone()),
-        Off,
-    );
+    let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(log.clone()),
+        instruments: Off,
+    });
     let proj_q = "\
 let d = select source, target, span from \"source-dependency\";
 emit d subject \"source\" key(\"span\");";
@@ -346,16 +346,16 @@ fn cut_provenance_inspects_bases_and_emits() {
         ],
     }];
     let _unused_hosted_num = HostedNumber::from(0_u32);
-    let service = LowerService::<ProvenanceEnv>::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        ProvenanceCheck,
-        Off,
-    );
+    let service = LowerService::<ProvenanceEnv>::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: ProvenanceCheck,
+        instruments: Off,
+    });
     let query = "\
 let h = select file, tag from \"hosted-file-table\";
 emit h subject \"file\" key(\"tag\");";

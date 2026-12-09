@@ -81,7 +81,7 @@ rules = [
   { rule = "unix-behind-cfg", include = ["**/*.rs"], description = "`std::os::unix` is named only under `#[cfg(unix)]`, and the file holds a `#[cfg(not(unix))]` or `#[cfg(windows)]` twin." },
   { rule = "idiomatic.arch/no-inline-modules@0.1.0", include = ["**/adapter.rs", "**/method.rs", "**/interface.rs", "**/types.rs", "**/errors.rs", "**/dtos.rs", "**/composition.rs", "**/command.rs", "**/use_case.rs", "**/service.rs", "**/item.rs", "**/bench.rs", "**/adapter_test.rs", "**/method_test.rs", "**/interface_test.rs", "**/types_test.rs", "**/errors_test.rs", "**/dtos_test.rs", "**/composition_test.rs", "**/command_test.rs", "**/use_case_test.rs", "**/service_test.rs", "**/item_test.rs", "**/bench_test.rs"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**", "**/benches/**/use_case.rs"], description = "A role file declares no inline module with a body: a concept that needs a module is a directory or a role file of its own; a module holding only traits (a sealed trait) is the exception." },
   { rule = "idiomatic.arch/collection-directory@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], params = { max-items = 3 }, description = "One file declares at most three items sharing a non-standard derive, attribute or a trait of their own crate: more are a collection, one directory each." },
-  { rule = "idiomatic.arch/mirrored-types@0.2.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], description = "No two structs of one crate have the same three or more named fields: one type per concept, passed on." },
+  { rule = "idiomatic.arch/mirrored-types@0.2.1", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], description = "No two structs of one crate have the same three or more named fields: one type per concept, passed on." },
   { rule = "idiomatic.arch/one-type-per-name@0.2.1", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs", "{cli}/src/outcome.rs"], description = "No two visible structs or enums of one project share a name: the one copy of a concept lives in the values crate." },
   { rule = "idiomatic.arch/no-packed-strings@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], description = "No field holds values packed into one string with a separator: one field per value." },
   { rule = "idiomatic.arch/storage-shapes-in-schemas@0.1.0", include = ["**/*.rs"], exclude = ["**/outbound/*/adapters/*/schemas.rs", "**/outbound/*/adapters/*/schemas/**", "**/outbound/*/adapters/*/*/schemas.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], description = "A string table, and the integer references into it, is written only in an outbound adapter's `schemas.rs`: the core holds plain Rust values." },
@@ -117,6 +117,7 @@ rules = [
   { rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs", "**/adapters/**", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { concrete-implementers = { param = "concrete-collaborators" } }, description = "Core, domain, engine, and workflow code accepts collaborator traits via constructor DI rather than naming concrete implementers directly." },
   { rule = "idiomatic.arch/no-dyn-trait@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Production Rust code prefers static dispatch via generics or `*Env` associated types rather than `dyn` trait objects." },
   { rule = "idiomatic.arch/no-pointer-identity@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Production Rust code never casts raw pointers to integers or uses pointer addresses for identity, hashing, or ordering." },
+  { rule = "idiomatic.arch/no-automatically-derived@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "`#[automatically_derived]` is reserved for derive-macro expansion and silently disables Clippy and dead-code checks; never write it on hand-written `impl` blocks." },
 ]
 
 [given]
@@ -1774,4 +1775,26 @@ then.only = [
 then.findings = [
   { rule = 'idiomatic.arch/no-concrete-collaborator-in-core', path = 'demo/src/work.rs', line = 1 },
   { rule = 'idiomatic.arch/closed-vocabulary-mapping', path = 'demo/src/work.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'automatically-derived-in-production-source-flagged'
+scenario = 'Hand-written #[automatically_derived] on a production impl block is reported.'
+given.files.'demo/src/lib.rs' = '''
+//! The demo.
+pub mod work;
+'''
+given.files.'demo/src/work.rs' = '''
+pub struct Count(pub usize);
+
+#[automatically_derived]
+impl Clone for Count {
+    fn clone(&self) -> Self {
+        Self(self.0)
+    }
+}
+'''
+then.only = ['idiomatic.arch/no-automatically-derived']
+then.findings = [
+  { rule = 'idiomatic.arch/no-automatically-derived', path = 'demo/src/work.rs', line = 3 },
 ]

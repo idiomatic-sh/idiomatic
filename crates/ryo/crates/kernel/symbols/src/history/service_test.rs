@@ -80,7 +80,7 @@ fn empty_membership_history() -> crate::lookup::types::FragmentHistory {
         drop(share(&worker));
     }
     let view = share(&worker);
-    let SymbolSnapshot::Persistent { history, .. } = view.as_ref().0.as_ref() else {
+    let SymbolSnapshot::Persistent { history, .. } = view.0.as_ref() else {
         panic!("fixture needs sealed ID ranges");
     };
     let mut simulated = history.clone();
@@ -259,7 +259,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
     let SymbolSnapshot::Persistent {
         publication: TailPublication::Shared(cache),
         ..
-    } = parent.as_ref().0.as_ref()
+    } = parent.0.as_ref()
     else {
         panic!("multiword parent must defer indexing until first edited child publication");
     };
@@ -278,8 +278,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
                 for _round in 0_u8..4 {
                     let id = worker.intern(private.as_slice().into());
                     let view = share(&worker);
-                    let SymbolSnapshot::Persistent { history, .. } = view.as_ref().0.as_ref()
-                    else {
+                    let SymbolSnapshot::Persistent { history, .. } = view.0.as_ref() else {
                         panic!("edited child has a retained history");
                     };
                     let cached = cache.get().unwrap();

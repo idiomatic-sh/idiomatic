@@ -68,6 +68,27 @@ pub trait LowerEnv: Send + Sync {
     type Instruments: Instruments;
 }
 
+/// Collaborator bundle passed to [`LowerService::new`].
+#[derive(Debug)]
+pub struct LowerParts<E: LowerEnv> {
+    /// Operators' comparison binder.
+    pub compare: E::Compare,
+    /// Relations' catalog.
+    pub catalog: E::Catalog,
+    /// Relations' column descriptions.
+    pub description: E::Description,
+    /// Relations' closed vocabulary terms.
+    pub terms: E::Terms,
+    /// Operators' catalog.
+    pub operators: E::Operators,
+    /// Marking passes seam.
+    pub passes: E::Passes,
+    /// Partition seam.
+    pub partition: E::Partition,
+    /// Measuring adapter.
+    pub instruments: E::Instruments,
+}
+
 /// Concrete [`Lower`] service holding its eight injected collaborators.
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
@@ -91,21 +112,18 @@ pub struct LowerService<E: LowerEnv> {
 
 impl<E: LowerEnv> LowerService<E> {
     /// Construct the plan service from its eight injected collaborators.
-    // ignore: idiomatic.arch/no-lint-suppressions - Form B LowerEnv constructor injects 8 collaborators required by domain-operations, service-takes-instruments, mirrored-types, and api.txt
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "LowerService::new injects the eight domain collaborators required by the plan API contract."
-    )]
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
     pub fn new(
-        compare: E::Compare,
-        catalog: E::Catalog,
-        description: E::Description,
-        terms: E::Terms,
-        operators: E::Operators,
-        passes: E::Passes,
-        partition: E::Partition,
-        instruments: E::Instruments,
+        LowerParts {
+            compare,
+            catalog,
+            description,
+            terms,
+            operators,
+            passes,
+            partition,
+            instruments,
+        }: LowerParts<E>,
     ) -> Self {
         Self {
             compare,

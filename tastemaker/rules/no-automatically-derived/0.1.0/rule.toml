@@ -1,0 +1,70 @@
+description = "No hand-written Rust source carries `#[automatically_derived]`."
+why = "`#[automatically_derived]` is reserved for derive-macro expansion and silently disables Clippy and dead-code checks; never write it on hand-written `impl` blocks. Read from `decorates` (`target = \"automatically_derived\"`) and `syntax-tree` `attr` nodes containing `cfg_attr` with an `automatically_derived` identifier."
+
+query = '''
+let direct = select l."file" as "file", l."span" as "span" from "decorates" as l where l."target" = "automatically_derived";
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let attrs = select * from tree-nodes where kind = "attr";
+let attr-roots = select l."id" as "id" from attrs as l;
+let attr-desc = axis(from=attr-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let attr-tok-edges = select l."id" as "attr_id", r."child" as "tok" from attr-desc as l join "syntax-child" as r on l."related" = r."parent";
+let cfg-attr-toks = select l."id" as "tok" from tree-tokens as l where l."kind" = "cfg-attr-kw" or l."text" = "cfg_attr";
+let cfg-attrs = select l."attr_id" as "attr_id" from attr-tok-edges as l join cfg-attr-toks as r on l."tok" = r."tok";
+let auto-toks = select l."id" as "tok" from tree-tokens as l where l."kind" = "ident" and l."text" = "automatically_derived";
+let auto-attrs = select l."attr_id" as "attr_id" from attr-tok-edges as l join auto-toks as r on l."tok" = r."tok";
+let cfg-auto-ids = select l."attr_id" as "id" from cfg-attrs as l join auto-attrs as r on l."attr_id" = r."attr_id";
+let cfg-auto = select l."file" as "file", l."span" as "span" from attrs as l join cfg-auto-ids as r on l."id" = r."id";
+let findings = union(left=direct, right=cfg-auto);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`#[automatically_derived]` is reserved for derive-macro expansion and silently disables Clippy and dead-code checks; never write it on hand-written `impl` blocks."
+help = "Remove `#[automatically_derived]` and fix any underlying Clippy or dead-code warnings on the hand-written `impl` block."
+
+[given]
+include = ['**/src/**/*.rs']
+exclude = ['**/tests/**', '**/benches/**', '**/fixtures/**', '**/fixtures.rs', '**/*_test.rs', '**/test.rs', '**/*_test/**']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'hand-written-impl-without-automatically-derived-passes'
+scenario = 'Derive macros and normal hand-written trait impls pass.'
+given.files.'src/lib.rs' = '''
+#[derive(Clone, Debug)]
+pub struct Count(pub usize);
+
+impl core::fmt::Display for Count {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'automatically-derived-on-impl-flagged'
+scenario = 'Hand-written #[automatically_derived] and #[cfg_attr(..., automatically_derived)] are reported.'
+given.files.'src/lib.rs' = '''
+pub struct Count(pub usize);
+
+#[automatically_derived]
+impl Clone for Count {
+    fn clone(&self) -> Self {
+        Self(self.0)
+    }
+}
+
+#[cfg_attr(all(), automatically_derived)]
+impl Copy for Count {}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 10 },
+]

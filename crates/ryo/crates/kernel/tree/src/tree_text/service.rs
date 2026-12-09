@@ -8,7 +8,7 @@ use ryo_table::{Count, NameText, Position};
 
 impl<I> TreeText for FileTree<I> {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         let records = &columns.decoded.ready;
         let Ok(index) = records.binary_search_by_key(&at, |entry| entry.key) else {
             return TokenText::AsWritten;
@@ -21,7 +21,7 @@ impl<I> TreeText for FileTree<I> {
             })
     }
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         if columns.properties.is_empty() {
             return PropertyText::Unrecorded;
         }
@@ -43,7 +43,7 @@ impl<I> TreeText for FileTree<I> {
             })
     }
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
-        let columns = &self.as_ref().columns;
+        let columns = &self.columns;
         columns.diagnostics.iter().map(|entry| Diagnostic {
             start: entry.key.span.start,
             end: entry.key.span.end,
@@ -52,20 +52,16 @@ impl<I> TreeText for FileTree<I> {
         })
     }
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
-        self.as_ref()
-            .columns
-            .segments
-            .iter()
-            .map(|segment| EmbeddedSpan {
-                host: segment.host,
-                root: segment.root,
-                end: segment.end,
-            })
+        self.columns.segments.iter().map(|segment| EmbeddedSpan {
+            host: segment.host,
+            root: segment.root,
+            end: segment.end,
+        })
     }
     fn acceptance_of(&self) -> SyntaxAcceptance {
-        self.as_ref().columns.acceptance
+        self.columns.acceptance
     }
     fn syntax_error_count(&self) -> Count {
-        Count::from(self.as_ref().columns.diagnostics.len())
+        Count::from(self.columns.diagnostics.len())
     }
 }

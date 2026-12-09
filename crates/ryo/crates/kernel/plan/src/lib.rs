@@ -16,7 +16,7 @@ mod typing;
 
 pub use crate::lower::errors::{PlanError, RuleIdSchemaError};
 pub use crate::lower::interface::Lower;
-pub use crate::lower::service::LowerService;
+pub use crate::lower::service::{LowerParts, LowerService};
 pub use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, ContextEntry, ContextObservation, ContextTable,
     ContextValue, DeclaredShape, EmitSubject, GivenBase, JudgedQuery, LowerRequest,
