@@ -3,7 +3,7 @@
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
 use super::interface::LanguagePort as _;
-use super::service::linked;
+use super::service::LanguagePortService;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
@@ -14,7 +14,6 @@ use crate::author::types::{
     ProjectDependencyState, ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath,
     ToolMessage,
 };
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
@@ -29,7 +28,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
 };
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -51,7 +50,7 @@ macro_rules! compact_methods {
 struct NoopReader;
 impl NumberedReader for NoopReader {
     compact_methods! {
-        fn visit(&mut self, _: WalkRequest<'_>, _: RelationNeeds<'_>, _: &[&FileRelation], _: &dyn FileProject, _: &mut FileTree, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
+        fn visit(&mut self, _: VisitRequest<'_>, _: &mut FileTree, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
     }
@@ -205,7 +204,7 @@ compact_methods! {
         body(&req)
     }
     fn run_project_with_counts(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
-        let port = linked(Languages(connections), Off);
+        let port = LanguagePortService::new(Languages(connections), Off);
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
             let result = port.project(req, &mut symbols, &mut writer);
@@ -233,7 +232,7 @@ compact_methods! {
         let refused = vec![Refused { path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
         let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
-        let port = linked(Languages(vec![first, second]), Off);
+        let port = LanguagePortService::new(Languages(vec![first, second]), Off);
         assert_eq!(port.connections().len(), 2_usize, "preserves link count");
         let linked_vals = port.linked();
         let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();

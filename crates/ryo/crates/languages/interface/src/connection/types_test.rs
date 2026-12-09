@@ -3,7 +3,7 @@
 use super::concepts::file_project::interface::FileProject;
 use super::types::{
     FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    ProjectUse, WalkRequest,
+    ProjectUse, RelationNeeds, VisitRequest, WalkRequest,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -57,17 +57,18 @@ fn connection_types_round_trip_and_format() {
     let project = StubProject(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut symbols = Symbols::default();
+    let walk_request = WalkRequest {
+        path: SourcePath::from("a.src"),
+        file: FileId::from(1_u32),
+        source: ByteSlice::from(&b""[..]),
+        naming: LanguageNaming::Named,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
     let request = NamedRequest {
         tree: &tree,
         relations: &[],
-        request: WalkRequest {
-            path: SourcePath::from("a.src"),
-            file: FileId::from(1_u32),
-            source: ByteSlice::from(&b""[..]),
-            naming: LanguageNaming::Named,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Wanted,
-        },
+        request: walk_request,
         project: &project,
         words: &mut words,
         symbols: &mut symbols,
@@ -75,5 +76,16 @@ fn connection_types_round_trip_and_format() {
     assert!(
         format!("{request:?}").contains("NamedRequest"),
         "NamedRequest implements Debug"
+    );
+
+    let visit = VisitRequest {
+        request: walk_request,
+        needs: RelationNeeds(&[]),
+        named: &[],
+        project: &project,
+    };
+    assert!(
+        format!("{visit:?}").contains("VisitRequest"),
+        "VisitRequest implements Debug"
     );
 }

@@ -1,7 +1,7 @@
 //! Stateless service implementing `Names` composite name building.
 
 use super::interface::Names;
-use super::types::{NameStart, unwrap_name_start, wrap_name_start};
+use super::types::NameStart;
 use crate::author::concepts::symbol_table::service::{bytes_of, hash_of, insert_name};
 use crate::author::concepts::symbol_table::types::{SymbolStorage, Symbols, SymbolsEngine};
 use crate::author::types::{ByteSlice, Bytes};
@@ -12,13 +12,13 @@ impl NameStart {
     /// Wraps a derived buffer length as a `NameStart`.
     #[inline]
     pub(super) const fn from_count(offset: Count) -> Self {
-        wrap_name_start(offset)
+        Self(offset)
     }
 
     /// Extracts the underlying byte offset as a `Count`.
     #[inline]
     pub(super) const fn as_count(self) -> Count {
-        unwrap_name_start(self)
+        self.0
     }
 }
 

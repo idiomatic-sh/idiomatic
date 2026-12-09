@@ -94,8 +94,8 @@ pub fn ryo_language::connection::interface::Connection::filled_keyed<I: ryo_lang
 pub fn ryo_language::connection::interface::Connection::file_source<'a, 'f: 'a, W: ryo_language::Fillers, I: instrumentation::Instruments>(&self, &'a mut W::File<'f>, &'a I) -> impl ryo_language::FactSource + 'a
 pub use ryo_language::connection::interface::Connection
 pub struct ryo_language::connection::concepts::language_connection::types::LanguageConnection
-pub fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::build(&self) -> &ryo_language::LanguageBuild
-pub fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::name(&self) -> &ryo_relations::LanguageName
+pub const fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::build(&self) -> &ryo_language::LanguageBuild
+pub const fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::name(&self) -> &ryo_relations::LanguageName
 pub fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::project(&self) -> &dyn ryo_language::ProjectEngine
 pub fn ryo_language::connection::concepts::language_connection::types::LanguageConnection::walk(&self) -> &dyn ryo_language::WalkEngine
 pub struct ryo_language::connection::concepts::vocabulary::types::LanguageBuild  [derives: Clone, Debug, PartialEq, Eq, Hash]
@@ -125,11 +125,11 @@ pub fn ryo_language::connection::concepts::language_connection::interface::WalkE
 pub fn ryo_language::connection::concepts::language_connection::interface::WalkEngine::uses_project(&self) -> ryo_language::ProjectUse
 pub fn ryo_language::connection::concepts::language_connection::interface::WalkEngine::vocabulary(&self) -> ryo_language::WalkVocabulary
 pub trait ryo_language::connection::concepts::language_connection::interface::NumberedReader
-pub fn ryo_language::connection::concepts::language_connection::interface::NumberedReader::visit(&mut self, ryo_language::WalkRequest<'_>, ryo_language::RelationNeeds<'_>, &[&ryo_language::FileRelation], &dyn ryo_language::FileProject, &mut ryo_tree::FileTree, &mut ryo_language::Symbols, &mut dyn FnMut(ryo_language::NumberedFile<'_>, &mut ryo_language::Symbols)) -> Result<(), ryo_language::WalkError>
+pub fn ryo_language::connection::concepts::language_connection::interface::NumberedReader::visit(&mut self, ryo_language::VisitRequest<'_>, &mut ryo_tree::FileTree, &mut ryo_language::Symbols, &mut dyn FnMut(ryo_language::NumberedFile<'_>, &mut ryo_language::Symbols)) -> Result<(), ryo_language::WalkError>
 pub struct ryo_language::connection::concepts::typed_reader::types::NumberedFile<'a, F = dyn ryo_language::FactSource + 'a> { pub tree: &'a ryo_tree::FileTree, pub words: &'a [ryo_relations::Symbol], pub fact_words: &'a mut ryo_symbols::Dictionary, pub named_words: &'a mut ryo_symbols::Dictionary, pub fields: &'a ryo_language::FieldNames, pub completeness: ryo_language::FileCompleteness, pub notes: &'a ryo_language::Bytes, pub facts: &'a mut F } where F: ryo_language::FactSource + ?Sized
 # NumberedWalk opens this worker reader before link erasure. The fixture adapter delegates to the same visit.
 pub trait ryo_language::connection::concepts::typed_reader::interface::TypedReader
-pub fn ryo_language::connection::concepts::typed_reader::interface::TypedReader::visit(&mut self, ryo_language::WalkRequest<'_>, ryo_language::RelationNeeds<'_>, &[&ryo_language::FileRelation], &dyn ryo_language::FileProject, &mut ryo_tree::FileTree, &mut ryo_language::Symbols, &mut impl ryo_language::NumberedConsumer) -> Result<(), ryo_language::WalkError>
+pub fn ryo_language::connection::concepts::typed_reader::interface::TypedReader::visit(&mut self, ryo_language::VisitRequest<'_>, &mut ryo_tree::FileTree, &mut ryo_language::Symbols, &mut impl ryo_language::NumberedConsumer) -> Result<(), ryo_language::WalkError>
 pub trait ryo_language::connection::concepts::typed_reader::interface::NumberedConsumer
 pub fn ryo_language::connection::concepts::typed_reader::interface::NumberedConsumer::consume<F: ryo_language::FactSource>(&mut self, ryo_language::NumberedFile<'_, F>, &mut ryo_language::Symbols)
 pub trait ryo_language::connection::interface::FactSource
@@ -143,7 +143,7 @@ pub trait ryo_language::connection::concepts::manifest::interface::ProjectEngine
 pub fn ryo_language::connection::concepts::manifest::interface::ProjectEngine::coverage(&self, ryo_relations::Relation) -> ryo_language::Coverage
 pub fn ryo_language::connection::concepts::manifest::interface::ProjectEngine::file_entries(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &mut ryo_language::ProjectEntries)
 pub struct ryo_language::connection::concepts::project_rows::types::ProjectFileRows
-pub fn ryo_language::connection::concepts::project_rows::types::ProjectFileRows::new() -> Self
+pub const fn ryo_language::connection::concepts::project_rows::types::ProjectFileRows::new() -> Self
 impl ryo_relations::Rows<ryo_relations::<module>::<Relation>Row> for ryo_language::connection::concepts::project_rows::types::ProjectFileRows
 pub fn ryo_language::connection::concepts::project_rows::types::ProjectFileRows::drain_into(&mut self, &mut impl ryo_relations::RowWriter)
 pub fn ryo_language::connection::concepts::manifest::interface::ProjectEngine::file_rows(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &ryo_language::ObservedEntries, &mut ryo_language::Symbols, &mut ryo_language::ProjectFileRows) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
@@ -195,6 +195,7 @@ impl<'a> core::convert::From<&'a str> for ryo_language::author::types::SourcePat
 impl<'a> core::convert::From<ryo_language::author::types::SourcePath<'a>> for &'a str
 pub struct ryo_language::connection::concepts::vocabulary::types::UnknownReasons(pub Vec<ryo_relations::UnknownName>)
 pub struct ryo_language::connection::concepts::vocabulary::types::WalkKinds(pub Vec<ryo_table::NameText<'static>>)
+pub struct ryo_language::connection::types::VisitRequest<'a> { pub request: ryo_language::WalkRequest<'a>, pub needs: ryo_language::RelationNeeds<'a>, pub named: &'a [&'a ryo_language::FileRelation], pub project: &'a dyn ryo_language::FileProject }  [derives: Clone, Copy]
 pub struct ryo_language::connection::types::WalkRequest<'a> { pub path: ryo_language::SourcePath<'a>, pub file: ryo_relations::FileId, pub source: ryo_language::ByteSlice<'a>, pub naming: ryo_language::LanguageNaming, pub notes: ryo_language::NoteRequest, pub fields: ryo_language::FieldRequest }
 pub struct ryo_language::connection::concepts::vocabulary::types::WalkVocabulary { pub kinds: ryo_language::WalkKinds, pub fields: ryo_language::FieldNames, pub fixed: ryo_language::FixedNames }
 pub enum ryo_language::connection::types::Coverage
@@ -800,7 +801,9 @@ pub struct ryo_language::walk::concepts::numbered::types::NumberedWalk<W, I> whe
 pub fn ryo_language::walk::concepts::numbered::types::NumberedWalk::open_typed(&self) -> impl ryo_language::TypedReader + '_
 pub fn ryo_language::walk::concepts::numbered::types::NumberedWalk::new(W, I) -> Result<Self, ryo_language::FixedNamesError>
 impl<W, I> ryo_language::connection::concepts::language_connection::interface::WalkEngine for ryo_language::walk::concepts::numbered::types::NumberedWalk<W, I> where W: ryo_language::walk::interface::WalkUseCase, I: instrumentation::Instruments
-pub fn ryo_language::connection::concepts::language_port::service::linked<I: instrumentation::Instruments>(ryo_language::Languages, I) -> impl ryo_language::LanguagePort
+pub struct ryo_language::connection::concepts::language_port::service::LanguagePortService<I>  [derives: Debug]
+pub const fn ryo_language::connection::concepts::language_port::service::LanguagePortService::new(ryo_language::Languages, I) -> Self where I: instrumentation::Instruments
+impl<I> ryo_language::connection::concepts::language_port::interface::LanguagePort for ryo_language::connection::concepts::language_port::service::LanguagePortService<I> where I: instrumentation::Instruments
 pub struct ryo_language::author::concepts::builders::service::BuildersService
 impl ryo_language::author::concepts::builders::interface::Builders for ryo_language::author::concepts::builders::service::BuildersService
 impl core::clone::Clone for ryo_language::author::concepts::builders::service::BuildersService
@@ -883,13 +886,14 @@ impl<P, I> ryo_language::connection::concepts::manifest::interface::ProjectEngin
 # the spec's `pub macro ryo_language::link!` line is the one already listed above (one definition)
 pub use instrumentation::Instruments
 pub use ryo_measure::instruments::kit::value::Kit  -- removed: no kit type; a language names `Instruments` and passes on what it is handed
-pub use instrumentation::Off
+pub use instrumentation::Off  -- removed: concrete collaborator stays at edges; callers import instrumentation::Off directly
 pub use ryo_tree::TreeText
 
 # Hand-written Debug/Clone/Copy impls matching built crate
 impl core::fmt::Debug for ryo_language::connection::concepts::language_connection::types::LanguageConnection  [hand-written]
 impl core::fmt::Debug for ryo_language::connection::concepts::source_words::types::SourceWords  [hand-written]
 impl core::fmt::Debug for ryo_language::connection::types::NamedRequest<'_, '_>  [hand-written]
+impl core::fmt::Debug for ryo_language::connection::types::VisitRequest<'_>  [hand-written]
 impl<R, D> core::fmt::Debug for ryo_language::connection::concepts::manifest::types::ManifestReader<R, D> where R: ryo_relations::RelationsItem, ryo_relations::CatalogMembership: From<[R; 0]>  [hand-written]
 impl<P, I> core::fmt::Debug for ryo_language::project::concepts::linked::types::LinkedProject<P, I> where P: ryo_language::project::interface::ProjectUseCase, I: instrumentation::Instruments  [hand-written]
 impl<W, I> core::fmt::Debug for ryo_language::walk::concepts::numbered::types::NumberedWalk<W, I> where W: ryo_language::walk::interface::WalkUseCase, I: instrumentation::Instruments  [hand-written]
@@ -950,7 +954,7 @@ pub use ryo_language::connection::concepts::language_connection::interface::Walk
 pub use ryo_language::connection::concepts::language_connection::types::LanguageConnection
 pub use ryo_language::connection::concepts::language_port::errors::LanguageError
 pub use ryo_language::connection::concepts::language_port::interface::LanguagePort
-pub use ryo_language::connection::concepts::language_port::service::linked
+pub use ryo_language::connection::concepts::language_port::service::LanguagePortService
 pub use ryo_language::connection::concepts::language_port::types::FileNote
 pub use ryo_language::connection::concepts::language_port::types::LanguageNumber
 pub use ryo_language::connection::concepts::language_port::types::ManifestReading
@@ -1011,6 +1015,7 @@ pub use ryo_language::connection::types::PartialRows
 pub use ryo_language::connection::types::ProjectUse
 pub use ryo_language::connection::types::Recognition
 pub use ryo_language::connection::types::RelationNeeds
+pub use ryo_language::connection::types::VisitRequest
 pub use ryo_language::connection::types::WalkRequest
 pub use ryo_language::project::concepts::linked::types::LinkedProject
 pub use ryo_language::project::service::absent

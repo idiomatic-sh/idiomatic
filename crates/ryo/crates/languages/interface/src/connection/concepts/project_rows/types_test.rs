@@ -1,17 +1,16 @@
 //! Unit tests for `ProjectFileRows` buffer storage.
 
-use super::types::{ProjectEntry, ProjectFileRows, ProjectFileRowsState, ProjectRow};
+use super::types::{ProjectEntry, ProjectFileRows, ProjectRow};
 use crate::connection::types::FillerSentence;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{FileId, Missing, Relation};
 
 #[test]
 fn project_file_rows_buffer_pushes_and_drains_in_order() {
-    let mut buffer = ProjectFileRows::from(ProjectFileRowsState {
+    let mut buffer = ProjectFileRows {
         entries: Vec::new(),
-    });
-    let state: &mut ProjectFileRowsState = buffer.as_mut();
-    state
+    };
+    buffer
         .entries
         .push(ProjectEntry::Row(ProjectRow::WorkspaceMember(
             WorkspaceMemberRow {
@@ -19,12 +18,12 @@ fn project_file_rows_buffer_pushes_and_drains_in_order() {
                 package: FileId::from(2_u32),
             },
         )));
-    state.entries.push(ProjectEntry::Partial {
+    buffer.entries.push(ProjectEntry::Partial {
         relation: Relation::WorkspaceMember,
         cause: FillerSentence::from("truncated".to_owned()),
         missing: Missing::Any,
     });
-    let drained: Vec<ProjectEntry> = std::mem::take(&mut state.entries);
+    let drained: Vec<ProjectEntry> = std::mem::take(&mut buffer.entries);
     assert_eq!(drained.len(), 2_usize, "drains every pushed entry");
-    assert!(state.entries.is_empty(), "subsequent buffer is empty");
+    assert!(buffer.entries.is_empty(), "subsequent buffer is empty");
 }

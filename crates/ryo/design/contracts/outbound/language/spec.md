@@ -210,7 +210,7 @@ pub trait NumberedReader {
     /// Walks one file into the caller's `tree`, then lends the walked file (`NumberedFile`, with its own words and
     /// its `FactSource`) to `consume`; the file's notes are written only under `NoteRequest::Wanted`. Returns a
     /// `WalkError` when the walk fails. Called once per file, one `dyn` call.
-    fn visit(&mut self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, named: &[&FileRelation], project: &dyn FileProject, tree: &mut ryo_tree::FileTree, symbols: &mut Symbols, consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError>;
+    fn visit(&mut self, visit: VisitRequest<'_>, tree: &mut ryo_tree::FileTree, symbols: &mut Symbols, consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError>;
 }
 /// The lent per-file view the engine fills from, for the whole visit (perf row 12: fill on first use).
 pub trait FactSource {
@@ -244,7 +244,7 @@ in api.txt; each is implemented by its unit service, made by `Default`.
 
 ```rust
 /// The outbound port application/project, inbound/lint and inbound/validate hold; its one adapter is
-/// `linked` (`ryo_language::connection::concepts::language_port::service::linked`).
+/// `LanguagePortService` (`ryo_language::connection::concepts::language_port::service::LanguagePortService`).
 pub trait LanguagePort: Send + Sync {
     /// Every linked language.
     fn connections(&self) -> &[LanguageConnection];
@@ -304,8 +304,10 @@ pub struct ManifestReader<R: ryo_relations::RelationsItem, D = ()> {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-/// Builds the one `LanguagePort` adapter over the linked languages and the kit. Called once by the edge.
-pub fn linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
+impl<I: Instruments> LanguagePortService<I> {
+    /// Builds the one `LanguagePort` service over the linked languages and the kit. Called once by the edge.
+    pub const fn new(languages: Languages, instruments: I) -> Self;
+}
 impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> {
     /// Wraps a language's walk as the `WalkEngine` the engine calls, building the base of its fixed names once;
     /// `link!` hands it the kit. Returns `FixedNamesError` when the fixed names repeat or one is empty
@@ -715,7 +717,7 @@ Feature: one language contract
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `linked` | `Languages` (plain data), `I: Instruments` | edges/sdk, edges/cli |
+| `LanguagePortService::new` | `Languages` (plain data), `I: Instruments` | edges/sdk, edges/cli |
 | `NumberedWalk::new` | `W: WalkUseCase`, `I: Instruments`; answers `Result<Self, FixedNamesError>` | `link!`, in each language |
 | `Connection::file_source` (a call, once per file) | the language's `Fillers::File`, `&I` the kit the walk holds | each language's walk |
 | `LinkedProject::new` | `P: ProjectUseCase`, `I: Instruments` | `link!`, in each language |

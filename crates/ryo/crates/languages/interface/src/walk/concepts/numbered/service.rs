@@ -1,13 +1,12 @@
 //! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_word`.
 
 use super::constants::{EMPTY_BYTES, PROJECTIONS};
-use super::types::{ClosureConsumer, Lend, NumberedWalk, NumberedWalkState, TypedWalkReader};
+use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
@@ -21,8 +20,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::errors::WalkError;
 use crate::connection::interface::FactSource;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RelationNeeds,
-    WalkRequest,
+    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
 };
 use crate::walk::interface::WalkUseCase;
 use instrumentation::{
@@ -70,12 +68,12 @@ where
         let base = ryo_symbols::intern::service::freeze(base_words);
         instruments.leave(freeze_start, &[]);
 
-        Ok(Self::from(NumberedWalkState {
+        Ok(Self {
             walk,
             fields,
             base,
             instruments,
-        }))
+        })
     }
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
@@ -86,12 +84,11 @@ where
 
     /// Allocates one worker reader with independent fact and named dictionary layers.
     fn open_reader(&self) -> TypedWalkReader<'_, W, I> {
-        let state: &NumberedWalkState<W, I> = self.as_ref();
-        let instruments = &state.instruments;
+        let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
-        let fact_words = ryo_symbols::intern::service::layer(&state.base);
-        let named_words = ryo_symbols::intern::service::layer(&state.base);
+        let fact_words = ryo_symbols::intern::service::layer(&self.base);
+        let named_words = ryo_symbols::intern::service::layer(&self.base);
         instruments.leave(layer_start, &[]);
         instruments.leave(open_start, &[]);
         TypedWalkReader {
@@ -122,25 +119,24 @@ where
                 RelationPromise::Optional(capability) => Some(capability),
             })
             .collect();
-        let state: &NumberedWalkState<W, I> = self.as_ref();
-        promised.extend_from_slice(state.walk.capabilities());
+        promised.extend_from_slice(self.walk.capabilities());
         promised
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        self.as_ref().walk.configuration_identity()
+        self.walk.configuration_identity()
     }
     fn coverage(&self, relation: Relation) -> Coverage {
         W::coverage(relation)
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
-        self.as_ref().walk.includes_expansions(relation)
+        self.walk.includes_expansions(relation)
     }
     fn kind_count(&self) -> Count {
         W::KIND_COUNT
     }
     fn named_declarations(&self) -> &'static [FileRelation] {
-        self.as_ref().walk.named_declarations()
+        self.walk.named_declarations()
     }
     // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
     fn open(&self) -> Box<dyn NumberedReader + '_> {
@@ -150,22 +146,22 @@ where
         PROJECTIONS
     }
     fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        self.as_ref().walk.recognizes(path, naming)
+        self.walk.recognizes(path, naming)
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
-        self.as_ref().walk.skips()
+        self.walk.skips()
     }
     fn source_words(&self) -> SourceWords {
-        self.as_ref().walk.source_words()
+        self.walk.source_words()
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         W::spells(kind)
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        self.as_ref().walk.unknown_reasons()
+        self.walk.unknown_reasons()
     }
     fn uses_project(&self) -> ProjectUse {
-        self.as_ref().walk.uses_project()
+        self.walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
         W::vocabulary()
@@ -194,7 +190,7 @@ where
             facts,
             ..
         } = file;
-        let instruments = &self.walk.as_ref().instruments;
+        let instruments = &self.walk.instruments;
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
@@ -237,7 +233,7 @@ where
                 words: self.words,
                 fact_words: self.fact_words,
                 named_words: self.named_words,
-                fields: &self.walk.as_ref().fields,
+                fields: &self.walk.fields,
                 completeness,
                 notes: self.notes,
                 facts,
@@ -255,16 +251,13 @@ where
 {
     fn visit(
         &mut self,
-        request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
-        _named: &[&FileRelation],
-        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
-        _project: &dyn FileProject,
+        visit: VisitRequest<'_>,
         tree: &mut FileTree,
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
-        let instruments = &self.walk.as_ref().instruments;
+        let VisitRequest { request, needs, .. } = visit;
+        let instruments = &self.walk.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
 
@@ -290,7 +283,7 @@ where
             elements: CountAmount::from(0_u64),
             visits: Count::from(0_usize),
         };
-        let walk = &self.walk.as_ref().walk;
+        let walk = &self.walk.walk;
         let outcome = walk.walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
         let checked = match outcome {
             Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
@@ -346,27 +339,14 @@ where
 {
     fn visit(
         &mut self,
-        request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
-        named: &[&FileRelation],
-        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
-        project: &dyn FileProject,
+        visit: VisitRequest<'_>,
         tree: &mut FileTree,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);
-        TypedReader::visit(
-            self,
-            request,
-            needs,
-            named,
-            project,
-            tree,
-            symbols,
-            &mut adapter,
-        )
+        TypedReader::visit(self, visit, tree, symbols, &mut adapter)
     }
 }
 

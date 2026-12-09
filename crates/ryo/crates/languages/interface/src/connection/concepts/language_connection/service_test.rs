@@ -6,7 +6,6 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved};
@@ -18,7 +17,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
 };
 use ryo_operators::TextCarriage;
 use ryo_relations::{
@@ -40,10 +39,7 @@ struct StubReader;
 impl NumberedReader for StubReader {
     fn visit(
         &mut self,
-        _request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
-        _named: &[&FileRelation],
-        _project: &dyn FileProject,
+        _visit: VisitRequest<'_>,
         _tree: &mut FileTree,
         _symbols: &mut Symbols,
         _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),

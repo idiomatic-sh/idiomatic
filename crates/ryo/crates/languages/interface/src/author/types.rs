@@ -20,20 +20,6 @@ macro_rules! impl_from_pair {
             }
         }
     };
-    ($wrapper:ident, $storage:ident, $inner:ty) => {
-        impl From<$inner> for $wrapper {
-            #[inline]
-            fn from(value: $inner) -> Self {
-                Self($storage(value))
-            }
-        }
-        impl From<$wrapper> for $inner {
-            #[inline]
-            fn from(value: $wrapper) -> Self {
-                value.0.0
-            }
-        }
-    };
 }
 
 /// Implements `AsRef<str>` and bidirectional `From<String>` for an owned string newtype.
@@ -67,56 +53,17 @@ impl<'a> From<ByteSlice<'a>> for &'a [u8] {
     }
 }
 
-/// Internal byte buffer wrapped by `Bytes`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct BytesStorage(pub Vec<u8>);
-
 /// Owned byte buffer for per-file notes or derived symbol text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Bytes(BytesStorage);
+pub struct Bytes(pub(super) Vec<u8>);
 
-impl AsRef<BytesStorage> for Bytes {
-    #[inline]
-    fn as_ref(&self) -> &BytesStorage {
-        &self.0
-    }
-}
-
-impl AsMut<BytesStorage> for Bytes {
-    #[inline]
-    fn as_mut(&mut self) -> &mut BytesStorage {
-        &mut self.0
-    }
-}
-
-impl From<Vec<u8>> for Bytes {
-    #[inline]
-    fn from(value: Vec<u8>) -> Self {
-        Self(BytesStorage(value))
-    }
-}
-
-impl From<Bytes> for Vec<u8> {
-    #[inline]
-    fn from(value: Bytes) -> Self {
-        value.0.0
-    }
-}
-
-/// Internal storage wrapped by `NameNote`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct NameNoteStorage(pub u32);
+impl_from_pair!(Bytes, Vec<u8>);
 
 /// A 32-bit note word attached to a symbol in a file's `Symbols`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NameNote(NameNoteStorage);
+pub struct NameNote(pub(super) u32);
 
-/// Wraps `NameNoteStorage` into `NameNote` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_name_note(storage: NameNoteStorage) -> NameNote {
-    NameNote(storage)
-}
-
-impl_from_pair!(NameNote, NameNoteStorage, u32);
+impl_from_pair!(NameNote, u32);
 
 /// A repository-relative file path borrowed from the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -149,20 +96,11 @@ pub struct FilePath(String);
 
 impl_owned_text!(FilePath);
 
-/// Internal storage wrapped by `ManifestName`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ManifestNameStorage(pub &'static str);
-
 /// The basename of a manifest file recognized by a language's project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ManifestName(ManifestNameStorage);
+pub struct ManifestName(pub(super) &'static str);
 
-/// Wraps `ManifestNameStorage` into `ManifestName` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_manifest_name(storage: ManifestNameStorage) -> ManifestName {
-    ManifestName(storage)
-}
-
-impl_from_pair!(ManifestName, ManifestNameStorage, &'static str);
+impl_from_pair!(ManifestName, &'static str);
 
 /// Which language operation owns an explicitly requested primary file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -201,27 +139,9 @@ pub struct EntryObservation {
     pub state: ObservedEntryState,
 }
 
-/// Internal shared observation batch backing `ObservedEntries`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ObservedEntriesStorage(pub Arc<[EntryObservation]>);
-
 /// Immutable batch of entry observations stably sorted by path, retaining duplicate paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ObservedEntries(ObservedEntriesStorage);
-
-impl From<ObservedEntriesStorage> for ObservedEntries {
-    #[inline]
-    fn from(storage: ObservedEntriesStorage) -> Self {
-        Self(storage)
-    }
-}
-
-impl AsRef<ObservedEntriesStorage> for ObservedEntries {
-    #[inline]
-    fn as_ref(&self) -> &ObservedEntriesStorage {
-        &self.0
-    }
-}
+pub struct ObservedEntries(pub(super) Arc<[EntryObservation]>);
 
 /// Whether a host-supplied inventory proves unlisted candidates absent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -297,35 +217,17 @@ pub struct ToolMessage(String);
 
 impl_owned_text!(ToolMessage);
 
-/// Internal storage wrapped by `Why`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct WhyStorage(pub &'static str);
-
 /// Static explanatory sentence for a contract refusal or unavailable capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Why(WhyStorage);
+pub struct Why(pub(super) &'static str);
 
-/// Wraps `WhyStorage` into `Why` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_why(storage: WhyStorage) -> Why {
-    Why(storage)
-}
-
-impl_from_pair!(Why, WhyStorage, &'static str);
-
-/// Internal storage wrapped by `FixedWord`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct FixedWordStorage(pub u32);
+impl_from_pair!(Why, &'static str);
 
 /// Zero-based place handle into a language's fixed names (`WalkVocabulary::fixed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FixedWord(FixedWordStorage);
+pub struct FixedWord(pub(super) u32);
 
-/// Wraps `FixedWordStorage` into `FixedWord` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_fixed_word(storage: FixedWordStorage) -> FixedWord {
-    FixedWord(storage)
-}
-
-impl_from_pair!(FixedWord, FixedWordStorage, u32);
+impl_from_pair!(FixedWord, u32);
 
 /// Fixed word spellings declared by a language's vocabulary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,14 +235,4 @@ pub struct FixedNames(pub Vec<NameText<'static>>);
 
 /// Validated fixed-name slice where every entry is non-empty and unique.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CheckedNames<'n>(&'n [NameText<'n>]);
-
-/// Wraps a validated fixed-name slice as `CheckedNames` for sibling `service.rs`.
-pub(super) const fn wrap_checked_names<'n>(names: &'n [NameText<'n>]) -> CheckedNames<'n> {
-    CheckedNames(names)
-}
-
-/// Unwraps `CheckedNames` into its underlying validated slice for sibling `service.rs`.
-pub(super) const fn unwrap_checked_names(checked: CheckedNames<'_>) -> &[NameText<'_>] {
-    checked.0
-}
+pub struct CheckedNames<'n>(pub(super) &'n [NameText<'n>]);

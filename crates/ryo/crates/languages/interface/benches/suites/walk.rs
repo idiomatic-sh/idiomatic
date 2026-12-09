@@ -21,7 +21,8 @@ use ryo_language::{
     Position, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
     RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
     TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _,
-    TypedReader as _, UnknownName, WalkEngine as _, WalkError, WalkRequest, WalkVocabulary,
+    TypedReader as _, UnknownName, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::Dictionary;
@@ -385,7 +386,7 @@ pub(crate) struct WalkObserved {
     token_words: u64,
     /// Total `token-link` rows filled into the local pooled table mock during single-parse visits.
     filled_rows: u64,
-    /// Whether `walk.projections()` reports the expected `TokenLink` projection.
+    /// Whether `walk.projections()` reports the expected native tree projections.
     projections_ok: bool,
 }
 
@@ -450,7 +451,8 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let walk = &state.walk;
-        let projections_ok = walk.projections().contains(&Relation::TokenLink);
+        let projections_ok =
+            walk.projections() == [Relation::SemanticSyntax, Relation::SemanticChild];
         let inputs = &state.inputs;
         let mut observed = std::thread::scope(|scope| {
             scope
@@ -480,10 +482,12 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                             fields: FieldRequest::Unwanted,
                         };
                         let _visited = reader.visit(
-                            request,
-                            needs,
-                            &[],
-                            &project,
+                            VisitRequest {
+                                request,
+                                needs,
+                                named: &[],
+                                project: &project,
+                            },
                             &mut tree,
                             &mut symbols,
                             &mut consumer,
@@ -644,10 +648,12 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             fields: FieldRequest::Unwanted,
         };
         let visit_res = boxed_reader.visit(
-            probe_req,
-            needs,
-            &[],
-            &project,
+            VisitRequest {
+                request: probe_req,
+                needs,
+                named: &[],
+                project: &project,
+            },
             &mut probe_tree,
             &mut probe_symbols,
             &mut |file, _symbols| {
@@ -685,10 +691,12 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 fields: FieldRequest::Unwanted,
             };
             let _visited = reader.visit(
-                request,
-                needs,
-                &[],
-                &project,
+                VisitRequest {
+                    request,
+                    needs,
+                    named: &[],
+                    project: &project,
+                },
                 &mut tree,
                 &mut symbols,
                 &mut consumer,

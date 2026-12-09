@@ -6,10 +6,11 @@ use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
     FieldRequest, FileId, FileRows, FileTree, LanguageNaming, Lookup as _, NamedRequest,
-    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Off, Position, RelationNeeds,
-    RowNumber, SourcePath, Symbols, TextId, TreeRead as _, TypedReader as _, WalkRequest,
+    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RelationNeeds, RowNumber,
+    SourcePath, Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
 };
 use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
+use instrumentation::Off;
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
@@ -214,10 +215,12 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
         };
         reader
             .visit(
-                request,
-                RelationNeeds(&[]),
-                &[tag],
-                &project,
+                VisitRequest {
+                    request,
+                    needs: RelationNeeds(&[]),
+                    named: &[tag],
+                    project: &project,
+                },
                 &mut tree,
                 &mut symbols,
                 &mut recorder,

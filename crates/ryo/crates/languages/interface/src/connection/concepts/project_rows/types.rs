@@ -46,27 +46,9 @@ pub(super) enum ProjectEntry {
     },
 }
 
-/// Internal entry buffer backing `ProjectFileRows`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ProjectFileRowsState {
-    /// Buffered rows and partial reports in emission order.
-    pub entries: Vec<ProjectEntry>,
-}
-
 /// Concrete sink passed through `ProjectEngine::file_rows` and drained on success.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectFileRows(ProjectFileRowsState);
-
-impl From<ProjectFileRowsState> for ProjectFileRows {
-    #[inline]
-    fn from(state: ProjectFileRowsState) -> Self {
-        Self(state)
-    }
-}
-
-impl AsMut<ProjectFileRowsState> for ProjectFileRows {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ProjectFileRowsState {
-        &mut self.0
-    }
+pub struct ProjectFileRows {
+    /// Buffered rows and partial reports in emission order.
+    pub(super) entries: Vec<ProjectEntry>,
 }

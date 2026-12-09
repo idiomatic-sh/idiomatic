@@ -4,8 +4,7 @@ use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
 use super::interface::LanguagePort;
 use super::types::{
-    FileNote, LanguageLinkedAdapter, LanguageNumber, LanguageNumberStorage, ManifestReading,
-    ProjectAnswer, ProjectToRead, RefusedManifest, wrap_language_number,
+    FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
@@ -32,20 +31,30 @@ impl LanguageNumber {
     #[inline]
     #[must_use = "discarding the decoded language number drops the index"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_language_number(LanguageNumberStorage(u32::from_le_bytes(bytes)))
+        Self(u32::from_le_bytes(bytes))
     }
 }
 
-/// Builds the `LanguagePort` adapter over the linked languages and measuring kit.
-#[must_use = "discarding the linked adapter drops the configured language port"]
-// ignore: idiomatic.arch/no-collaborator-params - outbound/language/api.txt mandates pub fn linked<I: Instruments>(Languages, I) -> impl LanguagePort in connection::concepts::language_port::service
-pub fn linked<I>(languages: Languages, instruments: I) -> impl LanguagePort
+/// Concrete `LanguagePort` service over linked languages and an instruments kit.
+#[derive(Debug)]
+pub struct LanguagePortService<I> {
+    /// Ordered linked languages.
+    languages: Languages,
+    /// Measuring adapter injected by the edge.
+    instruments: I,
+}
+
+impl<I> LanguagePortService<I>
 where
     I: Instruments,
 {
-    LanguageLinkedAdapter {
-        languages,
-        instruments,
+    /// Builds the `LanguagePort` service over the linked languages and measuring kit.
+    #[must_use = "discarding the service drops the configured language port"]
+    pub const fn new(languages: Languages, instruments: I) -> Self {
+        Self {
+            languages,
+            instruments,
+        }
     }
 }
 
@@ -72,8 +81,8 @@ fn project_request(project: &ProjectToRead<'_>, number: LanguageNumber) -> Proje
 }
 
 /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
-fn run_project<I>(
-    adapter: &LanguageLinkedAdapter<I>,
+fn run_project(
+    languages: &Languages,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
     rows: &mut (impl RowWriter + ?Sized),
@@ -83,7 +92,7 @@ fn run_project<I>(
     let mut unlisted: Vec<FilePath> = Vec::new();
     let mut consulted: Vec<ProjectDependency> = Vec::new();
 
-    for (index, language) in adapter.languages.0.iter().enumerate() {
+    for (index, language) in languages.0.iter().enumerate() {
         let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
         let request = project_request(project, number);
         let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
@@ -139,7 +148,7 @@ fn run_project<I>(
     })
 }
 
-impl<I> LanguagePort for LanguageLinkedAdapter<I>
+impl<I> LanguagePort for LanguagePortService<I>
 where
     I: Instruments,
 {
@@ -206,7 +215,7 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Project));
-        let outcome = run_project(self, project, symbols, rows);
+        let outcome = run_project(&self.languages, project, symbols, rows);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,

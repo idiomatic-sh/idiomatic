@@ -9,17 +9,17 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
     FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FileTree, FillExtent,
     FixedWord, GivenProjectInventory, Intern as _, LanguageConnection, LanguageName,
-    LanguageNaming, LanguageNumber, LanguagePort as _, Languages, ManifestFile, ManifestReading,
-    ManifestText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk,
-    ObservedEntries, Off, PointName, ProjectEntries, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation, RelationNeeds,
-    Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName,
-    UnknownReason, WalkRequest, linked,
+    LanguageNaming, LanguageNumber, LanguagePort as _, LanguagePortService, Languages,
+    ManifestFile, ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation,
+    RelationNeeds, Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader,
+    UnknownName, UnknownReason, VisitRequest, WalkRequest,
 };
 use crate::walk_fixture::{
     FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
 };
-use instrumentation::{outcome_literal, point_literal};
+use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_table::Tables;
 
 /// Every `language.*` point emitted during vocabulary load, open, walk, fill, named, notes, `token_words`, consume, and project paths.
@@ -127,10 +127,12 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
     };
     reader
         .visit(
-            request,
-            needs,
-            &[tag],
-            &project,
+            VisitRequest {
+                request,
+                needs,
+                named: &[tag],
+                project: &project,
+            },
             &mut tree,
             symbols,
             &mut on_file,
@@ -173,7 +175,7 @@ fn exercise_project_points(
         .expect("file_rows resolves");
     assert!(resolved.refused.is_empty(), "file_rows had no refusals");
 
-    let port = linked(Languages(vec![connection]), kit);
+    let port = LanguagePortService::new(Languages(vec![connection]), kit);
     let manifests = [ManifestFile {
         path: FilePath::from("fixture.toml".to_owned()),
         text: ManifestText::from("ok".to_owned()),
@@ -279,7 +281,7 @@ fn multi_language_linking_and_shared_skips() {
         assert_eq!(got, Some(expected.as_slice()), "{label}");
     }
 
-    let port = linked(languages, kit);
+    let port = LanguagePortService::new(languages, kit);
     assert_eq!(port.connections().len(), 2_usize, "two linked connections");
     assert_eq!(port.linked().0.len(), 2_usize, "two linked names");
     assert_eq!(
@@ -340,10 +342,12 @@ fn visit_fixed<R>(
     let req = walk_req("f.fx", index, NoteRequest::Unwanted);
     reader
         .visit(
-            req,
-            RelationNeeds(&[]),
-            &[],
-            &ctx.0,
+            VisitRequest {
+                request: req,
+                needs: RelationNeeds(&[]),
+                named: &[],
+                project: &ctx.0,
+            },
             &mut ctx.1,
             &mut ctx.2,
             check,

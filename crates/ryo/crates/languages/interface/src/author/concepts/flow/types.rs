@@ -3,84 +3,57 @@
 use ryo_relations::Flag;
 use ryo_table::Position;
 
-/// Internal storage wrapped by `BlockNumber`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct BlockNumberStorage(pub u32);
-
 /// Zero-based basic-block number within a file's control-flow graphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BlockNumber(BlockNumberStorage);
-
-/// Wraps `BlockNumberStorage` into `BlockNumber` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_block_number(storage: BlockNumberStorage) -> BlockNumber {
-    BlockNumber(storage)
-}
+pub struct BlockNumber(pub(super) u32);
 
 impl From<u32> for BlockNumber {
     #[inline]
     fn from(value: u32) -> Self {
-        Self(BlockNumberStorage(value))
+        Self(value)
     }
 }
 
 impl From<BlockNumber> for u32 {
     #[inline]
     fn from(value: BlockNumber) -> Self {
-        value.0.0
+        value.0
     }
 }
 
-/// Internal storage wrapped by `StepOrdinal`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct StepOrdinalStorage(pub u32);
-
 /// Zero-based ordinal of a step within its basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct StepOrdinal(StepOrdinalStorage);
-
-/// Wraps `StepOrdinalStorage` into `StepOrdinal` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_step_ordinal(storage: StepOrdinalStorage) -> StepOrdinal {
-    StepOrdinal(storage)
-}
+pub struct StepOrdinal(pub(super) u32);
 
 impl From<u32> for StepOrdinal {
     #[inline]
     fn from(value: u32) -> Self {
-        Self(StepOrdinalStorage(value))
+        Self(value)
     }
 }
 
 impl From<StepOrdinal> for u32 {
     #[inline]
     fn from(value: StepOrdinal) -> Self {
-        value.0.0
+        value.0
     }
 }
 
-/// Internal storage wrapped by `EdgeOrdinal`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct EdgeOrdinalStorage(pub u32);
-
 /// Zero-based ordinal of an outgoing edge leaving its source basic block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct EdgeOrdinal(EdgeOrdinalStorage);
-
-/// Wraps `EdgeOrdinalStorage` into `EdgeOrdinal` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_edge_ordinal(storage: EdgeOrdinalStorage) -> EdgeOrdinal {
-    EdgeOrdinal(storage)
-}
+pub struct EdgeOrdinal(pub(super) u32);
 
 impl From<u32> for EdgeOrdinal {
     #[inline]
     fn from(value: u32) -> Self {
-        Self(EdgeOrdinalStorage(value))
+        Self(value)
     }
 }
 
 impl From<EdgeOrdinal> for u32 {
     #[inline]
     fn from(value: EdgeOrdinal) -> Self {
-        value.0.0
+        value.0
     }
 }
 

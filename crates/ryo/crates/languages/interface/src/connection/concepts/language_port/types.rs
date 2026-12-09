@@ -4,34 +4,24 @@ use crate::author::types::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ProjectDependency,
     ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
-use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ManifestFile;
 use ryo_relations::{LanguageName, Relation};
 
-/// Internal storage wrapped by `LanguageNumber`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct LanguageNumberStorage(pub u32);
-
 /// Zero-based index of a linked language in `LanguagePort::connections()` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LanguageNumber(LanguageNumberStorage);
-
-/// Wraps `LanguageNumberStorage` into `LanguageNumber` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_language_number(storage: LanguageNumberStorage) -> LanguageNumber {
-    LanguageNumber(storage)
-}
+pub struct LanguageNumber(pub(super) u32);
 
 impl From<u32> for LanguageNumber {
     #[inline]
     fn from(value: u32) -> Self {
-        Self(LanguageNumberStorage(value))
+        Self(value)
     }
 }
 
 impl From<LanguageNumber> for u32 {
     #[inline]
     fn from(number: LanguageNumber) -> Self {
-        number.0.0
+        number.0
     }
 }
 
@@ -103,13 +93,4 @@ pub struct ProjectAnswer {
     pub consulted: Vec<ProjectDependency>,
     /// Receipt echoing the observed candidate entries.
     pub observed_entries: Vec<EntryObservation>,
-}
-
-/// Concrete `LanguagePort` adapter over a `Languages` collection and instruments kit.
-#[derive(Debug)]
-pub(crate) struct LanguageLinkedAdapter<I> {
-    /// Ordered linked languages.
-    pub languages: Languages,
-    /// Measuring adapter injected by the edge.
-    pub instruments: I,
 }

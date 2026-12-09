@@ -5,13 +5,14 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage,
     Dictionary, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers,
-    FixedNames, KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, Off, Offset,
+    FixedNames, KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, Offset,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
     RelationNeeds, RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
     SyntaxCompleteness, TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason,
     WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
+use instrumentation::Off;
 use std::path::Path;
 use std::sync::OnceLock;
 

@@ -48,37 +48,43 @@ pub enum ShapeWord {
 
 /// Reusable per-file index of complete structural keys, keeping capacity between files.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RetainedKeyIndex<Class, Word>(RetainedKeyStorage<Class, Word>);
+pub struct RetainedKeyIndex<Class, Word> {
+    /// Equivalence class per element position, when assigned.
+    pub(crate) classes: Vec<Option<Class>>,
+    /// Arena storing each distinct key's words once.
+    pub(crate) words: Vec<Word>,
+    /// Records with representatives and bucket links.
+    pub(crate) records: Vec<KeyRecord>,
+    /// Bucket heads keyed by digest.
+    pub(crate) buckets: FxHashMap<KeyDigest, KeyRecordIndex>,
+    /// Scratch buffer for the key currently being assembled.
+    pub(crate) scratch: Vec<Word>,
+    /// Completion state for the current file.
+    pub(crate) state: KeyState,
+}
 
 impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
     fn default() -> Self {
-        Self(RetainedKeyStorage::default())
+        Self {
+            classes: Vec::new(),
+            words: Vec::new(),
+            records: Vec::new(),
+            buckets: FxHashMap::default(),
+            scratch: Vec::new(),
+            state: KeyState::default(),
+        }
     }
 }
 
-impl<Class, Word> AsRef<RetainedKeyStorage<Class, Word>> for RetainedKeyIndex<Class, Word> {
-    #[inline]
-    fn as_ref(&self) -> &RetainedKeyStorage<Class, Word> {
-        &self.0
-    }
-}
-
-impl<Class, Word> AsMut<RetainedKeyStorage<Class, Word>> for RetainedKeyIndex<Class, Word> {
-    #[inline]
-    fn as_mut(&mut self) -> &mut RetainedKeyStorage<Class, Word> {
-        &mut self.0
-    }
-}
-
-/// Index into `RetainedKeyStorage::records`.
+/// Index into `RetainedKeyIndex::records`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRecordIndex(pub usize);
 
-/// Index into `RetainedKeyStorage::words`.
+/// Index into `RetainedKeyIndex::words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyWordIndex(pub usize);
 
-/// Half-open range of words in `RetainedKeyStorage::words` for one interned key.
+/// Half-open range of words in `RetainedKeyIndex::words` for one interned key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WordRange {
     /// First word index.
@@ -123,34 +129,4 @@ pub(crate) enum KeyState {
     IncompleteSyntax,
     /// Some key could not be built or storage could not grow.
     Partial,
-}
-
-/// Internal buffers backing `RetainedKeyIndex`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RetainedKeyStorage<Class, Word> {
-    /// Equivalence class per element position, when assigned.
-    pub classes: Vec<Option<Class>>,
-    /// Arena storing each distinct key's words once.
-    pub words: Vec<Word>,
-    /// Records with representatives and bucket links.
-    pub records: Vec<KeyRecord>,
-    /// Bucket heads keyed by digest.
-    pub buckets: FxHashMap<KeyDigest, KeyRecordIndex>,
-    /// Scratch buffer for the key currently being assembled.
-    pub scratch: Vec<Word>,
-    /// Completion state for the current file.
-    pub state: KeyState,
-}
-
-impl<Class, Word> Default for RetainedKeyStorage<Class, Word> {
-    fn default() -> Self {
-        Self {
-            classes: Vec::new(),
-            words: Vec::new(),
-            records: Vec::new(),
-            buckets: FxHashMap::default(),
-            scratch: Vec::new(),
-            state: KeyState::default(),
-        }
-    }
 }

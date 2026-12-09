@@ -40,7 +40,7 @@ fn equal_keys_share_the_first_occurrence() {
         "equal keys resolve to the first representative"
     );
     assert_eq!(
-        index.storage().records.len(),
+        index.records.len(),
         2_usize,
         "only distinct keys allocate records"
     );
@@ -68,12 +68,12 @@ fn colliding_digests_stay_distinct_classes() {
         "collision chains compare full words"
     );
     assert_eq!(
-        index.storage().records.len(),
+        index.records.len(),
         2_usize,
         "two distinct records exist in the collision chain"
     );
     assert_eq!(
-        index.storage().buckets.len(),
+        index.buckets.len(),
         1_usize,
         "all colliding keys share one bucket"
     );
@@ -81,16 +81,18 @@ fn colliding_digests_stay_distinct_classes() {
 
 #[test]
 fn clearing_empties_every_field_and_keeps_capacity() {
-    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
-    index.storage_mut().classes = vec![None, Some(Position::from(1_u32))];
+    let mut index = RetainedKeyIndex::<Position, ShapeWord> {
+        classes: vec![None, Some(Position::from(1_u32))],
+        ..RetainedKeyIndex::default()
+    };
     assert_eq!(
         KeysService.push_key_word(&mut index, ShapeWord::Literal(Symbol::from(3_u32))),
         KeyWordPush::Pushed,
         "pushing literal word should succeed"
     );
     let _rep = KeysService.intern_key(&mut index, Position::from(1_u32));
-    index.storage_mut().state = KeyState::Complete;
-    let kept_capacity = index.storage().words.capacity();
+    index.state = KeyState::Complete;
+    let kept_capacity = index.words.capacity();
     assert_eq!(
         key_class_at(&index, Position::from(1_u32)),
         Some(Position::from(1_u32)),
@@ -102,15 +104,14 @@ fn clearing_empties_every_field_and_keeps_capacity() {
         None,
         "class is absent after clear"
     );
-    let storage = index.storage();
-    assert!(storage.classes.is_empty(), "classes cleared");
-    assert!(storage.words.is_empty(), "words cleared");
-    assert!(storage.records.is_empty(), "records cleared");
-    assert!(storage.buckets.is_empty(), "buckets cleared");
-    assert!(storage.scratch.is_empty(), "scratch cleared");
-    assert_eq!(storage.state, KeyState::Fresh, "state reset to Fresh");
+    assert!(index.classes.is_empty(), "classes cleared");
+    assert!(index.words.is_empty(), "words cleared");
+    assert!(index.records.is_empty(), "records cleared");
+    assert!(index.buckets.is_empty(), "buckets cleared");
+    assert!(index.scratch.is_empty(), "scratch cleared");
+    assert_eq!(index.state, KeyState::Fresh, "state reset to Fresh");
     assert_eq!(
-        storage.words.capacity(),
+        index.words.capacity(),
         kept_capacity,
         "retained capacity is preserved"
     );

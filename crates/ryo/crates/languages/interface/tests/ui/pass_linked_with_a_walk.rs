@@ -1,12 +1,13 @@
 //! linked_with_a_walk: the compiler accepts this.
 
+use instrumentation::Off;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FLOAT_TEXT_BYTES,
     FileCompleteness, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
     FillCompleteness, Fillers, KindBits, LanguageNaming, ManifestName, ManifestReader,
-    NamedRequest, ObservedEntries, Off, OptionalCapability, ParseConfigurationIdentity,
+    NamedRequest, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
     PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
     Relation, RelationNeeds, RenderOutcome, RenderRequest, Resolved, RowWriter, SkippedDirectory,
     SourcePath, SourceWords, Support, Symbols, SyntaxCompleteness, TableFill, TextCarriage,

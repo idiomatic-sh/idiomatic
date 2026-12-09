@@ -10,15 +10,16 @@ use crate::subject::{
     FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter,
     FileVisit, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
     KindBits, LanguageNaming, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset,
+    NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
     OptionalCapability, ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse,
     Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, ReportText, RowNumber,
     Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
     TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
-    TreeWrite as _, TypedReader as _, UnknownName, WalkError, WalkKinds, WalkRequest,
+    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary,
 };
 use crate::{blocks, isolated};
+use instrumentation::Off;
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 use std::path::Path;
 
@@ -342,10 +343,12 @@ fn a_second_files_fill_allocates_no_column() {
                 consumer.current_file = file;
                 reader
                     .visit(
-                        req,
-                        needs,
-                        &[],
-                        &project,
+                        VisitRequest {
+                            request: req,
+                            needs,
+                            named: &[],
+                            project: &project,
+                        },
                         &mut tree,
                         &mut symbols,
                         &mut consumer,

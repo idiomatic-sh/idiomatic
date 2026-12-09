@@ -30,7 +30,7 @@ use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
     Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
-    Recognition, RelationNeeds, WalkRequest,
+    Recognition, RelationNeeds, VisitRequest, WalkRequest,
 };
 use crate::project::interface::ProjectUseCase;
 use crate::project::service::absent;
@@ -288,10 +288,12 @@ fn visit_parses_once_per_file() {
     };
     let (mut filled_errors, mut seen_words, mut seen_notes) = (0_usize, 0_usize, Vec::new());
     let result = reader.visit(
-        request,
-        RelationNeeds(&[Relation::SyntaxTree, Relation::SyntaxError]),
-        &[],
-        &project,
+        VisitRequest {
+            request,
+            needs: RelationNeeds(&[Relation::SyntaxTree, Relation::SyntaxError]),
+            named: &[],
+            project: &project,
+        },
         &mut tree,
         &mut symbols,
         &mut |file, _symbols| {

@@ -1,6 +1,6 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 
-use super::types::{LinkedProject, LinkedProjectState};
+use super::types::LinkedProject;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -71,10 +71,10 @@ where
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
     #[must_use = "discarding the linked project drops the configured project engine"]
     pub fn new(project: P, instruments: I) -> Self {
-        Self::from(LinkedProjectState {
+        Self {
             project,
             instruments,
-        })
+        }
     }
 }
 
@@ -84,8 +84,7 @@ where
     I: Instruments,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        manifest_coverage(&state.project, relation)
+        manifest_coverage(&self.project, relation)
     }
 
     fn file_entries(
@@ -95,11 +94,10 @@ where
         bytes: &Bytes,
         entries: &mut ProjectEntries,
     ) {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        let instruments = &state.instruments;
+        let instruments = &self.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
-        state.project.file_entries(request, file, bytes, entries);
+        self.project.file_entries(request, file, bytes, entries);
         let added = u64::try_from(entries.0.len().saturating_sub(before)).unwrap_or(u64::MAX);
         instruments.leave(
             start,
@@ -119,11 +117,10 @@ where
         symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        let instruments = &state.instruments;
+        let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
-        let outcome = state
+        let outcome = self
             .project
             .file_rows(request, file, bytes, observed, symbols, rows);
         let verdict = match &outcome {
@@ -138,13 +135,11 @@ where
     }
 
     fn manifest_names(&self) -> &'static [ManifestName] {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        state.project.manifests()
+        self.project.manifests()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        state.project.primary_role(path)
+        self.project.primary_role(path)
     }
 
     fn project(
@@ -154,18 +149,17 @@ where
         // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        let instruments = &state.instruments;
+        let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
-        let resolved = state.project.resolve(request);
+        let resolved = self.project.resolve(request);
         match resolved {
             Ok(resolved) => {
                 let input = ManifestInput {
                     request,
                     derived: &resolved.derived,
                 };
-                write_wanted(&state.project, &input, symbols, out);
+                write_wanted(&self.project, &input, symbols, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
                 instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
                 instruments.leave(
@@ -197,7 +191,6 @@ where
     }
 
     fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries) {
-        let state: &LinkedProjectState<P, I> = self.as_ref();
-        state.project.project_entries(request, entries);
+        self.project.project_entries(request, entries);
     }
 }

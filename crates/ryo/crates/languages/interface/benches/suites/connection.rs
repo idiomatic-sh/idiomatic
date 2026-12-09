@@ -16,16 +16,16 @@ use ryo_language::{
     DiagnosticMetadata, DiagnosticPhase, FactAnswer, FactSource as _, FieldRequest, FileColumn,
     FileCompleteness, FileId, FileNote, FilePath, FileProject, FileRelation, FileRows, FileTree,
     FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames, FixedWord,
-    GivenProjectInventory, KindBits, LanguageNaming, LanguageNumber, LanguagePort as _, Languages,
-    ManifestFile, ManifestName, ManifestReader, ManifestReading, ManifestText, Missing, NO_FIELD,
-    NameText, NamedRequest, NodeId, NoteRequest, ObservedEntries, ObservedEntryState, Offset,
-    OptionalCapability, Position, PrimaryFileRole, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse, Recognition, Relation,
-    RelationNeeds, RenderContext, RenderOutcome, RenderReason, RenderRequest, ReportText,
-    Repository, Resolved, RootPath, RowWriter, Rows, SourcePath, SourceWords, Support, Symbols,
-    SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
-    TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-    absent, link, linked,
+    GivenProjectInventory, KindBits, LanguageNaming, LanguageNumber, LanguagePort as _,
+    LanguagePortService, Languages, ManifestFile, ManifestName, ManifestReader, ManifestReading,
+    ManifestText, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest, ObservedEntries,
+    ObservedEntryState, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
+    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse,
+    Recognition, Relation, RelationNeeds, RenderContext, RenderOutcome, RenderReason,
+    RenderRequest, ReportText, Repository, Resolved, RootPath, RowWriter, Rows, SourcePath,
+    SourceWords, Support, Symbols, SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage,
+    TokenLink, TokenLinkColumn, TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary, absent, link,
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -807,7 +807,7 @@ where
     observed
 }
 
-/// Exercises `link!` and `linked` (`LanguagePort`) over the corpus manifest inventory.
+/// Exercises `link!` and `LanguagePortService` (`LanguagePort`) over the corpus manifest inventory.
 fn run_linked_port_dispatch<I>(fixture: &LanguageFixture, kit: &I, symbols: &mut Symbols) -> u64
 where
     I: Instruments,
@@ -820,7 +820,7 @@ where
     ) else {
         return 0_u64;
     };
-    let port = linked(Languages(vec![connection]), kit.clone());
+    let port = LanguagePortService::new(Languages(vec![connection]), kit.clone());
     assert_eq!(
         port.connections().len(),
         1_usize,

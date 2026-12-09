@@ -10,14 +10,15 @@ use crate::subject::{
     FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
     Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
     LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset, OptionalCapability,
+    NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, Recognition, Relation,
     RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath,
     SourceWords, Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage,
     TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::{blocks, catalog_shape, isolated};
+use instrumentation::Off;
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use std::path::Path;
 
@@ -313,17 +314,15 @@ fn held(language: AllocatingLanguage) -> bool {
         last_diagnostics: 0_usize,
     };
 
+    let visit = VisitRequest {
+        request,
+        needs,
+        named: &[],
+        project: &project,
+    };
     let warmed = measure_blocks(WARMUPS, || {
         let ok = reader
-            .visit(
-                request,
-                needs,
-                &[],
-                &project,
-                &mut read_tree,
-                &mut symbols,
-                &mut consumer,
-            )
+            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
             .is_ok();
         ok && run_baseline(&mut baseline_tree, request.source)
     });
@@ -336,15 +335,7 @@ fn held(language: AllocatingLanguage) -> bool {
 
     let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
         reader
-            .visit(
-                request,
-                needs,
-                &[],
-                &project,
-                &mut read_tree,
-                &mut symbols,
-                &mut consumer,
-            )
+            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
             .is_ok()
     }) else {
         return false;

@@ -70,7 +70,7 @@ pub use connection::concepts::language_connection::interface::{NumberedReader, W
 pub use connection::concepts::language_connection::types::LanguageConnection;
 pub use connection::concepts::language_port::errors::LanguageError;
 pub use connection::concepts::language_port::interface::LanguagePort;
-pub use connection::concepts::language_port::service::linked;
+pub use connection::concepts::language_port::service::LanguagePortService;
 pub use connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
@@ -96,7 +96,7 @@ pub use connection::service::ConnectionService;
 pub use connection::types::{
     Coverage, FactAnswer, FieldRequest, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    PartialRows, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    PartialRows, ProjectUse, Recognition, RelationNeeds, VisitRequest, WalkRequest,
 };
 
 pub use project::concepts::linked::types::LinkedProject;
@@ -107,8 +107,6 @@ pub use walk::concepts::numbered::types::NumberedWalk;
 pub use walk::constants::UNAVAILABLE_CAPABILITY;
 
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - outbound/language/api.txt mandates re-exporting instrumentation::Off so language adapters import ryo_language alone
-pub use instrumentation::Off;
 pub use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };

@@ -7,10 +7,10 @@ use ryo_tree::KindBits;
 #[test]
 fn shape_index_exposes_mutable_and_borrowed_views() {
     let mut index = ShapeIndex::default();
-    index.get_mut().storage_mut().state = KeyState::Complete;
+    index.get_mut().state = KeyState::Complete;
     let classes = ShapeClasses::from_ref(index.cell().borrow());
     assert_eq!(
-        classes.index().storage().state,
+        classes.index().state,
         KeyState::Complete,
         "ShapeClasses borrows the updated key index"
     );
@@ -26,11 +26,10 @@ fn shape_key_tracks_growth_and_mutates_index() {
         "fresh ShapeKey begins with Whole growth"
     );
     key.index_mut()
-        .storage_mut()
         .scratch
         .push(ShapeWord::Kind(KindBits::from(3_u16)));
     assert_eq!(
-        key.index().storage().scratch.len(),
+        key.index().scratch.len(),
         1_usize,
         "key scratch reflects pushed shape word"
     );

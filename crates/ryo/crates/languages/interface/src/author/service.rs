@@ -16,10 +16,8 @@ use super::concepts::targets::service::TargetsService;
 use super::concepts::trees::service::TreesService;
 use super::errors::FixedNamesError;
 use super::types::{
-    ByteSlice, Bytes, BytesStorage, CheckedNames, EntryObservation, FixedWord, FixedWordStorage,
-    ManifestName, ManifestNameStorage, NameNote, NameNoteStorage, ObservedEntries,
-    ObservedEntriesStorage, Why, WhyStorage, unwrap_checked_names, wrap_checked_names,
-    wrap_fixed_word, wrap_manifest_name, wrap_name_note, wrap_why,
+    ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
+    ObservedEntries, Why,
 };
 use ryo_table::NameText;
 use ryo_tree::KindBits;
@@ -45,15 +43,13 @@ impl Bytes {
     #[inline]
     #[must_use = "discarding the byte slice drops the borrowed view"]
     pub fn as_slice(&self) -> ByteSlice<'_> {
-        let storage: &BytesStorage = self.as_ref();
-        ByteSlice::from(storage.0.as_slice())
+        ByteSlice::from(self.0.as_slice())
     }
 
     /// Borrows the underlying byte vector mutably inside `ryo_language`.
     #[inline]
-    pub(crate) fn as_mut_vec(&mut self) -> &mut ByteBuffer {
-        let storage: &mut BytesStorage = self.as_mut();
-        &mut storage.0
+    pub(crate) const fn as_mut_vec(&mut self) -> &mut ByteBuffer {
+        &mut self.0
     }
 }
 
@@ -62,7 +58,7 @@ impl NameNote {
     #[inline]
     #[must_use = "discarding the decoded name note drops the word"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_name_note(NameNoteStorage(u32::from_le_bytes(bytes)))
+        Self(u32::from_le_bytes(bytes))
     }
 }
 
@@ -81,8 +77,8 @@ impl ManifestName {
             "ManifestName::literal requires valid UTF-8 bytes",
         );
         match decoded {
-            Ok(text) => wrap_manifest_name(ManifestNameStorage(text)),
-            Err(_) => wrap_manifest_name(ManifestNameStorage(EMPTY_STR)),
+            Ok(text) => Self(text),
+            Err(_) => Self(EMPTY_STR),
         }
     }
 }
@@ -92,15 +88,14 @@ impl ObservedEntries {
     #[must_use = "discarding the observed entries drops the sorted observation batch"]
     pub fn new(mut entries: Vec<EntryObservation>) -> Self {
         entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Self::from(ObservedEntriesStorage(Arc::from(entries)))
+        Self(Arc::from(entries))
     }
 
     /// Borrows the stably sorted observation slice.
     #[inline]
     #[must_use = "discarding the observation slice drops the borrowed entries"]
     pub fn as_slice(&self) -> &[EntryObservation] {
-        let storage: &ObservedEntriesStorage = self.as_ref();
-        &storage.0
+        &self.0
     }
 }
 
@@ -116,8 +111,8 @@ impl Why {
         let decoded = core::str::from_utf8(bytes);
         assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
         match decoded {
-            Ok(text) => wrap_why(WhyStorage(text)),
-            Err(_) => wrap_why(WhyStorage(EMPTY_STR)),
+            Ok(text) => Self(text),
+            Err(_) => Self(EMPTY_STR),
         }
     }
 }
@@ -127,7 +122,7 @@ impl FixedWord {
     #[inline]
     #[must_use = "discarding the fixed word drops the handle"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_fixed_word(FixedWordStorage(u32::from_le_bytes(bytes)))
+        Self(u32::from_le_bytes(bytes))
     }
 }
 
@@ -135,13 +130,13 @@ impl<'n> CheckedNames<'n> {
     /// Wraps a validated fixed-name slice inside the `author` module.
     #[inline]
     pub(super) const fn new(names: &'n [NameText<'n>]) -> Self {
-        wrap_checked_names(names)
+        Self(names)
     }
 
     /// Borrows the validated fixed-name slice inside the crate.
     #[inline]
     pub(crate) const fn as_slice(self) -> &'n [NameText<'n>] {
-        unwrap_checked_names(self)
+        self.0
     }
 }
 

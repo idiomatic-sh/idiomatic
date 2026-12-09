@@ -3,25 +3,11 @@
 use super::interface::Keys;
 use super::types::{
     KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex, KeyWordPush,
-    RetainedKeyIndex, RetainedKeyStorage, WordRange,
+    RetainedKeyIndex, WordRange,
 };
 use rustc_hash::FxHasher;
 use ryo_table::Position;
 use std::hash::{Hash, Hasher as _};
-
-impl<Class, Word> RetainedKeyIndex<Class, Word> {
-    /// Borrows the internal storage for read access inside the crate.
-    #[inline]
-    pub(crate) fn storage(&self) -> &RetainedKeyStorage<Class, Word> {
-        self.as_ref()
-    }
-
-    /// Borrows the internal storage mutably inside the crate.
-    #[inline]
-    pub(crate) fn storage_mut(&mut self) -> &mut RetainedKeyStorage<Class, Word> {
-        self.as_mut()
-    }
-}
 
 /// Stateless unit service for `Keys` operations.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,13 +15,12 @@ pub struct KeysService;
 
 impl Keys for KeysService {
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
-        let storage = index.storage_mut();
-        storage.classes.clear();
-        storage.words.clear();
-        storage.records.clear();
-        storage.buckets.clear();
-        storage.scratch.clear();
-        storage.state = KeyState::Fresh;
+        index.classes.clear();
+        index.words.clear();
+        index.records.clear();
+        index.buckets.clear();
+        index.scratch.clear();
+        index.state = KeyState::Fresh;
     }
 
     fn intern_key<Class, Word>(
@@ -46,19 +31,18 @@ impl Keys for KeysService {
     where
         Word: Hash + Eq + Clone,
     {
-        let storage = index.storage_mut();
         let mut hasher = FxHasher::default();
-        storage.scratch.hash(&mut hasher);
+        index.scratch.hash(&mut hasher);
         let digest = KeyDigest(hasher.finish());
-        let mut candidate = storage.buckets.get(&digest).copied();
+        let mut candidate = index.buckets.get(&digest).copied();
         while let Some(place) = candidate {
-            let Some(record) = storage.records.get(place.0) else {
+            let Some(record) = index.records.get(place.0) else {
                 break;
             };
-            if storage.words.get(record.words.start.0..record.words.end.0)
-                == Some(storage.scratch.as_slice())
+            if index.words.get(record.words.start.0..record.words.end.0)
+                == Some(index.scratch.as_slice())
             {
-                storage.scratch.clear();
+                index.scratch.clear();
                 return record.representative;
             }
             candidate = match record.previous {
@@ -66,32 +50,32 @@ impl Keys for KeysService {
                 KeyBucketLink::First => None,
             };
         }
-        if storage.words.try_reserve(storage.scratch.len()).is_err()
-            || storage.records.try_reserve(1_usize).is_err()
-            || storage.buckets.try_reserve(1_usize).is_err()
+        if index.words.try_reserve(index.scratch.len()).is_err()
+            || index.records.try_reserve(1_usize).is_err()
+            || index.buckets.try_reserve(1_usize).is_err()
         {
-            storage.state = KeyState::Partial;
-            storage.scratch.clear();
+            index.state = KeyState::Partial;
+            index.scratch.clear();
             return at;
         }
-        let start = storage.words.len();
-        storage.words.extend_from_slice(&storage.scratch);
-        storage.scratch.clear();
-        let place = KeyRecordIndex(storage.records.len());
-        let previous = storage
+        let start = index.words.len();
+        index.words.extend_from_slice(&index.scratch);
+        index.scratch.clear();
+        let place = KeyRecordIndex(index.records.len());
+        let previous = index
             .buckets
             .get(&digest)
             .copied()
             .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
-        storage.records.push(KeyRecord {
+        index.records.push(KeyRecord {
             words: WordRange {
                 start: KeyWordIndex(start),
-                end: KeyWordIndex(storage.words.len()),
+                end: KeyWordIndex(index.words.len()),
             },
             representative: at,
             previous,
         });
-        let _previous_head = storage.buckets.insert(digest, place);
+        let _previous_head = index.buckets.insert(digest, place);
         at
     }
 
@@ -100,12 +84,11 @@ impl Keys for KeysService {
         index: &mut RetainedKeyIndex<Class, Word>,
         word: Word,
     ) -> KeyWordPush {
-        let storage = index.storage_mut();
-        if storage.scratch.try_reserve(1_usize).is_err() {
-            storage.state = KeyState::Partial;
+        if index.scratch.try_reserve(1_usize).is_err() {
+            index.state = KeyState::Partial;
             return KeyWordPush::IndexPartial;
         }
-        storage.scratch.push(word);
+        index.scratch.push(word);
         KeyWordPush::Pushed
     }
 }
@@ -122,5 +105,5 @@ where
     let Ok(slot) = usize::try_from(u32::from(at)) else {
         return None;
     };
-    index.storage().classes.get(slot).copied().flatten()
+    index.classes.get(slot).copied().flatten()
 }

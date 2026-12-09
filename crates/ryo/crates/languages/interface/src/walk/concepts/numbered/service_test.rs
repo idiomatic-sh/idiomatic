@@ -20,7 +20,8 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, FillCompleteness,
-    LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, RelationNeeds,
+    VisitRequest, WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
@@ -259,10 +260,12 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
             fields: FieldRequest::Unwanted,
         };
         let visited = reader.visit(
-            request,
-            RelationNeeds(&[]),
-            &[],
-            &project,
+            VisitRequest {
+                request,
+                needs: RelationNeeds(&[]),
+                named: &[],
+                project: &project,
+            },
             &mut tree,
             &mut symbols,
             &mut |_, _| {},
@@ -298,10 +301,12 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
             fields: FieldRequest::Unwanted,
         };
         let visited = reader.visit(
-            request,
-            RelationNeeds(&[]),
-            &[],
-            &project,
+            VisitRequest {
+                request,
+                needs: RelationNeeds(&[]),
+                named: &[],
+                project: &project,
+            },
             &mut tree,
             &mut symbols,
             &mut |_, _| {},

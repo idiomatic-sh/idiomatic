@@ -20,47 +20,36 @@ pub(crate) enum ChildCursorState {
     Exhausted,
 }
 
-/// Internal cursor state backing `Children`.
-#[derive(Clone, Debug)]
-pub(super) struct ChildrenState<'a> {
-    /// Element table being traversed.
-    pub elements: &'a Elements,
-    /// Next candidate child position.
-    pub next: Position,
-    /// Inclusive last position inside the parent's subtree.
-    pub last: Position,
-    /// Whether iteration has already terminated (prevents `u32::MAX` wraparound).
-    pub state: ChildCursorState,
-}
-
 /// Direct children of one parent element in order, skipping each child's subtree.
 #[derive(Clone, Debug)]
-pub struct Children<'a>(ChildrenState<'a>);
-
-impl<'a> From<ChildrenState<'a>> for Children<'a> {
-    #[inline]
-    fn from(state: ChildrenState<'a>) -> Self {
-        Self(state)
-    }
+pub struct Children<'a> {
+    /// Element table being traversed.
+    pub(super) elements: &'a Elements,
+    /// Next candidate child position.
+    pub(super) next: Position,
+    /// Inclusive last position inside the parent's subtree.
+    pub(super) last: Position,
+    /// Whether iteration has already terminated (prevents `u32::MAX` wraparound).
+    pub(super) state: ChildCursorState,
 }
 
 impl Iterator for Children<'_> {
     type Item = Position;
 
     fn next(&mut self) -> Option<Position> {
-        if self.0.state == ChildCursorState::Exhausted || self.0.next > self.0.last {
-            self.0.state = ChildCursorState::Exhausted;
+        if self.state == ChildCursorState::Exhausted || self.next > self.last {
+            self.state = ChildCursorState::Exhausted;
             return None;
         }
-        let child = self.0.next;
+        let child = self.next;
         let Ok(slot) = usize::try_from(u32::from(child)) else {
             return None;
         };
-        let size = *self.0.elements.inner().size.values.get(slot)?;
+        let size = *self.elements.inner().size.values.get(slot)?;
         let step = u32::from(size).checked_add(1_u32);
         match step.and_then(|delta| u32::from(child).checked_add(delta)) {
-            Some(following) => self.0.next = Position::from(following),
-            None => self.0.state = ChildCursorState::Exhausted,
+            Some(following) => self.next = Position::from(following),
+            None => self.state = ChildCursorState::Exhausted,
         }
         Some(child)
     }

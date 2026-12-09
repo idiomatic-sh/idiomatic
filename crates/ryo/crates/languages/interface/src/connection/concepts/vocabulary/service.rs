@@ -1,10 +1,7 @@
 //! Literal constructors for static vocabulary and parser configuration identities.
 
 use super::constants::EMPTY_STR;
-use super::types::{
-    ParseConfigurationIdentity, ParseConfigurationIdentityStorage, SkippedDirectory,
-    SkippedDirectoryStorage, wrap_configuration_identity, wrap_skipped_directory,
-};
+use super::types::{ParseConfigurationIdentity, SkippedDirectory};
 
 /// Static byte array passed to `const fn literal` constructors.
 type StaticBytes<const N: usize> = &'static [u8; N];
@@ -24,8 +21,8 @@ impl SkippedDirectory {
             "SkippedDirectory::literal requires valid UTF-8 bytes",
         );
         match decoded {
-            Ok(text) => wrap_skipped_directory(SkippedDirectoryStorage(text)),
-            Err(_) => wrap_skipped_directory(SkippedDirectoryStorage(EMPTY_STR)),
+            Ok(text) => Self(text),
+            Err(_) => Self(EMPTY_STR),
         }
     }
 }
@@ -45,8 +42,8 @@ impl ParseConfigurationIdentity<'static> {
             "ParseConfigurationIdentity::literal requires valid UTF-8 bytes",
         );
         match decoded {
-            Ok(text) => wrap_configuration_identity(ParseConfigurationIdentityStorage(text)),
-            Err(_) => wrap_configuration_identity(ParseConfigurationIdentityStorage(EMPTY_STR)),
+            Ok(text) => Self(text),
+            Err(_) => Self(EMPTY_STR),
         }
     }
 }

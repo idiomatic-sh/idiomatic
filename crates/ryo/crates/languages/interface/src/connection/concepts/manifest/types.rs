@@ -167,19 +167,7 @@ pub(crate) enum SupportAnswer<T> {
 
 /// Opaque support verdict returned by manifest relation methods on `ProjectUseCase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Support<T>(SupportAnswer<T>);
-
-/// Wraps a `SupportAnswer` into `Support` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_support<T>(answer: SupportAnswer<T>) -> Support<T> {
-    Support(answer)
-}
-
-impl<T> AsRef<SupportAnswer<T>> for Support<T> {
-    #[inline]
-    fn as_ref(&self) -> &SupportAnswer<T> {
-        &self.0
-    }
-}
+pub struct Support<T>(pub(super) SupportAnswer<T>);
 
 /// Collection-member item implemented by `reads!` for a manifest relation.
 pub trait ManifestItem: Manifest

@@ -2,7 +2,6 @@
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
@@ -10,7 +9,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
 };
 use ryo_operators::TextCarriage;
 use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
@@ -24,21 +23,12 @@ pub trait NumberedReader {
     /// # Errors
     ///
     /// Returns `WalkError::Unsupported` when the language cannot read or parse the file.
-    // ignore: idiomatic.arch/no-lint-suppressions - outbound/language/api.txt mandates these 8 parameters on NumberedReader::visit
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "api.txt mandates 8 parameters on NumberedReader::visit"
-    )]
     fn visit(
         &mut self,
-        request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
-        named: &[&FileRelation],
-        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
-        project: &dyn FileProject,
+        visit: VisitRequest<'_>,
         tree: &mut FileTree,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError>;
 }

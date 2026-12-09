@@ -12,48 +12,20 @@ use ryo_relations::Symbol;
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::Count;
 
-/// Internal state wrapped by `NumberedWalk`.
-pub(super) struct NumberedWalkState<W, I>
+/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
+pub struct NumberedWalk<W, I>
 where
     W: WalkUseCase,
     I: Instruments,
 {
     /// Underlying language walk implementation.
-    pub walk: W,
+    pub(super) walk: W,
     /// Static grammar field names captured once from `W::vocabulary()`.
-    pub fields: FieldNames,
+    pub(super) fields: FieldNames,
     /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    pub base: FrozenDictionary,
+    pub(super) base: FrozenDictionary,
     /// Measuring adapter injected at link time.
-    pub instruments: I,
-}
-
-/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
-pub struct NumberedWalk<W, I>(NumberedWalkState<W, I>)
-where
-    W: WalkUseCase,
-    I: Instruments;
-
-impl<W, I> From<NumberedWalkState<W, I>> for NumberedWalk<W, I>
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    #[inline]
-    fn from(state: NumberedWalkState<W, I>) -> Self {
-        Self(state)
-    }
-}
-
-impl<W, I> AsRef<NumberedWalkState<W, I>> for NumberedWalk<W, I>
-where
-    W: WalkUseCase,
-    I: Instruments,
-{
-    #[inline]
-    fn as_ref(&self) -> &NumberedWalkState<W, I> {
-        &self.0
-    }
+    pub(super) instruments: I,
 }
 
 impl<W, I> fmt::Debug for NumberedWalk<W, I>

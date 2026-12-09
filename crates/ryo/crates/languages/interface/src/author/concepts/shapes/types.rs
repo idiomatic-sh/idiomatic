@@ -4,49 +4,13 @@ use crate::author::concepts::keys::types::{RetainedKeyIndex, ShapeWord};
 use ryo_table::Position;
 use std::cell::{Ref, RefCell};
 
-/// Internal cell wrapper backing `ShapeIndex`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ShapeCell(pub RefCell<RetainedKeyIndex<Position, ShapeWord>>);
-
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShapeIndex(ShapeCell);
-
-impl AsRef<ShapeCell> for ShapeIndex {
-    #[inline]
-    fn as_ref(&self) -> &ShapeCell {
-        &self.0
-    }
-}
-
-impl AsMut<ShapeCell> for ShapeIndex {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ShapeCell {
-        &mut self.0
-    }
-}
-
-/// Internal borrowed cell guard backing `ShapeClasses`.
-#[derive(Debug)]
-pub(super) struct ShapeClassesState<'a>(pub Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeIndex(pub(super) RefCell<RetainedKeyIndex<Position, ShapeWord>>);
 
 /// Shared read-only borrow of a complete expression-shape index.
 #[derive(Debug)]
-pub struct ShapeClasses<'a>(ShapeClassesState<'a>);
-
-impl<'a> From<ShapeClassesState<'a>> for ShapeClasses<'a> {
-    #[inline]
-    fn from(state: ShapeClassesState<'a>) -> Self {
-        Self(state)
-    }
-}
-
-impl<'a> AsRef<ShapeClassesState<'a>> for ShapeClasses<'a> {
-    #[inline]
-    fn as_ref(&self) -> &ShapeClassesState<'a> {
-        &self.0
-    }
-}
+pub struct ShapeClasses<'a>(pub(super) Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
 
 /// Outcome of preparing expression-shape classes for one file.
 #[derive(Debug)]
@@ -86,38 +50,13 @@ pub(super) enum KeyGrowth {
     Refused,
 }
 
-/// Internal builder state backing `ShapeKey`.
-#[derive(Debug)]
-pub(super) struct ShapeKeyState<'a> {
-    /// Mutable reference to the backing key index holding the scratch buffer.
-    pub index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
-    /// Whether all pushed words succeeded.
-    pub growth: KeyGrowth,
-}
-
 /// Active key builder passed to the caller's closure for one syntax node.
 #[derive(Debug)]
-pub struct ShapeKey<'a>(ShapeKeyState<'a>);
-
-impl<'a> From<ShapeKeyState<'a>> for ShapeKey<'a> {
-    #[inline]
-    fn from(state: ShapeKeyState<'a>) -> Self {
-        Self(state)
-    }
-}
-
-impl<'a> AsRef<ShapeKeyState<'a>> for ShapeKey<'a> {
-    #[inline]
-    fn as_ref(&self) -> &ShapeKeyState<'a> {
-        &self.0
-    }
-}
-
-impl<'a> AsMut<ShapeKeyState<'a>> for ShapeKey<'a> {
-    #[inline]
-    fn as_mut(&mut self) -> &mut ShapeKeyState<'a> {
-        &mut self.0
-    }
+pub struct ShapeKey<'a> {
+    /// Mutable reference to the backing key index holding the scratch buffer.
+    pub(super) index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
+    /// Whether all pushed words succeeded.
+    pub(super) growth: KeyGrowth,
 }
 
 /// Number of leading words kept by a test key compaction rewrite.

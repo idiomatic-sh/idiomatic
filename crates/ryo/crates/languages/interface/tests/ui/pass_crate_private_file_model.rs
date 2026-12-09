@@ -1,13 +1,14 @@
 //! crate_private_file_model: the compiler accepts this.
 
 mod private_language {
+    use instrumentation::Off;
     use ryo_language::project::interface::ProjectUseCase;
     use ryo_language::walk::interface::WalkUseCase;
     use ryo_language::{
         AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FLOAT_TEXT_BYTES,
         FileCompleteness, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
         FillCompleteness, Fillers, KindBits, LanguageConnection, LanguageNaming, ManifestName,
-        ManifestReader, NamedRequest, ObservedEntries, Off, OptionalCapability,
+        ManifestReader, NamedRequest, ObservedEntries, OptionalCapability,
         ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
         ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, Resolved,
         RowWriter, SkippedDirectory, SourcePath, SourceWords, Support, Symbols, SyntaxCompleteness,

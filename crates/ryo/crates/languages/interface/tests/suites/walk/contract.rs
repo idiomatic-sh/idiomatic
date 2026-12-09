@@ -7,12 +7,12 @@ use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
     FactAnswer, FactSource, FieldRequest, FileId, FileRelation, FileRows, FileTree,
     FillCompleteness, FillExtent, LanguageNaming, Lookup as _, Missing, NamedRequest, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Off, Offset, Position, Relation, RelationNeeds,
-    RowNumber, SourcePath, Symbols, TextId, ToolMessage, TypedReader, Value, WalkError,
-    WalkRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, Offset, Position, Relation, RelationNeeds,
+    RowNumber, SourcePath, Symbols, TextId, ToolMessage, TypedReader, Value, VisitRequest,
+    WalkError, WalkRequest,
 };
 use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
-use instrumentation::{outcome_literal, point_literal};
+use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
 /// Encodes `(file, pos)` as a table `CellWord`.
@@ -46,10 +46,12 @@ where
     let (mut tree, mut syms) = (FileTree::default(), Symbols::default());
     let (req, needs, tags) = inputs;
     reader.visit(
-        req,
-        RelationNeeds(needs),
-        tags,
-        project,
+        VisitRequest {
+            request: req,
+            needs: RelationNeeds(needs),
+            named: tags,
+            project,
+        },
         &mut tree,
         &mut syms,
         consumer,

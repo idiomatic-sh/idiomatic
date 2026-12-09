@@ -2,8 +2,8 @@
 
 use super::interface::ElementReads;
 use super::types::{
-    BuilderEngine, ChildCursorState, Children, ChildrenState, Elements, ElementsInner, FirstToken,
-    Numbers, TableBuilder,
+    BuilderEngine, ChildCursorState, Children, Elements, ElementsInner, FirstToken, Numbers,
+    TableBuilder,
 };
 #[cfg(test)]
 use super::types::{CompletionEngine, ElementCompletion};
@@ -19,18 +19,18 @@ use ryo_tree::{ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptan
 impl<'a> Children<'a> {
     /// Constructs a direct-child iterator over `[next, last]` in `elements`.
     #[inline]
-    pub(crate) fn new(
+    pub(crate) const fn new(
         elements: &'a Elements,
         next: Position,
         last: Position,
         state: ChildCursorState,
     ) -> Self {
-        Self::from(ChildrenState {
+        Self {
             elements,
             next,
             last,
             state,
-        })
+        }
     }
 }
 

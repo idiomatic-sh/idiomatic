@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 
-use super::types::{NumberedWalk, NumberedWalkState};
+use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
@@ -107,22 +107,21 @@ impl WalkUseCase for StubWalk {
 
 #[test]
 fn numbered_walk_accessors_and_debug() {
-    let numbered = NumberedWalk::from(NumberedWalkState {
+    let numbered = NumberedWalk {
         walk: StubWalk,
         fields: FieldNames::default(),
         base: FrozenDictionary::default(),
         instruments: Off,
-    });
-    let state: &NumberedWalkState<StubWalk, Off> = numbered.as_ref();
+    };
     assert_eq!(
-        state.walk.uses_project(),
+        numbered.walk.uses_project(),
         ProjectUse::Ignores,
         "borrows walk"
     );
-    assert!(state.fields.0.is_empty(), "borrows fields");
-    assert_eq!(format!("{:?}", state.instruments), "Off");
+    assert!(numbered.fields.0.is_empty(), "borrows fields");
+    assert_eq!(format!("{:?}", numbered.instruments), "Off");
     assert!(
-        format!("{:?}", state.base).contains("FrozenDictionary"),
+        format!("{:?}", numbered.base).contains("FrozenDictionary"),
         "borrows frozen base"
     );
     assert!(

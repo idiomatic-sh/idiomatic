@@ -220,3 +220,27 @@ impl fmt::Debug for NamedRequest<'_, '_> {
             .finish_non_exhaustive()
     }
 }
+
+/// Request passed to `TypedReader::visit` and `NumberedReader::visit`.
+#[derive(Clone, Copy)]
+pub struct VisitRequest<'a> {
+    /// Original walk request for the open file.
+    pub request: WalkRequest<'a>,
+    /// Catalog relations needed by the active query set.
+    pub needs: RelationNeeds<'a>,
+    /// File-scope named relations requested for this walk.
+    pub named: &'a [&'a FileRelation],
+    /// Project observations borrowed for this file visit.
+    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
+    pub project: &'a dyn FileProject,
+}
+
+impl fmt::Debug for VisitRequest<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(VisitRequest))
+            .field(stringify!(request), &self.request)
+            .field(stringify!(needs), &self.needs)
+            .field(stringify!(named), &self.named)
+            .finish_non_exhaustive()
+    }
+}

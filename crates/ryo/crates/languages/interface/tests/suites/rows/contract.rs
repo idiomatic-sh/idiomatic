@@ -4,10 +4,11 @@ use crate::recorder::PointLog;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId, FileTree,
     Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Off, Position, Relation, RelationNeeds, SourcePath, Symbols,
-    TextCarriage, TreeRead as _, TypedReader as _, WalkRequest,
+    NumberedFile, NumberedWalk, Position, Relation, RelationNeeds, SourcePath, Symbols,
+    TextCarriage, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
 };
 use crate::walk_fixture::{FixtureWalk, NoProject};
+use instrumentation::Off;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -73,10 +74,12 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         };
         reader
             .visit(
-                req,
-                RelationNeeds(&[Relation::SyntaxTree]),
-                &[],
-                &project,
+                VisitRequest {
+                    request: req,
+                    needs: RelationNeeds(&[Relation::SyntaxTree]),
+                    named: &[],
+                    project: &project,
+                },
                 &mut tree,
                 &mut symbols,
                 &mut collector,
