@@ -132,20 +132,14 @@ pub(crate) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
 /// Debug struct name for `StoreStorage`.
 pub(crate) const DEBUG_STORE_STORAGE: &str = "StoreStorage";
 
-/// Debug field name for `StoreStorage::instruments`.
-pub(crate) const DEBUG_FIELD_INSTRUMENTS: &str = "instruments";
-
-/// Debug field name for `StoreStorage::rooms`.
-pub(crate) const DEBUG_FIELD_ROOMS: &str = "rooms";
+/// Debug field name for `StoreStorage::context`.
+pub(crate) const DEBUG_FIELD_CONTEXT: &str = "context";
 
 /// Debug field name for `StoreStorage::distinct`.
 pub(crate) const DEBUG_FIELD_DISTINCT: &str = "distinct";
 
 /// Debug field name for `StoreStorage::writers`.
 pub(crate) const DEBUG_FIELD_WRITERS: &str = "writers";
-
-/// Debug field name for `StoreStorage::population`.
-pub(crate) const DEBUG_FIELD_POPULATION: &str = "population";
 
 /// Debug field name for `StoreStorage::tables`.
 pub(crate) const DEBUG_FIELD_TABLES: &str = "tables";

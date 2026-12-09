@@ -2,13 +2,10 @@
 
 use super::service::DistinctService;
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::kept_indexes::service::IndexService;
-use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_column::service::ColumnService;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::worker_table::types::WorkerContext;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::{
@@ -22,10 +19,9 @@ fn distinct_table_and_keys_deduplicate_in_order() {
     let shape = test_shape(&[("k", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let rooms = RoomService::new(Rc::clone(&room), Off);
-    let population = PopulationService::new(rooms.clone(), IndexService::new(room, Off));
-    let tables = TableService::new(pool.clone(), ColumnService::new(Off), population.clone());
-    let distinct = DistinctService::new(pool, rooms, population, tables.clone());
+    let context = Rc::new(WorkerContext::new(pool, Off, room));
+    let tables = TableService::new(Rc::clone(&context));
+    let distinct = DistinctService::new(context);
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),

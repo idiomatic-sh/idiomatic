@@ -221,14 +221,6 @@ impl<I: Instruments> ColumnService<I> {
     }
 }
 
-impl<I: Instruments> Clone for ColumnService<I> {
-    fn clone(&self) -> Self {
-        Self {
-            instruments: self.instruments.clone(),
-        }
-    }
-}
-
 /// Constructs the untranslated lent cursor for a filled column.
 #[inline]
 #[must_use = "discarding the lent cursor drops the column view"]

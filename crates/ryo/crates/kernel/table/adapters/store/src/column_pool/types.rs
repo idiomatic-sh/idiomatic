@@ -3,7 +3,7 @@
 use crate::tables::constants::{CLASSES, POOL_CELLS};
 use rustc_hash::FxHashMap;
 use ryo_table::CellWord;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
 
 /// A thread's pooled cell capacity budget or count.
@@ -57,9 +57,22 @@ impl Default for ThreadPool {
     }
 }
 
-/// Shared map of per-thread column pools owned by one `ColumnPoolService` instance.
+/// Count of live `PoolShare` guards currently referencing a thread's pool slot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ActiveShares(pub usize);
+
+/// Per-thread pool slot pairing its column buckets with its live `PoolShare` count.
 #[derive(Debug, Default)]
-pub(crate) struct PoolRegistry(pub Arc<Mutex<FxHashMap<ThreadId, ThreadPool>>>);
+pub(crate) struct ThreadSlot {
+    /// Per-thread column buckets, share stack, and cached outer column lists.
+    pub pool: ThreadPool,
+    /// Number of active `PoolShare` guards currently bound to this thread slot.
+    pub active_shares: ActiveShares,
+}
+
+/// Shared map of per-thread column pool slots owned by one `ColumnPoolService` instance.
+#[derive(Debug, Default)]
+pub(crate) struct PoolRegistry(pub Arc<RwLock<FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>>>);
 
 impl Clone for PoolRegistry {
     fn clone(&self) -> Self {

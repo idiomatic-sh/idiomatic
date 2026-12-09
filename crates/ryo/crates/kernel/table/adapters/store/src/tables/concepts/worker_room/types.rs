@@ -1,9 +1,9 @@
 //! Worker-local shared room (`WorkerRoom`) and per-store packed piece blocks (`PieceBlock`).
 
 use crate::tables::concepts::packed_table::types::{
-    HomeFile, PackedId, SchemaHash, SchemaInterner, SequenceNumber,
+    HomeFile, PackedId, SchemaHash, SchemaInterner,
 };
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -61,8 +61,8 @@ pub(crate) struct PieceBlock {
     pub rows: RowCount,
     /// Home file ordinal for piece pruning.
     pub home: HomeFile,
-    /// Shared compact per-column word storage.
-    pub columns: Arc<[Arc<Words>]>,
+    /// Shared compact per-column word storage with stable `WordsId`s.
+    pub columns: Arc<[Arc<StoredWords>]>,
     /// Lazily built per-column postings (`OnceCell` per column avoids holding any `RefCell` across callbacks).
     pub postings: OnceCell<Box<[OnceCell<Posting>]>>,
     /// Lazily built identity row ordinals (`0..rows`) for `rows_of` on constant, sequence, or ordered columns.
@@ -108,6 +108,6 @@ pub(crate) struct EmptyPackEntry {
     pub id: PackedId,
     /// Interned canonical shape of the empty packed block.
     pub shape: Shape,
-    /// Shared all-null constant column slice.
-    pub columns: Arc<[Arc<Words>]>,
+    /// Shared all-null constant column slice with stable `WordsId`s.
+    pub columns: Arc<[Arc<StoredWords>]>,
 }

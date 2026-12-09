@@ -1,7 +1,7 @@
 //! Behavioral proof of `PackedTable` handle accessors.
 
 use super::types::{HomeFile, PackedTable};
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::types_test::test_shape;
 use ryo_table::{CellKind, CellWord, RowCount};
 use std::sync::Arc;
@@ -9,7 +9,9 @@ use std::sync::Arc;
 #[test]
 fn packed_table_preserves_shape_rows_home_and_columns() {
     let decl = test_shape(&[("x", CellKind::Number)]);
-    let cols: Arc<[Arc<Words>]> = Arc::from([Arc::new(Words::Constant(CellWord::from(5_u64)))]);
+    let cols: Arc<[Arc<StoredWords>]> = Arc::from([Arc::new(StoredWords::standalone(
+        Words::Constant(CellWord::from(5_u64)),
+    ))]);
     let packed = PackedTable::from_parts(
         decl.clone(),
         RowCount::from(3),

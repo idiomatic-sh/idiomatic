@@ -54,7 +54,11 @@ impl<'t, P: ColumnPool, I> AsRef<ReaderSource<'t, P, I>> for WorkerReader<'t, P,
     }
 }
 
-#[automatically_derived]
+// ignore: idiomatic.arch/no-lint-suppressions - outbound/store/api.txt:160 mandates hand-written Clone with I: Instruments bound (derive requires I: Clone) which triggers clippy::expl_impl_clone_on_copy
+#[expect(
+    clippy::expl_impl_clone_on_copy,
+    reason = "derive would require P: Copy, I: Copy instead of api.txt I: Instruments bound"
+)]
 impl<P: ColumnPool, I: Instruments> Clone for WorkerReader<'_, P, I> {
     #[inline]
     fn clone(&self) -> Self {

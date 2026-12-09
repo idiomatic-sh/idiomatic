@@ -6,12 +6,11 @@ use super::types::{
 };
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::prepared_shape::service::{return_spare, take_spare};
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::service::new_cache;
 use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTable};
+use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext, WorkerTable};
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
 use ryo_table::table::service::columns;
@@ -20,19 +19,16 @@ use ryo_table::{
     TableError, TableFill, TableWrite,
 };
 use std::cell::{OnceCell, RefCell};
-use std::marker::PhantomData;
 use std::rc::Rc;
 
 impl<P: ColumnPool, I> WorkerWriter<P, I> {
-    /// Constructs an open `WorkerWriter` over `columns`.
+    /// Constructs an open `WorkerWriter` over `columns` sharing `context`.
     #[must_use = "discarding the writer drops its acquired columns"]
     pub(crate) fn from_parts(
         shape: Shape,
         columns: Vec<Vec<CellWord>>,
         room_hint: RowCount,
-        pool: P,
-        instruments: I,
-        tables: TableService<P, I>,
+        context: Rc<WorkerContext<P, I>>,
     ) -> Self {
         let pre_acquired = Count::from(columns.len());
         Self::from(WorkerWriterStorage {
@@ -43,9 +39,7 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
             room_hint,
             filled_columns: Count::from(0),
             rows: RowCount::from(0),
-            pool,
-            instruments,
-            tables,
+            context,
             state: WriteState::Open,
         })
     }
@@ -100,19 +94,9 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
         self.as_mut().rows = rows;
     }
 
-    /// Borrows the column pool.
-    pub(crate) fn pool(&self) -> &P {
-        &self.as_ref().pool
-    }
-
-    /// Borrows the measuring adapter.
-    pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().instruments
-    }
-
-    /// Borrows the table factory.
-    pub(crate) fn tables(&self) -> &TableService<P, I> {
-        &self.as_ref().tables
+    /// Borrows the shared worker context.
+    pub(crate) fn context(&self) -> &Rc<WorkerContext<P, I>> {
+        &self.as_ref().context
     }
 
     /// Marks the writer finished so `Drop` will not return its columns to the pool.
@@ -129,7 +113,7 @@ impl<P, I> WorkerFiller<P, I> {
         spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
         available: Vec<Vec<CellWord>>,
         width: Count,
-        instruments: I,
+        context: Rc<WorkerContext<P, I>>,
     ) -> Self {
         Self::from(WorkerFillerStorage {
             shape,
@@ -138,8 +122,7 @@ impl<P, I> WorkerFiller<P, I> {
                 available,
                 submitted: Vec::with_capacity(usize::from(width)),
             },
-            instruments,
-            _pool: PhantomData,
+            context,
         })
     }
 
@@ -155,9 +138,9 @@ impl<P, I> WorkerFiller<P, I> {
         self.as_mut().buffers.submitted.push(cells);
     }
 
-    /// Borrows the measuring adapter.
+    /// Borrows the measuring adapter from the shared worker context.
     pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().instruments
+        &self.as_ref().context.instruments
     }
 
     /// Consumes the filler into its shape, spare cell, and submitted columns, returning unused spares.
@@ -177,10 +160,10 @@ impl<P, I> WorkerFiller<P, I> {
 }
 
 impl<P: ColumnPool, I> ValidatedFill<P, I> {
-    /// Wraps a validated `FilledInner` together with its worker table service.
+    /// Wraps a validated `FilledInner` together with its shared worker context.
     #[must_use = "discarding the validated fill drops its filled columns"]
-    pub(crate) fn from_parts(inner: Rc<FilledInner>, tables: TableService<P, I>) -> Self {
-        Self::from(ValidatedFillStorage { inner, tables })
+    pub(crate) fn from_parts(inner: Rc<FilledInner>, context: Rc<WorkerContext<P, I>>) -> Self {
+        Self::from(ValidatedFillStorage { inner, context })
     }
 
     /// Borrows the shared `FilledInner`.
@@ -188,40 +171,24 @@ impl<P: ColumnPool, I> ValidatedFill<P, I> {
         &self.as_ref().inner
     }
 
-    /// Borrows the worker table factory.
-    pub(crate) fn tables(&self) -> &TableService<P, I> {
-        &self.as_ref().tables
+    /// Borrows the shared worker context.
+    pub(crate) fn context(&self) -> &Rc<WorkerContext<P, I>> {
+        &self.as_ref().context
     }
 }
 
 /// Opens pooled, prefix, retained, and filled writers and validates completed language fills.
 #[derive(Debug)]
 pub(crate) struct WriterService<P, I> {
-    /// Column pool acquiring writer column buffers.
-    pool: P,
-    /// Measuring adapter recording fill validation and writer operations.
-    instruments: I,
-    /// Index service allocating lazy column indexes for validated fills.
-    indexes: IndexService<I>,
-    /// Table factory passed into opened writers and validated fills.
-    tables: TableService<P, I>,
+    /// Shared worker context supplying pool, instruments, room, and index services.
+    context: Rc<WorkerContext<P, I>>,
 }
 
 impl<P, I> WriterService<P, I> {
-    /// Constructs a writer service from its worker pool, instruments, index, and table services.
-    #[must_use = "discarding the writer service drops its worker handles"]
-    pub(crate) const fn new(
-        pool: P,
-        instruments: I,
-        indexes: IndexService<I>,
-        tables: TableService<P, I>,
-    ) -> Self {
-        Self {
-            pool,
-            instruments,
-            indexes,
-            tables,
-        }
+    /// Constructs a writer service over a shared worker context.
+    #[must_use = "discarding the writer service drops its worker context handle"]
+    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>) -> Self {
+        Self { context }
     }
 }
 
@@ -234,17 +201,15 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         room: RowCount,
     ) -> WorkerWriter<P, I> {
         let width = Count::from(columns(prepared.shape()).len());
-        let mut cols = self.pool.list(width);
+        let mut cols = self.context.pool.list(width);
         if usize::from(width) > 0 {
-            self.pool.take(room, width, &mut cols);
+            self.context.pool.take(room, width, &mut cols);
         }
         WorkerWriter::from_parts(
             prepared.shape().clone(),
             cols.into_vec(),
             room,
-            self.pool.clone(),
-            self.instruments.clone(),
-            self.tables.clone(),
+            Rc::clone(&self.context),
         )
     }
 
@@ -257,17 +222,15 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         source_rows: RowCount,
     ) -> WorkerWriter<P, I> {
         let total_width = Count::from(columns(prepared.shape()).len());
-        let mut cols = self.pool.list(total_width);
+        let mut cols = self.context.pool.list(total_width);
         if usize::from(prefix_width) > 0 {
-            self.pool.take(source_rows, prefix_width, &mut cols);
+            self.context.pool.take(source_rows, prefix_width, &mut cols);
         }
         WorkerWriter::from_parts(
             prepared.shape().clone(),
             cols.into_vec(),
             source_rows,
-            self.pool.clone(),
-            self.instruments.clone(),
-            self.tables.clone(),
+            Rc::clone(&self.context),
         )
     }
 
@@ -287,9 +250,7 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
             prepared.shape().clone(),
             cols,
             room,
-            self.pool.clone(),
-            self.instruments.clone(),
-            self.tables.clone(),
+            Rc::clone(&self.context),
         )
     }
 
@@ -304,7 +265,7 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
             Rc::clone(prepared.spare()),
             available,
             width,
-            self.instruments.clone(),
+            Rc::clone(&self.context),
         )
     }
 
@@ -318,7 +279,10 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         &self,
         parts: FillerParts,
     ) -> Result<ValidatedFill<P, I>, TableError> {
-        let start = self.instruments.enter(StorePoint::TablesFilled.into());
+        let start = self
+            .context
+            .instruments
+            .enter(StorePoint::TablesFilled.into());
         let FillerParts {
             shape,
             spare,
@@ -329,12 +293,12 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         let rows = submitted.first().map_or(0, Vec::len);
 
         if rows > 0 && submitted_width != expected_width {
-            self.instruments.outcome(
+            self.context.instruments.outcome(
                 StorePoint::TablesFilled.into(),
                 StoreOutcome::Refused.into(),
             );
-            self.tables
-                .rooms()
+            self.context
+                .rooms
                 .leave_rows(start, RowCount::from(rows), RowCount::from(0));
             return Err(TableError::WrongColumnCount {
                 filled: Count::from(submitted_width),
@@ -343,12 +307,12 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         }
 
         if submitted.iter().any(|column| column.len() != rows) {
-            self.instruments.outcome(
+            self.context.instruments.outcome(
                 StorePoint::TablesFilled.into(),
                 StoreOutcome::Refused.into(),
             );
-            self.tables
-                .rooms()
+            self.context
+                .rooms
                 .leave_rows(start, RowCount::from(rows), RowCount::from(0));
             return Err(TableError::UnequalColumnLengths);
         }
@@ -359,9 +323,10 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
 
         let row_count = RowCount::from(rows);
         let width = Count::from(expected_width);
-        self.instruments
+        self.context
+            .instruments
             .outcome(StorePoint::TablesFilled.into(), StoreOutcome::Ok.into());
-        self.tables.rooms().leave_rows(start, row_count, row_count);
+        self.context.rooms.leave_rows(start, row_count, row_count);
 
         Ok(ValidatedFill::from_parts(
             Rc::new(FilledInner {
@@ -370,10 +335,10 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
                 columns: submitted,
                 word_map: OnceCell::new(),
                 cache: new_cache(width),
-                indexes: self.indexes.new_kept(width),
+                indexes: self.context.indexes.new_kept(width),
                 spare,
             }),
-            self.tables.clone(),
+            Rc::clone(&self.context),
         ))
     }
 }
@@ -393,9 +358,9 @@ impl<P: ColumnPool, I: Instruments> WorkerWriter<P, I> {
             Vec::new()
         };
         if displaced.capacity() > 0 {
-            let mut returned = self.pool().list(Count::from(1));
+            let mut returned = self.context().pool.list(Count::from(1));
             returned.as_mut_vec().push(displaced);
-            self.pool().give(returned);
+            self.context().pool.give(returned);
         }
         self.set_filled_columns(Count::from(filled.saturating_add(1)));
     }
@@ -418,13 +383,19 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
 
     fn column(&mut self, cells: Vec<CellWord>) {
         let len = RowCount::from(cells.len());
-        let start = self.instruments().enter(StorePoint::WriterColumn.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::WriterColumn.into());
         self.install_column(cells);
-        self.tables().rooms().leave_rows(start, len, len);
+        self.context().rooms.leave_rows(start, len, len);
     }
 
     fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
-        let start = self.instruments().enter(StorePoint::WriterGather.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::WriterGather.into());
         if self.columns_mut().len() < columns.len() {
             self.columns_mut().resize_with(columns.len(), Vec::new);
         }
@@ -441,14 +412,17 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
         self.set_rows(RowCount::from(
             usize::from(self.rows()).saturating_add(rows.len()),
         ));
-        self.tables().rooms().leave_rows(start, added, added);
+        self.context().rooms.leave_rows(start, added, added);
     }
 
     fn append(&mut self, from: &impl TableColumns) {
         let source_rows = from.rows();
         let row_len = usize::from(source_rows);
         let source_width = usize::from(from.width());
-        let start = self.instruments().enter(StorePoint::WriterAppend.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::WriterAppend.into());
         if self.columns_mut().len() < source_width {
             self.columns_mut().resize_with(source_width, Vec::new);
         }
@@ -470,14 +444,17 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
         self.set_rows(RowCount::from(
             usize::from(self.rows()).saturating_add(row_len),
         ));
-        self.tables()
-            .rooms()
+        self.context()
+            .rooms
             .leave_rows(start, source_rows, source_rows);
     }
 
     fn finish(mut self) -> WorkerTable<P, I> {
         let rows = self.rows();
-        let start = self.instruments().enter(StorePoint::WriterFinish.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::WriterFinish.into());
         let width = columns(self.shape()).len();
         if self.columns_mut().len() < width {
             self.columns_mut().resize_with(width, Vec::new);
@@ -485,15 +462,18 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
         self.mark_finished();
         let shape = self.shape().clone();
         let cols = core::mem::take(self.columns_mut());
-        let table = self.tables().wrap_owned(shape, rows, cols);
-        self.tables().rooms().leave_rows(start, rows, rows);
+        let table = TableService::new(Rc::clone(self.context())).wrap_owned(shape, rows, cols);
+        self.context().rooms.leave_rows(start, rows, rows);
         table
     }
 }
 
 impl<P: ColumnPool, I: Instruments> TableFill for WorkerWriter<P, I> {
     fn take(&mut self) -> Vec<CellWord> {
-        let start = self.instruments().enter(StorePoint::FillTake.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::FillTake.into());
         let idx = usize::from(self.next_take()).max(usize::from(self.filled_columns()));
         let buffer = if idx < usize::from(self.pre_acquired())
             && let Some(slot) = self.columns_mut().get_mut(idx)
@@ -508,19 +488,23 @@ impl<P: ColumnPool, I: Instruments> TableFill for WorkerWriter<P, I> {
                 self.room_hint()
             };
             let mut single = PoolColumns::with_capacity(Count::from(1));
-            self.pool()
+            self.context()
+                .pool
                 .take(effective_room, Count::from(1), &mut single);
             single.into_vec().pop().unwrap_or_default()
         };
         self.set_next_take(Count::from(idx.saturating_add(1)));
-        self.instruments().leave(start, &[]);
+        self.context().instruments.leave(start, &[]);
         buffer
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
-        let start = self.instruments().enter(StorePoint::FillColumn.into());
+        let start = self
+            .context()
+            .instruments
+            .enter(StorePoint::FillColumn.into());
         self.install_column(cells);
-        self.instruments().leave(start, &[]);
+        self.context().instruments.leave(start, &[]);
     }
 }
 

@@ -1,16 +1,17 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
 
 use super::types::{
-    FilledInner, OwnedInner, TableId, TableStorage, WorkerTable, WorkerTableInner,
+    FilledInner, OwnedInner, TableId, TableStorage, WorkerContext, WorkerTable, WorkerTableInner,
     WorkerTableStorage,
 };
 use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::kept_indexes::service::rows_for;
+use crate::tables::concepts::kept_indexes::service::{IndexService, rows_for};
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::service::{self as column_service, ColumnService};
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns as shape_columns, run_word};
@@ -19,6 +20,31 @@ use ryo_table::{
 };
 use std::cell::OnceCell;
 use std::rc::Rc;
+
+impl<P, I> WorkerContext<P, I> {
+    /// Constructs a shared worker context building each leaf and population service once.
+    #[must_use = "discarding the worker context drops its constructed worker services"]
+    pub(crate) fn new(pool: P, instruments: I, room: Rc<WorkerRoom>) -> Self
+    where
+        I: Instruments,
+    {
+        let rooms = Rc::new(RoomService::new(Rc::clone(&room), instruments.clone()));
+        let indexes = Rc::new(IndexService::new(room, instruments.clone()));
+        let columns = ColumnService::new(instruments.clone());
+        let population = Rc::new(PopulationService::new(
+            Rc::clone(&rooms),
+            Rc::clone(&indexes),
+        ));
+        Self {
+            pool,
+            instruments,
+            rooms,
+            indexes,
+            columns,
+            population,
+        }
+    }
+}
 
 impl<P: ColumnPool, I> WorkerTable<P, I> {
     /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
@@ -61,35 +87,18 @@ impl<P: ColumnPool, I> WorkerTable<P, I> {
     }
 }
 
-/// Constructs `WorkerTable` handles wired with their worker's pool and read services.
+/// Constructs `WorkerTable` handles wired with their worker's shared `WorkerContext`.
 #[derive(Debug)]
 pub(crate) struct TableService<P, I> {
-    /// Column pool receiving owned columns on final drop.
-    pool: P,
-    /// Lent-column translation service attached to created tables.
-    columns: ColumnService<I>,
-    /// Population, piece-room, and lazy-index service attached to created tables.
-    population: PopulationService<I>,
+    /// Shared worker context providing pool, room, index, column, and population services.
+    context: Rc<WorkerContext<P, I>>,
 }
 
 impl<P, I> TableService<P, I> {
-    /// Constructs a table service from its pool, column, and population services.
-    #[must_use = "discarding the table service drops its pool and read handles"]
-    pub(crate) const fn new(
-        pool: P,
-        columns: ColumnService<I>,
-        population: PopulationService<I>,
-    ) -> Self {
-        Self {
-            pool,
-            columns,
-            population,
-        }
-    }
-
-    /// Borrows the worker-room service for standard measurement helpers.
-    pub(crate) const fn rooms(&self) -> &RoomService<I> {
-        self.population.rooms()
+    /// Constructs a table service over a shared worker context.
+    #[must_use = "discarding the table service drops its worker context handle"]
+    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>) -> Self {
+        Self { context }
     }
 }
 
@@ -103,8 +112,8 @@ impl<P: ColumnPool, I: Instruments> TableService<P, I> {
         columns: Vec<Vec<CellWord>>,
     ) -> WorkerTable<P, I> {
         let width = Count::from(shape_columns(&shape).len());
-        let indexes = self.population.indexes().new_kept(width);
-        let id = TableId(self.population.rooms().next_stamp());
+        let indexes = self.context.indexes.new_kept(width);
+        let id = TableId(self.context.rooms.next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Owned(OwnedInner {
@@ -113,46 +122,30 @@ impl<P: ColumnPool, I: Instruments> TableService<P, I> {
                 columns,
                 indexes,
             }),
-            pool: self.pool.clone(),
-            columns: self.columns.clone(),
-            population: self.population.clone(),
+            context: Rc::clone(&self.context),
         }))
     }
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops the filled table view"]
     pub(crate) fn wrap_filled(&self, filled: Rc<FilledInner>) -> WorkerTable<P, I> {
-        let id = TableId(self.population.rooms().next_stamp());
+        let id = TableId(self.context.rooms.next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Filled(filled),
-            pool: self.pool.clone(),
-            columns: self.columns.clone(),
-            population: self.population.clone(),
+            context: Rc::clone(&self.context),
         }))
     }
 
     /// Wraps a `Population` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops the assembled population"]
     pub(crate) fn wrap_population(&self, population: Population) -> WorkerTable<P, I> {
-        let id = TableId(self.population.rooms().next_stamp());
+        let id = TableId(self.context.rooms.next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Population(population),
-            pool: self.pool.clone(),
-            columns: self.columns.clone(),
-            population: self.population.clone(),
+            context: Rc::clone(&self.context),
         }))
-    }
-}
-
-impl<P: ColumnPool, I: Instruments> Clone for TableService<P, I> {
-    fn clone(&self) -> Self {
-        Self {
-            pool: self.pool.clone(),
-            columns: self.columns.clone(),
-            population: self.population.clone(),
-        }
     }
 }
 
@@ -188,11 +181,17 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
                 let kind = shape_columns(&filled.shape)
                     .get(col_idx)
                     .map_or(CellKind::Number, |decl| decl.kind);
-                self.columns
-                    .lent_cell(&filled.cache, column, row, col, kind, filled.word_map.get())
+                self.context.columns.lent_cell(
+                    &filled.cache,
+                    column,
+                    row,
+                    col,
+                    kind,
+                    filled.word_map.get(),
+                )
             }
             TableStorage::Population(pop) => {
-                let full = self.population.materialize(pop);
+                let full = self.context.population.materialize(pop);
                 full.columns
                     .get(col_idx)
                     .and_then(|col| col.get(row_idx))
@@ -219,11 +218,16 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
                 let kind = shape_columns(&filled.shape)
                     .get(col_idx)
                     .map_or(CellKind::Number, |decl| decl.kind);
-                self.columns
-                    .lent_column(&filled.cache, column, col, kind, filled.word_map.get())
+                self.context.columns.lent_column(
+                    &filled.cache,
+                    column,
+                    col,
+                    kind,
+                    filled.word_map.get(),
+                )
             }
             TableStorage::Population(pop) => {
-                let full = self.population.materialize(pop);
+                let full = self.context.population.materialize(pop);
                 full.columns
                     .get(col_idx)
                     .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
@@ -246,8 +250,8 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
         };
         let rows = usize::from(owned.rows);
         let Some(index) = self
-            .population
-            .indexes()
+            .context
+            .indexes
             .get_or_build(&owned.indexes, column, || {
                 col.iter()
                     .take(rows)
@@ -274,7 +278,7 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
             .get(col_idx)
             .map_or(CellKind::Number, |decl| decl.kind);
         let rows = usize::from(filled.rows);
-        let indexes = self.population.indexes();
+        let indexes = &self.context.indexes;
         let index = if let Some(cached) = filled.cache.cells.get(col_idx).and_then(OnceCell::get) {
             indexes.get_or_build(&filled.indexes, column, || {
                 cached
@@ -320,13 +324,13 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
         key: CellWord,
     ) -> MatchedRows<'a> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let full = self.population.materialize(pop);
+        let full = self.context.population.materialize(pop);
         let Some(col) = full.columns.get(col_idx) else {
             return MatchedRows(&[]);
         };
         let row_len = usize::from(full.rows);
-        self.population
-            .indexes()
+        self.context
+            .indexes
             .get_or_build(&full.indexes, column, || {
                 col.iter()
                     .take(row_len)

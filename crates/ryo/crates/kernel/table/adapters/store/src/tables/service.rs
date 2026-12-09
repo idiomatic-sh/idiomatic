@@ -10,6 +10,7 @@ use super::concepts::prepared_shape::service as prepared_service;
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::types::Store;
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
+use super::concepts::worker_table::service::TableService;
 use super::concepts::worker_table::types::{TableStorage, WorkerTable};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use super::types::{StoreOutcome, StorePoint};
@@ -133,7 +134,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn bound(&self, slot: &ValidatedFill<P, I>) -> WorkerTable<P, I> {
-        slot.tables().wrap_filled(Rc::clone(slot.inner()))
+        TableService::new(Rc::clone(slot.context())).wrap_filled(Rc::clone(slot.inner()))
     }
 
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {

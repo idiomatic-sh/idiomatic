@@ -1,19 +1,18 @@
 //! `PackTables` implementation and `PackService` for `Store`.
 
-use super::types::{PackService, Store, StoreStorage};
+use super::types::{PackService, PackServiceStorage, Store, StoreStorage};
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::distinct::service::DistinctService;
-use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::service::PopulationService;
-use crate::tables::concepts::worker_column::service::{ColumnService, translate_node};
+use crate::tables::concepts::worker_column::service::translate_node;
 use crate::tables::concepts::worker_reader::types::WorkerReader;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
+use crate::tables::concepts::worker_table::types::{TableStorage, WorkerContext, WorkerTable};
 use crate::tables::concepts::worker_writer::service::WriterService;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
@@ -27,6 +26,14 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
+impl<I> PackService<I> {
+    /// Constructs a table packing service from its worker room and population services.
+    #[must_use = "discarding the pack service drops its room and population handles"]
+    pub(crate) fn new(rooms: Rc<RoomService<I>>, population: Rc<PopulationService<I>>) -> Self {
+        Self::from(PackServiceStorage { rooms, population })
+    }
+}
+
 impl<P: ColumnPool, I> Store<P, I> {
     /// Creates a worker-local `Store` constructing all sub-concept services once from its collaborators.
     #[must_use = "discarding the store drops its pool share guard"]
@@ -34,28 +41,15 @@ impl<P: ColumnPool, I> Store<P, I> {
     where
         I: Instruments,
     {
-        let rooms = RoomService::new(Rc::clone(&room), instruments.clone());
-        let columns = ColumnService::new(instruments.clone());
-        let indexes = IndexService::new(room, instruments.clone());
-        let population = PopulationService::new(rooms.clone(), indexes.clone());
-        let tables = TableService::new(pool.clone(), columns, population.clone());
-        let distinct = DistinctService::new(
-            pool.clone(),
-            rooms.clone(),
-            population.clone(),
-            tables.clone(),
-        );
-        let writers = WriterService::new(pool, instruments.clone(), indexes, tables.clone());
-        let packs = PackService {
-            rooms: rooms.clone(),
-            population: population.clone(),
-        };
+        let context = Rc::new(WorkerContext::new(pool, instruments, room));
+        let tables = TableService::new(Rc::clone(&context));
+        let distinct = DistinctService::new(Rc::clone(&context));
+        let writers = WriterService::new(Rc::clone(&context));
+        let packs = PackService::new(Rc::clone(&context.rooms), Rc::clone(&context.population));
         Self::from(StoreStorage {
-            instruments,
-            rooms,
+            context,
             distinct,
             writers,
-            population,
             tables,
             packs,
             _share: share,
@@ -65,12 +59,12 @@ impl<P: ColumnPool, I> Store<P, I> {
 
     /// Borrows the measuring adapter.
     pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().instruments
+        &self.as_ref().context.instruments
     }
 
     /// Borrows the worker room service.
     pub(crate) fn room_service(&self) -> &RoomService<I> {
-        &self.as_ref().rooms
+        &self.as_ref().context.rooms
     }
 
     /// Borrows the row deduplication and distinct-key service.
@@ -85,7 +79,7 @@ impl<P: ColumnPool, I> Store<P, I> {
 
     /// Borrows the population assembly and materialization service.
     pub(crate) fn population_service(&self) -> &PopulationService<I> {
-        &self.as_ref().population
+        &self.as_ref().context.population
     }
 
     /// Borrows the table constructor service.
@@ -129,10 +123,10 @@ impl<I: Instruments> PackService<I> {
                     shape: width,
                 });
             }
-            return Ok(self.rooms.empty_packed(shape));
+            return Ok(self.as_ref().rooms.empty_packed(shape));
         }
 
-        let mut packed_columns: Vec<Arc<Words>> = Vec::with_capacity(expected_width);
+        let mut packed_columns: Vec<Arc<StoredWords>> = Vec::with_capacity(expected_width);
         for col_idx in 0..expected_width {
             let Some(descriptor) = iter.next() else {
                 return Err(TableError::WrongColumnCount {
@@ -142,12 +136,12 @@ impl<I: Instruments> PackService<I> {
             };
             let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             let column_words = match descriptor {
-                PackedColumn::Constant(word) => Arc::new(Words::Constant(word)),
+                PackedColumn::Constant(word) => self.store_words(Words::Constant(word)),
                 PackedColumn::Translated(values) => {
                     if values.len() != row_len {
                         return Err(TableError::UnequalColumnLengths);
                     }
-                    Arc::new(words_service::pack_owned(values))
+                    self.store_words(words_service::pack_owned(values))
                 }
                 PackedColumn::Original => self.pack_original_column(storage, col_num, rows),
             };
@@ -162,10 +156,10 @@ impl<I: Instruments> PackService<I> {
             });
         }
 
-        let canonical_shape = self.rooms.intern_shape(shape);
+        let canonical_shape = self.as_ref().rooms.intern_shape(shape);
         let home = HomeFile(u32::try_from(u64::from(origin)).unwrap_or(0));
         Ok(PackedTable::from_parts_with_id(
-            self.rooms.next_packed_id(),
+            self.as_ref().rooms.next_packed_id(),
             canonical_shape,
             rows,
             home,
@@ -173,14 +167,19 @@ impl<I: Instruments> PackService<I> {
         ))
     }
 
-    /// Adopts an existing `Arc<Words>` backing when `storage` already holds compatible immutable storage,
+    /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
+    fn store_words(&self, words: Words) -> Arc<StoredWords> {
+        Arc::new(StoredWords::new(self.as_ref().rooms.next_words_id(), words))
+    }
+
+    /// Adopts an existing `Arc<StoredWords>` backing when `storage` already holds compatible immutable storage,
     /// or encodes a flat column on first transfer.
     fn pack_original_column(
         &self,
         storage: &TableStorage,
         column: ColumnNumber,
         rows: RowCount,
-    ) -> Arc<Words> {
+    ) -> Arc<StoredWords> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let row_len = usize::from(rows);
         match storage {
@@ -188,21 +187,27 @@ impl<I: Instruments> PackService<I> {
                 .pieces
                 .first()
                 .and_then(|piece| piece.columns.get(col_idx))
-                .map_or_else(|| Arc::new(Words::Constant(NULL_WORD)), Arc::clone),
+                .map_or_else(|| self.store_words(Words::Constant(NULL_WORD)), Arc::clone),
             TableStorage::Population(pop) => {
-                let full = self.population.materialize(pop);
+                let full = self.as_ref().population.materialize(pop);
                 full.columns.get(col_idx).map_or_else(
-                    || Arc::new(Words::Constant(NULL_WORD)),
-                    |col| Arc::new(words_service::pack_slice(col.get(..row_len).unwrap_or(col))),
+                    || self.store_words(Words::Constant(NULL_WORD)),
+                    |col| {
+                        self.store_words(words_service::pack_slice(
+                            col.get(..row_len).unwrap_or(col),
+                        ))
+                    },
                 )
             }
             TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or_else(
-                || Arc::new(Words::Constant(NULL_WORD)),
-                |col| Arc::new(words_service::pack_slice(col.get(..row_len).unwrap_or(col))),
+                || self.store_words(Words::Constant(NULL_WORD)),
+                |col| {
+                    self.store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col)))
+                },
             ),
             TableStorage::Filled(filled) => {
                 let Some(col) = filled.columns.get(col_idx) else {
-                    return Arc::new(Words::Constant(NULL_WORD));
+                    return self.store_words(Words::Constant(NULL_WORD));
                 };
                 let kind = shape_columns(&filled.shape)
                     .get(col_idx)
@@ -215,7 +220,7 @@ impl<I: Instruments> PackService<I> {
                             .copied()
                             .map(translate_node)
                             .collect();
-                        Arc::new(words_service::pack_owned(translated))
+                        self.store_words(words_service::pack_owned(translated))
                     }
                     CellKind::Symbol => match filled.word_map.get() {
                         Some(map) => {
@@ -225,15 +230,14 @@ impl<I: Instruments> PackService<I> {
                                 .copied()
                                 .map(|word| run_word(map, word))
                                 .collect();
-                            Arc::new(words_service::pack_owned(translated))
+                            self.store_words(words_service::pack_owned(translated))
                         }
-                        None => {
-                            Arc::new(words_service::pack_slice(col.get(..row_len).unwrap_or(col)))
-                        }
+                        None => self.store_words(words_service::pack_slice(
+                            col.get(..row_len).unwrap_or(col),
+                        )),
                     },
-                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                        Arc::new(words_service::pack_slice(col.get(..row_len).unwrap_or(col)))
-                    }
+                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => self
+                        .store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col))),
                 }
             }
         }

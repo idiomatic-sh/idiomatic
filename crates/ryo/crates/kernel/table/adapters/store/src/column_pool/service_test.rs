@@ -183,4 +183,62 @@ fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 4));
     drop(share_four);
     assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS));
+    assert_eq!(pool.tracked_threads(), Count::from(0));
+}
+
+#[test]
+fn thread_churn_reclaims_exited_thread_entries_and_empty_give_skips_insert() {
+    let pool = ColumnPoolService::new(Off);
+
+    // Empty `give` returns immediately without inserting a thread entry.
+    pool.give(PoolColumns::default());
+    assert_eq!(pool.tracked_threads(), Count::from(0));
+
+    // 32 short-lived threads share, take, give, and exit; registry drops back to 0 retained entries.
+    for _ in 0_usize..32_usize {
+        let worker_pool = pool.clone();
+        let handle = std::thread::spawn(move || {
+            let share = worker_pool.share(WorkerShare(Count::from(2)));
+            let mut cols = worker_pool.list(Count::from(3));
+            worker_pool.take(RowCount::from(64), Count::from(3), &mut cols);
+            worker_pool.give(cols);
+            assert!(worker_pool.current_pooled_cells().0 >= 192);
+            drop(share);
+        });
+        if let Err(payload) = handle.join() {
+            panic!("worker thread panicked: {payload:?}");
+        }
+    }
+    assert_eq!(pool.tracked_threads(), Count::from(0));
+}
+
+#[test]
+fn multi_threaded_concurrent_share_take_give_list_reclaims_cleanly() {
+    let pool = ColumnPoolService::new(Off);
+    let threads = 8_usize;
+    let rounds = 64_usize;
+
+    std::thread::scope(|scope| {
+        for worker in 0..threads {
+            let worker_pool = pool.clone();
+            let _handle = scope.spawn(move || {
+                let outer = worker_pool.share(WorkerShare(Count::from(threads)));
+                for round in 0..rounds {
+                    let inner = worker_pool.share(WorkerShare(Count::from(threads + 1)));
+                    let width = Count::from((round % 4) + 1);
+                    let rows = RowCount::from(16 * ((round + worker) % 8 + 1));
+                    let mut cols = worker_pool.list(width);
+                    worker_pool.take(rows, width, &mut cols);
+                    for col in cols.as_mut_vec() {
+                        col.push(CellWord::from(u64::try_from(round).unwrap_or(0)));
+                    }
+                    worker_pool.give(cols);
+                    drop(inner);
+                }
+                drop(outer);
+            });
+        }
+    });
+
+    assert_eq!(pool.tracked_threads(), Count::from(0));
 }

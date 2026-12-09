@@ -1,17 +1,9 @@
 //! Sendable packed table block (`PackedTable`) and content-hashed schema interning.
 
-use super::super::packed_words::types::Words;
+use super::super::packed_words::types::{OriginId, SequenceNumber, StoredWords};
 use rustc_hash::FxHashMap;
 use ryo_table::{RowCount, Shape};
 use std::sync::Arc;
-
-/// Random 128-bit origin tag scoping monotonic sequence numbers without global state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct OriginId(pub u128);
-
-/// Monotonic sequence number within an `OriginId` or `RoomId`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct SequenceNumber(pub u64);
 
 /// Stable domain identifier distinguishing packed table blocks without pointer comparisons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,12 +33,12 @@ pub(super) struct PackedTableStorage {
     pub rows: RowCount,
     /// Home file ordinal (`0` for empty blocks).
     pub home: HomeFile,
-    /// Shared compact per-column word storage.
-    pub columns: Arc<[Arc<Words>]>,
+    /// Shared compact per-column word storage with stable `WordsId`s.
+    pub columns: Arc<[Arc<StoredWords>]>,
 }
 
 /// A table's sendable form (`Send + Sync`): holds the canonical `Shape`, row count,
-/// home file ordinal, and shared compact columns (`Arc<[Arc<Words>]>`).
+/// home file ordinal, and shared compact columns (`Arc<[Arc<StoredWords>]>`).
 #[derive(Debug)]
 pub struct PackedTable(PackedTableStorage);
 

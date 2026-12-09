@@ -5,7 +5,7 @@ use super::types::{HomeFile, PackedTable, SchemaInterner};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_words::service::payload_bytes;
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::service::RoomService;
@@ -86,11 +86,12 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     // Checked usize overflow without row allocation: TooManyRows on overflow, 2^32 succeeds on 64-bit.
     let room = Rc::new(WorkerRoom::default());
     let population = PopulationService::new(
-        RoomService::new(Rc::clone(&room), Off),
-        IndexService::new(room, Off),
+        Rc::new(RoomService::new(Rc::clone(&room), Off)),
+        Rc::new(IndexService::new(room, Off)),
     );
-    let const_col: Arc<[Arc<Words>]> =
-        Arc::from([Arc::new(Words::Constant(CellWord::from(1_u64)))]);
+    let const_col: Arc<[Arc<StoredWords>]> = Arc::from([Arc::new(StoredWords::standalone(
+        Words::Constant(CellWord::from(1_u64)),
+    ))]);
     let huge_a = PackedTable::from_parts(
         shape_a1.clone(),
         RowCount::from(usize::MAX - 1),
@@ -226,7 +227,7 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
     );
     assert_eq!(direct.home(), HomeFile(40));
     assert_eq!(remapped.home(), HomeFile(40));
-    assert!(matches!(remapped.columns()[0].as_ref(), Words::Constant(_)));
+    assert!(matches!(remapped.columns()[0].words, Words::Constant(_)));
     assert_eq!(
         remapped.cell(RowNumber::from(0), ColumnNumber::from(0)),
         CellWord::from(40_u64)
@@ -243,10 +244,10 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
         remapped.cell(RowNumber::from(2), ColumnNumber::from(1)),
         NULL_WORD
     );
-    assert!(matches!(remapped.columns()[2].as_ref(), Words::Byte(_, _)));
-    assert_eq!(payload_bytes(&remapped.columns()[2]), Count::from(3));
-    assert!(matches!(remapped.columns()[3].as_ref(), Words::Short(_, _)));
-    assert_eq!(payload_bytes(&remapped.columns()[3]), Count::from(6));
+    assert!(matches!(remapped.columns()[2].words, Words::Byte(_, _)));
+    assert_eq!(payload_bytes(&remapped.columns()[2].words), Count::from(3));
+    assert!(matches!(remapped.columns()[3].words, Words::Short(_, _)));
+    assert_eq!(payload_bytes(&remapped.columns()[3].words), Count::from(6));
     assert_eq!(
         remapped.cell(RowNumber::from(1), ColumnNumber::from(3)),
         CellWord::from(5000_u64)

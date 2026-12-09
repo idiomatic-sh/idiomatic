@@ -2,13 +2,9 @@
 
 use super::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::kept_indexes::service::IndexService;
-use crate::tables::concepts::population::service::PopulationService;
-use crate::tables::concepts::worker_column::service::{ColumnService, new_cache};
-use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::concepts::worker_column::service::new_cache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::FilledInner;
+use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{CellKind, Count, RowCount};
@@ -20,16 +16,12 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     let shape = test_shape(&[("x", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let indexes = IndexService::new(Rc::clone(&room), Off);
-    let population = PopulationService::new(RoomService::new(room, Off), indexes.clone());
-    let tables = TableService::new(pool.clone(), ColumnService::new(Off), population);
+    let context = Rc::new(WorkerContext::new(pool, Off, room));
     let mut writer = WorkerWriter::from_parts(
         shape.clone(),
         Vec::new(),
         RowCount::from(0),
-        pool,
-        Off,
-        tables.clone(),
+        Rc::clone(&context),
     );
     assert_eq!(writer.rows(), RowCount::from(0));
     writer.set_rows(RowCount::from(2));
@@ -43,7 +35,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
         Rc::clone(&spare),
         Vec::new(),
         Count::from(1),
-        Off,
+        Rc::clone(&context),
     );
     let col = filler.pop_available();
     filler.push_submitted(col);
@@ -57,10 +49,10 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
             columns: vec![Vec::new()],
             word_map: OnceCell::new(),
             cache: new_cache(Count::from(1)),
-            indexes: indexes.new_kept(Count::from(1)),
+            indexes: context.indexes.new_kept(Count::from(1)),
             spare,
         }),
-        tables,
+        context,
     );
     let cloned = validated.clone();
     assert!(Rc::ptr_eq(validated.inner(), cloned.inner()));

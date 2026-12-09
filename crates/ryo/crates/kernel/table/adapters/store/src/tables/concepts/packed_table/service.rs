@@ -1,47 +1,52 @@
 //! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
 
 use super::types::{
-    HomeFile, OriginId, PackedId, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner,
-    SequenceNumber,
+    HomeFile, PackedId, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner,
 };
 use crate::tables::concepts::packed_words::service as words_service;
-use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
-use core::hash::{BuildHasher as _, Hash as _, Hasher as _};
+use core::hash::{Hash as _, Hasher as _};
 use rustc_hash::FxHasher;
 use ryo_table::table::service::columns;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
     StoredRead, WordRenumbering,
 };
-use std::collections::hash_map::RandomState;
 use std::sync::Arc;
 
-impl Default for OriginId {
-    fn default() -> Self {
-        let state = RandomState::new();
-        let low = u128::from(state.hash_one(0_u64));
-        let high = u128::from(state.hash_one(1_u64));
-        Self(low | (high << 64))
-    }
-}
-
-impl Default for PackedId {
-    fn default() -> Self {
+impl PackedId {
+    /// Mints a standalone `PackedId` with a fresh random origin (for isolated unit tests).
+    #[cfg(test)]
+    #[must_use = "discarding the packed id loses the minted test identity"]
+    pub(crate) fn standalone() -> Self {
         Self {
-            origin: OriginId::default(),
+            origin: words_service::random_origin_id(),
             seq: SequenceNumber(0),
         }
     }
 }
 
-/// Allocates the next monotonic `PackedId` from `interner`.
-fn next_packed_id(interner: &mut SchemaInterner) -> PackedId {
+/// Allocates the next monotonic sequence number from `interner`.
+fn next_seq(interner: &mut SchemaInterner) -> SequenceNumber {
     let seq = interner.next_seq;
     interner.next_seq = SequenceNumber(seq.0.wrapping_add(1));
+    seq
+}
+
+/// Allocates the next monotonic `PackedId` from `interner`.
+fn next_packed_id(interner: &mut SchemaInterner) -> PackedId {
     PackedId {
         origin: interner.origin,
-        seq,
+        seq: next_seq(interner),
+    }
+}
+
+/// Allocates the next monotonic `WordsId` from `interner`.
+fn next_words_id(interner: &mut SchemaInterner) -> WordsId {
+    WordsId {
+        origin: interner.origin,
+        seq: next_seq(interner),
     }
 }
 
@@ -52,7 +57,7 @@ impl PackedTable {
         shape: Shape,
         rows: RowCount,
         home: HomeFile,
-        columns: Arc<[Arc<Words>]>,
+        columns: Arc<[Arc<StoredWords>]>,
     ) -> Self {
         Self::from(PackedTableStorage {
             id,
@@ -69,9 +74,9 @@ impl PackedTable {
         shape: Shape,
         rows: RowCount,
         home: HomeFile,
-        columns: Arc<[Arc<Words>]>,
+        columns: Arc<[Arc<StoredWords>]>,
     ) -> Self {
-        Self::from_parts_with_id(PackedId::default(), shape, rows, home, columns)
+        Self::from_parts_with_id(PackedId::standalone(), shape, rows, home, columns)
     }
 
     /// Returns the stable domain identifier of this packed block.
@@ -95,7 +100,7 @@ impl PackedTable {
     }
 
     /// Borrows the shared packed column slice.
-    pub(crate) fn columns(&self) -> &Arc<[Arc<Words>]> {
+    pub(crate) fn columns(&self) -> &Arc<[Arc<StoredWords>]> {
         &self.as_ref().columns
     }
 }
@@ -165,7 +170,7 @@ pub(crate) fn renumber(
             next_columns.push(Arc::clone(col_words));
             continue;
         }
-        let remapped = match col_words.as_ref() {
+        let remapped = match &col_words.words {
             Words::Constant(value) => {
                 Words::Constant(remap_word(col_decl.kind, *value, files, words))
             }
@@ -175,14 +180,17 @@ pub(crate) fn renumber(
             | Words::Int(_, _)
             | Words::Full(_) => {
                 let mut dst = Vec::with_capacity(row_len);
-                words_service::append(col_words, row_count, &mut dst);
+                words_service::append(&col_words.words, row_count, &mut dst);
                 for cell in &mut dst {
                     *cell = remap_word(col_decl.kind, *cell, files, words);
                 }
                 words_service::pack_owned(dst)
             }
         };
-        next_columns.push(Arc::new(remapped));
+        next_columns.push(Arc::new(StoredWords::new(
+            next_words_id(interner),
+            remapped,
+        )));
     }
     PackedTable::from_parts_with_id(
         next_packed_id(interner),
@@ -256,6 +264,6 @@ impl StoredRead for PackedTable {
         let col_index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         self.columns()
             .get(col_index)
-            .map_or(NULL_WORD, |words| words_service::at(words, row))
+            .map_or(NULL_WORD, |stored| words_service::at(&stored.words, row))
     }
 }

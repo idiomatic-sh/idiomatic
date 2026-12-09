@@ -75,15 +75,6 @@ impl<I: Instruments> IndexService<I> {
     }
 }
 
-impl<I: Instruments> Clone for IndexService<I> {
-    fn clone(&self) -> Self {
-        Self {
-            room: Rc::clone(&self.room),
-            instruments: self.instruments.clone(),
-        }
-    }
-}
-
 /// Borrows the matching row ordinals for `key` from an already-built `ColumnIndex`.
 #[inline]
 #[must_use = "discarding matched rows drops the index lookup result"]

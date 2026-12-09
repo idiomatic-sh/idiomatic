@@ -3,12 +3,10 @@
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::prepared_shape::service::return_spare;
-use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::FilledInner;
+use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape};
 use std::cell::RefCell;
-use std::marker::PhantomData;
 use std::rc::Rc;
 
 /// Lifecycle state of a `WorkerWriter` so `Drop` returns columns only on unfinished writers.
@@ -37,12 +35,8 @@ pub(super) struct WorkerWriterStorage<P: ColumnPool, I> {
     pub filled_columns: Count,
     /// Number of rows written so far.
     pub rows: RowCount,
-    /// Column pool receiving columns if dropped unfinished.
-    pub pool: P,
-    /// Measuring adapter for write operations.
-    pub instruments: I,
-    /// Table factory constructing the finished `WorkerTable`.
-    pub tables: TableService<P, I>,
+    /// Shared worker context holding pool, instruments, room, index, and table services.
+    pub context: Rc<WorkerContext<P, I>>,
     /// Open vs finished lifecycle state for `Drop`.
     pub state: WriteState,
 }
@@ -76,7 +70,7 @@ impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
         }
         let columns = core::mem::take(&mut self.0.columns);
         if !columns.is_empty() || columns.capacity() > 0 {
-            self.0.pool.give(PoolColumns::from_vec(columns));
+            self.0.context.pool.give(PoolColumns::from_vec(columns));
         }
     }
 }
@@ -124,10 +118,8 @@ pub(super) struct WorkerFillerStorage<P, I> {
     pub shape: Shape,
     /// Owned spare and submitted column buffers with automatic spare return on drop.
     pub buffers: FillerBuffers,
-    /// Measuring adapter for fill operations.
-    pub instruments: I,
-    /// Phantom marker tying the filler to the store's pool type.
-    pub _pool: PhantomData<P>,
+    /// Shared worker context holding the measuring adapter for fill operations.
+    pub context: Rc<WorkerContext<P, I>>,
 }
 
 /// A language's fill being written column by column over a `PreparedShape`'s spare.
@@ -163,8 +155,8 @@ impl<P, I> AsMut<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
 pub(super) struct ValidatedFillStorage<P: ColumnPool, I> {
     /// Shared validated filled table payload.
     pub inner: Rc<FilledInner>,
-    /// Table factory constructing bound tables from this fill.
-    pub tables: TableService<P, I>,
+    /// Shared worker context binding tables created from this fill.
+    pub context: Rc<WorkerContext<P, I>>,
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
@@ -187,7 +179,7 @@ impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
     fn clone(&self) -> Self {
         Self(ValidatedFillStorage {
             inner: Rc::clone(&self.0.inner),
-            tables: self.0.tables.clone(),
+            context: Rc::clone(&self.0.context),
         })
     }
 }

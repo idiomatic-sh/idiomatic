@@ -5,6 +5,7 @@ use super::types::WorkerRoom;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service::pack_slice;
+use crate::tables::concepts::packed_words::types::StoredWords;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
@@ -25,11 +26,11 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let e2 = rooms.empty_packed(&decl);
     assert!(Arc::ptr_eq(e1.columns(), e2.columns()));
 
-    let words = Arc::new(pack_slice(&[
+    let words = Arc::new(StoredWords::standalone(pack_slice(&[
         CellWord::from(30_u64),
         CellWord::from(10_u64),
         CellWord::from(30_u64),
-    ]));
+    ])));
     let packed = PackedTable::from_parts(decl, RowCount::from(3), HomeFile(1), Arc::from([words]));
     let b1 = rooms.piece_block(&packed);
     let b2 = rooms.piece_block(&packed);

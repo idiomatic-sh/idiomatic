@@ -2,13 +2,9 @@
 
 use super::service::WriterService;
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::kept_indexes::service::IndexService;
-use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_column::service::ColumnService;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::worker_table::types::WorkerContext;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{
@@ -47,10 +43,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to `prepared.spare`.
     let room = Rc::new(WorkerRoom::default());
-    let indexes = IndexService::new(Rc::clone(&room), Off);
-    let population = PopulationService::new(RoomService::new(room, Off), indexes.clone());
-    let tables = TableService::new(pool.clone(), ColumnService::new(Off), population);
-    let writers = WriterService::new(pool, Off, indexes, tables);
+    let writers = WriterService::new(Rc::new(WorkerContext::new(pool, Off, room)));
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = writers.validate_fill(bad_fill.into_parts());

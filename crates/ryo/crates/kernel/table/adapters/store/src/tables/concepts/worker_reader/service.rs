@@ -67,7 +67,7 @@ impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
                     population: pop,
                     selection,
                     index: Count::from(0),
-                    rooms: inner.population.rooms(),
+                    rooms: &inner.context.rooms,
                     _pool: PhantomData,
                 })
             }
@@ -154,7 +154,7 @@ impl<P: ColumnPool, I: Instruments> StoredRead for WorkerReader<'_, P, I> {
                     block
                         .columns
                         .get(col_idx)
-                        .map_or(NULL_WORD, |words| words_service::at(words, row))
+                        .map_or(NULL_WORD, |stored| words_service::at(&stored.words, row))
                 } else {
                     NULL_WORD
                 }
@@ -186,8 +186,8 @@ impl<P: ColumnPool, I: Instruments> TableColumns for WorkerReader<'_, P, I> {
             ReaderSource::Piece { block, .. } => block
                 .columns
                 .get(col_idx)
-                .map_or(column_service::wrap(ColumnCursor::Empty), |words| {
-                    column_service::wrap(ColumnCursor::Packed(words))
+                .map_or(column_service::wrap(ColumnCursor::Empty), |stored| {
+                    column_service::wrap(ColumnCursor::Packed(&stored.words))
                 }),
             ReaderSource::Table(inner) => inner.column_at(column),
         }
@@ -207,7 +207,10 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
             }
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
-                    inner.population.matching_rows(pop, column, key, into);
+                    inner
+                        .context
+                        .population
+                        .matching_rows(pop, column, key, into);
                 }
                 TableStorage::Owned(_) | TableStorage::Filled(_) | TableStorage::Population(_) => {
                     into.clear();
@@ -241,9 +244,10 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
                 rooms.find_in_piece(block, column, key, hit)
             }
             ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Population(pop) => {
-                    inner.population.find_in_population(pop, column, key, hit)
-                }
+                TableStorage::Population(pop) => inner
+                    .context
+                    .population
+                    .find_in_population(pop, column, key, hit),
                 TableStorage::Owned(_) | TableStorage::Filled(_) => {
                     for &row in self.rows_of(column, key).0 {
                         if hit(row) == RowHit::Hit {

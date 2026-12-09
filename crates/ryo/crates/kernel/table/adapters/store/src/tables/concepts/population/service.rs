@@ -19,31 +19,22 @@ use ryo_table::{
     RowNumber, Shape, TableError,
 };
 use std::cell::OnceCell;
+use std::rc::Rc;
 
 /// Population operations bound to one worker's room and index services.
 #[derive(Debug)]
 pub(crate) struct PopulationService<I> {
     /// Worker room service resolving canonical piece blocks, postings, and measurements.
-    rooms: RoomService<I>,
+    rooms: Rc<RoomService<I>>,
     /// Index service allocating lazy column indexes for materialized tables.
-    indexes: IndexService<I>,
+    indexes: Rc<IndexService<I>>,
 }
 
 impl<I> PopulationService<I> {
     /// Constructs a population service from its composed worker room and index services.
     #[must_use = "discarding the population service drops its room and index handles"]
-    pub(crate) const fn new(rooms: RoomService<I>, indexes: IndexService<I>) -> Self {
+    pub(crate) const fn new(rooms: Rc<RoomService<I>>, indexes: Rc<IndexService<I>>) -> Self {
         Self { rooms, indexes }
-    }
-
-    /// Borrows the composed worker-room service.
-    pub(crate) const fn rooms(&self) -> &RoomService<I> {
-        &self.rooms
-    }
-
-    /// Borrows the composed lazy-index service.
-    pub(crate) const fn indexes(&self) -> &IndexService<I> {
-        &self.indexes
     }
 }
 
@@ -194,7 +185,7 @@ impl<I: Instruments> PopulationService<I> {
                     .collect();
             for piece in &pop.pieces {
                 for (col_words, dst) in piece.columns.iter().zip(out_cols.iter_mut()) {
-                    words_service::append(col_words, piece.rows, dst);
+                    words_service::append(&col_words.words, piece.rows, dst);
                 }
             }
             self.rooms.leave_rows(start, pop.rows, pop.rows);
@@ -204,15 +195,6 @@ impl<I: Instruments> PopulationService<I> {
                 indexes: self.indexes.new_kept(Count::from(width)),
             }
         })
-    }
-}
-
-impl<I: Instruments> Clone for PopulationService<I> {
-    fn clone(&self) -> Self {
-        Self {
-            rooms: self.rooms.clone(),
-            indexes: self.indexes.clone(),
-        }
     }
 }
 
@@ -242,10 +224,10 @@ pub(crate) fn reach(pop: &Population, column: ColumnNumber) -> KeyReach {
                     .map(|(idx, decl)| {
                         let is_local = decl.kind == CellKind::File
                             && pop.pieces.iter().all(|piece| {
-                                piece.columns.get(idx).is_some_and(|words| {
+                                piece.columns.get(idx).is_some_and(|stored| {
                                     let home_word = CellWord::from(u64::from(piece.home.0));
                                     matches!(
-                                        words.as_ref(),
+                                        &stored.words,
                                         Words::Constant(value)
                                             if *value == home_word || *value == NULL_WORD
                                     )
@@ -337,7 +319,7 @@ pub(crate) fn same_population(left: &Population, right: &Population) -> Populati
     }
 }
 
-/// Compares two piece blocks by length, home, stable `PackedId`, then cell values.
+/// Compares two piece blocks by length, home, stable `PackedId`, column `WordsId`, then cell values.
 fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
     if left.rows != right.rows || left.home != right.home {
         return PieceMatch::Different;
@@ -353,8 +335,11 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
         .columns
         .iter()
         .zip(right.columns.iter())
-        .all(
-            |(left_col, right_col)| match (left_col.as_ref(), right_col.as_ref()) {
+        .all(|(left_col, right_col)| {
+            if left_col.id == right_col.id {
+                return true;
+            }
+            match (&left_col.words, &right_col.words) {
                 (Words::Constant(left_word), Words::Constant(right_word)) => {
                     left_word == right_word
                 }
@@ -363,10 +348,11 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
                 }
                 _ => (0..row_len).all(|row| {
                     let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
-                    words_service::at(left_col, ord) == words_service::at(right_col, ord)
+                    words_service::at(&left_col.words, ord)
+                        == words_service::at(&right_col.words, ord)
                 }),
-            },
-        );
+            }
+        });
     if same_cells {
         PieceMatch::Equal
     } else {

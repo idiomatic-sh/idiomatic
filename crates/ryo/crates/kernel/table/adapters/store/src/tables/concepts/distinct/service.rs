@@ -4,11 +4,11 @@ use super::types::{DistinctKeys, DistinctKeysState, DistinctKeysStorage, SharedK
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
-use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::worker_column::service::translate_node;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage, WorkerTable};
+use crate::tables::concepts::worker_table::types::{
+    FilledInner, TableStorage, WorkerContext, WorkerTable,
+};
 use crate::tables::constants::NULL_WORD;
 use core::cmp::Ordering;
 use instrumentation::Instruments;
@@ -49,31 +49,15 @@ impl DistinctKeys {
 /// Deduplicates tables and constructs sorted unique-key iterators using worker-local scratch.
 #[derive(Debug)]
 pub(crate) struct DistinctService<P, I> {
-    /// Column pool allocating deduplicated output columns.
-    pool: P,
-    /// Worker room service supplying distinct scratch and key scratch buffers.
-    rooms: RoomService<I>,
-    /// Population service materializing multi-piece populations on deduplication.
-    population: PopulationService<I>,
-    /// Table factory wrapping deduplicated columns in a `WorkerTable`.
-    tables: TableService<P, I>,
+    /// Shared worker context supplying pool, room scratch, and population materialization.
+    context: Rc<WorkerContext<P, I>>,
 }
 
 impl<P, I> DistinctService<P, I> {
-    /// Constructs a distinct service from its worker pool, room, population, and table services.
-    #[must_use = "discarding the distinct service drops its worker handles"]
-    pub(crate) const fn new(
-        pool: P,
-        rooms: RoomService<I>,
-        population: PopulationService<I>,
-        tables: TableService<P, I>,
-    ) -> Self {
-        Self {
-            pool,
-            rooms,
-            population,
-            tables,
-        }
+    /// Constructs a distinct service over a shared worker context.
+    #[must_use = "discarding the distinct service drops its worker context handle"]
+    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>) -> Self {
+        Self { context }
     }
 }
 
@@ -99,7 +83,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
                 if usize::from(pop.rows) <= 1 {
                     return None;
                 }
-                let full = self.population.materialize(pop);
+                let full = self.context.population.materialize(pop);
                 self.distinct_columns(
                     &pop.shape,
                     Count::from(full.columns.len()),
@@ -129,7 +113,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
         };
         let mut returned = kept;
         returned.clear();
-        self.rooms.borrow_distinct().kept = returned;
+        self.context.rooms.borrow_distinct().kept = returned;
         output
     }
 
@@ -142,7 +126,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
     ) -> Vec<RowNumber> {
         let col_len = usize::from(width);
         let row_len = usize::from(rows);
-        let mut scratch = self.rooms.borrow_distinct();
+        let mut scratch = self.context.rooms.borrow_distinct();
         scratch.kept.clear();
         if col_len == 0 {
             if row_len > 0 {
@@ -204,9 +188,9 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
     ) -> WorkerTable<P, I> {
         let width = Count::from(columns(shape).len());
         let out_rows = RowCount::from(kept.len());
-        let mut out_cols = self.pool.list(width);
+        let mut out_cols = self.context.pool.list(width);
         if usize::from(width) > 0 {
-            self.pool.take(out_rows, width, &mut out_cols);
+            self.context.pool.take(out_rows, width, &mut out_cols);
         }
         let mut dst_cols = out_cols.into_vec();
         for (col_idx, dst) in dst_cols
@@ -217,7 +201,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
             let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             dst.extend(kept.iter().map(|&row| cell(col_num, row)));
         }
-        self.tables.wrap_owned(shape.clone(), out_rows, dst_cols)
+        TableService::new(Rc::clone(&self.context)).wrap_owned(shape.clone(), out_rows, dst_cols)
     }
 
     /// Builds a sorted unique `DistinctKeys` iterator for `column` of `storage`.
@@ -232,12 +216,17 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
             TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
                 .pieces
                 .first()
-                .and_then(|piece| piece.columns.get(col_idx).map(|w| (w, piece.rows)))
+                .and_then(|piece| {
+                    piece
+                        .columns
+                        .get(col_idx)
+                        .map(|stored| (&stored.words, piece.rows))
+                })
                 .map_or_else(empty_distinct_keys, |(words, rows)| {
                     self.keys_from_packed_words(words, rows)
                 }),
             TableStorage::Owned(owned) => {
-                let mut buf = self.rooms.take_key_scratch();
+                let mut buf = self.context.rooms.take_key_scratch();
                 let row_len = usize::from(owned.rows);
                 if let Some(col) = owned.columns.get(col_idx) {
                     buf.extend_from_slice(col.get(..row_len).unwrap_or(col));
@@ -245,7 +234,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Filled(filled) => {
-                let mut buf = self.rooms.take_key_scratch();
+                let mut buf = self.context.rooms.take_key_scratch();
                 let row_len = usize::from(filled.rows);
                 buf.reserve(row_len);
                 for row in 0..row_len {
@@ -258,11 +247,11 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Population(pop) => {
-                let mut buf = self.rooms.take_key_scratch();
+                let mut buf = self.context.rooms.take_key_scratch();
                 buf.reserve(usize::from(pop.rows));
                 for piece in &pop.pieces {
-                    if let Some(words) = piece.columns.get(col_idx) {
-                        words_service::append(words, piece.rows, &mut buf);
+                    if let Some(stored) = piece.columns.get(col_idx) {
+                        words_service::append(&stored.words, piece.rows, &mut buf);
                     }
                 }
                 self.finalize_sorted_keys(buf)
@@ -286,7 +275,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
                 len: Count::from(row_len),
             }),
             Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
-                let mut buf = self.rooms.take_key_scratch();
+                let mut buf = self.context.rooms.take_key_scratch();
                 buf.reserve(row_len);
                 words_service::append(words, rows, &mut buf);
                 self.finalize_sorted_keys(buf)
@@ -302,7 +291,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
         DistinctKeys::from_storage(DistinctKeysStorage::Shared(Rc::new(SharedKeyVec {
             words: RefCell::new(buf),
             len,
-            room: self.rooms.share_room(),
+            room: self.context.rooms.share_room(),
         })))
     }
 }

@@ -2,17 +2,36 @@
 
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
+use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::prepared_shape::service::return_spare;
 use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_column::types::ColumnCache;
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::RoomStamp;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, RowCount, Shape, WordMap};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
+
+/// Shared worker-local context owning the pool, instruments, and constructed sub-concept services once.
+#[derive(Debug)]
+pub(crate) struct WorkerContext<P, I> {
+    /// Column pool acquiring and reclaiming worker buffers.
+    pub pool: P,
+    /// Measuring adapter recording worker store points.
+    pub instruments: I,
+    /// Worker room service managing shared scratch, schema interning, and piece postings.
+    pub rooms: Rc<RoomService<I>>,
+    /// Lazy per-column row index service.
+    pub indexes: Rc<IndexService<I>>,
+    /// Lent-column translation service for filled tables.
+    pub columns: ColumnService<I>,
+    /// Population assembly, routing, and materialization service.
+    pub population: Rc<PopulationService<I>>,
+}
 
 /// Stable domain identifier distinguishing worker tables without pointer identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,12 +96,8 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
     pub id: TableId,
     /// Storage representation backing this table.
     pub storage: TableStorage,
-    /// Column pool receiving owned columns on final drop.
-    pub pool: P,
-    /// Lent-column translation service for filled tables.
-    pub columns: ColumnService<I>,
-    /// Population, piece-room, and lazy-index service for reads.
-    pub population: PopulationService<I>,
+    /// Shared worker context holding pool, room, index, column, and population services.
+    pub context: Rc<WorkerContext<P, I>>,
 }
 
 /// Internal storage slot for `WorkerTable`.
@@ -134,11 +149,13 @@ impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
             return;
         };
         if let Ok(inner) = Rc::try_unwrap(rc) {
-            let WorkerTableInner { storage, pool, .. } = inner;
+            let WorkerTableInner {
+                storage, context, ..
+            } = inner;
             if let TableStorage::Owned(mut owned) = storage {
                 let columns = core::mem::take(&mut owned.columns);
                 if !columns.is_empty() || columns.capacity() > 0 {
-                    pool.give(PoolColumns::from_vec(columns));
+                    context.pool.give(PoolColumns::from_vec(columns));
                 }
             }
         }

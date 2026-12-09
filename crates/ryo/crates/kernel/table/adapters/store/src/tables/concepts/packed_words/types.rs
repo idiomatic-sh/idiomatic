@@ -1,6 +1,23 @@
-//! Compact column word encodings for packed transport blocks.
+//! Compact column word encodings and stable column identities for packed transport blocks.
 
 use ryo_table::CellWord;
+
+/// Random 128-bit origin tag scoping monotonic sequence numbers without global state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct OriginId(pub u128);
+
+/// Monotonic sequence number within an `OriginId` or `RoomId`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct SequenceNumber(pub u64);
+
+/// Stable domain identifier minted once per stored packed column so shared `Arc`s compare in O(1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WordsId {
+    /// Per-room or per-interner 128-bit random origin tag.
+    pub origin: OriginId,
+    /// Monotonic sequence number within `origin`.
+    pub seq: SequenceNumber,
+}
 
 /// 1-byte delta from a column's minimum word (`1` byte per row).
 #[repr(transparent)]
@@ -32,4 +49,13 @@ pub(crate) enum Words {
     Int(CellWord, Box<[IntDelta]>),
     /// Full-width 64-bit words (`8` bytes per row); adopts exact-capacity `Vec<CellWord>` without copying.
     Full(Box<[CellWord]>),
+}
+
+/// One immutable packed column pairing its compact `Words` encoding with a stable `WordsId`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredWords {
+    /// Stable domain identifier preserved whenever this `Arc<StoredWords>` is shared across blocks.
+    pub id: WordsId,
+    /// Compact word encoding for this column's cells.
+    pub words: Words,
 }

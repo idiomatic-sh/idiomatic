@@ -1,10 +1,50 @@
-//! Packing, decoding and appending compact column word representations.
+//! Packing, decoding, appending, and origin-ID minting for compact column word representations.
 
-use super::types::{ByteDelta, IntDelta, ShortDelta, Words};
+#[cfg(test)]
+use super::types::SequenceNumber;
+use super::types::{ByteDelta, IntDelta, OriginId, ShortDelta, StoredWords, Words, WordsId};
 use crate::tables::constants::{NULL, NULL_WORD};
+use core::hash::BuildHasher as _;
 #[cfg(test)]
 use ryo_table::Count;
 use ryo_table::{CellWord, RowCount, RowNumber};
+use std::collections::hash_map::RandomState;
+
+/// Mints a fresh 128-bit random origin tag without process-global state.
+#[must_use = "discarding the random origin id loses the minted scope tag"]
+pub(crate) fn random_origin_id() -> OriginId {
+    let state = RandomState::new();
+    let low = u128::from(state.hash_one(0_u64));
+    let high = u128::from(state.hash_one(1_u64));
+    OriginId(low | (high << 64))
+}
+
+impl Default for OriginId {
+    fn default() -> Self {
+        random_origin_id()
+    }
+}
+
+impl StoredWords {
+    /// Pairs an encoded `Words` column with a stable `WordsId`.
+    #[must_use = "discarding the stored column drops its encoded words"]
+    pub(crate) const fn new(id: WordsId, words: Words) -> Self {
+        Self { id, words }
+    }
+
+    /// Pairs an encoded `Words` column with a fresh standalone `WordsId` (for isolated unit tests).
+    #[cfg(test)]
+    #[must_use = "discarding the stored column drops its encoded words"]
+    pub(crate) fn standalone(words: Words) -> Self {
+        Self {
+            id: WordsId {
+                origin: random_origin_id(),
+                seq: SequenceNumber(0),
+            },
+            words,
+        }
+    }
+}
 
 /// Upper bound of 1-byte delta range.
 const MAX_BYTE_DELTA: u64 = 0xFF;

@@ -2,8 +2,8 @@
 
 use super::interface::ColumnPool;
 use super::types::{
-    CellBudget, PoolColumns, PoolColumnsStorage, PoolRegistry, ShareEntry, ShareId, SizeClass,
-    ThreadPool,
+    ActiveShares, CellBudget, PoolColumns, PoolColumnsStorage, PoolRegistry, ShareEntry, ShareId,
+    SizeClass, ThreadPool, ThreadSlot,
 };
 use crate::tables::constants::{
     CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, UNKNOWN_ROOM_MAX_CLASS,
@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use ryo_table::{CellWord, Count, RowCount, WorkerShare};
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::ThreadId;
 
 impl PoolColumns {
@@ -81,24 +81,39 @@ impl<I: Instruments> ColumnPoolService<I> {
     /// Returns the current thread's active pool cell limit (for crate-internal tests).
     #[cfg(test)]
     pub(crate) fn current_limit(&self) -> CellBudget {
-        let map = lock_registry(&self.registry);
-        map.get(&std::thread::current().id())
-            .map_or(CellBudget(POOL_CELLS), |slot| slot.limit)
+        get_slot(&self.registry, std::thread::current().id())
+            .map_or(CellBudget(POOL_CELLS), |slot| lock_slot(&slot).pool.limit)
     }
 
     /// Returns the current thread's retained pooled cell count (for crate-internal tests).
     #[cfg(test)]
     pub(crate) fn current_pooled_cells(&self) -> CellBudget {
-        let map = lock_registry(&self.registry);
-        map.get(&std::thread::current().id())
-            .map_or(CellBudget(0), |slot| slot.cells)
+        get_slot(&self.registry, std::thread::current().id())
+            .map_or(CellBudget(0), |slot| lock_slot(&slot).pool.cells)
     }
 
     /// Clears this thread's column pool and list cache (for isolated crate-internal tests).
     #[cfg(test)]
     pub(crate) fn clear_thread_pool(&self) {
-        let mut map = lock_registry(&self.registry);
-        let _removed = map.remove(&std::thread::current().id());
+        let mut drained_buckets = None;
+        let mut drained_lists = Vec::new();
+        if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
+            let mut guard = lock_slot(&slot);
+            drained_buckets = Some(core::mem::replace(
+                &mut guard.pool.buckets,
+                [const { Vec::new() }; CLASSES],
+            ));
+            drained_lists = core::mem::take(&mut guard.pool.lists);
+            guard.pool.cells = CellBudget(0);
+        }
+        drop(drained_buckets);
+        drop(drained_lists);
+    }
+
+    /// Returns the number of thread entries currently retained in the pool registry (for tests).
+    #[cfg(test)]
+    pub(crate) fn tracked_threads(&self) -> Count {
+        Count::from(read_registry(&self.registry).len())
     }
 }
 
@@ -122,9 +137,11 @@ impl<I: Instruments> ColumnPoolService<I> {
 /// ```
 #[derive(Debug)]
 pub struct PoolShare {
-    /// Shared pool registry holding this thread's share stack.
+    /// Shared pool registry holding per-thread slots.
     registry: PoolRegistry,
-    /// Thread whose share stack this guard updates on drop.
+    /// Direct handle to this thread's pool slot.
+    slot: Arc<Mutex<ThreadSlot>>,
+    /// Thread whose slot this guard updates on drop.
     thread_id: ThreadId,
     /// Unique identifier of this active share entry on its thread so out-of-order drops restore cleanly.
     share_id: ShareId,
@@ -134,19 +151,46 @@ pub struct PoolShare {
 
 impl Drop for PoolShare {
     fn drop(&mut self) {
-        let mut map = lock_registry(&self.registry);
-        if let Some(slot) = map.get_mut(&self.thread_id) {
-            if let Some(pos) = slot
+        let mut drained_buckets: Option<[Vec<Vec<CellWord>>; CLASSES]> = None;
+        let mut drained_lists: Vec<Vec<Vec<CellWord>>> = Vec::new();
+        let should_remove = {
+            let mut guard = lock_slot(&self.slot);
+            if let Some(pos) = guard
+                .pool
                 .shares
                 .iter()
                 .rposition(|entry| entry.id == self.share_id)
             {
-                let _removed = slot.shares.remove(pos);
+                let _removed = guard.pool.shares.remove(pos);
             }
-            slot.limit = slot
+            guard.active_shares = ActiveShares(guard.active_shares.0.saturating_sub(1));
+            guard.pool.limit = guard
+                .pool
                 .shares
                 .last()
                 .map_or(CellBudget(POOL_CELLS), |entry| entry.limit);
+            if guard.active_shares.0 == 0 {
+                drained_buckets = Some(core::mem::replace(
+                    &mut guard.pool.buckets,
+                    [const { Vec::new() }; CLASSES],
+                ));
+                drained_lists = core::mem::take(&mut guard.pool.lists);
+                guard.pool.cells = CellBudget(0);
+                true
+            } else {
+                false
+            }
+        };
+        drop(drained_buckets);
+        drop(drained_lists);
+        if should_remove {
+            let mut map = write_registry(&self.registry);
+            let still_empty = map
+                .get(&self.thread_id)
+                .is_some_and(|entry| lock_slot(entry).active_shares.0 == 0);
+            if still_empty {
+                let _removed = map.remove(&self.thread_id);
+            }
         }
     }
 }
@@ -159,16 +203,17 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let next_limit = POOL_CELLS / workers;
         let start = self.kit.enter(StorePoint::PoolShare.into());
         let thread_id = std::thread::current().id();
+        let slot = get_or_insert_slot(&self.registry, thread_id);
         let share_id = {
-            let mut map = lock_registry(&self.registry);
-            let slot = map.entry(thread_id).or_default();
-            let current = slot.next_share_id;
-            slot.next_share_id = ShareId(current.0.wrapping_add(1));
-            slot.shares.push(ShareEntry {
+            let mut guard = lock_slot(&slot);
+            guard.active_shares = ActiveShares(guard.active_shares.0.saturating_add(1));
+            let current = guard.pool.next_share_id;
+            guard.pool.next_share_id = ShareId(current.0.wrapping_add(1));
+            guard.pool.shares.push(ShareEntry {
                 id: current,
                 limit: CellBudget(next_limit),
             });
-            slot.limit = CellBudget(next_limit);
+            guard.pool.limit = CellBudget(next_limit);
             current
         };
         self.kit.leave(
@@ -186,6 +231,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         );
         PoolShare {
             registry: self.registry.clone(),
+            slot,
             thread_id,
             share_id,
             _not_send: PhantomData,
@@ -195,11 +241,8 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
     fn list(&self, columns: Count) -> PoolColumns {
         let width = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolList.into());
-        let kept = {
-            let mut map = lock_registry(&self.registry);
-            map.get_mut(&std::thread::current().id())
-                .and_then(|slot| slot.lists.pop())
-        };
+        let kept = get_slot(&self.registry, std::thread::current().id())
+            .and_then(|slot| lock_slot(&slot).pool.lists.pop());
         let mut list = match kept {
             Some(mut list) => {
                 list.reserve(width);
@@ -230,12 +273,34 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let start = self.kit.enter(StorePoint::PoolTake.into());
         let target = into.as_mut_vec();
         target.reserve(count);
+        let start_len = target.len();
+        if count > 0
+            && let Some(slot) = get_slot(&self.registry, std::thread::current().id())
         {
-            let mut map = lock_registry(&self.registry);
-            let slot = map.entry(std::thread::current().id()).or_default();
+            let mut guard = lock_slot(&slot);
             for _ in 0..count {
-                target.push(take_column(slot, room));
+                match pop_pooled_column(&mut guard.pool, room) {
+                    Some(column) => target.push(column),
+                    None => break,
+                }
             }
+        }
+        if requested_rows > 0
+            && let Some(added) = target.get_mut(start_len..)
+        {
+            for column in added {
+                if column.capacity() < requested_rows {
+                    column.reserve_exact(requested_rows);
+                }
+            }
+        }
+        let wanted_len = start_len.saturating_add(count);
+        while target.len() < wanted_len {
+            target.push(if requested_rows == 0 {
+                Vec::new()
+            } else {
+                Vec::with_capacity(requested_rows)
+            });
         }
         self.kit.leave(
             start,
@@ -254,31 +319,46 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
 
     fn give(&self, columns: PoolColumns) {
         let mut list = columns.into_vec();
+        if list.is_empty() {
+            return;
+        }
         let count = list.len();
         let start = self.kit.enter(StorePoint::PoolGive.into());
         let mut retained_cells = 0_usize;
-        {
-            let mut map = lock_registry(&self.registry);
-            let slot = map.entry(std::thread::current().id()).or_default();
-            let limit = slot.limit.0;
-            for mut column in list.drain(..) {
-                let capacity = column.capacity();
-                if capacity == 0
-                    || capacity > POOL_COLUMN_CAP
-                    || slot.cells.0.saturating_add(capacity) > limit
-                {
+        let dropped_list = {
+            let slot = get_or_insert_slot(&self.registry, std::thread::current().id());
+            let mut guard = lock_slot(&slot);
+            let pool = &mut guard.pool;
+            let limit = pool.limit.0;
+            let mut any_rejected = false;
+            for entry in &mut list {
+                let capacity = entry.capacity();
+                if capacity == 0 {
                     continue;
                 }
-                column.clear();
+                if capacity > POOL_COLUMN_CAP || pool.cells.0.saturating_add(capacity) > limit {
+                    any_rejected = true;
+                    continue;
+                }
                 let class = size_class(CellBudget(capacity));
-                if let Some(bucket) = slot.buckets.get_mut(class.0) {
-                    slot.cells = CellBudget(slot.cells.0 + capacity);
+                if let Some(bucket) = pool.buckets.get_mut(class.0) {
+                    let mut column = core::mem::take(entry);
+                    column.clear();
+                    pool.cells = CellBudget(pool.cells.0 + capacity);
                     retained_cells += capacity;
                     bucket.push(column);
+                } else {
+                    any_rejected = true;
                 }
             }
-            give_list(slot, list);
-        }
+            if any_rejected {
+                Some(list)
+            } else {
+                list.clear();
+                give_list(pool, list)
+            }
+        };
+        drop(dropped_list);
         self.kit.leave(
             start,
             &[
@@ -295,9 +375,40 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
     }
 }
 
-/// Locks the per-thread pool map, recovering cleanly if a prior worker panicked.
-fn lock_registry(registry: &PoolRegistry) -> MutexGuard<'_, FxHashMap<ThreadId, ThreadPool>> {
-    registry.0.lock().unwrap_or_else(PoisonError::into_inner)
+/// Acquires a shared read lock on the per-thread pool registry, recovering cleanly from poison.
+fn read_registry(
+    registry: &PoolRegistry,
+) -> RwLockReadGuard<'_, FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>> {
+    registry.0.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Acquires an exclusive write lock on the per-thread pool registry, recovering cleanly from poison.
+fn write_registry(
+    registry: &PoolRegistry,
+) -> RwLockWriteGuard<'_, FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>> {
+    registry.0.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Locks one thread's pool slot, recovering cleanly if a prior worker panicked.
+fn lock_slot(slot: &Mutex<ThreadSlot>) -> MutexGuard<'_, ThreadSlot> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Looks up `thread_id`'s slot under a shared read lock without inserting.
+fn get_slot(registry: &PoolRegistry, thread_id: ThreadId) -> Option<Arc<Mutex<ThreadSlot>>> {
+    read_registry(registry).get(&thread_id).cloned()
+}
+
+/// Returns `thread_id`'s slot via the read-lock fast path, taking the write lock only for new threads.
+fn get_or_insert_slot(registry: &PoolRegistry, thread_id: ThreadId) -> Arc<Mutex<ThreadSlot>> {
+    if let Some(existing) = get_slot(registry, thread_id) {
+        return existing;
+    }
+    let mut map = write_registry(registry);
+    Arc::clone(
+        map.entry(thread_id)
+            .or_insert_with(|| Arc::new(Mutex::new(ThreadSlot::default()))),
+    )
 }
 
 /// Computes the size class `floor(log2(capacity))` for a non-zero capacity.
@@ -307,20 +418,20 @@ fn size_class(capacity: CellBudget) -> SizeClass {
     SizeClass(usize::try_from(shift).unwrap_or(0).min(CLASSES - 1))
 }
 
-/// Pops a fitting pooled column from its size-class range without undersized reallocation.
-fn take_column(slot: &mut ThreadPool, room: RowCount) -> Vec<CellWord> {
+/// Pops a fitting pooled column from its size-class range without allocating under the lock.
+fn pop_pooled_column(pool: &mut ThreadPool, room: RowCount) -> Option<Vec<CellWord>> {
     let requested = usize::from(room);
     if requested == 0 {
         let end = UNKNOWN_ROOM_MAX_CLASS.min(CLASSES - 1);
         for class in 0..=end {
-            if let Some(bucket) = slot.buckets.get_mut(class)
+            if let Some(bucket) = pool.buckets.get_mut(class)
                 && let Some(column) = bucket.pop()
             {
-                slot.cells = CellBudget(slot.cells.0.saturating_sub(column.capacity()));
-                return column;
+                pool.cells = CellBudget(pool.cells.0.saturating_sub(column.capacity()));
+                return Some(column);
             }
         }
-        return Vec::new();
+        return None;
     }
     let floor_class = size_class(CellBudget(requested)).0;
     let ceil_bits = usize::BITS.saturating_sub((requested - 1).leading_zeros());
@@ -328,37 +439,33 @@ fn take_column(slot: &mut ThreadPool, room: RowCount) -> Vec<CellWord> {
         .unwrap_or(CLASSES - 1)
         .min(CLASSES - 1);
     if floor_class < ceil_class
-        && let Some(bucket) = slot.buckets.get_mut(floor_class)
+        && let Some(bucket) = pool.buckets.get_mut(floor_class)
         && bucket
             .last()
             .is_some_and(|column| column.capacity() >= requested)
         && let Some(column) = bucket.pop()
     {
-        slot.cells = CellBudget(slot.cells.0.saturating_sub(column.capacity()));
-        return column;
+        pool.cells = CellBudget(pool.cells.0.saturating_sub(column.capacity()));
+        return Some(column);
     }
     let end = ceil_class.saturating_add(4).min(CLASSES - 1);
     for class in ceil_class..=end {
-        if let Some(bucket) = slot.buckets.get_mut(class)
-            && let Some(mut column) = bucket.pop()
+        if let Some(bucket) = pool.buckets.get_mut(class)
+            && let Some(column) = bucket.pop()
         {
-            slot.cells = CellBudget(slot.cells.0.saturating_sub(column.capacity()));
-            if column.capacity() < requested {
-                column.reserve_exact(requested);
-            }
-            return column;
+            pool.cells = CellBudget(pool.cells.0.saturating_sub(column.capacity()));
+            return Some(column);
         }
     }
-    Vec::with_capacity(requested)
+    None
 }
 
-/// Returns an emptied outer column list to this thread's cache when within caps.
-fn give_list(slot: &mut ThreadPool, list: Vec<Vec<CellWord>>) {
+/// Returns an emptied outer column list to this thread's cache, or returns it to drop outside the lock.
+fn give_list(pool: &mut ThreadPool, list: Vec<Vec<CellWord>>) -> Option<Vec<Vec<CellWord>>> {
     let capacity = list.capacity();
-    if capacity == 0 || capacity > COLUMN_LIST_CAP {
-        return;
+    if capacity == 0 || capacity > COLUMN_LIST_CAP || pool.lists.len() >= KEEP {
+        return Some(list);
     }
-    if slot.lists.len() < KEEP {
-        slot.lists.push(list);
-    }
+    pool.lists.push(list);
+    None
 }

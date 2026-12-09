@@ -7,14 +7,13 @@ use super::types::{
 use crate::tables::concepts::packed_table::service::{
     intern_shape, renumber as renumber_block, shape_hash,
 };
-use crate::tables::concepts::packed_table::types::{
-    HomeFile, OriginId, PackedId, PackedTable, SequenceNumber,
+use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable};
+use crate::tables::concepts::packed_words::service::{self as words_service, random_origin_id};
+use crate::tables::concepts::packed_words::types::{
+    OriginId, SequenceNumber, StoredWords, Words, WordsId,
 };
-use crate::tables::concepts::packed_words::service as words_service;
-use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreCount, StorePoint};
-use core::hash::BuildHasher as _;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::columns;
 use ryo_table::{
@@ -22,7 +21,6 @@ use ryo_table::{
     Shape, WordRenumbering,
 };
 use std::cell::{OnceCell, RefMut};
-use std::collections::hash_map::RandomState;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -31,10 +29,7 @@ const MAX_KEY_SCRATCH: usize = 16;
 
 impl Default for RoomId {
     fn default() -> Self {
-        let state = RandomState::new();
-        let low = u128::from(state.hash_one(0_u64));
-        let high = u128::from(state.hash_one(1_u64));
-        Self(low | (high << 64))
+        Self(random_origin_id().0)
     }
 }
 
@@ -79,6 +74,15 @@ impl<I> RoomService<I> {
         }
     }
 
+    /// Mints the next monotonic `WordsId` scoped to this worker room.
+    pub(crate) fn next_words_id(&self) -> WordsId {
+        let stamp = self.next_stamp();
+        WordsId {
+            origin: OriginId(stamp.room.0),
+            seq: stamp.seq,
+        }
+    }
+
     /// Borrows the reusable distinct scratch buffers mutably.
     pub(crate) fn borrow_distinct(&self) -> RefMut<'_, DistinctScratch> {
         self.room.distinct.borrow_mut()
@@ -105,6 +109,21 @@ impl<I> RoomService<I> {
         let packed_id = packed.id();
         let mut blocks = self.room.piece_blocks.borrow_mut();
         if let Some(existing) = blocks.get(&packed_id) {
+            debug_assert_eq!(
+                &existing.shape,
+                packed.shape(),
+                "cached PieceBlock shape must match PackedTable with identical PackedId"
+            );
+            debug_assert_eq!(
+                existing.rows,
+                packed.row_count(),
+                "cached PieceBlock rows must match PackedTable with identical PackedId"
+            );
+            debug_assert_eq!(
+                existing.home,
+                packed.home(),
+                "cached PieceBlock home must match PackedTable with identical PackedId"
+            );
             return Rc::clone(existing);
         }
         let shape = self.intern_shape(packed.shape());
@@ -130,7 +149,10 @@ impl<I> RoomService<I> {
             return entry_to_packed(entry);
         }
         let canonical = self.intern_shape(shape);
-        let constant_null = Arc::new(Words::Constant(NULL_WORD));
+        let constant_null = Arc::new(StoredWords::new(
+            self.next_words_id(),
+            Words::Constant(NULL_WORD),
+        ));
         let entry = EmptyPackEntry {
             id: self.next_packed_id(),
             columns: core::iter::repeat_with(|| Arc::clone(&constant_null))
@@ -187,11 +209,12 @@ impl<I: Instruments> RoomService<I> {
         mut hit: impl FnMut(RowNumber) -> RowHit,
     ) -> RowHit {
         let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some(words) = block.columns.get(col) else {
+        let Some(stored) = block.columns.get(col) else {
             return RowHit::Miss;
         };
+        let words = &stored.words;
         let row_len = usize::from(block.rows);
-        match words.as_ref() {
+        match words {
             Words::Constant(value) if *value != key => return RowHit::Miss,
             Words::Constant(_) => {
                 for row in 0..row_len {
@@ -238,14 +261,15 @@ impl<I: Instruments> RoomService<I> {
         key: CellWord,
     ) -> MatchedRows<'a> {
         let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some(words) = block.columns.get(col) else {
+        let Some(stored) = block.columns.get(col) else {
             return MatchedRows(&[]);
         };
+        let words = &stored.words;
         let row_len = usize::from(block.rows);
         if row_len == 0 {
             return MatchedRows(&[]);
         }
-        match words.as_ref() {
+        match words {
             Words::Constant(value) if *value == key => return MatchedRows(identity_rows(block)),
             Words::Constant(_) => return MatchedRows(&[]),
             Words::Sequence(first) => {
@@ -295,15 +319,6 @@ impl<I: Instruments> RoomService<I> {
             self.leave_rows(start, block.rows, block.rows);
             built
         }))
-    }
-}
-
-impl<I: Instruments> Clone for RoomService<I> {
-    fn clone(&self) -> Self {
-        Self {
-            room: Rc::clone(&self.room),
-            instruments: self.instruments.clone(),
-        }
     }
 }
 

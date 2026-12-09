@@ -30,19 +30,19 @@ fn full_ptr(words: &Words) -> Option<*const CellWord> {
 fn assert_packed_variants(packed: &PackedTable, full_origin_ptr: *const CellWord) {
     let cols = packed.columns();
     assert_eq!(cols.len(), 6);
-    assert!(matches!(cols[0].as_ref(), Words::Constant(_)));
-    assert_eq!(payload_bytes(&cols[0]), Count::from(0));
-    assert!(matches!(cols[1].as_ref(), Words::Sequence(_)));
-    assert_eq!(payload_bytes(&cols[1]), Count::from(0));
-    assert!(matches!(cols[2].as_ref(), Words::Byte(_, _)));
-    assert_eq!(payload_bytes(&cols[2]), Count::from(4));
-    assert!(matches!(cols[3].as_ref(), Words::Short(_, _)));
-    assert_eq!(payload_bytes(&cols[3]), Count::from(8));
-    assert!(matches!(cols[4].as_ref(), Words::Int(_, _)));
-    assert_eq!(payload_bytes(&cols[4]), Count::from(16));
-    assert!(matches!(cols[5].as_ref(), Words::Full(_)));
-    assert_eq!(payload_bytes(&cols[5]), Count::from(32));
-    assert_eq!(full_ptr(&cols[5]), Some(full_origin_ptr));
+    assert!(matches!(cols[0].words, Words::Constant(_)));
+    assert_eq!(payload_bytes(&cols[0].words), Count::from(0));
+    assert!(matches!(cols[1].words, Words::Sequence(_)));
+    assert_eq!(payload_bytes(&cols[1].words), Count::from(0));
+    assert!(matches!(cols[2].words, Words::Byte(_, _)));
+    assert_eq!(payload_bytes(&cols[2].words), Count::from(4));
+    assert!(matches!(cols[3].words, Words::Short(_, _)));
+    assert_eq!(payload_bytes(&cols[3].words), Count::from(8));
+    assert!(matches!(cols[4].words, Words::Int(_, _)));
+    assert_eq!(payload_bytes(&cols[4].words), Count::from(16));
+    assert!(matches!(cols[5].words, Words::Full(_)));
+    assert_eq!(payload_bytes(&cols[5].words), Count::from(32));
+    assert_eq!(full_ptr(&cols[5].words), Some(full_origin_ptr));
 }
 
 /// Builds 6 discriminating 4-row columns targeting `Constant`, `Sequence`, `Byte`, `Short`, `Int`, `Full`.
