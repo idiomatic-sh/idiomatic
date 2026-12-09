@@ -1,0 +1,321 @@
+//! `ScreenFile` double backed by a real `FileTree` and pooled `ryo_store` tables, plus `ScreenService` factory.
+
+use crate::subject::{
+    Availability, ClausesService, Completeness, DomainDemand, Facts, Numbering, Offered,
+    ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage, RelationOffer,
+    RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenService, ScreenWord, WitnessRunService,
+    WordMatch, WordScan,
+};
+use instrumentation::{Instruments, Off};
+use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
+use ryo_operators::{CompareService, FrontierPlace};
+use ryo_plan::BindingNumber;
+use ryo_relations::{CatalogService, DescriptionService, Expansions, Relation};
+use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
+use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
+use ryo_table::{
+    CellWord, ColumnNumber, Count, NameText, Offset, RowCount, StoreFactory as _, TableWrite as _,
+    Tables as _, WorkerShare,
+};
+use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+/// Static ASCII identifier classifier for `SourceWords::Declared` in screen tests.
+pub(crate) struct DemoIdentifiers;
+
+impl IdentifierTest for DemoIdentifiers {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (word, slot) in texts.iter().zip(out.iter_mut()) {
+            let text: &str = (*word).into();
+            let valid = !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+            *slot = if valid {
+                WordForm::Identifier
+            } else {
+                WordForm::NotIdentifier
+            };
+        }
+    }
+}
+
+/// Shared static identifier classifier instance.
+pub(crate) static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
+
+/// Concrete `ScreenEnv` wired to `I`.
+pub(crate) struct RecordedScreenEnv<I>(std::marker::PhantomData<I>);
+
+impl<I> ScreenEnv for RecordedScreenEnv<I>
+where
+    I: Instruments + Clone,
+{
+    type Price = PriceService<I>;
+    type Clauses = ClausesService<I>;
+    type WitnessRun = WitnessRunService<I>;
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Instruments = I;
+}
+
+/// Builds a real `ScreenService` wired to `instruments`.
+pub(crate) fn screen_service<I>(instruments: I) -> ScreenService<RecordedScreenEnv<I>>
+where
+    I: Instruments + Clone,
+{
+    ScreenService::new(
+        PriceService::new(instruments.clone()),
+        ClausesService::new(instruments.clone()),
+        WitnessRunService::new(instruments.clone()),
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        instruments,
+    )
+}
+
+/// Returns the 4 standard demo grammar kind names as `NameText`.
+pub(crate) fn demo_kinds() -> [NameText<'static>; 4] {
+    [
+        NameText::from("blank"),
+        NameText::from("root"),
+        NameText::from("function"),
+        NameText::from("call"),
+    ]
+}
+
+/// Returns the 2 standard demo field names as `NameText`.
+pub(crate) fn demo_fields() -> [NameText<'static>; 2] {
+    [NameText::from(""), NameText::from("name")]
+}
+
+/// Builds a `ScreenLanguage` descriptor over `kinds`, `fields`, and `relations`.
+pub(crate) fn screen_language<'a>(
+    language: u32,
+    kinds: &'a [NameText<'static>],
+    fields: &'a [NameText<'static>],
+    relations: &'a [RelationOffer],
+) -> ScreenLanguage<'a> {
+    ScreenLanguage {
+        language: LanguageNumber::from(language),
+        kinds,
+        fields,
+        words: SourceWords::Declared {
+            identifier: &DEMO_IDENTIFIERS,
+            columns: &[],
+        },
+        relations,
+    }
+}
+
+/// Builds an available, numbered `RelationOffer` for `relation`.
+pub(crate) fn available_offer(relation: Relation) -> RelationOffer {
+    RelationOffer {
+        relation,
+        offered: Offered {
+            numbered: Numbering::Numbered,
+            expands: Expansions::Excluded,
+            available: Availability::Available,
+            absent: Presence::Present,
+        },
+    }
+}
+
+type ScreenStore = Store<ColumnPoolService<Off>, Off>;
+type ScreenTable = WorkerTable<ColumnPoolService<Off>, Off>;
+
+/// Builds a real `FileTree` with one root node and token children `(kind, field, start, end)`.
+pub(crate) fn build_tree(
+    root_kind: u16,
+    source_len: u32,
+    tokens: &[(u16, Option<u16>, u32, u32)],
+) -> FileTree {
+    let mut tree = FileTree::default();
+    {
+        let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        writer.enter_node(KindBits::from(root_kind), NO_FIELD, Offset::from(0_u32));
+        for &(kind, field, start, end) in tokens {
+            let code = field.map_or(NO_FIELD, FieldCode::from);
+            writer.token(
+                KindBits::from(kind),
+                code,
+                Offset::from(start),
+                Offset::from(end),
+            );
+        }
+        writer.leave_node(Offset::from(source_len));
+    }
+    tree
+}
+
+/// Real `ScreenFile` double backed by `FileTree`, `Dictionary`, and pooled `ryo_store` tables.
+pub(crate) struct FakeScreenFile {
+    pub tree: FileTree,
+    pub source: Vec<u8>,
+    pub path: String,
+    pub parse: ParseRecovery,
+    pub words: Option<Vec<TextId>>,
+    pub complete: Completeness,
+    pub partial: Vec<Relation>,
+    pub store: ScreenStore,
+    pub empty_table: ScreenTable,
+    pub tables: HashMap<Relation, ScreenTable>,
+    pub rows_known: HashMap<Relation, RowsKnown>,
+    pub dict: Dictionary,
+    pub field_words: Cow<'static, [CellWord]>,
+    pub domain_demand: DomainDemand,
+    pub text_probes: std::cell::Cell<usize>,
+}
+
+impl FakeScreenFile {
+    /// Creates a complete `FakeScreenFile` with `tree`, `source`, `path`, and `dict`.
+    pub(crate) fn new(
+        tree: FileTree,
+        source: &[u8],
+        path: &str,
+        dict: Dictionary,
+        words: Option<Vec<TextId>>,
+    ) -> Self {
+        let factory = Stores::new(ColumnPoolService::new(Off), Off);
+        let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
+        let shape = crate::program_builder::catalog_shape(Relation::Function);
+        let prepared = store.prepare(&shape);
+        let writer = store.write(&prepared, RowCount::from(0_usize));
+        let empty_table = writer.finish();
+        Self {
+            tree,
+            source: source.to_vec(),
+            path: path.to_owned(),
+            parse: ParseRecovery::Whole,
+            words,
+            complete: Completeness {
+                kinds: ProjectionCoverage::Complete,
+                fields: ProjectionCoverage::Complete,
+                words: ProjectionCoverage::Complete,
+            },
+            partial: Vec::new(),
+            store,
+            empty_table,
+            tables: HashMap::new(),
+            rows_known: HashMap::new(),
+            dict,
+            field_words: Cow::Borrowed(&[]),
+            domain_demand: DomainDemand::Unneeded,
+            text_probes: std::cell::Cell::new(0_usize),
+        }
+    }
+
+    /// Populates `relation` with one row of `cells` inside the pooled store.
+    pub(crate) fn add_fact_row(&mut self, relation: Relation, cells: &[CellWord]) {
+        let shape = crate::program_builder::catalog_shape(relation);
+        let prepared = self.store.prepare(&shape);
+        let mut writer = self.store.write(&prepared, RowCount::from(1_usize));
+        writer.row(cells);
+        let table = writer.finish();
+        let _old = self.tables.insert(relation, table);
+        let _prev = self.rows_known.insert(relation, RowsKnown::Rows);
+    }
+
+    /// Marks `relation` as known empty without allocating a non-empty table.
+    pub(crate) fn mark_empty(&mut self, relation: Relation) {
+        let _prev = self.rows_known.insert(relation, RowsKnown::NoRows);
+    }
+}
+
+impl ScreenFile for FakeScreenFile {
+    type Tree = FileTree;
+    type Reader<'r> = <ScreenStore as ryo_table::Tables>::Reader<'r>;
+
+    fn tree(&self) -> &Self::Tree {
+        &self.tree
+    }
+    fn source(&self) -> ByteSlice<'_> {
+        ByteSlice::from(self.source.as_slice())
+    }
+    fn path(&self) -> SourcePath<'_> {
+        SourcePath::from(self.path.as_str())
+    }
+    fn parse(&self) -> ParseRecovery {
+        self.parse
+    }
+    fn words(&self) -> PositionWords<'_> {
+        match &self.words {
+            Some(list) => PositionWords::Projected(list.as_slice()),
+            None => PositionWords::NotProjected,
+        }
+    }
+    fn complete(&self) -> Completeness {
+        self.complete
+    }
+    fn read_in_part(&self) -> &[Relation] {
+        self.partial.as_slice()
+    }
+    fn rows_known(&self, relation: Relation) -> RowsKnown {
+        self.rows_known
+            .get(&relation)
+            .copied()
+            .unwrap_or(RowsKnown::NoRows)
+    }
+    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
+        if let Some(table) = self.tables.get(&relation) {
+            Facts::Rows(self.store.read(table))
+        } else if self.rows_known(relation) == RowsKnown::NoRows {
+            Facts::Rows(self.store.read(&self.empty_table))
+        } else {
+            Facts::Unknown
+        }
+    }
+    fn any_word(
+        &self,
+        relation: Relation,
+        _column: ColumnNumber,
+        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
+    ) -> WordScan {
+        if self.tables.contains_key(&relation)
+            && let Some(words) = &self.words
+        {
+            for &word_id in words {
+                if test(ScreenWord::Known(word_id)) == WordMatch::Matches {
+                    return WordScan::Matched;
+                }
+            }
+        }
+        WordScan::NoneMatched
+    }
+    fn test_text(
+        &self,
+        word: TextId,
+        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
+    ) -> WordMatch {
+        self.text_probes.set(self.text_probes.get() + 1_usize);
+        test(self.dict.text(word))
+    }
+    fn field_words(&self) -> &[CellWord] {
+        self.field_words.as_ref()
+    }
+    fn find(&self, spelling: TextBytes<'_>) -> TextLookup {
+        self.dict.find(spelling)
+    }
+    fn projection_domain(&self, _binding: BindingNumber, _place: FrontierPlace) -> DomainDemand {
+        self.domain_demand
+    }
+}
+
+/// Projects token spellings into `dict` aligned with tree positions `(root + tokens)`.
+pub(crate) fn project_words(
+    dict: &mut Dictionary,
+    source: &[u8],
+    tokens: &[(u16, Option<u16>, u32, u32)],
+) -> Vec<TextId> {
+    let mut out = Vec::with_capacity(tokens.len() + 1_usize);
+    out.push(dict.intern(TextBytes::from(&b""[..])));
+    for &(_, _, start, end) in tokens {
+        let lo = usize::try_from(start).unwrap_or(0_usize);
+        let hi = usize::try_from(end).unwrap_or(lo);
+        let slice = source.get(lo..hi).unwrap_or(&[]);
+        out.push(dict.intern(TextBytes::from(slice)));
+    }
+    out
+}

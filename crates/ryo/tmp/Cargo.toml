@@ -3,7 +3,7 @@
 # move this workspace's members, lock and settings there, switch build, CI and release
 # jobs to it, and remove tmp/ and its references. See README.md for the checks.
 [workspace]
-members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface"]
+members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface", "../crates/engine"]
 resolver = "3"
 
 [workspace.package]
@@ -34,6 +34,9 @@ thiserror = "=2.0.20"
 cpu-time = "=1.0.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 trybuild = "=1.0.120"
+libtest-mimic = "=0.8.2"
+bumpalo = "=3.20.3"
+smallvec = "=1.16.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

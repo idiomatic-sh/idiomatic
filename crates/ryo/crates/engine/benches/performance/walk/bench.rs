@@ -1,0 +1,370 @@
+//! engine's walk workload.
+
+use crate::corpus::{FixtureFile, write_file_tree};
+use instrumentation::Off;
+use ryo_engine::{
+    BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule, EnabledRules,
+    ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, HostTables,
+    ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile, Selection,
+    SelectionNumber, WitnessAvailability,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
+};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
+    Demand, Expansions, FactSource as _, FileCompleteness, FileFacts, FilePath, FileProject,
+    FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, FillItem,
+    Fillers, FixedNames, KindBits, LanguageNaming, LanguageNumber, ManifestName, ManifestText,
+    NameText, NamedRequest, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
+    RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary,
+};
+use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
+use ryo_relations::{FileId, RowWriter};
+use ryo_replay::ReplayError;
+use ryo_store::{ColumnPoolService, PreparedShape, Store, WorkerTable};
+use ryo_symbols::Dictionary;
+use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};
+use ryo_tree::tree_write;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Shared undeclared project search scope for empty observations.
+pub(crate) const UNDECLARED_SCOPE: ProjectSearchScope = ProjectSearchScope::Undeclared;
+
+/// Project engine result alias keeping trait signatures concise.
+type ProjRes = Result<Resolved, ProjectError>;
+
+/// Empty `HostTables`, `FileProject`, `ProjectTables`, and `ProjectEngine` double.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct EmptyHost;
+impl HostTables for EmptyHost {
+    fn shapes(&self) -> &[Shape] {
+        &[]
+    }
+    fn fill<W>(&self, _: HostedNumber, _: &mut Dictionary, _: &mut W) -> Result<(), FileRefusal>
+    where
+        W: TableFill,
+    {
+        Ok(())
+    }
+}
+impl FileProject for EmptyHost {
+    fn entry(&self, _: &Path) -> ObservedEntryState {
+        ObservedEntryState::Unknown
+    }
+    fn entries(&self, _: &[FilePath]) -> ObservedEntries {
+        ObservedEntries::default()
+    }
+    fn search_scope(&self) -> &ProjectSearchScope {
+        &UNDECLARED_SCOPE
+    }
+}
+impl ProjectTables for EmptyHost {
+    fn reads_in_visit(&self) -> NoteRequest {
+        NoteRequest::Unwanted
+    }
+    fn witness<W>(
+        &self,
+        _: Relation,
+        _: SourcePath<'_>,
+        _: FileId,
+        _: &mut Dictionary,
+        _: &mut W,
+    ) -> WitnessAvailability
+    where
+        W: TableFill,
+    {
+        WitnessAvailability::Unavailable
+    }
+    fn file_tables<W>(
+        &self,
+        _: FileId,
+        _: SourcePath<'_>,
+        _: &dyn FileProject,
+        _: &Bytes,
+        _: FileLanguage,
+        _: &[Relation],
+        _: &mut Dictionary,
+        _: &mut [W],
+    ) -> Result<ProjectFileRead, FileRefusal>
+    where
+        W: TableFill,
+    {
+        Ok(ProjectFileRead::default())
+    }
+}
+impl ProjectEngine for EmptyHost {
+    fn coverage(&self, _: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    fn file_rows(
+        &self,
+        _: &ProjectRequest,
+        _: FileId,
+        _: &Bytes,
+        _: &ObservedEntries,
+        _: &mut Symbols,
+        _: &mut ProjectFileRows,
+    ) -> ProjRes {
+        Ok(Resolved::default())
+    }
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+    fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+    fn project(&self, _: &ProjectRequest, _: &mut Symbols, _: &mut dyn RowWriter) -> ProjRes {
+        Ok(Resolved::default())
+    }
+    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+}
+
+/// Generates absent filler bodies for every relation except `token_link`.
+macro_rules! no_fill_except_link {
+    (token_link $($rest:tt)*) => {};
+    ($module:ident $($rest:tt)*) => { ::ryo_language::no_filler!($module $($rest)*); };
+}
+/// Expands `no_fill_except_link` across the relation catalog.
+macro_rules! fill_only_token_link {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(no_fill_except_link, $module); )* )*
+    };
+}
+
+/// Per-file state `(file_id, token_links)` held during one `ScanWalk::walk` visit.
+pub(crate) struct WalkFile<'f>(FileId, &'f [(u32, u32)]);
+/// Token-link filler for [`ScanWalk`].
+struct TokenLinkFill;
+impl FillItem for TokenLinkFill {
+    type Walk = ScanWalk;
+    type Relation = TokenLink;
+    fn fill(file: &mut WalkFile<'_>, _: &mut Dictionary, rows: &mut impl Rows<TokenLinkRow>) {
+        for &(src, dst) in file.1 {
+            let (source, target) = (
+                CellsService.node_id(file.0, Position::from(src)),
+                CellsService.node_id(file.0, Position::from(dst)),
+            );
+            let span = ByteSpan {
+                start: Offset::from(src),
+                end: Offset::from(dst),
+            };
+            rows.write(TokenLinkRow {
+                source,
+                target,
+                link_kind: Symbol::from(1),
+                file: file.0,
+                span,
+            });
+        }
+    }
+}
+
+/// Fills one pooled `ryo_store` `token-link` table via `ConnectionService`.
+pub(crate) fn fill_token_links(
+    file: FileId,
+    links: &[(u32, u32)],
+    store: &mut Store<ColumnPoolService<Off>, Off>,
+    shape: &PreparedShape,
+    dict: &mut Dictionary,
+) -> Result<WorkerTable<ColumnPoolService<Off>, Off>, ReplayError> {
+    let mut state = WalkFile(file, links);
+    let mut source = ConnectionService.file_source::<ScanWalk, Off>(&mut state, &Off);
+    let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
+    let mut sink = store.write_filled(shape);
+    let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
+    store
+        .filled(sink)
+        .map(|slot| store.bound(&slot))
+        .map_err(|err| ReplayError::new(err.to_string()))
+}
+
+/// Corpus-backed [`WalkUseCase`] replaying file trees and `token-link` rows.
+#[derive(Clone)]
+pub(crate) struct ScanWalk(pub Arc<HashMap<u32, FixtureFile>>);
+impl Fillers for ScanWalk {
+    type File<'f> = WalkFile<'f>;
+    ryo_relations::each_relation!(fill_only_token_link);
+    fn token_link(
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<TokenLinkRow>,
+    ) -> Fill {
+        ConnectionService.filled::<TokenLinkFill>(file, words, demand, rows)
+    }
+    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn coverage(relation: Relation) -> Coverage {
+        if relation == Relation::TokenLink {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn named(
+        _: &mut Self::File<'_>,
+        request: NamedRequest<'_, '_>,
+        _: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        request
+            .relations
+            .iter()
+            .map(|_| Err(WalkError::Unsupported))
+            .collect()
+    }
+    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ryo_language::ByteSlice<'_>, _: &mut Bytes) {}
+    fn render(
+        _: &mut Self::File<'_>,
+        _: RenderRequest<'_>,
+        _: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+    fn spells(kind: KindBits) -> TextCarriage {
+        if u16::from(kind) == 0 {
+            TextCarriage::Omitted
+        } else {
+            TextCarriage::Carries
+        }
+    }
+    fn vocabulary() -> WalkVocabulary {
+        let kinds = WalkKinds(vec![
+            NameText::from("root"),
+            NameText::from("expr"),
+            NameText::from("ident"),
+        ]);
+        WalkVocabulary {
+            kinds,
+            fields: FieldNames(vec![NameText::from("")]),
+            fixed: FixedNames(vec![NameText::from("token-link")]),
+        }
+    }
+}
+impl WalkUseCase for ScanWalk {
+    type Scratch = ();
+    const KIND_COUNT: Count =
+        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
+    }
+    fn includes_expansions(&self, _: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+        Recognition::Reads
+    }
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        _: RelationNeeds<'_>,
+        tree: &mut FileTreeWriter<'_>,
+        (): &mut (),
+        visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        let Some(rec) = self.0.get(&u32::from(request.file)) else {
+            return Err(WalkError::Unsupported);
+        };
+        write_file_tree(tree, &rec.events);
+        let mut state = WalkFile(request.file, &rec.links);
+        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            tree: tree_write::service::finished(tree),
+            source: request.source,
+            facts: &mut facts,
+            file: request.file,
+            path: request.path,
+        });
+        Ok(())
+    }
+}
+
+/// Counting [`CrossFileSink`] recording carried `(blocks, frontiers)` during `ScanReplay`.
+#[derive(Default)]
+pub(crate) struct CountingSink(pub u64, pub u64);
+impl CrossFileSink<Store<ColumnPoolService<Off>, Off>> for CountingSink {
+    fn carry<'t>(
+        &mut self,
+        _: CarrySource<'_>,
+        _: &mut FileBuffers<Store<ColumnPoolService<Off>, Off>>,
+        _: FileId,
+        tables: impl IntoIterator<Item = CarryTable<'t, WorkerTable<ColumnPoolService<Off>, Off>>>,
+    ) -> Result<(), TableError>
+    where
+        WorkerTable<ColumnPoolService<Off>, Off>: 't,
+    {
+        self.0 = self
+            .0
+            .saturating_add(u64::try_from(tables.into_iter().count()).unwrap_or(0));
+        Ok(())
+    }
+    fn frontier(&mut self, _: FileId, _: BindingPlace, _: RequestPlace, _: CutFrontier<'_>) {
+        self.1 = self.1.saturating_add(1);
+    }
+    fn notes(&mut self, _: FileId, _: LanguageNumber, _: Bytes) {}
+    fn manifest(&mut self, _: FileId, _: ManifestText) {}
+}
+
+/// Builds one [`ScanFile`] descriptor for `(idx, path, bytes)`.
+pub(crate) fn mk_scan_file<'a>(
+    idx: usize,
+    path: &'a str,
+    bytes: &'a [u8],
+    enabled: &'a [EnabledRule],
+    obs: &'a EmptyHost,
+    root: &'a RootPath,
+) -> ScanFile<'a, EmptyHost> {
+    let perm = ExecutablePermission::NotExecutable;
+    ScanFile {
+        file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+        path: SourcePath::from(path),
+        language: FileLanguage::Claimed(LanguageNumber::from(0)),
+        read: FileRead::Available {
+            bytes: FileBytes::from(bytes),
+            executable: perm,
+        },
+        rules: EnabledRules {
+            selection: Selection::Common(SelectionNumber::from(0)),
+            rules: enabled,
+        },
+        naming: LanguageNaming::Detected,
+        observe: obs,
+        project_tables: &[],
+        project: ProjectNotes::Unwanted,
+        executable: Ok(perm),
+        root,
+    }
+}

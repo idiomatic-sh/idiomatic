@@ -1,0 +1,272 @@
+//! Cell-budget accounting, `EvaluatedMemo` lookup/admission via `same_rows`, and `NodeReuseMemo`
+//! seeding via `FileBuffers::seed`.
+
+use super::types::{
+    CarriedMemoTable, EvaluatedMemo, MemoAdmission, NodeReuseCandidate, NodeReuseMemo,
+    ProjectMemoTable, RememberedEvaluation, ReuseDeps, ReuseDisposition, ReuseKey, ReuseToggle,
+};
+use crate::cross_file::concepts::last_reader::types::WorkScope;
+use crate::cross_file::concepts::readiness::schema::filesystem_file_name;
+use crate::cross_file::constants::{
+    ANSWER_ROW_LIMIT, ENTRY_CELL_LIMIT, REUSE_ENTRY_LIMIT, REUSE_NODE_CELL_LIMIT,
+    SESSION_CELL_LIMIT,
+};
+use crate::scan::concepts::outcomes::types::BindingPlace;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
+use ryo_programs::{ProgramBase, Programs};
+use ryo_table::{Count, PopulationEquality, RowCount, StoredRead as _, Tables};
+
+/// Computes the cell charge for one stored table: `rows.saturating_mul(width.max(1))`,
+/// ensuring zero-width or file-only tables still charge at least one cell per row.
+#[must_use = "Sum cell_charge across all input populations and project tables."]
+pub(crate) fn cell_charge(rows: RowCount, width: Count) -> Count {
+    Count::from(usize::from(rows).saturating_mul(usize::from(width).max(1_usize)))
+}
+
+/// Sums saturating cell charges across carried inputs and project tables without reading any cells.
+pub(crate) fn total_input_charge<S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &[CarriedMemoTable<S::Table>],
+    project: &[ProjectMemoTable<S::Table>],
+) -> Count
+where
+    S: Tables,
+{
+    let mut total = 0_usize;
+    for entry in inputs {
+        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
+    }
+    for entry in project {
+        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
+    }
+    Count::from(total)
+}
+
+/// Looks up a previously remembered emit output matching `scope`, `inputs`, and `project` via
+/// `Tables::same_rows`.
+pub(crate) fn find_evaluated<S>(
+    memo: &mut EvaluatedMemo<S>,
+    buffers: &FileBuffers<S>,
+    scope: WorkScope,
+    inputs: &[CarriedMemoTable<S::Table>],
+    project: &[ProjectMemoTable<S::Table>],
+) -> Option<S::Table>
+where
+    S: Tables,
+{
+    let bucket = memo.entries.get(&scope)?;
+    for entry in bucket {
+        if entry.inputs.len() != inputs.len() || entry.project.len() != project.len() {
+            continue;
+        }
+        let inputs_match = entry.inputs.iter().zip(inputs.iter()).all(|(left, right)| {
+            left.input == right.input
+                && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
+                    == PopulationEquality::Same
+        });
+        if !inputs_match {
+            continue;
+        }
+        let project_match = entry
+            .project
+            .iter()
+            .zip(project.iter())
+            .all(|(left, right)| {
+                left.input == right.input
+                    && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
+                        == PopulationEquality::Same
+            });
+        if project_match {
+            memo.hits = Count::from(usize::from(memo.hits).saturating_add(1_usize));
+            return Some(entry.output.clone());
+        }
+    }
+    None
+}
+
+/// Offers one finished emit output to [`EvaluatedMemo`] subject to the `4,096` per-entry cell cap,
+/// `16,384` session cell cap, and `32` answer row cap.
+#[must_use = "Inspect MemoAdmission when verifying budget caps."]
+pub(crate) fn try_remember<S>(
+    memo: &mut EvaluatedMemo<S>,
+    buffers: &mut FileBuffers<S>,
+    scope: WorkScope,
+    inputs: &[CarriedMemoTable<S::Table>],
+    project: &[ProjectMemoTable<S::Table>],
+    output: &S::Table,
+    answer_rows: Count,
+) -> MemoAdmission
+where
+    S: Tables,
+{
+    if usize::from(answer_rows) > ANSWER_ROW_LIMIT {
+        return MemoAdmission::Rejected;
+    }
+    let charge = usize::from(total_input_charge(buffers, inputs, project));
+    let current = usize::from(memo.cells);
+    if charge > ENTRY_CELL_LIMIT || current.saturating_add(charge) > SESSION_CELL_LIMIT {
+        return MemoAdmission::Rejected;
+    }
+    if charge == 0_usize && current >= SESSION_CELL_LIMIT {
+        return MemoAdmission::Rejected;
+    }
+    memo.cells = Count::from(current.saturating_add(charge));
+    memo.entries
+        .entry(scope)
+        .or_default()
+        .push(RememberedEvaluation {
+            inputs: inputs.to_vec(),
+            project: project.to_vec(),
+            output: output.clone(),
+        });
+    MemoAdmission::Admitted
+}
+
+/// Computes per-node dependency bitmasks for all demanded nodes in `plan` rooted at `root`.
+///
+/// Any non-root demanded node whose mask contains neither `VARIABLE` nor `RESTORED` can safely be
+/// seeded from and stored into [`NodeReuseMemo`] across requests in the same group.
+pub(crate) fn compute_reusable_nodes(
+    programs: &Programs,
+    rule: RuleOrdinal,
+    plan: &PreparedProgram,
+    root: PlanNodeId,
+    carried_nodes: &FxHashSet<PlanNodeId>,
+) -> Vec<NodeReuseCandidate> {
+    let mut demanded = Vec::new();
+    let mut visited = FxHashSet::default();
+    let mut stack = vec![(root, false)];
+    while let Some((node, done)) = stack.pop() {
+        if done {
+            demanded.push(node);
+            continue;
+        }
+        if !visited.insert(node) {
+            continue;
+        }
+        stack.push((node, true));
+        if carried_nodes.contains(&node) {
+            continue;
+        }
+        for &src in ryo_operators::prepare::service::inputs(plan, node) {
+            if !visited.contains(&src) {
+                stack.push((src, false));
+            }
+        }
+    }
+
+    let bases: &[ProgramBase] = ryo_programs::load::service::bases(programs, rule);
+    let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
+    for base in bases {
+        let _prev = base_by_node.insert(base.node, base.name.as_ref());
+    }
+
+    let mut masks: FxHashMap<PlanNodeId, ReuseDeps> = FxHashMap::default();
+    let mut reusable = Vec::new();
+    for node in demanded {
+        let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+        let mask = if carried_nodes.contains(&node) {
+            ReuseDeps::RESTORED
+        } else if let Some(&name) = base_by_node.get(&node) {
+            if name == <&str>::from(filesystem_file_name()) {
+                ReuseDeps::INVENTORY
+            } else {
+                ReuseDeps::VARIABLE
+            }
+        } else if node_inputs.is_empty() {
+            ReuseDeps::HOST
+        } else {
+            let mut combined = ReuseDeps::NONE;
+            for &src in node_inputs {
+                combined = combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
+            }
+            combined
+        };
+        let _prev = masks.insert(node, mask);
+        if node != root && mask.disposition() != ReuseDisposition::Unreusable {
+            reusable.push(NodeReuseCandidate { node, deps: mask });
+        }
+    }
+    reusable
+}
+
+/// Normalizes a [`WorkScope`] according to a node's dependency bits.
+fn normalize_reuse_scope(deps: ReuseDeps, mut scope: WorkScope) -> WorkScope {
+    match deps.disposition() {
+        ReuseDisposition::Constant => WorkScope {
+            binding: BindingPlace(Count::from(0_usize)),
+            inventory: Count::from(0_usize),
+            files: Count::from(0_usize),
+        },
+        ReuseDisposition::InventoryOnly => {
+            scope.binding = BindingPlace(Count::from(0_usize));
+            scope
+        }
+        ReuseDisposition::HostScoped | ReuseDisposition::Unreusable => scope,
+    }
+}
+
+/// Looks up a reusable intermediate node table and returns a cloned handle if present.
+pub(crate) fn reuse_get<S>(
+    memo: &NodeReuseMemo<S>,
+    node: PlanNodeId,
+    deps: ReuseDeps,
+    scope: WorkScope,
+) -> Option<S::Table>
+where
+    S: Tables,
+{
+    if memo.toggle == ReuseToggle::Disabled || deps.disposition() == ReuseDisposition::Unreusable {
+        return None;
+    }
+    let key = ReuseKey {
+        node,
+        deps,
+        scope: normalize_reuse_scope(deps, scope),
+    };
+    memo.rows.get(&key).cloned()
+}
+
+/// Remembers small reusable intermediate node tables after a request finishes, up to 512 entries
+/// and 128 cells per node table.
+pub(crate) fn reuse_remember<S>(
+    memo: &mut NodeReuseMemo<S>,
+    buffers: &mut FileBuffers<S>,
+    candidates: &[NodeReuseCandidate],
+    scope: WorkScope,
+) where
+    S: Tables,
+{
+    if memo.toggle == ReuseToggle::Disabled || memo.rows.len() >= REUSE_ENTRY_LIMIT {
+        return;
+    }
+    for &candidate in candidates {
+        if memo.rows.len() >= REUSE_ENTRY_LIMIT {
+            break;
+        }
+        if candidate.deps.disposition() == ReuseDisposition::Unreusable {
+            continue;
+        }
+        let ryo_operators::NodeTable::Materialized(table) =
+            ryo_operators::run::service::table(buffers, candidate.node)
+        else {
+            continue;
+        };
+        let charge = {
+            let reader = ryo_operators::run::service::read(buffers, &table);
+            usize::from(cell_charge(reader.rows(), reader.width()))
+        };
+        if charge > REUSE_NODE_CELL_LIMIT {
+            continue;
+        }
+        let key = ReuseKey {
+            node: candidate.node,
+            deps: candidate.deps,
+            scope: normalize_reuse_scope(candidate.deps, scope),
+        };
+        let _prev = memo.rows.entry(key).or_insert(table);
+    }
+}

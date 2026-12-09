@@ -1,0 +1,145 @@
+//! Unit tests proving carried tables live until their last reader and release immediately after.
+
+use super::service::{ReaderItem, count_readers, release_after_reader, release_all};
+use super::types::RepeatEligibility;
+use crate::cross_file::concepts::joined::types::{
+    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+};
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
+use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::RequestPlace;
+use instrumentation::Off;
+use rustc_hash::FxHashMap;
+use ryo_language::FilePath;
+use ryo_relations::FileId;
+use ryo_store::{ColumnPoolService, Store, Stores};
+use ryo_symbols::FrozenDictionary;
+use ryo_table::{
+    CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
+    ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
+};
+
+type TestStore = Store<ColumnPoolService<Off>, Off>;
+
+fn dummy_packed() -> <TestStore as ryo_table::PackTables>::Packed {
+    let mut store =
+        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("file".to_owned()),
+        kind: CellKind::File,
+    }]);
+    let prep = store.prepare(&shape);
+    let mut writer = store.write(&prep, RowCount::from(1_usize));
+    writer.row(&[CellWord::from(0_u64)]);
+    let table = writer.finish();
+    store
+        .pack(&table, CellWord::from(0_u64), [PackedColumn::Original])
+        .expect("pack")
+}
+
+#[test]
+fn a_shared_frontier_lives_until_its_last_closed_reader() {
+    let mut joined = JoinedHandovers::<TestStore> {
+        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        paths: Vec::new(),
+        path_ids: FxHashMap::default(),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
+        notes: FxHashMap::default(),
+        manifests: FxHashMap::default(),
+    };
+    let b0 = BindingPlace(Count::from(0_usize));
+    let req0 = RequestPlace::from(0_u32);
+    let req1 = RequestPlace::from(1_u32);
+    let f0 = FileId::from(0_u32);
+    let f1 = FileId::from(1_u32);
+    let blk0 = CarriedBlock::from(0_u32);
+    let blk1 = CarriedBlock::from(1_u32);
+
+    let key0 = BlockKey {
+        file: f0,
+        block: blk0,
+    };
+    let key1 = BlockKey {
+        file: f1,
+        block: blk1,
+    };
+    let _prev_b0 = joined.blocks.insert(key0, dummy_packed());
+    let _prev_b1 = joined.blocks.insert(key1, dummy_packed());
+    let _prev_f0 = joined.frontiers.insert(
+        FrontierSlotKey {
+            file: f0,
+            binding: b0,
+            request: req0,
+        },
+        OwnedCutFrontier::Rows {
+            inputs: Box::from([CarriedInput::Block(blk0)]),
+            partial: Box::new([]),
+        },
+    );
+    let _prev_f1 = joined.frontiers.insert(
+        FrontierSlotKey {
+            file: f1,
+            binding: b0,
+            request: req0,
+        },
+        OwnedCutFrontier::Rows {
+            inputs: Box::from([CarriedInput::Block(blk1)]),
+            partial: Box::new([]),
+        },
+    );
+    let _prev_f2 = joined.frontiers.insert(
+        FrontierSlotKey {
+            file: f0,
+            binding: b0,
+            request: req1,
+        },
+        OwnedCutFrontier::Rows {
+            inputs: Box::from([CarriedInput::Block(blk0)]),
+            partial: Box::new([]),
+        },
+    );
+
+    let inv = [
+        FilePath::from("a.txt".to_owned()),
+        FilePath::from("b.txt".to_owned()),
+    ];
+    let items = [
+        ReaderItem {
+            binding: b0,
+            request: req0,
+            inventory: &inv,
+            files: &inv,
+            frontier_files: &[f0, f1],
+        },
+        ReaderItem {
+            binding: b0,
+            request: req1,
+            inventory: &inv,
+            files: &inv,
+            frontier_files: &[f0],
+        },
+    ];
+
+    let mut tracker = count_readers(&items, &joined, &Off);
+    assert_eq!(tracker.live_block_count(), Count::from(2_usize));
+    assert_eq!(
+        tracker.may_repeat(tracker.scopes[0]),
+        RepeatEligibility::Repeated
+    );
+
+    // After first reader finishes: f1/blk1 released immediately, f0/blk0 stays alive for second reader!
+    release_after_reader(&mut tracker, Count::from(0_usize), &mut joined, &Off);
+    assert!(joined.blocks.contains_key(&key0));
+    assert!(!joined.blocks.contains_key(&key1));
+    assert_eq!(tracker.live_block_count(), Count::from(1_usize));
+
+    // After second reader finishes: f0/blk0 released immediately!
+    release_after_reader(&mut tracker, Count::from(1_usize), &mut joined, &Off);
+    assert!(joined.blocks.is_empty());
+    assert!(joined.frontiers.is_empty());
+    assert_eq!(tracker.live_block_count(), Count::from(0_usize));
+
+    // Releasing all when empty is a clean no-op.
+    release_all(&mut tracker, &mut joined, &Off);
+}

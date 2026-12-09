@@ -1,0 +1,389 @@
+//! Public contract tests for `CrossFileService`: scan handovers, deterministic renumbering, populations, budgets, memo, and points.
+
+use crate::cross_file_fixture::{SelectiveBudget, TwoShardSpread, scan_file_into_handover};
+use crate::program_builder::{
+    base, build_programs, catalog_plan_relation, catalog_shape, project_planned_rule,
+};
+use crate::project_fixture::{DemoLanguagePort, cross_file_service};
+use crate::recorder::PointLog;
+use crate::rule_builder::{build_mixed_programs, project_cols, split_planned_rule};
+use crate::scan_builder::{DemoHost, assert_rows, make_scan_binding};
+use crate::subject::{
+    AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
+    CrossFileError, CrossFileRequest, CrossFileRun, FileBytes, FileRefusal, Handovers,
+    ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile, RequestPlace,
+    RowKeeping, RuleAnswer, SerialSpread, UnboundedBudget,
+};
+use crate::walk_fixture::DemoFileProject;
+use instrumentation::Off;
+use ryo_language::{
+    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+};
+use ryo_operators::RuleOrdinal;
+use ryo_relations::{FileId, Relation};
+use ryo_table::{ColumnNumber, Count, PackTables, RowCount, RowNumber, StoredRead as _, Tables};
+
+const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
+
+fn extract_file_name_pairs<S>(ans: &CrossFileAnswers<S>) -> Vec<(AnswerWord, AnswerWord)>
+where
+    S: Tables,
+    S::Packed: core::fmt::Debug,
+{
+    let RuleAnswer::Rows { rows, words, .. } = &ans.rules[0].answer else {
+        panic!("expected 2 cross-file rows, got {:?}", ans.rules[0].answer);
+    };
+    assert_eq!(rows.rows(), RowCount::from(2_usize));
+    let dict = words.read();
+    let mut pairs = Vec::new();
+    for idx in 0_u32..2_u32 {
+        let row = RowNumber::from(idx);
+        let path = dict.path(rows.cell(row, ColumnNumber::from(0_u32)));
+        let sym = dict.text(rows.cell(row, ColumnNumber::from(2_u32)));
+        pairs.push((path, sym));
+    }
+    pairs
+}
+
+fn assert_cross_file_points(log: &PointLog) {
+    log.assert_all_balanced();
+    for point in [
+        "cross_file.receive",
+        "cross_file.cross_file",
+        "cross_file.carry.join",
+        "cross_file.last_reader.count",
+        "cross_file.last_reader.release",
+        "cross_file.share",
+        "cross_file.spread",
+    ] {
+        let (enters, leaves) = log.pair(point);
+        assert!(
+            enters > 0_usize && enters == leaves,
+            "expected balanced non-zero enter/leave on `{point}`, got ({enters}, {leaves})"
+        );
+    }
+}
+
+fn build_split_programs() -> ryo_programs::Programs {
+    let fn_shape = catalog_shape(Relation::Function);
+    let split_rule = split_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            project_cols(0_usize, &["file", "span", "name"]),
+        ],
+        &[0_usize],
+        &[0_usize],
+        &fn_shape,
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    build_mixed_programs(
+        &[catalog_plan_relation(Relation::Function)],
+        &[split_rule],
+        &KIND_NAMES,
+    )
+}
+
+#[test]
+fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
+    let log = PointLog::default();
+    let svc = cross_file_service(
+        DemoLanguagePort::healthy(),
+        SerialSpread::new(log.clone()),
+        UnboundedBudget::new(log.clone()),
+        log.clone(),
+    );
+    let programs = build_split_programs();
+    let paths = [
+        SourcePath::from("src/alpha.ext"),
+        SourcePath::from("src/beta.ext"),
+    ];
+
+    let mut hand_beta_rev = scan_file_into_handover(&programs, &paths, 1_u32, b"fn_beta");
+    let mut hand_alpha_rev = scan_file_into_handover(&programs, &paths, 0_u32, b"fn_alpha");
+    svc.receive(&mut hand_beta_rev);
+    svc.receive(&mut hand_alpha_rev);
+
+    let mut hand_alpha_fwd = scan_file_into_handover(&programs, &paths, 0_u32, b"fn_alpha");
+    let mut hand_beta_fwd = scan_file_into_handover(&programs, &paths, 1_u32, b"fn_beta");
+    svc.receive(&mut hand_alpha_fwd);
+    svc.receive(&mut hand_beta_fwd);
+
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let obs = DemoFileProject(scope.clone());
+    let inv = [
+        FilePath::from("src/alpha.ext".to_owned()),
+        FilePath::from("src/beta.ext".to_owned()),
+    ];
+    let inv_files = [
+        RequestFile::Read {
+            file: FileId::from(0_u32),
+            path: paths[0],
+            bytes: FileBytes::from(&b"fn_alpha"[..]),
+        },
+        RequestFile::Read {
+            file: FileId::from(1_u32),
+            path: paths[1],
+            bytes: FileBytes::from(&b"fn_beta"[..]),
+        },
+    ];
+    let bindings = [make_scan_binding(0_u32)];
+    let closed_rules = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let reqs = [CrossFileRequest::<DemoHost> {
+        programs: &programs,
+        request: RequestPlace::from(0_u32),
+        inputs: ProjectInputs {
+            root: &root,
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory: &inv,
+            scope: &scope,
+            given_inventory: &given,
+            observe: &obs,
+        },
+        rules: &closed_rules,
+        inventory_files: &inv_files,
+        files: &inv_files,
+        hosted: &[],
+    }];
+
+    let mut retained_rev = ClosedPopulations::new();
+    let ans_rev = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(vec![hand_beta_rev, hand_alpha_rev]),
+            &mut retained_rev,
+        )
+        .expect("reverse handover order succeeds");
+    let mut retained_fwd = ClosedPopulations::new();
+    let ans_fwd = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(vec![hand_alpha_fwd, hand_beta_fwd]),
+            &mut retained_fwd,
+        )
+        .expect("forward handover order succeeds");
+    assert_eq!(
+        extract_file_name_pairs(&ans_rev),
+        extract_file_name_pairs(&ans_fwd),
+        "reverse vs forward worker handovers must produce identical deterministic rows"
+    );
+    assert_cross_file_points(&log);
+}
+
+type DemoPacked = <<crate::subject::CrossFileService<
+    crate::project_fixture::DemoCrossFileEnv<TwoShardSpread, SelectiveBudget, Off>,
+> as crate::subject::CrossFile>::Store as PackTables>::Packed;
+
+fn check_receipt_budget_and_sharding(
+    port: DemoLanguagePort,
+    req: &CrossFileRequest<'_, DemoHost>,
+    bindings: &[crate::subject::ScanBinding],
+    retained: &mut ClosedPopulations<DemoPacked>,
+) {
+    let mut bad_port = DemoLanguagePort::healthy();
+    bad_port.corrupt_receipt = true;
+    let bad_svc = cross_file_service(
+        bad_port,
+        SerialSpread::new(Off),
+        UnboundedBudget::new(Off),
+        Off,
+    );
+    let mut bad_retained = ClosedPopulations::new();
+    let bad_ans = bad_svc
+        .cross_file(
+            CrossFileRun {
+                requests: std::slice::from_ref(req),
+                bindings,
+                registered_work: Count::from(2_usize),
+            },
+            Handovers(Vec::new()),
+            &mut bad_retained,
+        )
+        .expect("corrupt receipt reports rule refusal");
+    assert!(matches!(bad_ans.rules[0].answer, RuleAnswer::Refused(_)));
+
+    let budgeted = cross_file_service(
+        port.clone(),
+        TwoShardSpread,
+        SelectiveBudget {
+            exceed_rule: Some(RuleOrdinal::from(0_u32)),
+            read_error: None,
+        },
+        Off,
+    );
+    let b_ans = budgeted
+        .cross_file(
+            CrossFileRun {
+                requests: std::slice::from_ref(req),
+                bindings,
+                registered_work: Count::from(128_usize),
+            },
+            Handovers(Vec::new()),
+            retained,
+        )
+        .expect("budgeted sharded run succeeds");
+    assert_eq!(b_ans.rules[0].rule, RuleOrdinal::from(0_u32));
+    assert_eq!(b_ans.rules[1].rule, RuleOrdinal::from(1_u32));
+    assert!(matches!(
+        b_ans.rules[0].answer,
+        RuleAnswer::Refused(FileRefusal::OverBudget)
+    ));
+    assert_rows(&b_ans.rules[1].answer, 2_usize, "rule 1 fits budget");
+
+    let mem_err = cross_file_service(
+        port,
+        SerialSpread::new(Off),
+        SelectiveBudget {
+            exceed_rule: None,
+            read_error: Some(ToolMessage::from("rss unreadable".to_owned())),
+        },
+        Off,
+    );
+    let err = mem_err
+        .cross_file(
+            CrossFileRun {
+                requests: std::slice::from_ref(req),
+                bindings,
+                registered_work: Count::from(2_usize),
+            },
+            Handovers(Vec::new()),
+            retained,
+        )
+        .err();
+    assert_eq!(
+        err,
+        Some(CrossFileError::MemoryRead(ToolMessage::from(
+            "rss unreadable".to_owned()
+        )))
+    );
+}
+
+fn build_project_pair_programs() -> ryo_programs::Programs {
+    build_programs(
+        &[catalog_plan_relation(Relation::FilePackage)],
+        &[
+            project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
+            project_planned_rule(1_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]),
+        ],
+        &KIND_NAMES,
+    )
+}
+
+#[test]
+fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
+    let log = PointLog::default();
+    let port = DemoLanguagePort::healthy();
+    let svc = cross_file_service(
+        port.clone(),
+        SerialSpread::new(log.clone()),
+        UnboundedBudget::new(log.clone()),
+        log.clone(),
+    );
+    let programs = build_project_pair_programs();
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let obs = DemoFileProject(scope.clone());
+    let inv = [
+        FilePath::from("src/alpha.ext".to_owned()),
+        FilePath::from("src/beta.ext".to_owned()),
+    ];
+    let mk_inputs = |root_check| ProjectInputs {
+        root: &root,
+        authority: ProjectAuthority::Given,
+        root_check,
+        inventory: &inv,
+        scope: &scope,
+        given_inventory: &given,
+        observe: &obs,
+    };
+
+    let refused_pop = svc.project_population(
+        &programs,
+        &[RuleOrdinal::from(0_u32)],
+        mk_inputs(ProjectRoot::Refused(ToolMessage::from(
+            "no root".to_owned(),
+        ))),
+    );
+    assert_eq!(
+        refused_pop.per_file(RuleOrdinal::from(0_u32)),
+        ProjectReach::WholeProject
+    );
+
+    let inv_files = [
+        RequestFile::Read {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("src/alpha.ext"),
+            bytes: FileBytes::from(&b"a"[..]),
+        },
+        RequestFile::Read {
+            file: FileId::from(1_u32),
+            path: SourcePath::from("src/beta.ext"),
+            bytes: FileBytes::from(&b"b"[..]),
+        },
+    ];
+    let bindings = [make_scan_binding(0_u32), make_scan_binding(1_u32)];
+    let closed_pair = [
+        ClosedRule {
+            binding: BindingPlace(Count::from(0_usize)),
+            rule: RuleOrdinal::from(0_u32),
+            rows: RowKeeping::EveryRow,
+        },
+        ClosedRule {
+            binding: BindingPlace(Count::from(1_usize)),
+            rule: RuleOrdinal::from(1_u32),
+            rows: RowKeeping::EveryRow,
+        },
+    ];
+    let mk_req = |place| CrossFileRequest::<DemoHost> {
+        programs: &programs,
+        request: RequestPlace::from(place),
+        inputs: mk_inputs(ProjectRoot::Usable),
+        rules: &closed_pair,
+        inventory_files: &inv_files,
+        files: &inv_files,
+        hosted: &[],
+    };
+    let dup_reqs = [mk_req(0_u32), mk_req(1_u32)];
+    let mut retained = ClosedPopulations::new();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &dup_reqs,
+                bindings: &bindings,
+                registered_work: Count::from(4_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("duplicate cross_file requests succeed");
+    assert_eq!(ans.rules.len(), 4_usize);
+    assert_eq!(port.call_count(), 1_usize);
+    assert_eq!(ans.dependencies.len(), 2_usize);
+    for entry in &ans.rules {
+        assert_rows(&entry.answer, 2_usize, "FilePackage row count");
+    }
+    let (prior_enters, prior_leaves) = log.pair("cross_file.repeats.prior");
+    assert!(prior_enters > 0_usize && prior_enters == prior_leaves);
+
+    check_receipt_budget_and_sharding(port, &dup_reqs[0], &bindings, &mut retained);
+    log.assert_all_balanced();
+}

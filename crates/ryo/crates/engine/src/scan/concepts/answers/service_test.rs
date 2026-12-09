@@ -1,0 +1,256 @@
+//! Unit tests for `AnswerTable::publish` and certified location publication.
+
+use super::service::{CertifiedLocationContext, publish_locations};
+use super::types::{
+    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
+    AnswerWords, NodeOrigin, RowKeeping,
+};
+use crate::scan::constants::NULL_WORD;
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::FileBytes;
+use crate::screen::concepts::evaluate::types::BitWord;
+use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::types::{LocatedNodes, NodeSet};
+use instrumentation::Off;
+use ryo_language::SourcePath;
+use ryo_operators::{
+    CompareService, InputNumber, KernelsService, LogicalNode, OperatorCall, PlanInput,
+    PlanInputList, Prepare as _, PrepareService, PreparedProgram, ProjectArguments, StepScope,
+};
+use ryo_programs::BoundEmit;
+use ryo_relations::FileId;
+use ryo_store::{ColumnPoolService, Store, Stores};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
+    StoredRead as _, TableWrite as _, WorkerShare,
+};
+use ryo_tree::{FileTree, Line, LineColumn, LocateService, TreeWrite as _};
+
+type TestStore = Store<ColumnPoolService<Off>, Off>;
+
+fn prepared_for_shape(shape: Shape) -> PreparedProgram {
+    let cols: Vec<ColumnName> = ryo_table::table::service::columns(&shape)
+        .iter()
+        .map(|col| col.name.clone())
+        .collect();
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    let src = PlanInput::Supplied(InputNumber::from(0_usize));
+    ryo_operators::prepare::service::input(&mut logical, src, shape);
+    let call = OperatorCall::Project(ProjectArguments {
+        from: 0_usize.into(),
+        columns: cols,
+    });
+    let inputs = [src];
+    let _id = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let prepare = PrepareService::new(kernels, Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    prepare.prepare(&logical, &[], &mut dict).expect("prepare")
+}
+
+#[test]
+fn publish_every_row_and_one_per_key_lexicographic_dedup() {
+    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("label".to_owned()),
+            kind: CellKind::Symbol,
+        },
+    ]);
+    let plan = prepared_for_shape(shape.clone());
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let zebra = dict.intern(TextBytes::from(&b"zebra"[..]));
+    let apple = dict.intern(TextBytes::from(&b"apple"[..]));
+
+    let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let mut writer =
+        ryo_operators::run::service::write(&mut buffers, &prepared_shape, RowCount::from(3_usize));
+    writer.row(&[
+        CellWord::from(0_u64),
+        CellWord::from(u64::from(u32::from(zebra))),
+    ]);
+    writer.row(&[
+        CellWord::from(0_u64),
+        CellWord::from(u64::from(u32::from(apple))),
+    ]);
+    writer.row(&[
+        CellWord::from(0_u64),
+        CellWord::from(u64::from(u32::from(absent))),
+    ]);
+    let table = writer.finish();
+    ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), table);
+
+    let bound = BoundEmit {
+        node: 0_u32.into(),
+        subject: ColumnNumber::from(0_u32),
+        key: Box::new([]),
+    };
+    let paths = [SourcePath::from("mod/a.src")];
+    let words = AnswerWords::new();
+
+    let all_rows = AnswerTable::<TestStore>::publish(
+        &words,
+        &mut buffers,
+        &plan,
+        AnswerEmit {
+            bound: &bound,
+            rows: RowKeeping::EveryRow,
+            admitted: AdmittedFiles::Every,
+            origin: NodeOrigin::File(FileId::from(0_u32)),
+        },
+        AbsentWord::Known(absent),
+        &dict,
+        &paths,
+        |_| {
+            Ok(AnswerPlace {
+                line: Line::from(1_u32),
+                column: LineColumn::from(1_u32),
+            })
+        },
+    )
+    .expect("every row publish");
+    assert_eq!(all_rows.rows(), RowCount::from(3_usize));
+    assert_eq!(
+        u64::from(all_rows.cell(RowNumber::from(2_u32), ColumnNumber::from(1_u32))),
+        NULL_WORD
+    );
+
+    let deduped = AnswerTable::<TestStore>::publish(
+        &words,
+        &mut buffers,
+        &plan,
+        AnswerEmit {
+            bound: &bound,
+            rows: RowKeeping::OnePerKey,
+            admitted: AdmittedFiles::Listed(&[FileId::from(0_u32)]),
+            origin: NodeOrigin::File(FileId::from(0_u32)),
+        },
+        AbsentWord::Known(absent),
+        &dict,
+        &paths,
+        |_| {
+            Ok(AnswerPlace {
+                line: Line::from(2_u32),
+                column: LineColumn::from(3_u32),
+            })
+        },
+    )
+    .expect("one per key publish");
+    // NULL sorts before non-null strings ("apple", "zebra"), so the absent->NULL row wins!
+    assert_eq!(deduped.rows(), RowCount::from(1_usize));
+    assert_eq!(
+        u64::from(deduped.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32))),
+        NULL_WORD
+    );
+
+    let guard = words.read();
+    assert_eq!(
+        guard.text(CellWord::from(u64::from(u32::from(apple)))),
+        AnswerWord::Known(AnswerText::from("apple".to_owned()))
+    );
+}
+
+#[test]
+fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
+    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("count".to_owned()),
+        kind: CellKind::Number,
+    }]);
+    let plan = prepared_for_shape(shape.clone());
+    let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let mut writer =
+        ryo_operators::run::service::write(&mut buffers, &prepared_shape, RowCount::from(1_usize));
+    writer.row(&[CellWord::from(42_u64)]);
+    ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), writer.finish());
+
+    let bound = BoundEmit {
+        node: 0_u32.into(),
+        subject: ColumnNumber::from(0_u32),
+        key: Box::new([]),
+    };
+    let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let words = AnswerWords::new();
+    let published = AnswerTable::<TestStore>::publish(
+        &words,
+        &mut buffers,
+        &plan,
+        AnswerEmit {
+            bound: &bound,
+            rows: RowKeeping::EveryRow,
+            admitted: AdmittedFiles::Listed(&[]),
+            origin: NodeOrigin::InCell,
+        },
+        AbsentWord::Missing,
+        &dict,
+        &[],
+        |_| {
+            Ok(AnswerPlace {
+                line: Line::from(0_u32),
+                column: LineColumn::from(0_u32),
+            })
+        },
+    )
+    .expect("primitive subject admitted on empty list");
+    assert_eq!(published.rows(), RowCount::from(1_usize));
+}
+
+#[test]
+fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
+    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut tree = FileTree::default();
+    {
+        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
+        sink.token(2_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+        sink.leave_node(3_u32.into());
+        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+    }
+    let words = AnswerWords::new();
+    let mut locator = LocateService::new(Off);
+    let bit_words = [BitWord(0b10_u64)];
+    let columns = [
+        LocationColumn::File,
+        LocationColumn::Node,
+        LocationColumn::Span,
+    ];
+    let paths = [SourcePath::from("pkg/item.src")];
+    let ctx = CertifiedLocationContext {
+        located: LocatedNodes {
+            columns: &columns,
+            nodes: NodeSet::from_words(&bit_words),
+        },
+        subject: ColumnNumber::from(1_u32),
+        keys: &[],
+        rows: RowKeeping::OnePerKey,
+        file: FileId::from(0_u32),
+        paths: &paths,
+        tree: &tree,
+        source_bytes: FileBytes::from(&b"abc"[..]),
+    };
+    let answers = publish_locations(&words, &mut buffers, &ctx, &mut locator).expect("certified");
+    assert_eq!(answers.rows(), RowCount::from(1_usize));
+
+    let bad_ctx = CertifiedLocationContext { paths: &[], ..ctx };
+    let err = publish_locations(&words, &mut buffers, &bad_ctx, &mut locator);
+    assert!(matches!(err, Err(FileRefusal::Answer(_))));
+}

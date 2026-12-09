@@ -1,0 +1,15 @@
+//! Per-file scanning: call preparation, worker setup, screening pass orchestration,
+//! lazy/eager relation filling, answer publication, partial completeness, and cross-file carry.
+
+pub mod concepts;
+pub mod constants;
+pub mod errors;
+#[cfg(test)]
+mod errors_test;
+pub mod interface;
+pub mod service;
+#[cfg(test)]
+mod service_test;
+pub mod types;
+#[cfg(test)]
+mod types_test;

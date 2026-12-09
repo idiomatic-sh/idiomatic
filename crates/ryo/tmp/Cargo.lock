@@ -135,6 +135,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bumpalo"
+version = "3.20.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+
+[[package]]
 name = "bytecount"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -715,6 +721,32 @@ checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 [[package]]
 name = "idiomatic-instrumentation"
 version = "0.1.0"
+
+[[package]]
+name = "idiomatic-sh-ryo-engine"
+version = "0.2.0"
+dependencies = [
+ "bumpalo",
+ "dhat",
+ "divan",
+ "hashbrown",
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-plan",
+ "idiomatic-sh-ryo-programs",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-store",
+ "idiomatic-sh-ryo-symbols",
+ "idiomatic-sh-ryo-table",
+ "idiomatic-sh-ryo-tree",
+ "regex",
+ "rustc-hash 2.1.3",
+ "sha2",
+ "smallvec",
+ "thiserror",
+]
 
 [[package]]
 name = "idiomatic-sh-ryo-language"
@@ -1415,9 +1447,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b"
 
 [[package]]
 name = "smart-default"

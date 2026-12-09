@@ -1,0 +1,370 @@
+//! Witness algebra types, compiled witness program, and per-binding root plans.
+
+use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::patterns::types::CompiledPattern;
+use rustc_hash::FxHashMap;
+use ryo_operators::{InputNumber, RuleOrdinal};
+use ryo_plan::BindingNumber;
+use ryo_relations::Relation;
+use ryo_symbols::TextId;
+use ryo_table::{ColumnNumber, Count};
+use ryo_tree::{KindBits, Presence};
+
+/// Index of a node-domain instruction inside [`WitnessProgram`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct DomainId(pub usize);
+
+/// Index of a file-need instruction inside [`WitnessProgram`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct NeedId(pub usize);
+
+/// Index of a fact relation slot inside [`WitnessProgram`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct FactSlot(pub usize);
+
+/// Index of a compiled pattern slot inside [`WitnessProgram`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct PatternSlot(pub usize);
+
+/// Index of a prepared witness root inside [`WitnessProgram`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct RootIndex(pub usize);
+
+/// Canonical domain index representing all tree positions.
+pub(crate) const DOMAIN_ANY: DomainId = DomainId(0_usize);
+
+/// Canonical domain index representing the empty node set.
+pub(crate) const DOMAIN_EMPTY: DomainId = DomainId(1_usize);
+
+/// Canonical need index representing a trivially satisfied requirement.
+pub(crate) const NEED_ANY: NeedId = NeedId(0_usize);
+
+/// Canonical need index representing an unsatisfiable requirement.
+pub(crate) const NEED_EMPTY: NeedId = NeedId(1_usize);
+
+/// Polarity of a predicate test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Polarity {
+    /// Predicate must hold.
+    Positive,
+}
+
+/// Logical combinator for a grouped multi-term file need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ConjunctionKind {
+    /// Every term must hold.
+    All,
+    /// At least one term must hold.
+    Any,
+}
+
+/// Tree edge traversal direction for a compiled lazy witness path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StepDirection {
+    /// Walk upward toward parent.
+    ToParent,
+    /// Walk downward toward children.
+    ToChild,
+}
+
+/// Whether a compiled lazy witness path tests direct neighbors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ReachMode {
+    /// Direct parent or direct child edge only.
+    Direct,
+}
+
+/// Whether a witness fact relation is filled by the target language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FactAvailability {
+    /// Filled by the language.
+    Available,
+    /// Not filled by the language.
+    Unavailable,
+}
+
+/// Whether a witness fact can participate in exact node certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ExactEligibility {
+    /// Relation rows map uniquely to tree positions and may back exact proofs.
+    Eligible,
+    /// Relation cannot back an exact certificate.
+    Ineligible,
+}
+
+/// Whether a domain instruction depends only on syntax-tree properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum SyntaxOnlyFlag {
+    /// Depends only on the file's syntax tree and words.
+    #[default]
+    SyntaxOnly,
+    /// Depends on one or more filled fact relations.
+    ReadsFacts,
+}
+
+/// Literal equality filter applied to one column of a filled fact relation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FactColumnFilter {
+    /// Column ordinal tested in the filled relation.
+    pub column: ColumnNumber,
+    /// Literal `TextId` values accepted for that column.
+    pub literals: Box<[TextId]>,
+}
+
+/// Node-level witness domain instruction.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScreenDomain {
+    /// All nodes in the file's syntax tree.
+    Any,
+    /// Empty node set.
+    Empty,
+    /// All nodes that have a parent.
+    HasParent,
+    /// Nodes with a specific language kind code.
+    Kind(KindBits),
+    /// Nodes whose projected word matches a literal spelling resolved via `ScreenFile::find`.
+    Text(crate::screen::concepts::patterns::types::PatternText),
+    /// Nodes whose projected word satisfies a compiled pattern.
+    TextMatching {
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
+        /// Whether the pattern must match.
+        polarity: Polarity,
+    },
+    /// Nodes appearing as keys in a filled fact relation, optionally filtered by column literals.
+    Fact {
+        /// Fact slot in `WitnessProgram`.
+        slot: FactSlot,
+        /// Optional column literal filter using the lazy value-to-position index.
+        filter: Option<FactColumnFilter>,
+    },
+    /// Nodes in a filled fact relation whose column satisfies a compiled pattern.
+    FactMatching {
+        /// Fact slot in `WitnessProgram`.
+        slot: FactSlot,
+        /// Column tested against the pattern.
+        column: ColumnNumber,
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
+        /// Whether the pattern must match.
+        polarity: Polarity,
+    },
+    /// Intersection of two node domains.
+    Both {
+        /// Left operand.
+        left: DomainId,
+        /// Right operand.
+        right: DomainId,
+    },
+    /// Union of two node domains.
+    Either {
+        /// Left operand.
+        left: DomainId,
+        /// Right operand.
+        right: DomainId,
+    },
+    /// Direct parents of nodes in the inner domain.
+    Parents(DomainId),
+    /// Direct children of nodes in the inner domain.
+    Children(DomainId),
+}
+
+/// File-level witness need instruction.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScreenNeed {
+    /// Always satisfied.
+    Any,
+    /// Never satisfied.
+    Empty,
+    /// Satisfied when the referenced node domain is non-empty.
+    Some(DomainId),
+    /// Conjunction of two needs.
+    Both {
+        /// Left operand.
+        left: NeedId,
+        /// Right operand.
+        right: NeedId,
+    },
+    /// Disjunction of two needs.
+    Either {
+        /// Left operand.
+        left: NeedId,
+        /// Right operand.
+        right: NeedId,
+    },
+    /// Grouped multi-term associative conjunction or disjunction ordered by cost.
+    Terms {
+        /// Whether all terms or any term must hold.
+        kind: ConjunctionKind,
+        /// Ordered child needs.
+        terms: Box<[NeedId]>,
+    },
+    /// File path matches a compiled pattern.
+    PathMatches {
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
+        /// Whether the pattern must match.
+        polarity: Polarity,
+    },
+    /// At least one syntax word in the file matches a compiled pattern.
+    SyntaxMatches {
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
+        /// Whether the pattern must match.
+        polarity: Polarity,
+    },
+    /// Filled fact relation has at least one row.
+    RowExists(FactSlot),
+    /// At least one row in a filled fact relation's word column satisfies a compiled pattern.
+    FactColumnMatches {
+        /// Fact slot in `WitnessProgram`.
+        slot: FactSlot,
+        /// Column ordinal scanned via `any_word` or lent reader.
+        column: ColumnNumber,
+        /// Pattern slot in `WitnessProgram`.
+        pattern: PatternSlot,
+        /// Whether the pattern must match.
+        polarity: Polarity,
+    },
+    /// Sentinel recording a pattern slot whose bind validity is resolved during compaction.
+    InvalidPattern(PatternSlot),
+}
+
+/// Metadata for one filled relation referenced by a [`WitnessProgram`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WitnessFact {
+    /// Catalog relation identity.
+    pub relation: Relation,
+    /// Cost family assigned to this relation.
+    pub family: WitnessFamily,
+    /// Optional node-key column ordinal when this relation maps rows to tree positions.
+    pub key_column: Option<ColumnNumber>,
+    /// Whether the target language fills this relation.
+    pub available: FactAvailability,
+    /// Whether the relation can be absent for a file.
+    pub absent: Presence,
+    /// Whether this relation can back exact node certificates.
+    pub exact: ExactEligibility,
+}
+
+/// Compiled lazy neighbor check replacing eager parent/child bitset materialization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WitnessEdge {
+    /// Candidate node set to test.
+    pub candidates: DomainId,
+    /// Neighbor target node set.
+    pub targets: DomainId,
+    /// Direction of edge traversal.
+    pub direction: StepDirection,
+    /// Direct walk mode.
+    pub reach: ReachMode,
+}
+
+/// Certified exact-output proof attached to a witness root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RootCertificate {
+    /// Root index in `WitnessProgramState::roots`.
+    pub root: RootIndex,
+    /// Domain producing the exact set of anchor nodes.
+    pub nodes: DomainId,
+    /// Optional exclusion guard that must fail for the certificate to hold.
+    pub guard: NeedId,
+    /// Fact slots that must be complete for the certificate to hold.
+    pub facts: Box<[FactSlot]>,
+    /// Location columns emitted by this certified output.
+    pub columns: Box<[LocationColumn]>,
+}
+
+/// Single-origin domain root tracked for a cut binding's crossing input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CrossingDomainRoot {
+    /// Crossing input ordinal within the rule's frontier.
+    pub input: InputNumber,
+    /// Witness root index whose emptiness proves this origin domain is dead.
+    pub root: RootIndex,
+}
+
+/// Prepared witness roots and metadata for one admitted binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BindingWitnessPlan {
+    /// Owning rule ordinal.
+    pub rule: RuleOrdinal,
+    /// Witness root indices checked for this binding.
+    pub roots: Box<[RootIndex]>,
+    /// Number of frontier crossings for a cut rule.
+    pub crossing_count: Count,
+    /// Single-origin domain roots for cut crossings.
+    pub domain_roots: Box<[CrossingDomainRoot]>,
+    /// Filled relations read by this binding.
+    pub filled_reads: Box<[Relation]>,
+    /// Whether this binding reads declared or hosted relations.
+    pub has_late_reads: Presence,
+}
+
+/// Private backing storage for [`WitnessProgram`].
+#[derive(Clone, Debug)]
+pub(crate) struct WitnessProgramState {
+    /// Node-level witness domains indexed by [`DomainId`].
+    pub domains: Vec<ScreenDomain>,
+    /// File-level witness needs indexed by [`NeedId`].
+    pub needs: Vec<ScreenNeed>,
+    /// Filled relation metadata indexed by [`FactSlot`].
+    pub facts: Vec<WitnessFact>,
+    /// Compiled patterns indexed by [`PatternSlot`].
+    pub patterns: Vec<CompiledPattern>,
+    /// Prepared root need for each registered target, indexed by [`RootIndex`].
+    pub roots: Vec<NeedId>,
+    /// Certified exact outputs sorted by [`RootIndex`].
+    pub exact: Vec<RootCertificate>,
+    /// Optional lazy neighbor edge per [`DomainId`].
+    pub edges: Vec<Option<WitnessEdge>>,
+    /// Whether each [`DomainId`] depends solely on syntax.
+    pub syntax_only: Vec<SyntaxOnlyFlag>,
+    /// Per-binding root plans keyed by [`BindingNumber`].
+    pub by_binding: FxHashMap<BindingNumber, BindingWitnessPlan>,
+    /// Scope tag identifying this compiled program in the worker's 4096-slot cache.
+    pub scope_tag: Count,
+}
+
+/// A compiled witness program; opaque, so its layout stays private.
+#[derive(Clone, Debug)]
+pub struct WitnessProgram(WitnessProgramState);
+
+/// Combined domain and need returned by evaluating a step's `Gate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GateWitness {
+    /// Combined node domain.
+    pub domain: DomainId,
+    /// Combined file need.
+    pub need: NeedId,
+}
+
+/// Reduced offer metadata for one catalog relation during compilation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TargetOffer {
+    /// Whether the language fills this relation.
+    pub available: FactAvailability,
+    /// Whether macro expansions are included.
+    pub expands: ryo_relations::Expansions,
+    /// Whether the relation can be absent from a file.
+    pub absent: Presence,
+}
+
+impl From<WitnessProgramState> for WitnessProgram {
+    fn from(value: WitnessProgramState) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<WitnessProgramState> for WitnessProgram {
+    fn as_ref(&self) -> &WitnessProgramState {
+        &self.0
+    }
+}
+
+impl AsMut<WitnessProgramState> for WitnessProgram {
+    fn as_mut(&mut self) -> &mut WitnessProgramState {
+        &mut self.0
+    }
+}

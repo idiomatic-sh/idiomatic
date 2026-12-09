@@ -1,0 +1,354 @@
+//! Reachability compaction, associative need grouping, and lazy neighbor edge extraction.
+
+use super::schema::{compile_lazy_edges, compute_syntax_only};
+use crate::screen::concepts::compile::types::{
+    ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId,
+    ScreenDomain, ScreenNeed, WitnessProgramState,
+};
+use crate::screen::concepts::patterns::service::pattern_validity;
+use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
+use ryo_table::Count;
+
+/// Sentinel count marking an instruction not yet copied during compaction.
+const UNSEEN_INDEX: usize = usize::MAX;
+
+/// Compaction map remapping old instruction indices to compact surviving indices.
+struct CompactArena<T> {
+    /// Original instruction vector consumed in place.
+    old: Vec<T>,
+    /// Remapped destination index per old index, or `Count::from(UNSEEN_INDEX)`.
+    remap: Vec<Count>,
+    /// Surviving compacted instructions.
+    kept: Vec<T>,
+}
+
+impl<T> CompactArena<T> {
+    /// Initializes a compaction arena over `old`.
+    fn new(old: Vec<T>) -> Self {
+        let len = old.len();
+        Self {
+            old,
+            remap: vec![Count::from(UNSEEN_INDEX); len],
+            kept: Vec::new(),
+        }
+    }
+
+    /// Appends `value` as the compacted representation of `old_idx` and returns its new index.
+    fn keep(&mut self, old_idx: Count, value: T) -> Count {
+        let next_idx = Count::from(self.kept.len());
+        if let Some(slot) = self.remap.get_mut(usize::from(old_idx)) {
+            *slot = next_idx;
+        }
+        self.kept.push(value);
+        next_idx
+    }
+}
+
+/// Reachability compactor preserving canonical `ANY`/`EMPTY` slots and algebraic identities.
+struct ReachableCompactor<'a> {
+    /// Compiled patterns checked when resolving `InvalidPattern`.
+    patterns: &'a [CompiledPattern],
+    /// Node domain compaction arena.
+    domains: CompactArena<ScreenDomain>,
+    /// File need compaction arena.
+    needs: CompactArena<ScreenNeed>,
+    /// Deduplication map from compacted `DomainId` to compacted `NeedId` for `Need::Some`.
+    some_by_domain: Vec<Count>,
+    /// Original `NeedId` index for each kept compacted need.
+    need_origins: Vec<Count>,
+}
+
+impl ReachableCompactor<'_> {
+    /// Compacts one file need and returns its new [`NeedId`].
+    fn compact_need(&mut self, old: NeedId) -> NeedId {
+        if let Some(&mapped) = self.needs.remap.get(old.0)
+            && usize::from(mapped) != UNSEEN_INDEX
+        {
+            return NeedId(usize::from(mapped));
+        }
+        let Some(slot_ref) = self.needs.old.get_mut(old.0) else {
+            return NEED_ANY;
+        };
+        let mut value = core::mem::replace(slot_ref, ScreenNeed::Any);
+        match &mut value {
+            ScreenNeed::InvalidPattern(pat_slot) => {
+                let valid = self
+                    .patterns
+                    .get(pat_slot.0)
+                    .is_some_and(|pat| pattern_validity(pat) == PatternValidity::Valid);
+                let resolved = if valid { NEED_EMPTY } else { NEED_ANY };
+                if let Some(entry) = self.needs.remap.get_mut(old.0) {
+                    *entry = Count::from(resolved.0);
+                }
+                return resolved;
+            }
+            ScreenNeed::Some(domain) => *domain = self.compact_domain(*domain),
+            ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right } => {
+                *left = self.compact_need(*left);
+                *right = self.compact_need(*right);
+            }
+            ScreenNeed::Terms { terms, .. } => {
+                for item in terms.iter_mut() {
+                    *item = self.compact_need(*item);
+                }
+            }
+            ScreenNeed::Any
+            | ScreenNeed::Empty
+            | ScreenNeed::PathMatches { .. }
+            | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::RowExists(_)
+            | ScreenNeed::FactColumnMatches { .. } => {}
+        }
+        if let Some(mapped) = self.simplify_need(old, &value) {
+            if let Some(entry) = self.needs.remap.get_mut(old.0) {
+                *entry = Count::from(mapped.0);
+            }
+            return mapped;
+        }
+        self.need_origins.push(Count::from(old.0));
+        NeedId(usize::from(self.needs.keep(Count::from(old.0), value)))
+    }
+
+    /// Applies algebraic identities to avoid storing redundant file needs.
+    fn simplify_need(&mut self, old: NeedId, value: &ScreenNeed) -> Option<NeedId> {
+        match *value {
+            ScreenNeed::Any if old != NEED_ANY => Some(NEED_ANY),
+            ScreenNeed::Empty if old != NEED_EMPTY => Some(NEED_EMPTY),
+            ScreenNeed::Some(domain) if domain == DOMAIN_ANY => Some(NEED_ANY),
+            ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => Some(NEED_EMPTY),
+            ScreenNeed::Some(domain) => {
+                if self.some_by_domain.len() <= domain.0 {
+                    self.some_by_domain
+                        .resize(domain.0 + 1_usize, Count::from(UNSEEN_INDEX));
+                }
+                if let Some(entry) = self.some_by_domain.get_mut(domain.0) {
+                    if usize::from(*entry) != UNSEEN_INDEX {
+                        return Some(NeedId(usize::from(*entry)));
+                    }
+                    *entry = Count::from(self.needs.kept.len());
+                }
+                None
+            }
+            ScreenNeed::Both { left, right } if left == NEED_EMPTY || right == NEED_EMPTY => {
+                Some(NEED_EMPTY)
+            }
+            ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => Some(right),
+            ScreenNeed::Both { left, right } if right == NEED_ANY => Some(left),
+            ScreenNeed::Either { left, right } if left == NEED_ANY || right == NEED_ANY => {
+                Some(NEED_ANY)
+            }
+            ScreenNeed::Either { left, right } if left == NEED_EMPTY || left == right => {
+                Some(right)
+            }
+            ScreenNeed::Either { left, right } if right == NEED_EMPTY => Some(left),
+            ScreenNeed::Any
+            | ScreenNeed::Empty
+            | ScreenNeed::Both { .. }
+            | ScreenNeed::Either { .. }
+            | ScreenNeed::Terms { .. }
+            | ScreenNeed::PathMatches { .. }
+            | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::RowExists(_)
+            | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::InvalidPattern(_) => None,
+        }
+    }
+
+    /// Compacts one node domain and returns its new [`DomainId`].
+    fn compact_domain(&mut self, old: DomainId) -> DomainId {
+        if let Some(&mapped) = self.domains.remap.get(old.0)
+            && usize::from(mapped) != UNSEEN_INDEX
+        {
+            return DomainId(usize::from(mapped));
+        }
+        let Some(slot_ref) = self.domains.old.get_mut(old.0) else {
+            return DOMAIN_ANY;
+        };
+        let mut value = core::mem::replace(slot_ref, ScreenDomain::Any);
+        match &mut value {
+            ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
+                *left = self.compact_domain(*left);
+                *right = self.compact_domain(*right);
+            }
+            ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => {
+                *inner = self.compact_domain(*inner);
+            }
+            ScreenDomain::Any
+            | ScreenDomain::Empty
+            | ScreenDomain::HasParent
+            | ScreenDomain::Kind(_)
+            | ScreenDomain::Text(_)
+            | ScreenDomain::TextMatching { .. }
+            | ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. } => {}
+        }
+        let alias = match value {
+            ScreenDomain::Any if old != DOMAIN_ANY => Some(DOMAIN_ANY),
+            ScreenDomain::Empty if old != DOMAIN_EMPTY => Some(DOMAIN_EMPTY),
+            ScreenDomain::Both { left, right } if left == DOMAIN_EMPTY || right == DOMAIN_EMPTY => {
+                Some(DOMAIN_EMPTY)
+            }
+            ScreenDomain::Both { left, right } if left == DOMAIN_ANY || left == right => {
+                Some(right)
+            }
+            ScreenDomain::Both { left, right } if right == DOMAIN_ANY => Some(left),
+            ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
+                Some(right)
+            }
+            ScreenDomain::Either { left, right } if right == DOMAIN_EMPTY => Some(left),
+            ScreenDomain::Any
+            | ScreenDomain::Empty
+            | ScreenDomain::HasParent
+            | ScreenDomain::Kind(_)
+            | ScreenDomain::Text(_)
+            | ScreenDomain::TextMatching { .. }
+            | ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::Both { .. }
+            | ScreenDomain::Either { .. }
+            | ScreenDomain::Parents(_)
+            | ScreenDomain::Children(_) => None,
+        };
+        if let Some(mapped) = alias {
+            if let Some(entry) = self.domains.remap.get_mut(old.0) {
+                *entry = Count::from(mapped.0);
+            }
+            return mapped;
+        }
+        DomainId(usize::from(self.domains.keep(Count::from(old.0), value)))
+    }
+}
+
+/// Folds single-use associative `Both` and `Either` chains into ordered short-circuit `Terms`.
+fn group_associative_needs(state: &mut WitnessProgramState, costs: &[Count]) {
+    let mut readers = vec![0_u32; state.needs.len()];
+    let mut bump = |id: NeedId| {
+        if let Some(cnt) = readers.get_mut(id.0) {
+            *cnt = cnt.saturating_add(1_u32);
+        }
+    };
+    for need in &state.needs {
+        if let ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right } = *need {
+            bump(left);
+            bump(right);
+        }
+    }
+    for &root in &state.roots {
+        bump(root);
+    }
+    for cert in &state.exact {
+        bump(cert.guard);
+    }
+    let mut work = Vec::new();
+    let mut flat = Vec::new();
+    for root_idx in (0_usize..state.needs.len()).rev() {
+        let Some(current) = state.needs.get(root_idx) else {
+            continue;
+        };
+        let (kind, left, right) = match *current {
+            ScreenNeed::Both { left, right } => (ConjunctionKind::All, left, right),
+            ScreenNeed::Either { left, right } => (ConjunctionKind::Any, left, right),
+            ScreenNeed::Any
+            | ScreenNeed::Empty
+            | ScreenNeed::Some(_)
+            | ScreenNeed::Terms { .. }
+            | ScreenNeed::PathMatches { .. }
+            | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::RowExists(_)
+            | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::InvalidPattern(_) => continue,
+        };
+        work.extend([right, left]);
+        while let Some(item) = work.pop() {
+            let same = readers.get(item.0).copied() == Some(1_u32)
+                && state.needs.get(item.0).is_some_and(|node| {
+                    matches!(
+                        (node, kind),
+                        (ScreenNeed::Both { .. }, ConjunctionKind::All)
+                            | (ScreenNeed::Either { .. }, ConjunctionKind::Any)
+                    )
+                });
+            if same
+                && let Some(slot) = state.needs.get_mut(item.0)
+                && let ScreenNeed::Both {
+                    left: cl,
+                    right: cr,
+                }
+                | ScreenNeed::Either {
+                    left: cl,
+                    right: cr,
+                } = core::mem::replace(slot, ScreenNeed::Any)
+            {
+                work.extend([cr, cl]);
+            } else {
+                flat.push(item);
+            }
+        }
+        if flat.len() > 2_usize {
+            flat.sort_unstable_by_key(|item| {
+                (
+                    costs.get(item.0).copied().map_or(0_usize, usize::from),
+                    item.0,
+                )
+            });
+            flat.dedup();
+            if let Some(slot) = state.needs.get_mut(root_idx) {
+                *slot = ScreenNeed::Terms {
+                    kind,
+                    terms: flat.clone().into_boxed_slice(),
+                };
+            }
+        }
+        flat.clear();
+    }
+}
+
+/// Compacts reachable instructions, folds associative terms, and extracts lazy neighbor edges.
+pub(crate) fn compact_and_optimize(state: &mut WitnessProgramState, need_costs: &[Count]) {
+    let old_domains = core::mem::take(&mut state.domains);
+    let old_needs = core::mem::take(&mut state.needs);
+    let mut compactor = ReachableCompactor {
+        patterns: &state.patterns,
+        domains: CompactArena::new(old_domains),
+        needs: CompactArena::new(old_needs),
+        some_by_domain: Vec::new(),
+        need_origins: Vec::new(),
+    };
+    let _any_d = compactor
+        .domains
+        .keep(Count::from(DOMAIN_ANY.0), ScreenDomain::Any);
+    let _empty_d = compactor
+        .domains
+        .keep(Count::from(DOMAIN_EMPTY.0), ScreenDomain::Empty);
+    let _any_n = compactor
+        .needs
+        .keep(Count::from(NEED_ANY.0), ScreenNeed::Any);
+    compactor.need_origins.push(Count::from(NEED_ANY.0));
+    let _empty_n = compactor
+        .needs
+        .keep(Count::from(NEED_EMPTY.0), ScreenNeed::Empty);
+    compactor.need_origins.push(Count::from(NEED_EMPTY.0));
+
+    for cert in &mut state.exact {
+        cert.nodes = compactor.compact_domain(cert.nodes);
+        cert.guard = compactor.compact_need(cert.guard);
+    }
+    for root in &mut state.roots {
+        *root = compactor.compact_need(*root);
+    }
+    let compact_costs: Vec<Count> = compactor
+        .need_origins
+        .iter()
+        .map(|&orig| {
+            need_costs
+                .get(usize::from(orig))
+                .copied()
+                .unwrap_or(Count::from(0_usize))
+        })
+        .collect();
+    state.domains = compactor.domains.kept;
+    state.needs = compactor.needs.kept;
+    group_associative_needs(state, &compact_costs);
+    state.edges = compile_lazy_edges(&state.domains);
+    state.syntax_only = compute_syntax_only(&state.domains);
+}

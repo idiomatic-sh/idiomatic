@@ -1,0 +1,37 @@
+//! Tests for witness algebra types and constants.
+
+use super::types::{
+    DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, Polarity, ScreenDomain,
+    ScreenNeed,
+};
+
+#[test]
+fn canonical_domain_and_need_indices_are_distinct() {
+    assert_eq!(
+        DOMAIN_ANY,
+        DomainId(0_usize),
+        "DOMAIN_ANY must occupy slot 0"
+    );
+    assert_eq!(
+        DOMAIN_EMPTY,
+        DomainId(1_usize),
+        "DOMAIN_EMPTY must occupy slot 1"
+    );
+    assert_eq!(NEED_ANY, NeedId(0_usize), "NEED_ANY must occupy slot 0");
+    assert_eq!(NEED_EMPTY, NeedId(1_usize), "NEED_EMPTY must occupy slot 1");
+    assert_ne!(
+        ScreenDomain::Any,
+        ScreenDomain::Empty,
+        "Any and Empty domains must differ"
+    );
+    assert_ne!(
+        ScreenNeed::Any,
+        ScreenNeed::Empty,
+        "Any and Empty needs must differ"
+    );
+    assert_eq!(
+        Polarity::Positive,
+        Polarity::Positive,
+        "positive polarity must equal itself"
+    );
+}
