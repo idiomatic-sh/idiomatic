@@ -1,3 +1,5 @@
+// ignore: idiomatic.arch/file-length - Cohesive owner preparation and worker opening service combining FileVisitService::share, FileVisitService::open_core, ScanScratch lifecycle, WorkerLocator helpers, and file demand resolution.
+
 //! Owner call preparation (`FileVisitService::share`), worker opening
 //! (`FileVisitService::open_core`), worker scratch lifecycle, locator helpers, and demand resolution.
 
@@ -27,10 +29,10 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Coverage, FileRelation, FillCompleteness};
-use ryo_operators::{BoundSource, OperatorCall, PlanNodeId, RuleOrdinal, TextCarriage};
+use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, TextCarriage};
 use ryo_plan::{BindingNumber, RuleCut, WorkerRule};
-use ryo_programs::{Bind, BindLanguage, BindRequest, TreeNeed};
-use ryo_relations::{Catalog, Expansions, Relation, Terms};
+use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
+use ryo_relations::{Catalog, Expansions, NameRef, Relation, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{ByteSpan, CellWord, Count, ReservedWords, StoreFactory, Tables, WorkerShare};
 use ryo_tree::{FileTree, KindBits, Line, LineColumn, Locate, Place, PlaceBytes, Presence};
@@ -335,7 +337,7 @@ where
             },
             &mut dict,
         );
-        Self::populate_walk_input_relations(&bound, places, &place_to_binding, &mut vocab.walk);
+        self.populate_walk_input_relations(&bound, places, &place_to_binding, &mut vocab.walk);
 
         let screens = self.prepare_screens.prepare_screens(
             load.programs,
@@ -395,16 +397,41 @@ where
     /// Records catalog `Relation` identity per `RelationInput` so tree-supplied `InputSource::Absent`
     /// inputs resolve their exact effective node extent under `expansions_included`.
     fn populate_walk_input_relations(
+        &self,
         bound: &ryo_programs::BoundPrograms,
         places: &[BindingPlace],
         place_to_binding: &FxHashMap<BindingPlace, BindingNumber>,
         walk: &mut LanguageWalkSnapshot,
     ) {
         let bound_plan = ryo_programs::bound_plan(bound);
-        if ryo_operators::prepare::service::demands(bound_plan).is_empty() {
+        let demands = ryo_operators::prepare::service::demands(bound_plan);
+        if demands.is_empty() {
             return;
         }
-        let mut stack: Vec<PlanNodeId> = Vec::new();
+        let mut non_absent_rels: FxHashSet<Relation> = FxHashSet::default();
+        let mut absent_inputs: Vec<RelationInput> = Vec::new();
+        for demand in demands {
+            match ryo_programs::input(bound, demand.input) {
+                InputSource::Absent => absent_inputs.push(demand.input),
+                InputSource::Filled(rel) => {
+                    let _ins = non_absent_rels.insert(rel);
+                }
+                InputSource::Project(name) => {
+                    if let RelationLookup::Found(rel) =
+                        self.catalog.relation_named(NameRef::from(name.as_ref()))
+                    {
+                        let _ins = non_absent_rels.insert(rel);
+                    }
+                }
+                InputSource::Named(_) | InputSource::Hosted(_) => {}
+            }
+        }
+        if absent_inputs.is_empty() {
+            return;
+        }
+        let mut seen_absent_rels: FxHashSet<Relation> = FxHashSet::default();
+        let mut absent_rels: Vec<Relation> = Vec::with_capacity(absent_inputs.len());
+        let mut pending: Vec<PlanNodeId> = Vec::new();
         let mut visited: FxHashSet<PlanNodeId> = FxHashSet::default();
         for &place in places {
             let Some(&binding_num) = place_to_binding.get(&place) else {
@@ -413,36 +440,30 @@ where
             if ryo_programs::reads(bound, binding_num).is_err() {
                 continue;
             }
-            let emit_node = ryo_programs::bound_emit(bound, binding_num).node;
-            if visited.insert(emit_node) {
-                stack.push(emit_node);
-            }
-            if let RuleCut::Split(split) = ryo_programs::bound_cut(bound, binding_num) {
-                for crossing in &split.crossing {
-                    let node = ryo_programs::node(bound, binding_num, crossing.step);
-                    if visited.insert(node) {
-                        stack.push(node);
+            visited.clear();
+            pending.push(ryo_programs::bound_emit(bound, binding_num).node);
+            while let Some(node_id) = pending.pop() {
+                if !visited.insert(node_id) {
+                    continue;
+                }
+                for source in ryo_operators::prepare::service::sources(bound_plan, node_id) {
+                    match source {
+                        BoundSource::Node(prior) => pending.push(*prior),
+                        BoundSource::Tree { relation, .. }
+                        | BoundSource::Catalog { relation, .. } => {
+                            if !non_absent_rels.contains(relation)
+                                && seen_absent_rels.insert(*relation)
+                            {
+                                absent_rels.push(*relation);
+                            }
+                        }
+                        BoundSource::Other => {}
                     }
                 }
             }
         }
-        while let Some(node_id) = stack.pop() {
-            if let OperatorCall::Base(rel_input) =
-                ryo_operators::prepare::service::call(bound_plan, node_id)
-            {
-                for source in ryo_operators::prepare::service::sources(bound_plan, node_id) {
-                    if let BoundSource::Tree { relation, .. }
-                    | BoundSource::Catalog { relation, .. } = source
-                    {
-                        let _prev = walk.input_relations.insert(*rel_input, *relation);
-                    }
-                }
-            }
-            for &child in ryo_operators::prepare::service::inputs(bound_plan, node_id) {
-                if visited.insert(child) {
-                    stack.push(child);
-                }
-            }
+        for (rel_input, relation) in absent_inputs.into_iter().zip(absent_rels) {
+            let _prev = walk.input_relations.insert(rel_input, relation);
         }
     }
 

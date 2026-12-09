@@ -125,26 +125,29 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<Pass, Runner, Op, Sym, I> {
+pub(crate) struct FileLendService<Pass, Runner, Op, Sym, L, I> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Runner, Op, I>,
+    eval: EvaluationService<Pass, Runner, Op, L, I>,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Pass, Runner, Op, Sym, I> core::fmt::Debug for FileLendService<Pass, Runner, Op, Sym, I> {
+impl<Pass, Runner, Op, Sym, L, I> core::fmt::Debug
+    for FileLendService<Pass, Runner, Op, Sym, L, I>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Runner, Op, Sym, I> FileLendService<Pass, Runner, Op, Sym, I>
+impl<Pass, Runner, Op, Sym, L, I> FileLendService<Pass, Runner, Op, Sym, L, I>
 where
     Op: OperatorCatalog,
     Sym: SymbolTable,
+    L: Locate,
     I: Instruments,
 {
     /// Constructs a [`FileLendService`] owning `pass`, `runner`, `operators`, `symbols`, and `instruments`.
@@ -184,7 +187,7 @@ where
     }
 
     /// Evaluates one file on the no-lend path (unclaimed, unavailable, or inactive language).
-    pub(crate) fn evaluate_no_lend<S, L, H, P, O>(
+    pub(crate) fn evaluate_no_lend<S, H, P, O>(
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
@@ -194,26 +197,24 @@ where
     ) -> ScanResult
     where
         S: Tables,
-        L: Locate,
         P: ProjectTables,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P>,
         Runner: Run<S>,
     {
-        self.eval.evaluate_file_body::<S, L, H, P, O, NoFactSource>(
+        self.eval.evaluate_file_body::<S, H, P, O, NoFactSource>(
             file, demand, None, scratch, findings, sink,
         )
     }
 
     /// Drives one claimed [`WorkerFile`] through the worker's retained [`TypedReader`].
-    pub(crate) fn visit_with_reader<S, L, H, P, O, R>(
+    pub(crate) fn visit_with_reader<S, H, P, O, R>(
         &self,
         worker_file: WorkerFile<'_, '_, S, L, H, P, O>,
         reader: &mut R,
     ) -> ScanResult
     where
         S: Tables,
-        L: Locate,
         H: HostTables,
         P: ProjectTables,
         O: FileProject,

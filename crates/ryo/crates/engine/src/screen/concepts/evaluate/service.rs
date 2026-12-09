@@ -8,12 +8,13 @@ use super::constants::{
 use super::interface::WitnessRun;
 use super::types::{
     BitHit, BitWord, DistinctWordScan, DomainMemoAnswer, DomainPrecision, FactSlotStatus,
-    LazyFactIndex, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag, ScopeTag, SlotVerdict,
+    LazyFactIndex, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag, SlotVerdict,
     TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
-    NeedId, ReachMode, ScreenDomain, ScreenNeed, StepDirection, WitnessEdge, WitnessProgram,
+    NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, WitnessEdge,
+    WitnessProgram,
 };
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::PatternMatch;

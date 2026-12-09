@@ -28,7 +28,7 @@ crates/ryo/crates/engine/
 │   │   ├── constants.rs                      # execute.* PointName, CountName, OutcomeName, diagnostic literals
 │   │   ├── errors.rs                         # ScanError, FileRefusal, ProviderFault, BindingRefusal, PartialCause, ProjectRefusal
 │   │   ├── interface.rs                      # Scan, ScanWorkers, WorkerState, CrossFileSink
-│   │   ├── service.rs                        # ScanEnv, ScanParts, ScanService, WorkerFile::visit_with
+│   │   ├── service.rs                        # ScanEnv, ScanParts, ScanService
 │   │   ├── types.rs                          # ScanInputs, ScanFile, ScanBinding, FileRead, FileBytes, ...
 │   │   └── concepts/                         # answers, completeness, crossing_origins, evaluation*, fact_access,
 │   │                                         # file_inputs, file_lend, file_relations, file_visit, outcomes,
@@ -182,7 +182,7 @@ pub trait CrossFile: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 - **Screen ports**: `ScreenFile` (in-place file read handle with static `type Tree: TreeRead` and `type Reader<'r>: TableColumns + Copy`), `Clauses` (contents pass strategy), `Price` (witness test family cost ordering via `WitnessProgram::arrange_by`), `WitnessRun` (checks pass strategy).
-- **Scan ports**: `CrossFileSink<S>` (`carry`, `frontier`, `notes`, `manifest`; implemented in-crate by `FileHandover<'h, S>`), `HostTables` (static generic host table supplier), `ProjectTables` (`reads_in_visit`, `witness`, `file_tables(FileTablesRequest<'_, O, W>)`; implemented in-crate by `ProjectPopulation<K, I, Sym>`), `FactAccess` (blanket-implemented for every `FactSource` plus zero-sized `NoFactSource` for unclaimed files), `WholeFileOpeners` / `WholeFileWorker` (static typed per-language reader dispatch via `WorkerFile::visit_with`), `ScreeningPass<S, L, H, P>` (two-pass file screening orchestrator).
+- **Scan ports**: `CrossFileSink<S>` (`carry`, `frontier`, `notes`, `manifest`; implemented in-crate by `FileHandover<'h, S>`), `HostTables` (static generic host table supplier), `ProjectTables` (`reads_in_visit`, `witness`, `file_tables(FileTablesRequest<'_, O, W>)`; implemented in-crate by `ProjectPopulation<K, I, Sym>`), `FactAccess` (blanket-implemented for every `FactSource` plus zero-sized `NoFactSource` for unclaimed files), `WholeFileOpeners` / `WholeFileWorker` (static typed per-language reader dispatch via `Scan::visit_file`), `ScreeningPass<S, L, H, P>` (two-pass file screening orchestrator).
 - **Cross-file ports**: `RuleBudget` (`check(RuleOrdinal) -> Result<BudgetCheck, ToolMessage>`), `MissingContribution` (`missing_contribution(&RootPath, &FilePath) -> ToolMessage`, replacing direct corpus access), `CrossFileSpread<S>` (`spread(CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>`, replacing direct scheduler access).
 - **Completeness service**: `CompletenessService<R, Op>::restrict_uncertain` restricts uncertain partitions of any incomplete `Programs::bases` node before running/publishing in both `scan` and `cross_file`.
 

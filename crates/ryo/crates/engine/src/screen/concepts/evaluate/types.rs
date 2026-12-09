@@ -1,7 +1,7 @@
 //! Per-worker witness evaluation state, bitsets, 4096-slot tagged cache, and lazy indexes.
 
 use super::constants::UNSUPPORTED_SCOPE;
-use crate::screen::concepts::compile::types::FactSlot;
+use crate::screen::concepts::compile::types::{FactSlot, ScopeTag};
 use rustc_hash::FxHashMap;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count, Position};
@@ -25,10 +25,6 @@ pub(crate) enum BitHit {
     /// Bit is clear.
     Absent,
 }
-
-/// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ScopeTag(pub u64);
 
 /// Predicate identifier tagging a worker cache slot for one compiled pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

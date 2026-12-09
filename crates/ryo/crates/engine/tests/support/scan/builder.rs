@@ -6,8 +6,9 @@ use crate::screen_fixture::{RecordedScreenEnv, screen_service};
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
     FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
-    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanResult, ScanService, ScreeningPassEnv,
-    ScreeningPassService, WholeFileOpeners, WholeFileWorker, WitnessAvailability, WorkerFile,
+    RuleAnswer, Scan as _, ScanBinding, ScanEnv, ScanParts, ScanResult, ScanService,
+    ScreeningPassEnv, ScreeningPassService, WholeFileOpeners, WholeFileWorker, WitnessAvailability,
+    WorkerFile,
 };
 use crate::walk_fixture::DemoWalk;
 use instrumentation::{Instruments, Off};
@@ -82,7 +83,7 @@ impl ProjectTables for DemoProjectTables {
     }
 }
 
-/// Concrete worker driving `NumberedWalk<DemoWalk, Off>::open_typed()` through `WorkerFile::visit_with`.
+/// Concrete worker driving `NumberedWalk<DemoWalk, Off>::open_typed()` through `Scan::visit_file`.
 pub(crate) struct DemoWorker<'s, I, C = NoCount>
 where
     I: Instruments + Clone + 'static,
@@ -106,7 +107,7 @@ where
         O: FileProject,
     {
         let mut reader = self.walk.open_typed();
-        file.visit_with(self.scan, &mut reader)
+        self.scan.visit_file(file, &mut reader)
     }
 }
 

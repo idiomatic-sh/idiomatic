@@ -14,7 +14,7 @@ use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, Sh
 use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
-use crate::cross_file::concepts::readiness::service::{ReadinessService, locate_emit_candidates};
+use crate::cross_file::concepts::readiness::service::ReadinessService;
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
 };
@@ -590,13 +590,12 @@ where
             NodeTable::Absent | NodeTable::Empty => (Vec::new(), 0_usize, None),
             NodeTable::Materialized(tbl) => {
                 let loc_start = self.instruments.enter(CrossFilePoint::Locate.into());
-                let located = locate_emit_candidates(
+                let located = locate_cache.locate_emit_candidates(
                     buffers,
                     &tbl,
                     shape,
                     req.emit,
                     req.file_bytes,
-                    locate_cache,
                 );
                 let rows_len = located.as_ref().map_or(0_usize, Vec::len);
                 self.instruments.leave(

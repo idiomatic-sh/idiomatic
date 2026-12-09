@@ -2,10 +2,11 @@
 
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
+use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
-use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
+use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText, TypedReader};
 use ryo_operators::FileBuffers;
 use ryo_relations::FileId;
 use ryo_table::{TableError, Tables, WorkerShare};
@@ -24,6 +25,16 @@ pub trait Scan: ScanWorkers + Send + Sync {
     where
         X: CrossFileSink<Self::Store>,
         O: FileProject;
+
+    /// Drives one claimed file through the worker's retained `TypedReader`.
+    fn visit_file<O, R>(
+        &self,
+        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: TypedReader;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.

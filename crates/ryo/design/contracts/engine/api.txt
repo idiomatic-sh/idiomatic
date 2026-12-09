@@ -18,6 +18,7 @@ pub fn ryo_engine::screen::interface::Screen::checks<F>(&self, &ryo_engine::scre
 # ---- scan ----
 pub trait ryo_engine::scan::interface::Scan: ryo_engine::scan::interface::ScanWorkers + core::marker::Send + core::marker::Sync
 pub fn ryo_engine::scan::interface::Scan::scan<'s, X, O>(&'s self, ryo_engine::scan::types::ScanFile<'_, Self::Project, O>, &mut Self::Scratch<'s>, &mut ryo_engine::scan::concepts::outcomes::types::FileAnswers<Self::Store>, &mut X) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where X: ryo_engine::scan::interface::CrossFileSink<Self::Store>, O: ryo_language::connection::concepts::file_project::interface::FileProject
+pub fn ryo_engine::scan::interface::Scan::visit_file<O, R>(&self, ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>, &mut R) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where O: ryo_language::connection::concepts::file_project::interface::FileProject, R: ryo_language::connection::concepts::typed_reader::interface::TypedReader
 
 pub trait ryo_engine::scan::interface::ScanWorkers
 pub type ryo_engine::scan::interface::ScanWorkers::Locate: ryo_tree::locate::interface::Locate + core::clone::Clone + core::marker::Send + core::marker::Sync
@@ -424,7 +425,6 @@ pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailabilit
 
 pub struct ryo_engine::scan::concepts::file_lend::types::WorkerFile<'a, 's, S, L, H, P, O> where S: ryo_table::table::interface::Tables
 impl<S, L, H, P, O> core::fmt::Debug for ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, S, L, H, P, O> where S: ryo_table::table::interface::Tables  [hand-written]
-pub fn ryo_engine::scan::concepts::file_lend::types::WorkerFile::visit_with<E, R>(self, &ryo_engine::scan::service::ScanService<E>, &mut R) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where E: ryo_engine::scan::service::ScanEnv<Locate = L, Host = H, Project = P>, E::Stores: ryo_table::store_factory::interface::StoreFactory<Store = S>, L: ryo_tree::locate::interface::Locate, H: ryo_engine::scan::concepts::file_relations::interface::HostTables, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables, O: ryo_language::connection::concepts::file_project::interface::FileProject, R: ryo_language::connection::concepts::typed_reader::interface::TypedReader
 
 pub struct ryo_engine::scan::concepts::file_visit::types::FrozenScan<'p, H>
 impl<H> core::fmt::Debug for ryo_engine::scan::concepts::file_visit::types::FrozenScan<'_, H>  [hand-written]

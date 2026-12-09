@@ -523,7 +523,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             Ok(())
         };
         eval_svc
-            .evaluate_file_body::<_, _, _, _, _, NoFactSource>(
+            .evaluate_file_body::<_, _, _, _, NoFactSource>(
                 &file,
                 &FileDemand::default(),
                 None,
@@ -548,7 +548,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     file.project_tables = &fail_projects;
     file.project = ProjectNotes::Unwanted;
     let mut noop_sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
-    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, _, NoFactSource>(
+    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, NoFactSource>(
         &file,
         &FileDemand::default(),
         None,

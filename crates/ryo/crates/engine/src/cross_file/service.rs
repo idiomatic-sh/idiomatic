@@ -11,7 +11,7 @@ use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
-    ClosedPopulations, CollectedPopulation, ProjectPopulation, ProjectPopulationSlot,
+    ClosedPopulations, CollectedRequests, ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::ProjectCollectService;
 use super::concepts::project_collect::types::ClosedCollectRequest;
@@ -31,7 +31,7 @@ use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
-use ryo_table::{Count, PackTables, StoreFactory, StoredRead, WorkerShare};
+use ryo_table::{Count, PackTables, StoreFactory, StoredRead as _, WorkerShare};
 use ryo_tree::Locate;
 use std::sync::Arc;
 
@@ -169,21 +169,6 @@ where
         f.debug_struct(stringify!(CrossFileService))
             .finish_non_exhaustive()
     }
-}
-
-/// Collected closed project population slots, active handles, dependencies, and unread files.
-struct CollectedRequests<K>
-where
-    K: StoredRead + Send + Sync + 'static,
-{
-    /// Run-local handles keeping every population collected in this call alive across evictions.
-    active_populations: Vec<Arc<CollectedPopulation<K>>>,
-    /// Closed population resolution per request index.
-    pop_slots: Vec<ProjectPopulationSlot>,
-    /// Per-request consulted and observed dependency metadata.
-    dependencies: Vec<RequestDependencies>,
-    /// Per-request unread files encountered during closed population collection.
-    unread: Vec<RequestUnread>,
 }
 
 impl<E> CrossFileService<E>

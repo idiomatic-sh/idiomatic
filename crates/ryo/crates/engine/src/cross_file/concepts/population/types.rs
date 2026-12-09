@@ -1,7 +1,9 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
-use crate::cross_file::types::{PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot};
+use crate::cross_file::types::{
+    PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot, RequestDependencies, RequestUnread,
+};
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
 use core::fmt;
@@ -313,4 +315,19 @@ pub(crate) struct VisitDrainTarget<'a> {
     pub visit_rels: &'a [Relation],
     /// Destination fill indices parallel to `visit_rels`.
     pub visit_indices: &'a [Count],
+}
+
+/// Collected closed project population slots, active handles, dependencies, and unread files.
+pub(crate) struct CollectedRequests<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    /// Run-local handles keeping every population collected in this call alive across evictions.
+    pub active_populations: Vec<Arc<CollectedPopulation<K>>>,
+    /// Closed population resolution per request index.
+    pub pop_slots: Vec<ProjectPopulationSlot>,
+    /// Per-request consulted and observed dependency metadata.
+    pub dependencies: Vec<RequestDependencies>,
+    /// Per-request unread files encountered during closed population collection.
+    pub unread: Vec<RequestUnread>,
 }

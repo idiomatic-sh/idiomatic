@@ -1,7 +1,6 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::types::ScopeTag;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
 use crate::screen::concepts::patterns::types::CompiledPattern;
 use rustc_hash::FxHashMap;
@@ -11,6 +10,10 @@ use ryo_relations::Relation;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count};
 use ryo_tree::{KindBits, Presence};
+
+/// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ScopeTag(pub u64);
 
 /// Index of a node-domain instruction inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

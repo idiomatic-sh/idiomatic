@@ -383,8 +383,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         DescriptionService,
         ryo_operators::OperatorCatalogService::new(Off),
     );
-    let mut state =
-        CompileState::with_scope(crate::screen::concepts::evaluate::types::ScopeTag(1_u64));
+    let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
     let input = CompileInput {
         loaded: &programs,
         plan: &plan,

@@ -5,13 +5,13 @@ use super::types::{
     BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
     DOMAIN_EMPTY, DomainId, ExactEligibility, ExactRowState, FactAvailability, FactColumnFilter,
     FactSlot, GateWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity,
-    RootIndex, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    RootIndex, ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact,
+    WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::types::ScopeTag;
 use crate::screen::concepts::exact::service::{ExactAnalyzer, base_exact_row, build_certificate};
 use crate::screen::concepts::exact::types::ColumnProvenance;
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};

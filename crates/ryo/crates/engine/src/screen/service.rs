@@ -5,13 +5,13 @@ use super::concepts::clauses::service::{bind_clause_atoms, run_contents_pass_unm
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
-    CompileTarget, FactAvailability, TargetOffer, WitnessProgram,
+    CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::service::run_checks_pass_unmeasured;
-use super::concepts::evaluate::types::{BitWord, ScopeTag};
+use super::concepts::evaluate::types::BitWord;
 use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
@@ -24,7 +24,7 @@ use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{Catalog, Description, Relation};
-use ryo_symbols::Intern;
+use ryo_symbols::{Intern, TextCount};
 use ryo_table::{Count, Position};
 use ryo_tree::Presence;
 use std::collections::BTreeSet;
@@ -422,9 +422,10 @@ impl ScreenScratch {
 
     /// Clears cached pattern verdicts whose subject `TextId` lies at or above `base_count`,
     /// keeping allocated capacity and base-dictionary hits intact.
-    pub(crate) fn clear_ephemeral_words(&mut self, base_count: u64) {
+    pub(crate) fn clear_ephemeral_words(&mut self, base_count: TextCount) {
+        let limit = u64::from(base_count);
         for slot in &mut self.eval.tag_cache.slots {
-            if u64::from(u32::from(slot.subject)) >= base_count {
+            if u64::from(u32::from(slot.subject)) >= limit {
                 *slot = super::concepts::evaluate::types::TaggedSlot::default();
             }
         }

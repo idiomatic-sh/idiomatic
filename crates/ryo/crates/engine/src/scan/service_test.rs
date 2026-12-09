@@ -1,4 +1,4 @@
-//! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `WorkerFile::visit_with`.
+//! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `Scan::visit_file`.
 
 #[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]
@@ -224,7 +224,7 @@ impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for Stub
         O: FileProject,
     {
         let mut reader = TestStub(false, 0_usize);
-        file.visit_with(self.0, &mut reader)
+        self.0.visit_file(file, &mut reader)
     }
 }
 impl WholeFileOpeners<TestStore, LocateService<Off>, TestStub, TestStub, ScanService<TestStub>>

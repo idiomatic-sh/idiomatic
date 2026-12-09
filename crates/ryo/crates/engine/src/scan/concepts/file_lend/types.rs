@@ -43,7 +43,7 @@ where
     S: Tables,
 {
     /// Borrowed per-file evaluation service.
-    pub(super) eval: &'a EvaluationService<Pass, Runner, Op, I>,
+    pub(super) eval: &'a EvaluationService<Pass, Runner, Op, L, I>,
     /// File request being scanned.
     pub(super) file: &'a ScanFile<'a, P, O>,
     /// Resolved file demand.

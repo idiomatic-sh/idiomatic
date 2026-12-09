@@ -278,6 +278,7 @@ fn make_test_lend_svc() -> FileLendService<
     StubRunner,
     OperatorCatalogService<Off>,
     SymbolTableService,
+    LocateService<Off>,
     Off,
 > {
     let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
@@ -415,6 +416,7 @@ fn visit_test_reader<R>(
         StubRunner,
         OperatorCatalogService<Off>,
         SymbolTableService,
+        LocateService<Off>,
         Off,
     >,
     file: ScanFile<'_, StubProject, StubObserve>,

@@ -1,4 +1,4 @@
-//! Primary per-file scanning service (`ScanService`), its `ScanEnv`, and `WorkerFile::visit_with`.
+//! Primary per-file scanning service (`ScanService`) and its `ScanEnv`.
 
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
@@ -128,6 +128,7 @@ type EnvFileLendService<E> = FileLendService<
     <E as ScanEnv>::Run,
     <E as ScanEnv>::Operators,
     <E as ScanEnv>::Symbols,
+    <E as ScanEnv>::Locate,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -390,23 +391,16 @@ where
         self.lend.leave_scan_window(scan_start, rules_in, added);
         result
     }
-}
 
-impl<S, L, H, P, O> WorkerFile<'_, '_, S, L, H, P, O>
-where
-    S: Tables,
-    L: Locate,
-    H: HostTables,
-    P: ProjectTables,
-    O: FileProject,
-{
-    /// Drives one claimed file through the worker's retained `TypedReader`.
-    pub fn visit_with<E, R>(self, scan: &ScanService<E>, reader: &mut R) -> ScanResult
+    fn visit_file<O, R>(
+        &self,
+        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        reader: &mut R,
+    ) -> ScanResult
     where
-        E: ScanEnv<Locate = L, Host = H, Project = P>,
-        E::Stores: StoreFactory<Store = S>,
+        O: FileProject,
         R: TypedReader,
     {
-        scan.lend.visit_with_reader(self, reader)
+        self.lend.visit_with_reader(file, reader)
     }
 }

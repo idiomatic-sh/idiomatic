@@ -45,7 +45,7 @@ type BenchWorkerFile<'a, 'b, O> =
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-/// Concrete typed worker driving `NumberedWalk::open_typed()` through `WorkerFile::visit_with`.
+/// Concrete typed worker driving `NumberedWalk::open_typed()` through `Scan::visit_file`.
 struct TypedScanWorker<'s, I>(&'s ScanSvc<I>, &'s NumberedWalk<ScanWalk, Off>)
 where
     I: Instruments;
@@ -59,7 +59,7 @@ where
         O: FileProject,
     {
         let mut reader = self.1.open_typed();
-        file.visit_with(self.0, &mut reader)
+        self.0.visit_file(file, &mut reader)
     }
 }
 /// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk, Off>`].

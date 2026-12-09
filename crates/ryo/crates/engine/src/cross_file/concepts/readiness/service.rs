@@ -72,6 +72,106 @@ where
             },
         }
     }
+
+    /// Validates and locates every candidate row of `table` according to Decision 22:
+    /// rejects reversed spans first (even on candidates discarded by deduplication), tries key spans
+    /// in order then subject span, skips spans ending beyond file bytes, and defaults to `(0, 0)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Answer`] if any span cell has `end < start`.
+    pub(crate) fn locate_emit_candidates<S>(
+        &mut self,
+        buffers: &mut FileBuffers<S>,
+        table: &S::Table,
+        shape: &Shape,
+        emit: &BoundEmit,
+        file_bytes: &FxHashMap<FileId, FileBytes<'_>>,
+    ) -> Result<Vec<AnswerPlace>, FileRefusal>
+    where
+        S: Tables,
+    {
+        let columns = ryo_table::table::service::columns(shape);
+        let absent_span =
+            (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
+        let reader = ryo_operators::run::service::read(buffers, table);
+        let row_count = usize::from(reader.rows());
+        let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
+        let subj_kind = columns.get(subj_idx).map(|col| col.kind);
+
+        let mut span_cols = Vec::with_capacity(emit.key.len() + 1_usize);
+        for &key_col in &emit.key {
+            let idx = usize::try_from(u32::from(key_col)).unwrap_or(usize::MAX);
+            if columns
+                .get(idx)
+                .is_some_and(|col| col.kind == CellKind::Span)
+            {
+                span_cols.push(key_col);
+            }
+        }
+        if subj_kind == Some(CellKind::Span) && !span_cols.contains(&emit.subject) {
+            span_cols.push(emit.subject);
+        }
+
+        let mut places = Vec::with_capacity(row_count);
+        for row_idx in 0_usize..row_count {
+            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            for &col in &span_cols {
+                let raw = u64::from(reader.cell(rn, col));
+                if raw == NULL_WORD || raw == absent_span {
+                    continue;
+                }
+                let start = raw >> 32_u32;
+                let end = raw & u64::from(u32::MAX);
+                if end < start {
+                    return Err(FileRefusal::Answer(ToolMessage::from(
+                        MSG_REVERSED_SPAN.to_owned(),
+                    )));
+                }
+            }
+
+            let subj_raw = u64::from(reader.cell(rn, emit.subject));
+            let subj_file = if subj_raw == NULL_WORD {
+                None
+            } else {
+                match subj_kind {
+                    Some(CellKind::File) => match u32::try_from(subj_raw) {
+                        Ok(raw_id) => Some(FileId::from(raw_id)),
+                        Err(_) => None,
+                    },
+                    Some(CellKind::Node) => match u32::try_from(subj_raw >> 32_u32) {
+                        Ok(raw_id) => Some(FileId::from(raw_id)),
+                        Err(_) => None,
+                    },
+                    _ => None,
+                }
+            };
+
+            let mut answer_loc = AnswerPlace {
+                line: Line::from(0_u32),
+                column: LineColumn::from(0_u32),
+            };
+            if let Some(file_id) = subj_file
+                && let Some(&bytes) = file_bytes.get(&file_id)
+            {
+                let raw_bytes: &[u8] = bytes.into();
+                for &col in &span_cols {
+                    let raw = u64::from(reader.cell(rn, col));
+                    if raw == NULL_WORD || raw == absent_span {
+                        continue;
+                    }
+                    let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
+                    let end = usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
+                    if end <= raw_bytes.len() {
+                        answer_loc = self.locate(file_id, bytes, Offset::from(start));
+                        break;
+                    }
+                }
+            }
+            places.push(answer_loc);
+        }
+        Ok(places)
+    }
 }
 
 /// Extracts the path of any [`RequestFile`] variant.
@@ -139,108 +239,6 @@ enum InputCertainty {
     Certain,
     /// At least one upstream input is incomplete.
     Uncertain,
-}
-
-/// Validates and locates every candidate row of `table` according to Decision 22:
-/// rejects reversed spans first (even on candidates discarded by deduplication), tries key spans
-/// in order then subject span, skips spans ending beyond file bytes, and defaults to `(0, 0)`.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Answer`] if any span cell has `end < start`.
-pub(crate) fn locate_emit_candidates<S, L, I>(
-    buffers: &mut FileBuffers<S>,
-    table: &S::Table,
-    shape: &Shape,
-    emit: &BoundEmit,
-    file_bytes: &FxHashMap<FileId, FileBytes<'_>>,
-    locate_cache: &mut LocateCache<L, I>,
-) -> Result<Vec<AnswerPlace>, FileRefusal>
-where
-    S: Tables,
-    L: Locate + Clone,
-    I: Instruments,
-{
-    let columns = ryo_table::table::service::columns(shape);
-    let absent_span =
-        (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
-    let reader = ryo_operators::run::service::read(buffers, table);
-    let row_count = usize::from(reader.rows());
-    let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
-    let subj_kind = columns.get(subj_idx).map(|col| col.kind);
-
-    let mut span_cols = Vec::with_capacity(emit.key.len() + 1_usize);
-    for &key_col in &emit.key {
-        let idx = usize::try_from(u32::from(key_col)).unwrap_or(usize::MAX);
-        if columns
-            .get(idx)
-            .is_some_and(|col| col.kind == CellKind::Span)
-        {
-            span_cols.push(key_col);
-        }
-    }
-    if subj_kind == Some(CellKind::Span) && !span_cols.contains(&emit.subject) {
-        span_cols.push(emit.subject);
-    }
-
-    let mut places = Vec::with_capacity(row_count);
-    for row_idx in 0_usize..row_count {
-        let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-        for &col in &span_cols {
-            let raw = u64::from(reader.cell(rn, col));
-            if raw == NULL_WORD || raw == absent_span {
-                continue;
-            }
-            let start = raw >> 32_u32;
-            let end = raw & u64::from(u32::MAX);
-            if end < start {
-                return Err(FileRefusal::Answer(ToolMessage::from(
-                    MSG_REVERSED_SPAN.to_owned(),
-                )));
-            }
-        }
-
-        let subj_raw = u64::from(reader.cell(rn, emit.subject));
-        let subj_file = if subj_raw == NULL_WORD {
-            None
-        } else {
-            match subj_kind {
-                Some(CellKind::File) => match u32::try_from(subj_raw) {
-                    Ok(raw_id) => Some(FileId::from(raw_id)),
-                    Err(_) => None,
-                },
-                Some(CellKind::Node) => match u32::try_from(subj_raw >> 32_u32) {
-                    Ok(raw_id) => Some(FileId::from(raw_id)),
-                    Err(_) => None,
-                },
-                _ => None,
-            }
-        };
-
-        let mut answer_loc = AnswerPlace {
-            line: Line::from(0_u32),
-            column: LineColumn::from(0_u32),
-        };
-        if let Some(file_id) = subj_file
-            && let Some(&bytes) = file_bytes.get(&file_id)
-        {
-            let raw_bytes: &[u8] = bytes.into();
-            for &col in &span_cols {
-                let raw = u64::from(reader.cell(rn, col));
-                if raw == NULL_WORD || raw == absent_span {
-                    continue;
-                }
-                let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
-                let end = usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
-                if end <= raw_bytes.len() {
-                    answer_loc = locate_cache.locate(file_id, bytes, Offset::from(start));
-                    break;
-                }
-            }
-        }
-        places.push(answer_loc);
-    }
-    Ok(places)
 }
 
 /// Named incomplete relation paired with the scope where rows may be missing.

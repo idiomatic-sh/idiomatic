@@ -34,7 +34,7 @@ where
     H: HostTables,
     P: ProjectTables,
 {
-    /// Consumes `file` by invoking `WorkerFile::visit_with` with this worker's typed reader.
+    /// Consumes `file` by invoking `Scan::visit_file` with this worker's typed reader.
     fn scan<O>(&mut self, file: WorkerFile<'_, '_, S, L, H, P, O>) -> ScanResult
     where
         O: FileProject;

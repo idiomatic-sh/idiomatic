@@ -2,8 +2,9 @@
 
 use super::constants::UNSUPPORTED_SCOPE;
 use super::types::{
-    BitHit, DistinctWordScan, LiteralPosIndex, ScopeTag, SlotVerdict, TagSlotTable, WitnessBitMask,
+    BitHit, DistinctWordScan, LiteralPosIndex, SlotVerdict, TagSlotTable, WitnessBitMask,
 };
+use crate::screen::concepts::compile::types::ScopeTag;
 use ryo_symbols::TextId;
 use ryo_table::{Count, Position};
 

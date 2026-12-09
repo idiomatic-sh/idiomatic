@@ -1,3 +1,5 @@
+// ignore: idiomatic.arch/file-length - Cohesive per-file evaluation service combining EvaluationService, project layout population, named relation reads, carry/frontier flushing, and scoped lazy-fill refusal propagation.
+
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 
@@ -593,8 +595,7 @@ where
             .fact_cache
             .release_all(&mut worker_group.buffers);
         if worker_group.lines_interned == Presence::Present {
-            let base_count =
-                u64::from(ryo_symbols::intern::service::base(&worker_group.dictionary).count());
+            let base_count = ryo_symbols::intern::service::base(&worker_group.dictionary).count();
             ryo_symbols::intern::service::clear(&mut worker_group.dictionary);
             worker_group.file_word_cache.clear_all();
             worker_group.named_word_cache.clear_all();
@@ -612,25 +613,28 @@ where
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Runner, Op, I> {
+pub(crate) struct EvaluationService<Pass, Runner, Op, L, I> {
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Runner, Op, I>,
     /// Measuring adapter.
     instruments: I,
+    /// Marker tying this evaluation service to its scan environment's `Locate` type.
+    _locate: core::marker::PhantomData<fn() -> L>,
 }
 
-impl<Pass, Runner, Op, I> core::fmt::Debug for EvaluationService<Pass, Runner, Op, I> {
+impl<Pass, Runner, Op, L, I> core::fmt::Debug for EvaluationService<Pass, Runner, Op, L, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Runner, Op, I> EvaluationService<Pass, Runner, Op, I>
+impl<Pass, Runner, Op, L, I> EvaluationService<Pass, Runner, Op, L, I>
 where
     Op: OperatorCatalog,
+    L: Locate,
     I: Instruments,
 {
     /// Constructs an [`EvaluationService`] owning `pass`, `runner`, `operators`, and `instruments`.
@@ -641,11 +645,12 @@ where
             pass,
             dispatch,
             instruments,
+            _locate: core::marker::PhantomData,
         }
     }
 
     /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-    pub(crate) fn evaluate_file_body<S, L, H, P, O, F>(
+    pub(crate) fn evaluate_file_body<S, H, P, O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
@@ -656,7 +661,6 @@ where
     ) -> ScanResult
     where
         S: Tables,
-        L: Locate,
         P: ProjectTables,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P>,
@@ -704,7 +708,7 @@ where
     }
 
     /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
-    fn run_evaluation_phase<S, L, H, P, O, F>(
+    fn run_evaluation_phase<S, H, P, O, F>(
         &self,
         view: &EvalFileView<'_, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
@@ -715,7 +719,6 @@ where
     ) -> Result<(), ScanError>
     where
         S: Tables,
-        L: Locate,
         P: ProjectTables,
         O: FileProject,
         Runner: Run<S>,
@@ -808,7 +811,7 @@ where
 
     /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
     /// and the set of screen-certified rule ordinals.
-    fn dispatch_enabled_rules<S, L, H, P, O, F>(
+    fn dispatch_enabled_rules<S, H, P, O, F>(
         &self,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
@@ -818,7 +821,6 @@ where
     ) -> DispatchedRules<S>
     where
         S: Tables,
-        L: Locate,
         Runner: Run<S>,
         F: FactAccess,
     {

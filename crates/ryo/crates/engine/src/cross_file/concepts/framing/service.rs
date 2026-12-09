@@ -36,7 +36,6 @@ use ryo_relations::{
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{ColumnNumber, Count, Tables};
-use ryo_tree::Locate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -458,7 +457,6 @@ where
     where
         S: Tables,
         H: HostTables,
-        L: Locate + Clone,
     {
         let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
         let inv_result = number_inventory(input.req.inputs.inventory, &mut scratch.paths);

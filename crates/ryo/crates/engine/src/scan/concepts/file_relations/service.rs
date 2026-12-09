@@ -1,3 +1,5 @@
+// ignore: idiomatic.arch/file-length - Cohesive per-file relation service combining CatalogSnapshot capture, word-translation caching, column extent checks, engine/host table loading, and named relation reads.
+
 //! Catalog snapshot capture, word-translation caching, column extent checks, engine relation
 //! filling, host table loading, and named relation reads.
 
@@ -268,6 +270,33 @@ impl WordTranslationCache {
     }
 }
 
+/// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
+fn translate_symbol_cell<S>(
+    copy: &GroupTableCopy<'_, S>,
+    cell: CellWord,
+    dst_dict: &mut Dictionary,
+) -> CellWord
+where
+    S: Tables,
+{
+    let raw = u64::from(cell);
+    if raw == NULL_WORD {
+        return cell;
+    }
+    let Ok(src_u32) = u32::try_from(raw) else {
+        return CellWord::from(NULL_WORD);
+    };
+    let src_id = TextId::from(src_u32);
+    if copy.src_absent == AbsentWord::Known(src_id) {
+        return match copy.dst_absent {
+            AbsentWord::Known(dst_id) => CellWord::from(u64::from(u32::from(dst_id))),
+            AbsentWord::Missing => CellWord::from(NULL_WORD),
+        };
+    }
+    let dst_id = dst_dict.intern(copy.src_dict.text(src_id));
+    CellWord::from(u64::from(u32::from(dst_id)))
+}
+
 /// Copies an already-filled table into another group's buffers, translating `Symbol` cells
 /// from the source group's dictionary into the destination group's dictionary without re-filling.
 #[must_use = "Store the translated table in the destination group's cache or named table map."]
@@ -297,25 +326,7 @@ where
             let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             let cell = reader.cell(rn, cn);
             let translated = if col.kind == CellKind::Symbol {
-                let raw = u64::from(cell);
-                if raw == NULL_WORD {
-                    cell
-                } else if let Ok(src_u32) = u32::try_from(raw) {
-                    let src_id = TextId::from(src_u32);
-                    if copy.src_absent == AbsentWord::Known(src_id) {
-                        match copy.dst_absent {
-                            AbsentWord::Known(dst_id) => {
-                                CellWord::from(u64::from(u32::from(dst_id)))
-                            }
-                            AbsentWord::Missing => CellWord::from(NULL_WORD),
-                        }
-                    } else {
-                        let dst_id = dst_dict.intern(copy.src_dict.text(src_id));
-                        CellWord::from(u64::from(u32::from(dst_id)))
-                    }
-                } else {
-                    CellWord::from(NULL_WORD)
-                }
+                translate_symbol_cell(copy, cell, dst_dict)
             } else {
                 cell
             };

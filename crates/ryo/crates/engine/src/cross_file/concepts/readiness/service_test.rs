@@ -1,6 +1,6 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 
-use super::service::{ReadinessService, locate_emit_candidates, resolve_admitted_paths};
+use super::service::{ReadinessService, resolve_admitted_paths};
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
@@ -111,8 +111,9 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         CellWord::from(1_u64),
     ]);
     let t_rev = w_rev.finish();
-    let rev_err =
-        locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &bytes_map, &mut cache).err();
+    let rev_err = cache
+        .locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &bytes_map)
+        .err();
     assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
 
     // First key span ends beyond bytes (end=100), falls back to second key span at offset 3 (line 2, col 1).
@@ -123,7 +124,8 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         CellWord::from((3_u64 << 32_u32) | 5_u64),
     ]);
     let t_fb = w_fb.finish();
-    let places = locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &bytes_map, &mut cache)
+    let places = cache
+        .locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &bytes_map)
         .expect("locates");
     assert_eq!(places.len(), 1_usize);
     assert_eq!(places[0].line, Line::from(2_u32));
