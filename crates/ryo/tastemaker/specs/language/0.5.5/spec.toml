@@ -3,7 +3,7 @@ why = "Ryo owns the concepts, the language fulfils them. The compiler holds that
 closed = false
 specs = [
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.3", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::FillItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the six this spec places itself (the extras, the language, the nodes, the relations, the syntax and the tokens) are left to it." },
-  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.8", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
+  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.9", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The parse contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`, which answers every syntax relation of the catalog." },
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The project contract: the language's implementation of `ryo_language::project::interface::ProjectUseCase`, which answers every manifest relation of the catalog." },
 ]
@@ -1181,13 +1181,13 @@ use std::sync::Arc;
 
 use ryo_language;
 
-use crate::inbound::contracts::parse::contract::WalkContract;
+use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::demo_parser;
 
 /// The `walk` contract, over the language's syntax port.
 #[must_use]
-pub(crate) fn parse() -> impl ryo_language::Parse {
-    WalkContract::new(Arc::new(demo_parser()))
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    WalkUseCaseImpl::new(Arc::new(demo_parser()))
 }
 '''
 files.'demo/src/fixtures/reading.rs' = '''
@@ -1346,7 +1346,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Reads one file, or runs the engine's refusals, through the contract over the fake of the syntax port.
 fn subject(given: Input) -> Result<Value, Failure> {
-    let language = WalkContract::new(Arc::new(SyntaxFake));
+    let language = WalkUseCaseImpl::new(Arc::new(SyntaxFake));
     let Given::Read(path) = given else {
         contract::parse(&language);
         return Ok(0);
@@ -9288,13 +9288,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo;
 
     ryo_language::link!(
         stringify!(demo),
-        parse: Arc::new(WalkContract::new(Arc::new(demo()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo()))),
         project: Arc::new(ProjectContract::new()),
     )
 }
@@ -15846,13 +15846,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
         project: Arc::new(ProjectContract::new()),
     )
 }
@@ -16708,13 +16708,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
         project: Arc::new(ProjectContract::new()),
     )
 }
@@ -17687,13 +17687,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
         project: Arc::new(ProjectContract::new()),
     )
 }
@@ -18548,13 +18548,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
         project: Arc::new(ProjectContract::new()),
     )
 }
@@ -19409,13 +19409,13 @@ mod domain;
 pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
-    use crate::inbound::contracts::parse::contract::WalkContract;
+    use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
     use crate::inbound::contracts::project::contract::ProjectContract;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
+        parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
         project: Arc::new(ProjectContract::new()),
     )
 }

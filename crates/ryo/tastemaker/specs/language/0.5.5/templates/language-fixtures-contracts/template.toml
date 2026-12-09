@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use ryo_language;
 
-use crate::inbound::contracts::parse::contract::WalkContract;
+use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::{{ library }};
 
 /// The `walk` contract, over the language's syntax port.
 #[must_use]
-pub(crate) fn parse() -> impl ryo_language::Parse {
-    WalkContract::new(Arc::new({{ library }}()))
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    WalkUseCaseImpl::new(Arc::new({{ library }}()))
 }
 '''
 
@@ -31,13 +31,13 @@ use std::sync::Arc;
 
 use ryo_language;
 
-use crate::inbound::contracts::parse::contract::WalkContract;
+use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::library;
 
 /// The `walk` contract, over the language's syntax port.
 #[must_use]
-pub(crate) fn parse() -> impl ryo_language::Parse {
-    WalkContract::new(Arc::new(library()))
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    WalkUseCaseImpl::new(Arc::new(library()))
 }
 '''
 
@@ -51,13 +51,13 @@ use std::sync::Arc;
 
 use ryo_language;
 
-use crate::inbound::contracts::parse::contract::WalkContract;
+use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::library;
 
 /// The `walk` contract, over the language's syntax port.
 #[must_use]
-pub(crate) fn parse() -> impl ryo_language::Parse {
-    WalkContract::new(Arc::new(library()))
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    WalkUseCaseImpl::new(Arc::new(library()))
 }
 
 // More.

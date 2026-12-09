@@ -2087,8 +2087,15 @@ case = "{accepted}"
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/languages/adapters/{lang}/tests/support/mod.rs"
+file = "crates/languages/adapters/{lang}/tests/support.rs"
+count = { min = 0 }
 description = "The provider tests its own answers and allocations."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/languages/adapters/{lang}/tests/support/{*file}"
+count = { min = 0 }
+description = "Submodules of the provider's local test support."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"

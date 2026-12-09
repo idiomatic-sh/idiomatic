@@ -264,7 +264,7 @@ service-takes-instruments = "0.1.2"
 the-sdk-picks-nothing-below = "0.1.0"
 
 [packages."idiomatic.ryo".specs]
-benchmark = "0.2.8"
+benchmark = "0.2.9"
 benchmark-linter = "0.2.6"
 contract = "0.8.2"
 domain-benchmarks = "0.3.2"
