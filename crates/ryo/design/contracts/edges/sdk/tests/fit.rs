@@ -498,7 +498,7 @@ fn compose<K: Instruments, B: RuleBudget + 'static, C: KeptRun + 'static,
     let registration::RegisteredProviders { metadata: languages, entries } = languages;
     let scope_languages = sdk_scope_languages(&languages);
     let closed_workers = kept.closed_workers(workers);
-    let port = Arc::new(ryo_language::outbound::language::factory::linked(languages, kit.clone()));
+    let port = Arc::new(ryo_language::connection::concepts::language_port::service::linked(languages, kit.clone()));
     let syntax = ryo_ryoql::syntax::service::SyntaxService::<SdkSyntax<K>>::new(kit.clone());
     let kernels = Kn::new(Cmp::new(kit.clone()), kit.clone());
     let load = ryo_programs::load::service::LoadService::<SdkLoad<K>>::new(
@@ -1188,7 +1188,7 @@ pub mod registration {
 
     impl<
         E: ScanEnv,
-        W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+        W: ryo_language::walk::interface::WalkUseCase,
         I: instrumentation::Instruments,
     > Entry<E> for ryo_language::NumberedWalk<W, I>
     {
@@ -1247,7 +1247,7 @@ pub mod registration {
     impl<E: ScanEnv> ryo_language::LanguageRegistration for RegisteredProviders<E> {
         type Registered = LanguageNumber;
         fn register<
-            W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+            W: ryo_language::walk::interface::WalkUseCase,
             I: Instruments,
             P: ryo_language::ProjectEngine + 'static,
         >(
@@ -1281,7 +1281,7 @@ impl ryo::linter::report::SessionReportPort for CallerReport {
 }
 
 /// The actual SDK bundle implements the public registrar with a checked ordinal.
-fn register_public<K: Instruments, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+fn register_public<K: Instruments, W: ryo_language::walk::interface::WalkUseCase,
     I: Instruments, P: ryo_language::ProjectEngine + 'static>(bundle: &mut ryo::linter::LanguageRegistrations<K>,
     name: ryo_relations::LanguageName, build: ryo_language::LanguageBuild,
     walk: ryo_language::NumberedWalk<W, I>, project: P) -> ryo_language::LanguageNumber {
@@ -1290,7 +1290,7 @@ fn register_public<K: Instruments, W: ryo_language::inbound::use_cases::walk::in
 
 
 /// A provider's public registration feeds the same bundle to production lint and keeps its first ordinal.
-fn registered_lint<K: Instruments, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+fn registered_lint<K: Instruments, W: ryo_language::walk::interface::WalkUseCase,
     I: Instruments, P: ryo_language::ProjectEngine + 'static>(
     name: ryo_relations::LanguageName, build: ryo_language::LanguageBuild, walk: ryo_language::NumberedWalk<W, I>,
     project: P, pool: ryo::linter::WorkerPool, kit: K, request: ryo::linter::LintRequest,

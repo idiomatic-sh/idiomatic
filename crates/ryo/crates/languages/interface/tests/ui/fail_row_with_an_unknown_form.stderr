@@ -1,0 +1,11 @@
+error: no rules expected `frobnicate`
+  --> tests/ui/fail_row_with_an_unknown_form.rs:17:28
+   |
+17 |                 workspace: frobnicate(entry.workspace),
+   |                            ^^^^^^^^^^ no rules expected this token in macro call
+   |
+note: while trying to match `node`
+  --> src/project/service.rs
+   |
+   |     ($tree:ident node($at:expr)) => {
+   |                  ^^^^

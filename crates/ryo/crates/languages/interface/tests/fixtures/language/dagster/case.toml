@@ -1,0 +1,141 @@
+format = 1
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+workload = "Dagster Ruff gate multi-file language interface replay (author, connection, walk, project)."
+workers = 1
+encoding = "RYOLNG01 magic followed by LE binary multi-file trees, vocabulary, targets, floats, token links, manifests, and expected oracle counts."
+corpus_matrix = true
+
+[[files]]
+path = "capture.bin"
+roles = ["input", "expected"]
+sha256 = "b929ee2575730454330c75cb4e8e504403733fda3bede4f38e40446c8f549bfd"
+
+[operations]
+"language.author.build_and_index" = 10
+"language.connection.fill_and_read" = 10
+"language.walk.visit_batch" = 10
+"language.project.resolve_manifests" = 4
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.fill.token_link"
+calls = 20
+counts = { rows = 73 }
+outcomes = { written = 20 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.named"
+calls = 10
+counts = { relations = 10 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary.freeze"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project"
+calls = 1
+counts = { consulted = 0 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 0 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open.layer"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk"
+calls = 10
+counts = { elements = 264 }
+outcomes = { walked = 10 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.clear"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.writer"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.token_words"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.notes"
+calls = 10
+counts = { bytes = 550 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.consume"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.fill.token_link"
+calls = 10
+counts = { rows = 63 }
+outcomes = { written = 10 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_entries"
+calls = 4
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 1 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_rows"
+calls = 4
+counts = {}
+outcomes = { resolved = 4 }

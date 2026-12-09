@@ -61,11 +61,19 @@ CORE_TRAIT_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Itera
 def listed_alias(match):
     """Expand a listed public re-export, including a type reached through a re-exported module."""
     path = match[0]
-    prefix = path
-    while "::" in prefix:
-        if prefix in ALIASES:
-            return ALIASES[prefix] + path[len(prefix):]
-        prefix = prefix.rsplit("::", 1)[0]
+    seen = set()
+    while path not in seen:
+        seen.add(path)
+        prefix = path
+        expanded = None
+        while "::" in prefix:
+            if prefix in ALIASES:
+                expanded = ALIASES[prefix] + path[len(prefix):]
+                break
+            prefix = prefix.rsplit("::", 1)[0]
+        if expanded is None:
+            break
+        path = expanded
     return path
 
 
@@ -313,18 +321,7 @@ def render(t):
     if k == "resolved_path":
         resolved = RUSTDOC_PATHS.get(str(v.get("id")), {}).get("path", [])
         path = "::".join(resolved) if resolved and (re.fullmatch(r"ryo(?:_\w+)?", resolved[0]) or (LIB in BENCH_LIBS and resolved[0] in BENCH_LIBS)) else v.get("path", v.get("name", ""))
-        # Resolve a private dependency definition against its built public exports.  An import
-        # alias or a qualified spelling in consumer source does not change that identity.
-        if resolved and resolved[0] != LIB:
-            listed = LISTED_TYPE_PATHS.get((resolved[0], resolved[-1]), ())
-            if listed and path not in listed and nty(path) not in listed:
-                library = resolved[0]
-                if library not in DEPENDENCY_EXPORTS:
-                    DEPENDENCY_EXPORTS[library] = load_dependency_exports(library)
-                exported = DEPENDENCY_EXPORTS[library].get(path, ())
-                matches = set(listed).intersection(exported)
-                if len(matches) == 1:
-                    path = matches.pop()
+        path = resolve_dependency_path(resolved, path)
         if resolved == ["alloc", "collections", "btree", "map", "BTreeMap"]:
             path = "std::collections::BTreeMap"
         if resolved == ["std", "path", "Path"]:
@@ -519,6 +516,40 @@ def compiled_exports(doc):
     return exports, bindings
 
 
+NEUTRAL_PUBLIC_ITEMS = None
+
+
+def neutral_public_items():
+    """Read the signed root public items of the standalone instrumentation package."""
+    global NEUTRAL_PUBLIC_ITEMS
+    if NEUTRAL_PUBLIC_ITEMS is None:
+        listing = Path(__file__).resolve().parents[5] / "tools/perf/instrumentation/interface/checks/api.txt"
+        NEUTRAL_PUBLIC_ITEMS = set()
+        for line in listing.read_text().splitlines():
+            m = re.match(r"^pub (?:struct|enum|trait|type|union|const|static|fn|macro) instrumentation::([A-Za-z_]\w*)\b", line)
+            if m:
+                NEUTRAL_PUBLIC_ITEMS.add(m[1])
+    return NEUTRAL_PUBLIC_ITEMS
+
+
+def resolve_dependency_path(resolved, path):
+    """Resolve a private dependency definition against its built public exports."""
+    if not resolved or resolved[0] == LIB:
+        return path
+    if resolved[0] == "instrumentation" and len(resolved) > 2 and resolved[-1] in neutral_public_items():
+        return "instrumentation::" + resolved[-1]
+    listed = LISTED_TYPE_PATHS.get((resolved[0], resolved[-1]), ())
+    if listed and path not in listed and nty(path) not in listed:
+        library = resolved[0]
+        if library not in DEPENDENCY_EXPORTS:
+            DEPENDENCY_EXPORTS[library] = load_dependency_exports(library)
+        exported = DEPENDENCY_EXPORTS[library].get(path, ())
+        matches = set(listed).intersection(exported)
+        if len(matches) == 1:
+            return matches.pop()
+    return path
+
+
 def load_dependency_exports(library):
     """Map a dependency's private definition to its actual public paths as recorded in the defining crate’s compiled rustdoc."""
     artifact = os.path.join(os.path.dirname(os.path.abspath(BUILT)), library + ".json")
@@ -586,7 +617,9 @@ def built_keys_json(path):
         if kind == "use":
             if vis == "public" and body.get("id") is not None:
                 descriptor = doc.get("paths", {}).get(str(body["id"]), {})
-                target = "::".join(descriptor.get("path", [])) or body.get("source", "")
+                resolved = descriptor.get("path", [])
+                target = "::".join(resolved) or body.get("source", "")
+                target = resolve_dependency_path(resolved, target)
                 if not body["is_glob"] and module + "::" + body["name"] != target:
                     keys.add(f"use {module}::{body['name']} = {nty(target)}")
                 visit(body["id"], depth + 1, target.rpartition("::")[0] or module)

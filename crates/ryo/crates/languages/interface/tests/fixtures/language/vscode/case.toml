@@ -1,0 +1,141 @@
+format = 1
+corpus = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "src/vs/editor/common/model/textModel.ts"
+source_sha256 = "2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c"
+workload = "VSCode Oxlint gate multi-file language interface replay (author, connection, walk, project)."
+workers = 1
+encoding = "RYOLNG01 magic followed by LE binary multi-file trees, vocabulary, targets, floats, token links, manifests, and expected oracle counts."
+corpus_matrix = true
+
+[[files]]
+path = "capture.bin"
+roles = ["input", "expected"]
+sha256 = "ca07974dd7df4d7d633c00a9058297290a341500556402e00c6913f1c3ef9f56"
+
+[operations]
+"language.author.build_and_index" = 12
+"language.connection.fill_and_read" = 12
+"language.walk.visit_batch" = 12
+"language.project.resolve_manifests" = 5
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.fill.token_link"
+calls = 24
+counts = { rows = 62 }
+outcomes = { written = 24 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.named"
+calls = 12
+counts = { relations = 12 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary.freeze"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 5 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project"
+calls = 1
+counts = { consulted = 0 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 0 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open.layer"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk"
+calls = 12
+counts = { elements = 222 }
+outcomes = { walked = 12 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.clear"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.writer"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.token_words"
+calls = 12
+counts = { elements = 222 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.notes"
+calls = 12
+counts = { bytes = 444 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.consume"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.fill.token_link"
+calls = 12
+counts = { rows = 50 }
+outcomes = { written = 12 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_entries"
+calls = 5
+counts = { entries = 5 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 1 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_rows"
+calls = 5
+counts = {}
+outcomes = { resolved = 5 }

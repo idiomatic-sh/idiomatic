@@ -27,7 +27,7 @@ _LINT_PARTS = [
     "ryo_store::column_pool::service::ColumnPoolService::new",
     "ryo_tree::locate::service::LocateService::new",
     # the SDK takes `LanguageRegistrations` from its caller: `ryo_python::linked` is the command line's alone
-    "ryo_language::outbound::language::factory::linked",
+    "ryo_language::connection::concepts::language_port::service::linked",
     "ryo_store::Stores::new",
     "ryo_operators::compare::service::CompareService::new",
     "ryo_operators::operator_catalog::service::OperatorCatalogService::new",
@@ -106,7 +106,7 @@ COMPOSITIONS = {
 def _s(frm, to, call, ty, once, own): return {"from": frm, "to": to, "call": call, "type": ty, "once": once, "own": own}
 
 _COMPOSE = [
-    _s("edge", "language", "factory::linked", "`Languages` -> `impl LanguagePort`", "run", "owned, then `Arc<dyn LanguagePort>` (handle)"),
+    _s("edge", "language", "service::linked", "`Languages` -> `impl LanguagePort`", "run", "owned, then `Arc<dyn LanguagePort>` (handle)"),
     _s("edge", "store", "Stores::new", "`Stores`", "run", "owned; one clone to scan, one to cross-file (a clone shares the budget)"),
     _s("edge", "programs", "LoadService::new", "`ParseService`, `LowerService`, `PrepareService`, `TermsService`, the kit", "run", "owned (form B, `LoadEnv`)"),
     _s("edge", "programs", "BindService::new", "`LowerService`, `PrepareService`, the kit", "run", "owned (form B, `BindEnv`), held by execute"),
@@ -519,7 +519,7 @@ pub fn compose_ports<D: CorpusPort + 'static, B: ryo_cross_file::domain::budget:
         configuration: ryo_lint::ScopeConfiguration::from(<&str>::from(c.walk().configuration_identity()).to_owned()),
     }).collect();
 
-    let port = Arc::new(ryo_language::outbound::language::factory::linked(languages, kit()));
+    let port = Arc::new(ryo_language::connection::concepts::language_port::service::linked(languages, kit()));
     let stores = Stores::new(Pool::new(kit()), kit());
     let load = Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(kit()), kit()), lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), Default::default(), kit());  // L24, L29
     let bind = Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), ryo_relations::CatalogService::default(), kit());

@@ -337,6 +337,8 @@ for fid, (c, m, owner) in FACTORY.items():
     if NODES[fid].kind == "entry": continue
     built = None
     if owner is not None and m.ret.strip() in ("Self", owner.name) or (owner is not None and owner.path in NODES and m.name == "new"):
+        if owner.path not in NODES:
+            node(owner.path, "value", c, owner.name)
         built = owner.path
     else:
         rs = [d.path for _, d in names_in(m.ret)]
@@ -965,9 +967,9 @@ if ("ryo_language (private)", "ryo_language::ExpectedRow", "calls") in connectio
 for marker, concept in (("SdkSyntax", "Syntax"), ("SdkCheck", "Check")):
     required.add(("ryo::" + marker, f"ryo_ryoql::{concept.lower()}::service::{concept}Env", "implements"))
 for lib in LANG_LIBS:
-    required.add((lib + " (private)", "ryo_language::LanguageRegistration", "calls"))
+    required.add((lib + " (private)", "ryo_language::walk::concepts::numbered::interface::LanguageRegistration", "calls"))
 for lib in EDGES:
-    if not any(kind == "implements" and NODES[src].crate.lib == lib and dst == "ryo_language::LanguageRegistration"
+    if not any(kind == "implements" and NODES[src].crate.lib == lib and dst == "ryo_language::walk::concepts::numbered::interface::LanguageRegistration"
                for src, dst, kind in connections):
         fail("composition", f"{lib}: no listed LanguageRegistration implementation for the production link entry")
 for (owner, method), calls in pool_calls.items():

@@ -435,7 +435,7 @@ normal-packages = [
   "idiomatic-sh-ryo-operators",
   "idiomatic-instrumentation",
 ]
-dev-packages = ["idiomatic-sh-ryo-replay"]
+dev-packages = ["idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-store"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -1080,6 +1080,19 @@ native-suite-modules = [
   { file = "crates/kernel/table/adapters/store/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
   { file = "crates/kernel/table/adapters/store/tests/suites/allocations.rs", arguments = '"population/allocations_suite.rs"' },
   { file = "crates/kernel/table/adapters/store/tests/suites/allocations.rs", arguments = '"worker/allocations_suite.rs"' },
+  { file = "crates/languages/interface/tests/allocations.rs", arguments = '"support/store/builder.rs"' },
+  { file = "crates/languages/interface/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"support/project/fake.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"support/peer/fake.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"support/walk/fake.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"support/instruments/recorder.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"support/store/builder.rs"' },
+  { file = "crates/languages/interface/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/languages/interface/tests/suites/allocations.rs", arguments = '"fill/allocations_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"author/contracts_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"connection/contracts_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"project/contracts_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"walk/contracts_suite.rs"' },
 ]
 internal-crates = []
 immutable-path-files = ["crates/kernel/operators/src/run/concepts/resources/service.rs", "crates/kernel/operators/src/run/concepts/resources/types.rs"]
@@ -1248,6 +1261,8 @@ test-contracts = [
   { path = "ryo_ryoql::SyntaxService" },
   { path = "ryo_ryoql::syntax::service::with_modules" },
   { path = "ryo_table::Count" },
+  { path = "ryo_store::ColumnPoolService" },
+  { path = "ryo_store::Stores" },
 ]
 apart = "crates/languages/adapters"
 allowed-paths = [
@@ -1267,6 +1282,14 @@ allowed-paths = [
   "crates/kernel/tree/src/locate/constants.rs",
   # Store instrumentation point, count, and outcome wire names.
   "crates/kernel/table/adapters/store/src/tables/constants.rs",
+  # Language contract point names, diagnostic labels, and wire constants.
+  "crates/languages/interface/src/author/concepts/*/constants.rs",
+  "crates/languages/interface/src/connection/constants.rs",
+  "crates/languages/interface/src/connection/concepts/*/constants.rs",
+  "crates/languages/interface/src/walk/constants.rs",
+  "crates/languages/interface/src/walk/concepts/*/constants.rs",
+  "crates/languages/interface/src/project/constants.rs",
+  "crates/languages/interface/src/project/concepts/*/constants.rs",
   "crates/kernel/operators/src/compare/constants.rs",
   "crates/kernel/operators/src/cases.rs",
   "crates/kernel/operators/src/operator_catalog/constants.rs",
@@ -1432,7 +1455,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-operators",
   "idiomatic-instrumentation",
 ]
-dev-packages = ["idiomatic-sh-ryo-replay"]
+dev-packages = ["idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-store"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"

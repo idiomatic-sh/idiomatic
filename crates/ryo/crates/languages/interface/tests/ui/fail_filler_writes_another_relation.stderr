@@ -1,0 +1,20 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail_filler_writes_another_relation.rs:63:20
+   |
+63 |           rows.write(ScopeRow {
+   |  ______________-----_^
+   | |              |
+   | |              arguments to this method are incorrect
+64 | |             child: NodeId::from(0_u64),
+65 | |             parent: NodeId::from(0_u64),
+66 | |             file: FileId::from(0_u32),
+...  |
+70 | |             },
+71 | |         });
+   | |_________^ expected `FunctionRow`, found `ScopeRow`
+   |
+note: method defined here
+  --> /workspaces/ryo-build/language/crates/ryo/crates/kernel/relations/src/row_writer/interface.rs:10:8
+   |
+10 |     fn write(&mut self, row: Row);
+   |        ^^^^^

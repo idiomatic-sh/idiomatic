@@ -1,0 +1,249 @@
+//! End-to-end `ProjectUseCase` and `LanguagePort::project` contract tests.
+
+use crate::project_fixture::{FixtureProject, ProjectMode, ProjectRowSink};
+use crate::recorder::PointLog;
+use crate::second_fixture::SecondWalk;
+use crate::subject::{
+    Bytes, FileId, FileNote, FilePath, GivenProjectInventory, LanguageError, LanguageName,
+    LanguageNumber, LanguagePort as _, Languages, ManifestFile, ManifestText, Missing,
+    ObservedEntries, ProjectSearchScope, ProjectToRead, RefusedManifest, Relation, Repository,
+    RootPath, Symbols, ToolMessage, WorkspaceMemberRow, linked,
+};
+use crate::walk_fixture::FixtureWalk;
+
+/// Fixture manifest list mixing one refused manifest and two readable manifests across languages.
+fn mixed_manifests() -> [ManifestFile; 3] {
+    [
+        ManifestFile {
+            path: FilePath::from("bad/fixture.toml".to_owned()),
+            text: ManifestText::from("bad".to_owned()),
+        },
+        ManifestFile {
+            path: FilePath::from("good/fixture.toml".to_owned()),
+            text: ManifestText::from("partial".to_owned()),
+        },
+        ManifestFile {
+            path: FilePath::from("pkg/second.toml".to_owned()),
+            text: ManifestText::from("ok".to_owned()),
+        },
+    ]
+}
+
+/// Fixture per-file notes authored by language 0, language 1, and an unwritten file.
+fn mixed_notes() -> [FileNote; 3] {
+    [
+        FileNote::Written {
+            language: LanguageNumber::from(0_u32),
+            notes: Bytes::from(b"note-for-primary".to_vec()),
+        },
+        FileNote::Written {
+            language: LanguageNumber::from(1_u32),
+            notes: Bytes::from(b"note-for-secondary".to_vec()),
+        },
+        FileNote::Unwritten,
+    ]
+}
+
+/// Verifies rows, partials, consulted deps, and per-language note isolation from `project`.
+fn assert_mixed_project_outcome(
+    answer: &crate::subject::ProjectAnswer,
+    sink: &ProjectRowSink,
+    seen_one: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    seen_two: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+) {
+    assert_eq!(
+        answer.refused,
+        vec![RefusedManifest {
+            language: LanguageName::from("primary".to_owned()),
+            path: FilePath::from("bad/fixture.toml".to_owned()),
+            reason: ToolMessage::from("malformed manifest".to_owned()),
+        }],
+        "refused manifest tagged with owning language",
+    );
+    assert_eq!(
+        sink.members(),
+        &[
+            WorkspaceMemberRow {
+                workspace: FileId::from(1_u32),
+                package: FileId::from(11_u32)
+            },
+            WorkspaceMemberRow {
+                workspace: FileId::from(2_u32),
+                package: FileId::from(22_u32)
+            },
+        ],
+        "both readable manifests across both languages emit rows in link order",
+    );
+    assert_eq!(
+        sink.partial_files(),
+        &[(
+            FileId::from(11_u32),
+            "partial member list".to_owned(),
+            Missing::Any
+        )],
+        "partial_at evidence preserved from reads! macro",
+    );
+    assert_eq!(
+        answer.consulted.len(),
+        3_usize,
+        "consulted dependencies sorted and collected"
+    );
+    assert_eq!(
+        *seen_one.lock().expect("lock seen_one"),
+        vec![b"note-for-primary".to_vec(), Vec::new(), Vec::new()],
+        "primary sees only language 0 notes",
+    );
+    assert_eq!(
+        *seen_two.lock().expect("lock seen_two"),
+        vec![Vec::new(), b"note-for-secondary".to_vec(), Vec::new()],
+        "secondary sees only language 1 notes",
+    );
+}
+
+#[test]
+fn project_refused_and_readable_manifests_across_languages() {
+    let kit = PointLog::default();
+    let proj_one = FixtureProject::primary(ProjectMode::Normal);
+    let proj_two = FixtureProject::secondary(ProjectMode::Normal);
+    let seen_one = proj_one.notes_log();
+    let seen_two = proj_two.notes_log();
+
+    let first = ryo_language::link!(
+        "primary",
+        walk: FixtureWalk::new(kit.clone()),
+        project: proj_one,
+        instruments: kit.clone(),
+    )
+    .expect("primary links");
+    let second = ryo_language::link!(
+        "secondary",
+        walk: SecondWalk,
+        project: proj_two,
+        instruments: kit.clone(),
+    )
+    .expect("secondary links");
+
+    let port = linked(Languages(vec![first, second]), kit);
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let inventory = GivenProjectInventory::default();
+    let observed = ObservedEntries::default();
+    let manifests = mixed_manifests();
+    let files = [
+        FilePath::from("a.fx".to_owned()),
+        FilePath::from("b.sec".to_owned()),
+        FilePath::from("c.txt".to_owned()),
+    ];
+    let notes = mixed_notes();
+    let wanted = [Relation::WorkspaceMember];
+    let to_read = ProjectToRead {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &scope,
+        given_inventory: &inventory,
+        observed_entries: &observed,
+        manifests: &manifests,
+        files: &files,
+        notes: &notes,
+        wanted: &wanted,
+    };
+
+    let entries = port.project_entries(&to_read);
+    assert_eq!(
+        entries.0,
+        vec![
+            FilePath::from("fixture.toml".to_owned()),
+            FilePath::from("second.toml".to_owned()),
+            FilePath::from("shared-entry.lock".to_owned()),
+        ],
+        "project_entries sorts and deduplicates entries across languages",
+    );
+
+    let mut symbols = Symbols::default();
+    let mut sink = ProjectRowSink::default();
+    let answer = port
+        .project(&to_read, &mut symbols, &mut sink)
+        .expect("project succeeds with one refused manifest and two readable manifests");
+
+    assert_mixed_project_outcome(&answer, &sink, &seen_one, &seen_two);
+}
+
+#[test]
+fn project_rejects_conflicting_unlisted_receipts_and_errors() {
+    let kit = PointLog::default();
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let inventory = GivenProjectInventory::default();
+    let observed = ObservedEntries::default();
+    let to_read = ProjectToRead {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &scope,
+        given_inventory: &inventory,
+        observed_entries: &observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[Relation::WorkspaceMember],
+    };
+    let mut symbols = Symbols::default();
+    let mut sink = ProjectRowSink::default();
+
+    let lang_a = ryo_language::link!(
+        "a",
+        walk: FixtureWalk::new(kit.clone()),
+        project: FixtureProject::primary(ProjectMode::Unlisted(FilePath::from("a.toml".to_owned()))),
+        instruments: kit.clone(),
+    )
+    .expect("a links");
+    let lang_b = ryo_language::link!(
+        "b",
+        walk: SecondWalk,
+        project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
+        instruments: kit.clone(),
+    )
+    .expect("b links");
+    let conflict_port = linked(Languages(vec![lang_a, lang_b]), kit.clone());
+    match conflict_port.project(&to_read, &mut symbols, &mut sink) {
+        Err(LanguageError::Manifest { reason }) => {
+            assert_eq!(
+                reason.as_ref(),
+                "two languages name different manifests the run does not list"
+            );
+        }
+        other => panic!("expected conflicting unlisted manifest error, got {other:?}"),
+    }
+
+    let receipt_lang = ryo_language::link!(
+        "tamper",
+        walk: FixtureWalk::new(kit.clone()),
+        project: FixtureProject::primary(ProjectMode::MutateReceipt),
+        instruments: kit.clone(),
+    )
+    .expect("tamper links");
+    let receipt_port = linked(Languages(vec![receipt_lang]), kit.clone());
+    match receipt_port.project(&to_read, &mut symbols, &mut sink) {
+        Err(LanguageError::Manifest { reason }) => {
+            assert_eq!(
+                reason.as_ref(),
+                "project observation receipt differs from the engine's batch"
+            );
+        }
+        other => panic!("expected observation receipt error, got {other:?}"),
+    }
+
+    let err_lang = ryo_language::link!(
+        "failing",
+        walk: FixtureWalk::new(kit.clone()),
+        project: FixtureProject::primary(ProjectMode::FailManifest),
+        instruments: kit.clone(),
+    )
+    .expect("failing links");
+    let err_port = linked(Languages(vec![err_lang]), kit);
+    match err_port.project(&to_read, &mut symbols, &mut sink) {
+        Err(LanguageError::Manifest { reason }) => {
+            assert!(reason.as_ref().contains("forced manifest failure"));
+        }
+        other => panic!("expected manifest error, got {other:?}"),
+    }
+}

@@ -1,0 +1,193 @@
+//! Unit tests for `FillerWriter` and `run_fill` backed by `ryo_store`.
+
+use super::service::run_fill;
+use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
+use ryo_relations::syntax_error::{SyntaxError, SyntaxErrorRow};
+use ryo_relations::{
+    AbsenceCause, Cells as _, CellsService, FileId, Missing, ReportText, RowKind, Rows as _, Symbol,
+};
+use ryo_store::{ColumnPoolService, Stores};
+use ryo_table::{
+    ByteSpan, CellKind, CellWord, ColumnNumber, Count, Offset, RowNumber, Shape, ShapeColumn,
+    StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
+};
+use ryo_tree::ChildOrdinal;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
+const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
+
+#[derive(Clone, Default)]
+struct FillProbe {
+    takes: Arc<AtomicUsize>,
+    columns: Arc<AtomicUsize>,
+}
+
+impl FillProbe {
+    fn takes(&self) -> usize {
+        self.takes.load(Ordering::SeqCst)
+    }
+
+    fn columns(&self) -> usize {
+        self.columns.load(Ordering::SeqCst)
+    }
+}
+
+impl Instruments for FillProbe {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        if point == POINT_FILL_TAKE {
+            let _prev = self.takes.fetch_add(1_usize, Ordering::SeqCst);
+        }
+        if point == POINT_FILL_COLUMN {
+            let _prev = self.columns.fetch_add(1_usize, Ordering::SeqCst);
+        }
+    }
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+fn syntax_error_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "message".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "phase".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "impact".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "code".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "file".to_owned().into(),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: "span".to_owned().into(),
+            kind: CellKind::Span,
+        },
+    ])
+}
+
+fn sample_row(file: u32, ordinal: u32, message: u32) -> SyntaxErrorRow {
+    SyntaxErrorRow {
+        id: CellsService.diagnostic_id(FileId::from(file), ChildOrdinal::from(ordinal)),
+        message: Symbol::from(message),
+        phase: Symbol::from(10_u32),
+        impact: Symbol::from(11_u32),
+        code: Symbol::from(12_u32),
+        file: FileId::from(file),
+        span: ByteSpan {
+            start: Offset::from(ordinal),
+            end: Offset::from(ordinal + 1_u32),
+        },
+    }
+}
+
+#[test]
+fn filler_writer_preserves_columns_and_partials() {
+    let probe = FillProbe::default();
+    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
+    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut sink = store.write_filled(&prepared);
+
+    let finished = run_fill::<SyntaxError, _, 7>(&mut sink, |writer| {
+        writer.write(sample_row(1_u32, 0_u32, 100_u32));
+        writer.partial(ReportText::from("first cause"), Missing::Any);
+        writer.partial_at(
+            FileId::from(2_u32),
+            ReportText::from("second cause"),
+            Missing::Kind(RowKind::from("syntax")),
+        );
+        writer.write(sample_row(1_u32, 1_u32, 200_u32));
+        Fill::Written(FillExtent::Asked)
+    });
+
+    assert_eq!(u64::from(finished.rows), 2_u64, "reports two written rows");
+    assert_eq!(probe.takes(), 7_usize, "takes once per catalog column");
+    assert_eq!(probe.columns(), 7_usize, "submits once per catalog column");
+    let validated = match store.filled(sink) {
+        Ok(slot) => slot,
+        Err(error) => panic!("filled table should validate: {error:?}"),
+    };
+    let table = store.bound(&validated);
+    let reader = store.read(&table);
+    assert_eq!(
+        usize::from(reader.rows()),
+        2_usize,
+        "two rows persisted in store"
+    );
+    assert_eq!(
+        reader.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
+        CellWord::from(100_u64),
+        "first row message cell matches"
+    );
+    assert_eq!(
+        reader.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32)),
+        CellWord::from(200_u64),
+        "second row message cell matches"
+    );
+    assert_eq!(
+        finished.answer,
+        FactAnswer::Partial(PartialRows {
+            cause: FillerSentence::from("first cause".to_owned()),
+            missing: Missing::Any,
+        }),
+        "retains first partial cause and missing scope"
+    );
+
+    let mut reverse_sink = store.write_filled(&prepared);
+    let reverse = run_fill::<SyntaxError, _, 7>(&mut reverse_sink, |writer| {
+        writer.partial_at(
+            FileId::from(5_u32),
+            ReportText::from("at-first"),
+            Missing::Kind(RowKind::from("block")),
+        );
+        writer.partial(ReportText::from("later"), Missing::Any);
+        Fill::Written(FillExtent::Asked)
+    });
+    assert_eq!(
+        reverse.answer,
+        FactAnswer::Partial(PartialRows {
+            cause: FillerSentence::from("at-first".to_owned()),
+            missing: Missing::Kind(RowKind::from("block")),
+        }),
+        "partial_at first retains exact first cause and missing kind"
+    );
+}
+
+#[test]
+fn absent_fill_leaves_table_fill_untouched() {
+    let probe = FillProbe::default();
+    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe.clone());
+    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut sink = store.write_filled(&prepared);
+
+    let result =
+        run_fill::<SyntaxError, _, 7>(&mut sink, |_| Fill::Absent(AbsenceCause::NotYetRead));
+    assert_eq!(
+        result.answer,
+        FactAnswer::Refused(AbsenceCause::NotYetRead),
+        "absent returns Refused with the exact cause"
+    );
+    assert_eq!(probe.takes(), 0_usize, "absent fill takes zero spares");
+    assert_eq!(probe.columns(), 0_usize, "absent fill submits zero columns");
+}

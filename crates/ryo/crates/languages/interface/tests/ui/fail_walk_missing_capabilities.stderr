@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `capabilities`
+  --> tests/ui/fail_walk_missing_capabilities.rs:62:1
+   |
+62 | impl WalkUseCase for MissingCapabilities {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `capabilities` in implementation
+   |
+   = help: implement the missing item: `fn capabilities(&self) -> &'static [OptionalCapability] { todo!() }`

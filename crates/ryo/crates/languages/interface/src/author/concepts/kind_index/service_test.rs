@@ -1,0 +1,292 @@
+//! Unit tests for the `kinds!` macro (4 cases) and `index_kinds`.
+
+use super::service::index_kinds;
+use crate::author::concepts::builders::interface::Builders as _;
+use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::element_reads::types::Elements;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::ByteSlice;
+use ryo_table::{Count, Offset, Position};
+use ryo_tree::KindBits;
+
+/// Fixture node kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+enum Node {
+    /// Document root.
+    Document = 0,
+    /// Key-value pair.
+    KeyValue = 1,
+}
+
+impl Node {
+    /// Decodes a `u16` discriminant back into `Node`.
+    const fn from_repr(raw: u16) -> Option<Self> {
+        match raw {
+            0_u16 => Some(Self::Document),
+            1_u16 => Some(Self::KeyValue),
+            _ => None,
+        }
+    }
+}
+
+impl From<Node> for &'static str {
+    fn from(value: Node) -> Self {
+        match value {
+            Node::Document => "document",
+            Node::KeyValue => "key-value",
+        }
+    }
+}
+
+/// Fixture token kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+enum Token {
+    /// Assignment delimiter.
+    Equals = 0,
+    /// Word token.
+    Word = 1,
+    /// Whitespace token.
+    Space = 2,
+}
+
+impl Token {
+    /// Decodes a `u16` discriminant back into `Token`.
+    const fn from_repr(raw: u16) -> Option<Self> {
+        match raw {
+            0_u16 => Some(Self::Equals),
+            1_u16 => Some(Self::Word),
+            2_u16 => Some(Self::Space),
+            _ => None,
+        }
+    }
+}
+
+impl From<Token> for &'static str {
+    fn from(value: Token) -> Self {
+        match value {
+            Token::Equals => "equals",
+            Token::Word => "word",
+            Token::Space => "space",
+        }
+    }
+}
+
+/// Fixture extra kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+enum Extra {
+    /// Syntax error node.
+    Error = 0,
+}
+
+impl Extra {
+    /// Decodes a `u16` discriminant back into `Extra`.
+    const fn from_repr(raw: u16) -> Option<Self> {
+        match raw {
+            0_u16 => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+impl From<Extra> for &'static str {
+    fn from(value: Extra) -> Self {
+        match value {
+            Extra::Error => "error",
+        }
+    }
+}
+
+/// Fixture kind enum with extras.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Node variant.
+    Node(Node),
+    /// Token variant.
+    Token(Token),
+    /// Extra variant.
+    Extra(Extra),
+}
+
+/// Fixture kind enum with extras and a further vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Nested {
+    /// Node variant.
+    Node(Node),
+    /// Token variant.
+    Token(Token),
+    /// Extra variant.
+    Extra(Extra),
+    /// Further vocabulary variant.
+    Further(Token),
+}
+
+/// Fixture kind enum without extras.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plain {
+    /// Node variant.
+    Node(Node),
+    /// Token variant.
+    Token(Token),
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::inline_modules,
+    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+)]
+mod with_extras {
+    use super::{Extra, Kind, Node, Token};
+
+    crate::kinds!(pub(super) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::inline_modules,
+    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+)]
+mod without_extras {
+    use super::{Node, Plain, Token};
+
+    crate::kinds!(pub(super) Plain { Node(Node), Token(Token) } unknown Plain::Token(Token::Space));
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::inline_modules,
+    reason = "each module scopes one expansion of kinds! and field-less repr(u16) enums cast to u16 in const fn"
+)]
+mod with_further {
+    use super::{Extra, Nested, Node, Token};
+
+    crate::kinds!(pub(super) Nested { Node(Node), Token(Token), Extra(Extra), Further(Token) } unknown Nested::Extra(Extra::Error));
+}
+
+#[test]
+fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_back() {
+    let actual: Vec<String> = with_extras::kinds()
+        .map(|kind| {
+            let bits = with_extras::kind_bits(kind);
+            assert_eq!(with_extras::kind_of(bits), kind, "kind round-trips");
+            format!(
+                "{}:{}",
+                u16::from(bits),
+                <&str>::from(with_extras::kind_name(kind))
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual.join(" "),
+        "0:document 1:key-value 2:equals 3:word 4:space 5:error",
+        "numbering with extras matches"
+    );
+}
+
+#[test]
+fn a_language_without_extras_numbers_its_nodes_then_its_tokens() {
+    let actual: Vec<String> = without_extras::kinds()
+        .map(|kind| {
+            let bits = without_extras::kind_bits(kind);
+            assert_eq!(
+                without_extras::kind_of(bits),
+                kind,
+                "plain kind round-trips"
+            );
+            format!(
+                "{}:{}",
+                u16::from(bits),
+                <&str>::from(without_extras::kind_name(kind))
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual.join(" "),
+        "0:document 1:key-value 2:equals 3:word 4:space",
+        "numbering without extras matches"
+    );
+}
+
+#[test]
+fn a_further_vocabulary_is_numbered_after_the_extras_and_each_reads_back() {
+    let actual: Vec<String> = with_further::kinds()
+        .map(|kind| {
+            let bits = with_further::kind_bits(kind);
+            assert_eq!(with_further::kind_of(bits), kind, "nested kind round-trips");
+            format!(
+                "{}:{}",
+                u16::from(bits),
+                <&str>::from(with_further::kind_name(kind))
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual.join(" "),
+        "0:document 1:key-value 2:equals 3:word 4:space 5:error 6:equals 7:word 8:space",
+        "further vocabulary follows extras"
+    );
+    assert_eq!(
+        with_further::kind_of(KindBits::from(9_u16)),
+        Nested::Extra(Extra::Error),
+        "first number past further vocabulary maps to unknown"
+    );
+}
+
+#[test]
+fn a_number_no_kind_has_is_the_unknown_kind() {
+    assert_eq!(
+        with_extras::kind_of(KindBits::from(6_u16)),
+        Kind::Extra(Extra::Error),
+        "unknown number with extras returns fallback"
+    );
+    assert_eq!(
+        without_extras::kind_of(KindBits::from(5_u16)),
+        Plain::Token(Token::Space),
+        "unknown number without extras returns fallback"
+    );
+}
+
+#[test]
+fn index_kinds_groups_positions_by_kind_in_order() {
+    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    {
+        let mut builder =
+            BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"ab"[..]));
+        BuildersService.enter_node(&mut builder, KindBits::from(2_u16), Offset::from(0_u32));
+        BuildersService.token(
+            &mut builder,
+            KindBits::from(1_u16),
+            Offset::from(0_u32),
+            Offset::from(1_u32),
+        );
+        BuildersService.token(
+            &mut builder,
+            KindBits::from(2_u16),
+            Offset::from(1_u32),
+            Offset::from(2_u32),
+        );
+        BuildersService.leave_node(&mut builder, Offset::from(2_u32));
+    }
+    index_kinds(&mut elements);
+    assert_eq!(
+        elements.inner().engine.kind_start,
+        vec![
+            Count::from(0_usize),
+            Count::from(0_usize),
+            Count::from(1_usize),
+            Count::from(3_usize),
+        ],
+        "kind_start marks cumulative buckets"
+    );
+    assert_eq!(
+        elements.inner().engine.kind_order,
+        vec![
+            Position::from(1_u32),
+            Position::from(0_u32),
+            Position::from(2_u32),
+        ],
+        "kind_order groups positions in ascending order within each kind"
+    );
+}

@@ -77,7 +77,10 @@ def conversion_types(items, rel):
     opaque = {m[1] for _, line in items if (m := re.fullmatch(rf"pub struct ({PATH}(?:<'\w+>)?)", line))}
     headers = {m.groups() for _, line in items if (m := FROM.fullmatch(line))}
     # The owned file bytes move their original allocation. The digest keeps the fork's 128 bits.
-    named_payloads = {("ryo_language::Bytes", "Vec<u8>"), ("ryo_language::DependencyFingerprint", "u128")}
+    named_payloads = {
+        ("ryo_language::author::types::Bytes", "Vec<u8>"),
+        ("ryo_language::author::types::DependencyFingerprint", "u128"),
+    }
     if rel == "benchmarks/api.txt":
         named_payloads.update({("ExitCode", "i32"), ("RequestedBytes", "u128")})
     pairs = {(wrapper, raw) for wrapper, raw in headers if wrapper in opaque and (raw, wrapper) in headers
@@ -136,7 +139,7 @@ def string_view_impls(items, conversions):
 
     convert = r"(?:core::convert::|std::convert::)?AsRef<str>"
     owned_view = re.compile(rf"impl {convert} for ({PATH})")
-    borrowed_view = re.compile(rf"impl<('(?!static\b|_\b)\w+)> {convert} for ({PATH})<\1>")
+    borrowed_view = re.compile(rf"impl(?:<('(?!static\b|_\b)\w+)>)? {convert} for ({PATH})<(?(1)\1|'_)>")
     return {line for _, line in items
             if ((m := owned_view.fullmatch(line)) and m[1] in owned)
             or ((m := borrowed_view.fullmatch(line)) and m[2] in borrowed)}
@@ -226,9 +229,10 @@ def checked_text(body, conversions, exports):
         if body.startswith("pub const fn ") and module_constructor(
                 owner, method, generics, params, result, conversions, exports):
             return ""
-        identity = "ryo_language::ParseConfigurationIdentity"
+        identity = "ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity"
         if (fn[1] == identity + "::literal" and body.startswith("pub const fn ")
-                and generics == "<const N: usize>" and result == "-> " + identity + "<'static>"
+                and generics == "<const N: usize>"
+                and result in ("-> Self", "-> " + identity + "<'static>")
                 and re.fullmatch(r"&'static \[u8;\s*N\]", params)
                 and (identity + "<'a>", "&'a str") in conversions):
             return ""

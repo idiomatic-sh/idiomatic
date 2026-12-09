@@ -19,19 +19,15 @@ fn main() {
         "allocation::{{ owner }}::{{ case }}",
         || {
             assert!(
-                {{ fixture }}::held(
-                    &{{ fixture }}::{{ double }} {
-                        {{ field }}: false
-                    }
-                ),
+                {{ fixture }}::held(&{{ fixture }}::{{ double }} {
+                    {{ field }}: false
+                }),
                 "{{ holds }}"
             );
             assert!(
-                !{{ fixture }}::held(
-                    &{{ fixture }}::{{ double }} {
-                        {{ field }}: true
-                    }
-                ),
+                !{{ fixture }}::held(&{{ fixture }}::{{ double }} {
+                    {{ field }}: true
+                }),
                 "{{ breaks }}"
             );
             Ok(())
@@ -77,19 +73,15 @@ fn main() {
         "allocation::demo::the_row_allocates_as_the_bound_says",
         || {
             assert!(
-                allocating::held(
-                    &allocating::Double {
-                        greedy: false
-                    }
-                ),
+                allocating::held(&allocating::Double {
+                    greedy: false
+                }),
                 "a double within the bound holds the row"
             );
             assert!(
-                !allocating::held(
-                    &allocating::Double {
-                        greedy: true
-                    }
-                ),
+                !allocating::held(&allocating::Double {
+                    greedy: true
+                }),
                 "a double past the bound does not hold the row"
             );
             Ok(())
@@ -121,19 +113,15 @@ fn main() {
         "allocation::demo::the_row_allocates_as_the_bound_says",
         || {
             assert!(
-                allocating::held(
-                    &allocating::Double {
-                        greedy: false
-                    }
-                ),
+                allocating::held(&allocating::Double {
+                    greedy: false
+                }),
                 "a double within the bound holds the row"
             );
             assert!(
-                !allocating::held(
-                    &allocating::Double {
-                        greedy: true
-                    }
-                ),
+                !allocating::held(&allocating::Double {
+                    greedy: true
+                }),
                 "a double past the bound does not hold the row"
             );
             Ok(())
@@ -174,19 +162,15 @@ fn main() {
         "allocation::demo::the_row_allocates_as_the_bound_says",
         || {
             assert!(
-                allocating::held(
-                    &allocating::Double {
-                        greedy: false
-                    }
-                ),
+                allocating::held(&allocating::Double {
+                    greedy: false
+                }),
                 "a double within the bound holds the row"
             );
             assert!(
-                !allocating::held(
-                    &allocating::Double {
-                        greedy: true
-                    }
-                ),
+                !allocating::held(&allocating::Double {
+                    greedy: true
+                }),
                 "a double past the bound does not hold the row"
             );
             Ok(())
@@ -221,11 +205,9 @@ fn main() {
         "allocation::demo::the_row_allocates_as_the_bound_says",
         || {
             assert!(
-                !allocating::held(
-                    &allocating::Double {
-                        greedy: true
-                    }
-                ),
+                !allocating::held(&allocating::Double {
+                    greedy: true
+                }),
                 "a double past the bound does not hold the row"
             );
             Ok(())
@@ -260,19 +242,15 @@ fn main() {
         "allocation::demo::the_row_allocates_as_the_bound_says",
         || {
             assert!(
-                allocating::held(
-                    & allocating::Double {
-                        greedy: false
-                    }
-                ),
+                allocating::held(& allocating::Double {
+                    greedy: false
+                }),
                 "a double within the bound holds the row"
             );
             assert!(
-                !allocating::held(
-                    &allocating::Double {
-                        greedy: true
-                    }
-                ),
+                !allocating::held(&allocating::Double {
+                    greedy: true
+                }),
                 "a double past the bound does not hold the row"
             );
             Ok(())

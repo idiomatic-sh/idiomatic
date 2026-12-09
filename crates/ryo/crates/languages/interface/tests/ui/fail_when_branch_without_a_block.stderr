@@ -1,0 +1,11 @@
+error: no rules expected `row`
+  --> tests/ui/fail_when_branch_without_a_block.rs:22:25
+   |
+22 |                 true => row {
+   |                         ^^^ no rules expected this token in macro call
+   |
+note: while trying to match `{`
+  --> src/project/service.rs
+   |
+   |         when $model:ident ( $($argument:tt)* ) { $( $pattern:pat => { $($branch:tt)* } )+ }
+   |                                                                     ^

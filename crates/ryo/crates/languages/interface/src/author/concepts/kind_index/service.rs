@@ -1,0 +1,226 @@
+//! Kind indexing over `Elements` and the `kinds!` vocabulary numbering macro.
+//!
+//! A language's kind enum combines its nodes, tokens, optional extras, and an optional further
+//! vocabulary. Each enum is `#[repr(u16)]` with consecutive discriminants starting at `0`, an
+//! inherent `const fn from_repr(u16) -> Option<Self>`, and `Into<&'static str>`. A kind's number
+//! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
+//! crate that defines it, and this crate's own expansions, in its tests, allow them.
+
+/// Generates `kind_bits`, `kind_of`, `kind_name`, and `kinds` for a language's kind vocabulary.
+#[macro_export]
+macro_rules! kinds {
+    (@count $enum:ident) => {{
+        let mut count = 0_u16;
+        while let ::core::option::Option::Some(_) = $enum::from_repr(count) {
+            match count.checked_add(1_u16) {
+                ::core::option::Option::Some(next) => count = next,
+                ::core::option::Option::None => break,
+            }
+        }
+        count
+    }};
+    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
+        /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
+        #[must_use]
+        $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            let raw: u16 = match kind {
+                $kind::Node(node) => node as u16,
+                $kind::Token(token) => NODES.saturating_add(token as u16),
+                $kind::Extra(extra) => EXTRAS.saturating_add(extra as u16),
+            };
+            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+        }
+
+        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
+        #[must_use]
+        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            let number = u16::from(bits);
+            let found = if number < NODES {
+                $node::from_repr(number).map($kind::Node)
+            } else if number < EXTRAS {
+                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+            } else {
+                $extra::from_repr(number.saturating_sub(EXTRAS)).map($kind::Extra)
+            };
+            found.unwrap_or($unknown)
+        }
+
+        /// Returns the static vocabulary spelling of `kind`.
+        #[must_use]
+        $vis fn kind_name(kind: $kind) -> $crate::NameText<'static> {
+            let text: &'static str = match kind {
+                $kind::Node(node) => node.into(),
+                $kind::Token(token) => token.into(),
+                $kind::Extra(extra) => extra.into(),
+            };
+            $crate::NameText::from(text)
+        }
+
+        /// Iterates every kind in ascending numeric order.
+        $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            const EXTRAS: u16 = $crate::kinds!(@count $extra);
+            (0_u16..NODES)
+                .filter_map($node::from_repr)
+                .map($kind::Node)
+                .chain((0_u16..TOKENS).filter_map($token::from_repr).map($kind::Token))
+                .chain((0_u16..EXTRAS).filter_map($extra::from_repr).map($kind::Extra))
+        }
+    };
+    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident), $more:ident($further:ident) $(,)? } unknown $unknown:expr) => {
+        /// Numeric grammar kind stored in the tree: nodes, tokens, extras, then the further vocabulary.
+        #[must_use]
+        $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            const FURTHER: u16 = EXTRAS.saturating_add($crate::kinds!(@count $extra));
+            let raw: u16 = match kind {
+                $kind::Node(node) => node as u16,
+                $kind::Token(token) => NODES.saturating_add(token as u16),
+                $kind::Extra(extra) => EXTRAS.saturating_add(extra as u16),
+                $kind::$more(further) => FURTHER.saturating_add(further as u16),
+            };
+            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+        }
+
+        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
+        #[must_use]
+        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            const FURTHER: u16 = EXTRAS.saturating_add($crate::kinds!(@count $extra));
+            let number = u16::from(bits);
+            let found = if number < NODES {
+                $node::from_repr(number).map($kind::Node)
+            } else if number < EXTRAS {
+                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+            } else if number < FURTHER {
+                $extra::from_repr(number.saturating_sub(EXTRAS)).map($kind::Extra)
+            } else {
+                $further::from_repr(number.saturating_sub(FURTHER)).map($kind::$more)
+            };
+            found.unwrap_or($unknown)
+        }
+
+        /// Returns the static vocabulary spelling of `kind`.
+        #[must_use]
+        $vis fn kind_name(kind: $kind) -> $crate::NameText<'static> {
+            let text: &'static str = match kind {
+                $kind::Node(node) => node.into(),
+                $kind::Token(token) => token.into(),
+                $kind::Extra(extra) => extra.into(),
+                $kind::$more(further) => further.into(),
+            };
+            $crate::NameText::from(text)
+        }
+
+        /// Iterates every kind in ascending numeric order.
+        $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            const EXTRAS: u16 = $crate::kinds!(@count $extra);
+            const FURTHER: u16 = $crate::kinds!(@count $further);
+            (0_u16..NODES)
+                .filter_map($node::from_repr)
+                .map($kind::Node)
+                .chain((0_u16..TOKENS).filter_map($token::from_repr).map($kind::Token))
+                .chain((0_u16..EXTRAS).filter_map($extra::from_repr).map($kind::Extra))
+                .chain((0_u16..FURTHER).filter_map($further::from_repr).map($kind::$more))
+        }
+    };
+    ($vis:vis $kind:ident { Node($node:ident), Token($token:ident) $(,)? } unknown $unknown:expr) => {
+        /// Numeric grammar kind stored in the tree: nodes first, then tokens.
+        #[must_use]
+        $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            let raw: u16 = match kind {
+                $kind::Node(node) => node as u16,
+                $kind::Token(token) => NODES.saturating_add(token as u16),
+            };
+            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+        }
+
+        /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
+        #[must_use]
+        $vis fn kind_of(bits: $crate::KindBits) -> $kind {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            let number = u16::from(bits);
+            let found = if number < NODES {
+                $node::from_repr(number).map($kind::Node)
+            } else {
+                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+            };
+            found.unwrap_or($unknown)
+        }
+
+        /// Returns the static vocabulary spelling of `kind`.
+        #[must_use]
+        $vis fn kind_name(kind: $kind) -> $crate::NameText<'static> {
+            let text: &'static str = match kind {
+                $kind::Node(node) => node.into(),
+                $kind::Token(token) => token.into(),
+            };
+            $crate::NameText::from(text)
+        }
+
+        /// Iterates every kind in ascending numeric order.
+        $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
+            const NODES: u16 = $crate::kinds!(@count $node);
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            (0_u16..NODES)
+                .filter_map($node::from_repr)
+                .map($kind::Node)
+                .chain((0_u16..TOKENS).filter_map($token::from_repr).map($kind::Token))
+        }
+    };
+}
+
+/// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
+#[cfg(test)]
+pub(crate) fn index_kinds(elements: &mut crate::author::concepts::element_reads::types::Elements) {
+    use ryo_table::{Count, Position};
+
+    let mut starts = std::mem::take(&mut elements.inner_mut().engine.kind_start);
+    let mut order = std::mem::take(&mut elements.inner_mut().engine.kind_order);
+    let kinds = &elements.inner().kind.values;
+    let count = kinds
+        .iter()
+        .copied()
+        .max()
+        .map_or(0_usize, |highest| usize::from(u16::from(highest)) + 1_usize);
+    starts.clear();
+    starts.resize(count + 1_usize, Count::from(0_usize));
+    for each in kinds {
+        if let Some(slot) = starts.get_mut(usize::from(u16::from(*each)) + 1_usize) {
+            *slot = Count::from(usize::from(*slot) + 1_usize);
+        }
+    }
+    let mut running = 0_usize;
+    for slot in &mut starts {
+        running += usize::from(*slot);
+        *slot = Count::from(running);
+    }
+    order.clear();
+    order.resize(kinds.len(), Position::from(0_u32));
+    for (position, each) in kinds.iter().enumerate() {
+        if let Some(slot) = starts.get_mut(usize::from(u16::from(*each))) {
+            let cursor = usize::from(*slot);
+            if let Some(place) = order.get_mut(cursor) {
+                *place = Position::from(u32::try_from(position).unwrap_or(u32::MAX));
+            }
+            *slot = Count::from(cursor + 1_usize);
+        }
+    }
+    starts.rotate_right(1_usize);
+    if let Some(first) = starts.first_mut() {
+        *first = Count::from(0_usize);
+    }
+    let written = &mut elements.inner_mut().engine;
+    written.kind_start = starts;
+    written.kind_order = order;
+}

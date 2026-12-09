@@ -778,7 +778,7 @@ def emit_struct(c, d):
     a = ((d.attrs + " ") if d.attrs else "")
     if "zerocopy::IntoBytes" in a:
         a = "#[repr(C)] " + a
-    if d.path == "ryo_language::ParseConfigurationIdentity" and not d.body and d.gen == "<'a>":
+    if d.path == "ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity" and not d.body and d.gen == "<'a>":
         return f"{a}pub struct {d.name}{d.gen} {{ _text: &'a str, _private: {phantom(d.gen)} }}"
     if d.body.startswith("{"):
         inner = d.body[1:-1].strip()
@@ -863,8 +863,9 @@ def emit_inherent(c, d):
             marker = "core::marker::PhantomData" if d.gen else "()"
             validate = 'assert!(core::str::from_utf8(_a0).is_ok()); ' if m.name == "literal" else ""
             body = f"{{ {validate}Self {{ _private: {marker} }} }}"
-        if (m.const and m.name == "literal" and d.path == "ryo_language::ParseConfigurationIdentity"
-                and m.ret == d.path + "<'static>"):
+        if (m.const and m.name == "literal"
+                and d.path == "ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity"
+                and m.ret in ("Self", d.path + "<'static>")):
             body = ("{ let text = match core::str::from_utf8(_a0) { Ok(s) => s, "
                     'Err(_) => panic!("invalid UTF-8 literal") }; '
                     + d.name + " { _text: text, _private: core::marker::PhantomData } }")
@@ -913,7 +914,7 @@ def emit_impl(c, im):
         if tname == "From" and "from" not in listed:
             arg = re.search(r"From<(.*)>$", im.trait).group(1)
             value = "todo!()"
-            identity = "ryo_language::ParseConfigurationIdentity<'a>"
+            identity = "ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity<'a>"
             if (arg, im.self_ty) == ("&'a str", identity):
                 value = "Self { _text: _a0, _private: core::marker::PhantomData }"
             elif (arg, im.self_ty) == (identity, "&'a str"):
@@ -1559,7 +1560,7 @@ fn kernels() -> Kn { Kn::new(Cmp::new(kit()), kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(bundle: registration::RegisteredProviders<ScanEnv>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, closed_workers: ryo_scheduler::WorkerCount) -> (Ex, Cf) {
-    let languages = std::sync::Arc::new(ryo_language::outbound::language::factory::linked(bundle.metadata, kit()));
+    let languages = std::sync::Arc::new(ryo_language::connection::concepts::language_port::service::linked(bundle.metadata, kit()));
     let stores = Stores::new(Pool::new(kit()), kit());
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::<PassEnv>::new(screen, kit()),
@@ -1631,7 +1632,7 @@ fn the_composition_type_checks() {
         port.load(ryo_lint::LoadGroups { groups })
     }
     let _load_port = load_groups;
-    check_validate(std::sync::Arc::new(ryo_language::outbound::language::factory::linked(Default::default(), kit())));
+    check_validate(std::sync::Arc::new(ryo_language::connection::concepts::language_port::service::linked(Default::default(), kit())));
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck, Kit>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw, Kit>;
     let _new = Lint::new;

@@ -1,0 +1,32 @@
+//! when_branch_without_a_block: the compiler rejects this.
+
+use ryo_language::{FileId, WorkspaceMember};
+
+struct MemberEntry {
+    workspace: FileId,
+    package: FileId,
+    include: bool,
+}
+
+fn include(entry: &MemberEntry) -> bool {
+    entry.include
+}
+
+struct Members;
+
+ryo_language::reads! {
+    Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
+    model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+        each (entries.iter()) as entry {
+            when include(entry) {
+                true => row {
+                    workspace: value(entry.workspace),
+                    package: value(entry.package),
+                }
+                false => {}
+            }
+        }
+    }
+}
+
+fn main() {}

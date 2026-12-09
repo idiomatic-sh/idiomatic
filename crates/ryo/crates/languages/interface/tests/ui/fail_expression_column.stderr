@@ -1,0 +1,11 @@
+error: no rules expected `{`
+  --> tests/ui/fail_expression_column.rs:17:28
+   |
+17 |                 workspace: { entry.workspace },
+   |                            ^ no rules expected this token in macro call
+   |
+note: while trying to match `node`
+  --> src/project/service.rs
+   |
+   |     ($tree:ident node($at:expr)) => {
+   |                  ^^^^

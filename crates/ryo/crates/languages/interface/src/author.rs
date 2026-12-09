@@ -1,0 +1,12 @@
+//! Language author library, shared value types, and domain concepts.
+
+pub mod concepts;
+pub mod errors;
+#[cfg(test)]
+mod errors_test;
+pub mod service;
+#[cfg(test)]
+mod service_test;
+pub mod types;
+#[cfg(test)]
+mod types_test;

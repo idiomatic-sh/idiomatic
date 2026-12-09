@@ -1,0 +1,69 @@
+//! Unit tests for `FileFacts` debug formatting.
+
+use super::types::FileFacts;
+use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::{ByteSlice, Bytes, SourcePath};
+use crate::connection::errors::WalkError;
+use crate::connection::interface::FactSource;
+use crate::connection::types::{
+    FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
+};
+use ryo_operators::{Demand, RenderOutcome, RenderRequest};
+use ryo_relations::{AbsenceCause, FileId, Relation};
+use ryo_symbols::Dictionary;
+use ryo_table::TableFill;
+use ryo_tree::FileTree;
+
+struct DummyFacts;
+
+impl FactSource for DummyFacts {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn fill(
+        &mut self,
+        _: Relation,
+        _: &Demand,
+        _: &mut Dictionary,
+        _: &mut dyn TableFill,
+    ) -> FactAnswer {
+        FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
+    }
+    fn fills_are_complete(&mut self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn named(
+        &mut self,
+        _: NamedRequest<'_, '_>,
+        _: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+    fn notes(&mut self, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn render(
+        &mut self,
+        _: RenderRequest<'_>,
+        _: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+}
+
+#[test]
+fn file_facts_formats_debug() {
+    let tree = FileTree::default();
+    let mut facts = DummyFacts;
+    let payload = FileFacts {
+        tree: &tree,
+        source: ByteSlice::from(&b"src"[..]),
+        file: FileId::from(3_u32),
+        path: SourcePath::from("a.src"),
+        facts: &mut facts,
+    };
+    let text = format!("{payload:?}");
+    assert!(text.contains("FileFacts"), "Debug output names FileFacts");
+    assert!(text.contains("a.src"), "Debug output includes path");
+}

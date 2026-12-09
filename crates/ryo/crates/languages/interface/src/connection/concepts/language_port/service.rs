@@ -1,0 +1,281 @@
+//! Linked adapter implementation and factory for `LanguagePort`.
+
+use super::constants::{
+    COUNT_CONSULTED, COUNT_ENTRIES, OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED,
+};
+use super::errors::LanguageError;
+use super::interface::LanguagePort;
+use super::types::{
+    FileNote, LanguageLinkedAdapter, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead,
+    RefusedManifest, adapter_instruments, adapter_languages, make_adapter,
+};
+use crate::author::concepts::project_context::interface::ProjectContext as _;
+use crate::author::concepts::project_context::service::ProjectContextService;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{Bytes, FilePath, ProjectDependency, ProjectEntries, ToolMessage};
+use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::languages::types::Languages;
+use crate::connection::concepts::manifest::types::ProjectRequest;
+use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
+use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use ryo_relations::{
+    FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
+};
+
+/// Builds the `LanguagePort` adapter over the linked languages and measuring kit.
+#[must_use = "discarding the linked adapter drops the configured language port"]
+pub fn linked<I>(languages: Languages, instruments: I) -> impl LanguagePort
+where
+    I: Instruments,
+{
+    make_adapter(languages, instruments)
+}
+
+/// Builds a per-language `ProjectRequest` containing only notes authored by `number`.
+fn project_request(project: &ProjectToRead<'_>, number: LanguageNumber) -> ProjectRequest {
+    ProjectRequest {
+        root: project.root.clone(),
+        repository: project.repository,
+        search_scope: project.search_scope.clone(),
+        given_inventory: project.given_inventory.clone(),
+        observed_entries: project.observed_entries.clone(),
+        manifests: project.manifests.to_vec(),
+        files: project.files.to_vec(),
+        notes: project
+            .notes
+            .iter()
+            .map(|entry| match entry {
+                FileNote::Written { language, notes } if *language == number => notes.clone(),
+                FileNote::Written { .. } | FileNote::Unwritten => Bytes::default(),
+            })
+            .collect(),
+        wanted: project.wanted.to_vec(),
+    }
+}
+
+/// Runs the per-language project loop and validates receipts and unlisted manifests.
+fn run_project<I>(
+    adapter: &LanguageLinkedAdapter<I>,
+    project: &ProjectToRead<'_>,
+    symbols: &mut Symbols,
+    rows: &mut dyn RowWriter,
+) -> Result<ProjectAnswer, LanguageError> {
+    let mut refused = Vec::new();
+    let mut unlisted: Vec<FilePath> = Vec::new();
+    let mut consulted: Vec<ProjectDependency> = Vec::new();
+
+    for (index, language) in adapter_languages(adapter).0.iter().enumerate() {
+        let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+        let request = project_request(project, number);
+        let resolved = match language.project().project(&request, symbols, rows) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return Err(LanguageError::Manifest {
+                    reason: ToolMessage::from(error.to_string()),
+                });
+            }
+        };
+        if resolved.observed_entries.as_slice()
+            != ProjectContextService.entries(&request.observed_entries)
+        {
+            return Err(LanguageError::Manifest {
+                reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
+            });
+        }
+        consulted.extend(resolved.consulted);
+        if !resolved.unlisted.is_empty() {
+            if !unlisted.is_empty() && unlisted != resolved.unlisted {
+                return Err(LanguageError::Manifest {
+                    reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
+                });
+            }
+            unlisted = resolved.unlisted;
+        }
+        refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
+            language: language.name().clone(),
+            path: entry.path,
+            reason: entry.reason,
+        }));
+    }
+
+    consulted.sort_by(|left, right| left.path.cmp(&right.path));
+    consulted.dedup();
+
+    Ok(ProjectAnswer {
+        refused,
+        unlisted,
+        consulted,
+        observed_entries: ProjectContextService.receipt(project.observed_entries),
+    })
+}
+
+impl<I> LanguagePort for LanguageLinkedAdapter<I>
+where
+    I: Instruments,
+{
+    fn connections(&self) -> &[LanguageConnection] {
+        &adapter_languages(self).0
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(
+            adapter_languages(self)
+                .0
+                .iter()
+                .map(|connection| {
+                    let names = connection.walk().vocabulary();
+                    KindVocabulary {
+                        language: connection.name().clone(),
+                        kinds: names
+                            .kinds
+                            .0
+                            .into_iter()
+                            .map(|name| KindWord::from(<&str>::from(name).to_owned()))
+                            .collect(),
+                        fields: names
+                            .fields
+                            .0
+                            .into_iter()
+                            .map(|name| FieldWord::from(<&str>::from(name).to_owned()))
+                            .collect(),
+                        fixed: names
+                            .fixed
+                            .0
+                            .into_iter()
+                            .map(|name| FixedName::from(<&str>::from(name).to_owned()))
+                            .collect(),
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(
+            adapter_languages(self)
+                .0
+                .iter()
+                .map(|connection| {
+                    LinkedName::from(format!(
+                        "{} {}",
+                        connection.name().as_ref(),
+                        connection.build().as_ref(),
+                    ))
+                })
+                .collect(),
+        )
+    }
+
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        let start = adapter_instruments(self).enter(PointName::from(LanguagePoint::Project));
+        let outcome = run_project(self, project, symbols, rows);
+        let consulted_count = match &outcome {
+            Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
+            Err(_) => 0_u64,
+        };
+        adapter_instruments(self).leave(
+            start,
+            &[MeasurementCount {
+                name: COUNT_CONSULTED,
+                value: CountAmount::from(consulted_count),
+            }],
+        );
+        outcome
+    }
+
+    fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries {
+        let start = adapter_instruments(self).enter(PointName::from(LanguagePoint::ProjectEntries));
+        let mut collected = ProjectEntries::default();
+        for (index, language) in adapter_languages(self).0.iter().enumerate() {
+            let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            let request = project_request(project, number);
+            language.project().project_entries(&request, &mut collected);
+        }
+        collected.0.sort();
+        collected.0.dedup();
+        let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
+        adapter_instruments(self).leave(
+            start,
+            &[MeasurementCount {
+                name: COUNT_ENTRIES,
+                value: CountAmount::from(entry_count),
+            }],
+        );
+        collected
+    }
+
+    fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
+        let spelling = path.as_ref();
+        let basename = spelling.rsplit('/').next().unwrap_or(spelling);
+        let reads = adapter_languages(self).0.iter().any(|connection| {
+            connection
+                .project()
+                .manifest_names()
+                .iter()
+                .any(|manifest| <&str>::from(*manifest) == basename)
+        });
+        if reads {
+            ManifestReading::Read
+        } else {
+            ManifestReading::NotRead
+        }
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        let mut reasons: Vec<UnknownName> = Vec::new();
+        for &reason in adapter_languages(self)
+            .0
+            .iter()
+            .flat_map(|connection| connection.walk().unknown_reasons())
+        {
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        UnknownReasons(reasons)
+    }
+}
+
+impl<L> LanguagePort for &L
+where
+    L: LanguagePort + ?Sized,
+{
+    fn connections(&self) -> &[LanguageConnection] {
+        (**self).connections()
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        (**self).kind_vocabularies()
+    }
+
+    fn linked(&self) -> LinkedNames {
+        (**self).linked()
+    }
+
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        (**self).project(project, symbols, rows)
+    }
+
+    fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries {
+        (**self).project_entries(project)
+    }
+
+    fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
+        (**self).reads_manifest(path)
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        (**self).unknown_reasons()
+    }
+}

@@ -366,7 +366,7 @@ fn rows_ports<I: Instruments>(
             kit.clone(),
         ),
     });
-    let port = Arc::new(ryo_language::outbound::language::factory::linked(
+    let port = Arc::new(ryo_language::connection::concepts::language_port::service::linked(
         languages,
         kit.clone(),
     ));
@@ -671,7 +671,7 @@ trait Entry<E: ScanEnv>: Send + Sync {
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's>;
 }
 
-impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments>
+impl<E: ScanEnv, W: ryo_language::walk::interface::WalkUseCase, I: instrumentation::Instruments>
     Entry<E> for ryo_language::NumberedWalk<W, I> {
     fn open<'s>(&'s self, service: &'s ScanUseCaseImpl<E>)
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {
@@ -700,7 +700,7 @@ struct CliRegistration<I>(PhantomData<fn() -> I>);
 impl<I: Instruments> ryo_language::LanguageRegistration for CliRegistration<I> {
     type Registered = (ryo_language::LanguageConnection, Arc<dyn Entry<CliScan<I>>>);
 
-    fn register<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+    fn register<W: ryo_language::walk::interface::WalkUseCase,
         K: Instruments, P: ryo_language::ProjectEngine + 'static>(
         &mut self, name: ryo_relations::LanguageName, build: ryo_language::LanguageBuild,
         walk: ryo_language::NumberedWalk<W, K>, project: P,
@@ -805,7 +805,7 @@ fn validate_query<I: Instruments>(
     request: ryo_validate::ValidateRequest,
     kit: I,
 ) -> Result<(), String> {
-    let port = Arc::new(ryo_language::outbound::language::factory::linked(
+    let port = Arc::new(ryo_language::connection::concepts::language_port::service::linked(
         languages,
         kit.clone(),
     ));

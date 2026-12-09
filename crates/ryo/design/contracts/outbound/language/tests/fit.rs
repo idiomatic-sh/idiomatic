@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ryo_language::domain::connection::interface::Connection as _;
-use ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
-use ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
+use ryo_language::connection::interface::Connection as _;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Bytes, ConnectionService, FactAnswer, FieldRequest, FileFacts, FileProject, FileVisit, FillExtent,
     Fillers, FixedNamesError, KeyedFillItem, LanguageBuild, LanguageConnection, LanguageNaming,
@@ -614,7 +614,7 @@ fn original_evidence(digest: [u8; 16], notes: Vec<u8>) {
 fn linked_adapter_order(registry: ryo_language::Languages) {
     use ryo_language::LanguagePort;
     let names: Vec<_> = registry.0.iter().map(|link| link.name().clone()).collect();
-    let port = ryo_language::outbound::language::factory::linked(registry, PointLog::default());
+    let port = ryo_language::connection::concepts::language_port::service::linked(registry, PointLog::default());
     let actual: Vec<_> = port.connections().iter().map(|link| link.name().clone()).collect();
     assert_eq!(actual, names);
 }
