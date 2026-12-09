@@ -1,19 +1,20 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
-use super::service::{PopulationService, read_visit_tables};
-use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
-use crate::cross_file::service_test::fake_store::FakeStores;
+use super::service::ProjectPopulationService;
+use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
+use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError,
     LanguagePort, LinkedNames, ManifestReading, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectAnswer, ProjectEntries, ProjectRequest, ProjectSearchScope, ProjectToRead, Repository,
-    RootPath, SourcePath, Symbols, ToolMessage, UnknownReasons,
+    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::programs;
@@ -23,7 +24,9 @@ use ryo_relations::{
     RowScope, RowWriter, TreeCoverage, TreeReading,
 };
 use ryo_symbols::FrozenDictionary;
-use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn, StoredRead as _, WorkerShare};
+use ryo_table::{
+    CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
+};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -97,12 +100,13 @@ impl FileProject for EmptyObs {
 
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
-    let factory = Arc::new(FakeStores::default());
-    let svc = PopulationService::new(
+    let factory = Arc::new(Store::default());
+    let svc = ProjectPopulationService::new(
         Arc::new(EmptyLang),
         Arc::clone(&factory),
         Arc::new(CatalogService),
         DescriptionService,
+        Arc::new(SymbolTableService),
         Off,
     );
     let progs = programs(
@@ -165,9 +169,23 @@ fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     }
 }
 
+fn empty_population(
+    catalog: PopulationCatalog,
+) -> ProjectPopulation<<Store as PackTables>::Packed, Off, SymbolTableService> {
+    ProjectPopulation {
+        reach: FxHashMap::default(),
+        parts: FxHashMap::default(),
+        words: FrozenDictionary::default(),
+        visit: None,
+        catalog,
+        symbols: Arc::new(SymbolTableService),
+        instruments: Off,
+    }
+}
+
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
@@ -180,7 +198,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
-    let catalog = PopulationCatalog::from_catalog(&CatalogService);
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
@@ -193,7 +211,8 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let err = read_visit_tables(&catalog, &visit, &req, &mut words, &mut fills, &mut res)
+    let err = pop
+        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
         .expect_err("must refuse");
     assert!(
         matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "missing.txt is not in the project inventory")
@@ -202,7 +221,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 
 #[test]
 fn unclaimed_file_counts_one_successful_in_visit_read() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
@@ -218,7 +237,7 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
-    let catalog = PopulationCatalog::from_catalog(&CatalogService);
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
@@ -231,7 +250,8 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let rows = read_visit_tables(&catalog, &visit, &req, &mut words, &mut fills, &mut res)
+    let rows = pop
+        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
         .expect("unclaimed succeeds");
     assert_eq!(rows, Count::from(0_usize));
     assert_eq!(res.visit_projects, Count::from(1_usize));
@@ -305,7 +325,7 @@ impl Catalog for SingleColCatalog {
 
 #[test]
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let custom_shape = Shape::from(vec![ShapeColumn {
@@ -313,7 +333,7 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
         kind: CellKind::File,
     }]);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &custom_shape);
-    let custom_catalog = PopulationCatalog::from_catalog(&SingleColCatalog);
+    let pop = empty_population(PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -334,15 +354,9 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
         visit_rels: &visit_rels,
         visit_indices: &visit_indices,
     };
-    let rows = read_visit_tables(
-        &custom_catalog,
-        &visit,
-        &req,
-        &mut words,
-        &mut fills,
-        &mut res,
-    )
-    .expect("injected catalog succeeds");
+    let rows = pop
+        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
+        .expect("injected catalog succeeds");
     assert_eq!(rows, Count::from(0_usize));
     // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
     // validating against the 1-column shape succeeds only when the injected catalog was used.

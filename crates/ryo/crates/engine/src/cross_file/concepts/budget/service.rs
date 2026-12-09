@@ -1,22 +1,10 @@
 //! Default unbounded rule budget adapter always answering `BudgetCheck::Fits`.
 
 use super::interface::RuleBudget;
-use crate::cross_file::constants::{
-    WIRE_OUTCOME_EXCEEDS, WIRE_OUTCOME_FITS, WIRE_OUTCOME_READ_ERROR,
-};
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
-use instrumentation::{Instruments, OutcomeName, outcome_literal};
+use instrumentation::Instruments;
 use ryo_language::ToolMessage;
 use ryo_operators::RuleOrdinal;
-
-/// Const wire-name mapping backing the public `OUTCOME_*` constants in `cross_file::constants`.
-pub(crate) const fn budget_outcome_name(outcome: CrossFileOutcome) -> OutcomeName {
-    match outcome {
-        CrossFileOutcome::Fits => const { outcome_literal(WIRE_OUTCOME_FITS) },
-        CrossFileOutcome::Exceeds => const { outcome_literal(WIRE_OUTCOME_EXCEEDS) },
-        CrossFileOutcome::ReadError => const { outcome_literal(WIRE_OUTCOME_READ_ERROR) },
-    }
-}
 
 /// Rule budget that always permits every cross-file rule to run while recording the budget point.
 #[derive(Clone, Debug)]

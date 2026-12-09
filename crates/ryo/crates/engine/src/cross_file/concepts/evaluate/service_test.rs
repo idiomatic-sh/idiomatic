@@ -16,7 +16,6 @@ use crate::cross_file::concepts::population::types::{ClosedPopulations, ProjectP
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::errors::CrossFileError;
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{
     BudgetCheck, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
     ShardCount, ShardOrdinal,
@@ -26,6 +25,7 @@ use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput}
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -35,8 +35,9 @@ use ryo_language::{
 };
 use ryo_operators::{
     CompareService, FileBuffers, HostedNumber, InputNumber, KernelsService, LogicalNode,
-    OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _,
-    PrepareService, PreparedProgram, ProjectArguments, Resources, RuleOrdinal, Run, StepScope,
+    OperatorCall, OperatorCatalogService, OperatorFault, PlanInput, PlanInputList, PlanInputs,
+    PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments, Resources,
+    RuleOrdinal, Run, StepScope,
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, FileId};
@@ -49,7 +50,7 @@ use ryo_tree::LocateService;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct NoHost;
 impl HostTables for NoHost {
@@ -111,10 +112,11 @@ impl RuleBudget for ConstBudget {
 
 #[test]
 fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
-    let factory = Arc::new(FakeStores::default());
+    let factory = Arc::new(Store::default());
     let svc = EvaluateService::new(
         Arc::clone(&factory),
         Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
         NoRun,
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Fits)),
@@ -215,7 +217,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let obs = StubObs(scope.clone());
-    let reqs = [CrossFileRequest::<NoHost> {
+    let reqs = [CrossFileRequest::<NoHost, StubObs> {
         programs: &progs,
         request: RequestPlace::from(0_u32),
         inputs: ProjectInputs {
@@ -250,7 +252,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let retained = ClosedPopulations::new();
     let tracker = ReaderTracker::default();
     let groups = vec![vec![single_work_entry(0_usize, 0_u32, 0_u32)]];
-    let stores = Arc::new(FakeStores::default());
+    let stores = Arc::new(Store::default());
     let data = ShardData {
         run: &run,
         joined: &joined,
@@ -264,6 +266,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let svc_exceeds = EvaluateService::new(
         Arc::clone(&stores),
         Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
         NoRun,
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
@@ -283,6 +286,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let svc_err = EvaluateService::new(
         stores,
         Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
         NoRun,
         LocateService::new(Off),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
@@ -316,7 +320,7 @@ impl RuleBudget for ObserveReleaseBudget<'_> {
     }
 }
 
-fn build_one_block_joined(stores: &FakeStores) -> JoinedHandovers<TestStore> {
+fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
     let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
@@ -385,7 +389,7 @@ fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) 
 
 #[test]
 fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
-    let stores = Arc::new(FakeStores::default());
+    let stores = Arc::new(Store::default());
     let joined = build_one_block_joined(&stores);
     let inv = [FilePath::from("a.txt".to_owned())];
     let tracker = build_release_tracker(&inv, &joined);
@@ -402,7 +406,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let obs = StubObs(scope.clone());
-    let reqs = [CrossFileRequest::<NoHost> {
+    let reqs = [CrossFileRequest::<NoHost, StubObs> {
         programs: &progs,
         request: RequestPlace::from(0_u32),
         inputs: ProjectInputs {
@@ -438,6 +442,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     let svc = EvaluateService::new(
         stores,
         Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
         NoRun,
         LocateService::new(Off),
         budget,

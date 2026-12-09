@@ -18,6 +18,11 @@ use ryo_plan::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
 use ryo_table::Tables;
+use std::sync::Arc;
+
+/// Shared handle forwarding `OperatorCatalog` calls through an `Arc<Op>`.
+#[derive(Debug)]
+pub(super) struct SharedOperators<Op>(pub(super) Arc<Op>);
 
 /// Whether a finished emit table should be offered to the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +52,7 @@ pub(crate) enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
-pub(crate) struct ReadyEntryInput<'a, S, H>
+pub(crate) struct ReadyEntryInput<'a, S, H, O>
 where
     S: Tables,
 {
@@ -56,7 +61,7 @@ where
     /// Work entry being evaluated.
     pub entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
-    pub req: &'a CrossFileRequest<'a, H>,
+    pub req: &'a CrossFileRequest<'a, H, O>,
     /// Canonical binding descriptor.
     pub binding: &'a ScanBinding,
     /// Rule cut classification.

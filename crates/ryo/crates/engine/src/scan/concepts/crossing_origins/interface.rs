@@ -1,9 +1,8 @@
 //! Static `ProjectTables` contract implemented by cross-file project population providers.
 
-use super::types::{ProjectFileRead, WitnessAvailability};
+use super::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileLanguage;
-use ryo_language::{Bytes, FileProject, NoteRequest, SourcePath};
+use ryo_language::{FileProject, NoteRequest, SourcePath};
 use ryo_relations::{FileId, Relation};
 use ryo_symbols::Dictionary;
 use ryo_table::TableFill;
@@ -30,23 +29,11 @@ pub trait ProjectTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
-    // ignore: idiomatic.arch/no-lint-suppressions - engine/api.txt:271 mandates the 9-argument ProjectTables::file_tables signature
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "ProjectTables::file_tables contract in engine/api.txt requires these eight file-visit arguments."
-    )]
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        file: FileId,
-        path: SourcePath<'_>,
-        // ignore: idiomatic.arch/no-dyn-trait - ProjectTables::file_tables observe parameter mandated by engine/api.txt:271
-        observe: &dyn FileProject,
-        notes: &Bytes,
-        language: FileLanguage,
-        wanted: &[Relation],
-        words: &mut Dictionary,
-        fills: &mut [W],
+        request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill;
 }

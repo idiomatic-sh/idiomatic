@@ -3,15 +3,14 @@
 
 use super::interface::HostTables;
 use super::service::{
-    NamedReadBuffers, check_column_extent, count_lines, fill_engine_relation, fill_job_host_tables,
-    read_named_tables,
+    check_column_extent, count_lines, fill_engine_relation, fill_job_host_tables, read_named_tables,
 };
 use super::types::{
-    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadContext,
-    WordTranslationCache,
+    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
+    NamedReadContext, WordTranslationCache,
 };
 use crate::scan::errors::{FileRefusal, ProviderFault};
-use crate::scan::service_test::fake_store::FakeStores;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FilePath,
@@ -21,9 +20,9 @@ use ryo_language::{
 };
 use ryo_operators::HostedNumber;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoredRead as _, TableFill, TableWrite as _, WorkerShare,
 };
 use ryo_tree::FileTree;
@@ -137,7 +136,7 @@ fn line_counting_handles_empty_trailing_newline_and_final_line() {
 }
 
 #[test]
-fn catalog_snapshot_discovers_all_four_engine_relations_and_shapes() {
+fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let mut kinds = Vec::new();
     for &rel in CatalogService.all() {
@@ -149,6 +148,7 @@ fn catalog_snapshot_discovers_all_four_engine_relations_and_shapes() {
     }
     assert!(kinds.contains(&EngineRelationKind::File));
     assert!(kinds.contains(&EngineRelationKind::Executable));
+    assert!(kinds.contains(&EngineRelationKind::Line));
     assert!(kinds.contains(&EngineRelationKind::LineCount));
     assert!(kinds.contains(&EngineRelationKind::ReadFailure));
 }
@@ -162,7 +162,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             found.push((rel, kind));
         }
     }
-    assert_eq!(found.len(), 4_usize);
+    assert_eq!(found.len(), 5_usize);
     assert_eq!(count_lines(FileBytes::from(&b""[..])), Count::from(0_usize));
     assert_eq!(
         count_lines(FileBytes::from(&b"a\nb"[..])),
@@ -173,7 +173,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
         Count::from(2_usize)
     );
 
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -200,6 +200,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             }
             EngineRelationKind::File
             | EngineRelationKind::Executable
+            | EngineRelationKind::Line
             | EngineRelationKind::LineCount => {
                 assert_eq!(reader.rows(), RowCount::from(0_usize));
                 assert!(missing_res.partial.is_some());
@@ -221,18 +222,94 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             &mut dict,
         );
         let present_reader = ryo_operators::run::service::read(&mut buffers, &present_res.table);
-        if kind == EngineRelationKind::ReadFailure {
-            assert_eq!(present_reader.rows(), RowCount::from(0_usize));
-        } else {
-            assert_eq!(present_reader.rows(), RowCount::from(1_usize));
+        match kind {
+            EngineRelationKind::ReadFailure => {
+                assert_eq!(present_reader.rows(), RowCount::from(0_usize));
+            }
+            EngineRelationKind::Line => {
+                assert_eq!(present_reader.rows(), RowCount::from(2_usize));
+            }
+            EngineRelationKind::File
+            | EngineRelationKind::Executable
+            | EngineRelationKind::LineCount => {
+                assert_eq!(present_reader.rows(), RowCount::from(1_usize));
+            }
         }
         assert!(present_res.partial.is_none());
     }
 }
 
 #[test]
+fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_files() {
+    type ExpectedLine = (u64, u32, u32, &'static [u8]);
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+
+    let cases: &[(&[u8], &[ExpectedLine])] = &[
+        (b"", &[]),
+        (
+            b"alpha\nbeta\n",
+            &[(1, 0, 5, b"alpha"), (2, 6, 10, b"beta")],
+        ),
+        (
+            b"alpha\r\nbeta\r\n",
+            &[(1, 0, 5, b"alpha"), (2, 7, 11, b"beta")],
+        ),
+        (b"alpha\nbeta", &[(1, 0, 5, b"alpha"), (2, 6, 10, b"beta")]),
+        (
+            b"alpha\r\nbeta",
+            &[(1, 0, 5, b"alpha"), (2, 7, 11, b"beta")],
+        ),
+        (b"\n", &[(1, 0, 0, b"")]),
+        (b"\r\n", &[(1, 0, 0, b"")]),
+        (
+            b"a\n\nb\r\n",
+            &[(1, 0, 1, b"a"), (2, 2, 2, b""), (3, 3, 4, b"b")],
+        ),
+    ];
+
+    for &(input, expected) in cases {
+        let res = fill_engine_relation(
+            &snapshot,
+            EngineFillRequest {
+                kind: EngineRelationKind::Line,
+                relation: Relation::FilesystemLine,
+                file_id: FileId::from(7_u32),
+                read: FileRead::Available {
+                    bytes: FileBytes::from(input),
+                    executable: ExecutablePermission::NotExecutable,
+                },
+                executable: Ok(ExecutablePermission::NotExecutable),
+            },
+            &mut buffers,
+            &mut dict,
+        );
+        assert!(res.partial.is_none());
+        let reader = ryo_operators::run::service::read(&mut buffers, &res.table);
+        assert_eq!(reader.rows(), RowCount::from(expected.len()));
+        for (row_idx, &(exp_line, exp_start, exp_end, exp_text)) in expected.iter().enumerate() {
+            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            assert_eq!(u64::from(reader.cell(rn, ColumnNumber::from(0_u32))), 7_u64);
+            assert_eq!(
+                u64::from(reader.cell(rn, ColumnNumber::from(1_u32))),
+                exp_line
+            );
+            let span_raw = u64::from(reader.cell(rn, ColumnNumber::from(2_u32)));
+            let expected_span = (u64::from(exp_start) << 32_u32) | u64::from(exp_end);
+            assert_eq!(span_raw, expected_span);
+            let sym_raw = u32::try_from(u64::from(reader.cell(rn, ColumnNumber::from(3_u32))))
+                .unwrap_or(u32::MAX);
+            assert_eq!(<&[u8]>::from(dict.text(TextId::from(sym_raw))), exp_text);
+        }
+    }
+}
+
+#[test]
 fn extent_validation_detects_all_four_provider_faults() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -329,7 +406,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         name: ryo_relations::catalog::service::name_ref_literal(b"custom.rel"),
         columns: &COLS,
     };
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -397,7 +474,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     assert!(
         bad_len
             .errors
-            .contains_key(&RelationName::from("custom.rel".to_owned()))
+            .iter()
+            .any(|entry| entry.relation == RelationName::from("custom.rel".to_owned()))
     );
 
     let mut wrong_file = MockFacts { wrong_count: false };
@@ -405,7 +483,9 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     assert!(matches!(
         faulted
             .errors
-            .get(&RelationName::from("custom.rel".to_owned())),
+            .iter()
+            .find(|entry| entry.relation == RelationName::from("custom.rel".to_owned()))
+            .map(|entry| &entry.value),
         Some(FileRefusal::Provider {
             fault: ProviderFault::FileNotVisited,
             ..

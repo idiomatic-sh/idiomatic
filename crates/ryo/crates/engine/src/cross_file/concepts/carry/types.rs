@@ -122,40 +122,31 @@ where
     pub manifest: Option<ManifestText>,
 }
 
-/// Internal state of one worker's held hand-overs, wrapped by [`Handover`].
-pub(crate) struct HandoverState<S>
-where
-    S: Tables,
-{
-    /// Frozen program prefix retained cheaply so coordinator join seeds the exact same words.
-    pub prefix: FrozenDictionary,
-    /// Transfer-world dictionary seeded from the frozen prefix plus reserved vocabularies.
-    pub words: Dictionary,
-    /// Exclusive end of the shared prefix (frozen dictionary + reserved vocabulary reasons).
-    pub prefix_count: WordSlot,
-    /// Destination reserved absent word identity.
-    pub absent: AbsentWord,
-    /// Reserved destination reason IDs per language in declaration order.
-    pub reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>>,
-    /// Distinct file paths interned on first encounter in this worker's transfer world.
-    pub paths: Vec<FilePath>,
-    /// Reverse lookup from path to worker-local file ordinal.
-    pub path_ids: FxHashMap<FilePath, FileId>,
-    /// Committed non-silent file records in worker visitation order.
-    pub records: Vec<FileHandoverRecord<S>>,
-    /// Finalized suffix word spellings past `prefix_count`, populated by `receive`.
-    pub finalized_suffix: Vec<Bytes>,
-    /// Whether `receive` has finalized this shard's suffix.
-    pub finalized: FinalizeState,
-}
-
 /// One worker's held hand-overs, packed blocks only (`S::Packed`), with suffix texts past prefix.
 pub struct Handover<S>
 where
     S: Tables,
 {
-    /// Internal handover state.
-    inner: HandoverState<S>,
+    /// Frozen program prefix retained cheaply so coordinator join seeds the exact same words.
+    pub(crate) prefix: FrozenDictionary,
+    /// Transfer-world dictionary seeded from the frozen prefix plus reserved vocabularies.
+    pub(crate) words: Dictionary,
+    /// Exclusive end of the shared prefix (frozen dictionary + reserved vocabulary reasons).
+    pub(crate) prefix_count: WordSlot,
+    /// Destination reserved absent word identity.
+    pub(crate) absent: AbsentWord,
+    /// Reserved destination reason IDs per language in declaration order.
+    pub(crate) reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>>,
+    /// Distinct file paths interned on first encounter in this worker's transfer world.
+    pub(crate) paths: Vec<FilePath>,
+    /// Reverse lookup from path to worker-local file ordinal.
+    pub(crate) path_ids: FxHashMap<FilePath, FileId>,
+    /// Committed non-silent file records in worker visitation order.
+    pub(crate) records: Vec<FileHandoverRecord<S>>,
+    /// Finalized suffix word spellings past `prefix_count`, populated by `receive`.
+    pub(crate) finalized_suffix: Vec<Bytes>,
+    /// Whether `receive` has finalized this shard's suffix.
+    pub(crate) finalized: FinalizeState,
 }
 
 impl<S> fmt::Debug for Handover<S>
@@ -164,70 +155,11 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Handover))
-            .field(stringify!(records), &self.inner.records.len())
-            .field(stringify!(paths), &self.inner.paths.len())
-            .field(stringify!(finalized), &self.inner.finalized)
+            .field(stringify!(records), &self.records.len())
+            .field(stringify!(paths), &self.paths.len())
+            .field(stringify!(finalized), &self.finalized)
             .finish_non_exhaustive()
     }
-}
-
-impl<S> AsRef<HandoverState<S>> for Handover<S>
-where
-    S: Tables,
-{
-    fn as_ref(&self) -> &HandoverState<S> {
-        &self.inner
-    }
-}
-
-impl<S> AsMut<HandoverState<S>> for Handover<S>
-where
-    S: Tables,
-{
-    fn as_mut(&mut self) -> &mut HandoverState<S> {
-        &mut self.inner
-    }
-}
-
-impl<S> From<HandoverState<S>> for Handover<S>
-where
-    S: Tables,
-{
-    fn from(inner: HandoverState<S>) -> Self {
-        Self { inner }
-    }
-}
-
-impl<S> From<Handover<S>> for HandoverState<S>
-where
-    S: Tables,
-{
-    fn from(value: Handover<S>) -> Self {
-        value.inner
-    }
-}
-
-/// Internal state of one file's intake, wrapped by [`FileHandover`].
-pub(crate) struct FileHandoverState<'h, S>
-where
-    S: Tables,
-{
-    /// Owning worker handover.
-    pub handover: &'h mut Handover<S>,
-    /// Whether the owning handover was open when this intake was created.
-    pub intake: IntakeState,
-    /// File identifier recorded by the first sink call on this file.
-    pub file: Option<FileId>,
-    /// Packed blocks published during `carry`, in publication order.
-    pub blocks: Vec<CarriedEntry<S::Packed>>,
-    /// Map from `CarriedBlock` to position in `blocks` to replace or reuse cleanly.
-    pub block_positions: FxHashMap<CarriedBlock, Count>,
-    /// Cut frontiers recorded for this file.
-    pub frontiers: Vec<FrontierRecord>,
-    /// Per-file project notes recorded for this file.
-    pub notes: Option<LanguageNotes>,
-    /// Manifest text recorded for this file.
-    pub manifest: Option<ManifestText>,
 }
 
 /// The intake for one file passed to `Scan::scan` as its `CrossFileSink`; silent when untouched.
@@ -235,17 +167,22 @@ pub struct FileHandover<'h, S>
 where
     S: Tables,
 {
-    /// Internal file-intake state.
-    inner: FileHandoverState<'h, S>,
-}
-
-impl<'h, S> From<FileHandoverState<'h, S>> for FileHandover<'h, S>
-where
-    S: Tables,
-{
-    fn from(inner: FileHandoverState<'h, S>) -> Self {
-        Self { inner }
-    }
+    /// Owning worker handover.
+    pub(crate) handover: &'h mut Handover<S>,
+    /// Whether the owning handover was open when this intake was created.
+    pub(crate) intake: IntakeState,
+    /// File identifier recorded by the first sink call on this file.
+    pub(crate) file: Option<FileId>,
+    /// Packed blocks published during `carry`, in publication order.
+    pub(crate) blocks: Vec<CarriedEntry<S::Packed>>,
+    /// Map from `CarriedBlock` to position in `blocks` to replace or reuse cleanly.
+    pub(crate) block_positions: FxHashMap<CarriedBlock, Count>,
+    /// Cut frontiers recorded for this file.
+    pub(crate) frontiers: Vec<FrontierRecord>,
+    /// Per-file project notes recorded for this file.
+    pub(crate) notes: Option<LanguageNotes>,
+    /// Manifest text recorded for this file.
+    pub(crate) manifest: Option<ManifestText>,
 }
 
 impl<S> fmt::Debug for FileHandover<'_, S>
@@ -254,18 +191,9 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FileHandover))
-            .field(stringify!(file), &self.inner.file)
-            .field(stringify!(blocks), &self.inner.blocks.len())
-            .field(stringify!(frontiers), &self.inner.frontiers.len())
+            .field(stringify!(file), &self.file)
+            .field(stringify!(blocks), &self.blocks.len())
+            .field(stringify!(frontiers), &self.frontiers.len())
             .finish_non_exhaustive()
-    }
-}
-
-impl<'h, S> AsMut<FileHandoverState<'h, S>> for FileHandover<'h, S>
-where
-    S: Tables,
-{
-    fn as_mut(&mut self) -> &mut FileHandoverState<'h, S> {
-        &mut self.inner
     }
 }

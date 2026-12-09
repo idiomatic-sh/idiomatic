@@ -1,7 +1,7 @@
 //! Unit tests for `PhaseInputs`, `PhaseResources`, and `PhaseRender` types.
 
 use super::types::{PhaseInputs, PhaseRender, PhaseResources};
-use crate::cross_file::service_test::fake_store::FakeStore;
+use crate::scan::service_test::fake_store::Store;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
@@ -9,7 +9,7 @@ use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::CellWord;
 use ryo_tree::FileTree;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 #[test]
 fn phase_inputs_and_resources_expose_admitted_and_empty_render() {

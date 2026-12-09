@@ -1,6 +1,6 @@
 //! DHAT heap allocation suite proving `CrossFileService::receive` + `cross_file` repeat memo hit allocates strictly fewer blocks than uncached evaluation AND carried/population row scaling N=64 vs 4N=256 has O(1) allocation growth.
 
-use crate::fake_store::FakeStore;
+use crate::fake_store::Store;
 use crate::program_builder::{
     base, build_programs, catalog_plan_relation, catalog_shape, col_glob_any, intern_kind_words,
     linked_language, make_load_entry, prepare_service, project_planned_rule, select_where,
@@ -47,7 +47,7 @@ const QUAD_CARRY_ROWS: usize = BASE_CARRY_ROWS * 4;
 fn measure_cross_file<C>(
     svc: &C,
     programs: &Programs,
-    reqs: &[CrossFileRequest<'_, DemoHost>],
+    reqs: &[CrossFileRequest<'_, DemoHost, DemoFileProject>],
     bindings: &[crate::subject::ScanBinding],
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) -> u64
@@ -128,7 +128,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
         rule: RuleOrdinal::from(0_u32),
         rows: RowKeeping::EveryRow,
     }];
-    let mk_req = |req_id: u32| CrossFileRequest::<DemoHost> {
+    let mk_req = |req_id: u32| CrossFileRequest::<DemoHost, DemoFileProject> {
         programs: &programs,
         request: RequestPlace::from(req_id),
         inputs: ProjectInputs {
@@ -263,7 +263,7 @@ fn scan_rows_into_handover(
     programs: &Programs,
     path: SourcePath<'_>,
     bytes: &[u8],
-) -> Handover<FakeStore> {
+) -> Handover<Store> {
     let scan_svc = scan_service(Off);
     let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
@@ -305,7 +305,7 @@ fn scan_rows_into_handover(
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
     let absent = ryo_programs::load::service::absent_word(programs);
-    let mut handover = Handover::<FakeStore>::new(
+    let mut handover = Handover::<Store>::new(
         ryo_programs::load::service::symbols(programs),
         AbsentWord::Known(absent),
         &[],
@@ -402,13 +402,13 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
         rows: RowKeeping::EveryRow,
     }];
 
-    let measure = |mut handover: Handover<FakeStore>, bytes: &[u8]| -> u64 {
+    let measure = |mut handover: Handover<Store>, bytes: &[u8]| -> u64 {
         let req_files = [RequestFile::Read {
             file: FileId::from(0_u32),
             path,
             bytes: FileBytes::from(bytes),
         }];
-        let reqs = [CrossFileRequest::<DemoHost> {
+        let reqs = [CrossFileRequest::<DemoHost, DemoFileProject> {
             programs: &programs,
             request: RequestPlace::from(0_u32),
             inputs: ProjectInputs {

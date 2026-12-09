@@ -3,25 +3,22 @@
 
 use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
-    RuleLoopContext,
+    RuleLoopContext, RuleMutable, RuleTarget,
 };
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, publish_locations};
 use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
 use crate::scan::concepts::completeness::service::{EmptinessProof, reachable_partials};
-use crate::scan::concepts::crossing_origins::service::{
-    CarryBatch, CarryRestriction, CrossingSlot,
-};
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds};
-use crate::scan::concepts::file_visit::types::{
-    FrozenScanState, GroupKey, GroupWorkerState, PreparedGroup,
-};
+use crate::scan::concepts::crossing_origins::types::CarriedInput;
+use crate::scan::concepts::crossing_origins::types::{CarryRestriction, CrossingSlot};
+use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_relations::types::ExtentBounds;
+use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleCount, RuleOutcome, ScanCounters,
 };
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::rule_eval::types::{
-    LentFile, LocalEmitRequest, NodeEvalContext, NodeRunRequest,
+    LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext, NodeRunRequest,
 };
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
@@ -32,13 +29,11 @@ use crate::scan::types::{
 };
 use crate::screen::types::{LocatedNodes, Verdict};
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, SourcePath};
-use ryo_operators::{FileBuffers, HostedNumber, Run, StepCount};
-use ryo_plan::{BindingNumber, Cut, RuleCut};
+use ryo_operators::{FileBuffers, OperatorCatalog, Run, StepCount};
+use ryo_plan::{Cut, RuleCut};
 use ryo_relations::FileId;
 use ryo_table::{ByteSpan, Count, StoredRead as _, Tables};
-use ryo_tree::{FileTree, Presence, TreeRead as _};
+use ryo_tree::{Presence, TreeRead as _};
 use std::collections::BTreeMap;
 
 /// Helper to increment a [`RuleCount`] by one.
@@ -61,11 +56,11 @@ where
 }
 
 /// Collects all catalog, project-layout, and named partial reads for one enabled binding.
-fn collect_rule_partials<S, P>(
+fn collect_rule_partials<S, P, O>(
     key: GroupKey,
     layout: BindingLayout,
     worker_group: &GroupWorkerState<S>,
-    loop_ctx: &RuleLoopContext<'_, S, P>,
+    loop_ctx: &RuleLoopContext<'_, S, P, O>,
 ) -> Vec<PartialRead>
 where
     S: Tables,
@@ -80,7 +75,7 @@ where
         partials.extend(extra.iter().cloned());
     }
     if let Some(named_res) = loop_ctx.group_named.get(&key) {
-        partials.extend(named_res.partials.values().cloned());
+        partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
     }
     partials
 }
@@ -89,7 +84,7 @@ where
 fn resolve_rule_group<'a, 's, S, H>(
     enabled: &EnabledRule,
     language: FileLanguage,
-    shared: &'s FrozenScanState<'s, H>,
+    shared: &'s FrozenScan<'s, H>,
     groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
 ) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
 where
@@ -123,97 +118,46 @@ where
     })
 }
 
-/// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
-struct RuleTarget<'a, S, P>
-where
-    S: Tables,
-{
-    /// Owning group key.
-    key: GroupKey,
-    /// Selected project layout.
-    layout: BindingLayout,
-    /// Prepared immutable group.
-    group: &'a PreparedGroup,
-    /// Dense binding ordinal in `group`.
-    binding_num: BindingNumber,
-    /// Enabled rule metadata.
-    enabled: &'a EnabledRule,
-    /// Screening verdict for this rule.
-    verdict: Verdict,
-    /// Whether this binding is a split cut rule.
-    is_cut: Presence,
-    /// Per-file loop context.
-    loop_ctx: &'a RuleLoopContext<'a, S, P>,
-    /// Active or empty syntax tree.
-    tree_ref: &'a FileTree,
-    /// Run-wide paths slice.
-    paths: &'a [SourcePath<'a>],
-    /// Static catalog snapshot.
-    catalog: &'a CatalogSnapshot,
-    /// Worker reader store handle.
-    reader_store: &'a S,
-    /// Worker-resident hosted tables.
-    host_by_number: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
-}
-
-/// Mutable per-rule outputs split-borrowed from [`RuleDispatchState`].
-struct RuleMutable<'a, S, Loc>
-where
-    S: Tables,
-{
-    /// Mutable per-worker group state.
-    worker_group: &'a mut GroupWorkerState<S>,
-    /// Span-to-line/column callback backed by the worker's locator.
-    locate: &'a mut Loc,
-    /// Staged carry batches keyed by group.
-    group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
-    /// Monotonic block counter.
-    next_block: &'a mut CarriedBlock,
-    /// Pending frontiers vector.
-    queued_frontiers: &'a mut Vec<QueuedFrontier>,
-    /// Per-file counters.
-    counters: &'a mut ScanCounters,
-}
-
 /// Constructed sub-service owning per-rule dispatch and its [`RuleEvalService`] child.
-pub(crate) struct RuleDispatchService<S, Runner, I> {
+pub(crate) struct RuleDispatchService<Runner, Op, I> {
     /// Per-rule operator evaluation sub-service.
-    eval: RuleEvalService<S, Runner, I>,
+    eval: RuleEvalService<Runner, Op, I>,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<S, Runner, I> core::fmt::Debug for RuleDispatchService<S, Runner, I> {
+impl<Runner, Op, I> core::fmt::Debug for RuleDispatchService<Runner, Op, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(RuleDispatchService))
             .finish_non_exhaustive()
     }
 }
 
-impl<S, Runner, I> RuleDispatchService<S, Runner, I>
+impl<Runner, Op, I> RuleDispatchService<Runner, Op, I>
 where
-    S: Tables,
-    Runner: Run<S>,
+    Op: OperatorCatalog,
     I: Instruments,
 {
-    /// Constructs a [`RuleDispatchService`] owning `runner` and `instruments`.
+    /// Constructs a [`RuleDispatchService`] owning `runner`, `operators`, and `instruments`.
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
-    pub(crate) fn new(runner: Runner, instruments: I) -> Self {
-        let eval = RuleEvalService::new(runner, instruments.clone());
+    pub(crate) fn new(runner: Runner, operators: Op, instruments: I) -> Self {
+        let eval = RuleEvalService::new(runner, operators, instruments.clone());
         Self { eval, instruments }
     }
 
     /// Evaluates one enabled rule, updating `state`'s findings, carry batches, frontiers, and counters.
-    pub(crate) fn evaluate_enabled_rule<F, H, P, Loc>(
+    pub(crate) fn evaluate_enabled_rule<S, F, H, P, O, Loc>(
         &self,
         rule_idx: Count,
         enabled: &EnabledRule,
-        loop_ctx: &RuleLoopContext<'_, S, P>,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
         state: &mut RuleDispatchState<'_, '_, S, H>,
         locate: &mut Loc,
     ) where
-        F: FactSource + ?Sized,
+        S: Tables,
+        Runner: Run<S>,
+        F: FactAccess,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         let frame_start = self.instruments.enter(ScanPoint::RuleFrame.into());
@@ -269,7 +213,7 @@ where
             .unwrap_or(Verdict::Run);
         let tree_ref = lent
             .as_ref()
-            .map_or(state.empty_tree, |lent_file| lent_file.file.tree);
+            .map_or(state.empty_tree, |lent_file| lent_file.tree);
         let target = RuleTarget {
             key,
             layout,
@@ -305,7 +249,7 @@ where
     }
 
     /// Pushes a refused outcome (and a refused frontier when the binding is a cut rule).
-    fn record_refused_slot(
+    fn record_refused_slot<S>(
         &self,
         enabled: &EnabledRule,
         is_cut: Presence,
@@ -313,7 +257,9 @@ where
         queued_frontiers: &mut Vec<QueuedFrontier>,
         findings: &mut FileAnswers<S>,
         counters: &mut ScanCounters,
-    ) {
+    ) where
+        S: Tables,
+    {
         inc_rule(&mut counters.refused);
         self.instruments
             .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
@@ -332,13 +278,14 @@ where
     }
 
     /// Attempts fast-path outcomes (syntax rejection, screen skip, or certified exact candidate).
-    fn try_fast_path<P, Loc>(
+    fn try_fast_path<S, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P>,
+        target: &RuleTarget<'_, S, P, O>,
         partials: Vec<PartialRead>,
         muts: &mut RuleMutable<'_, S, Loc>,
     ) -> Result<RuleAnswer<S>, Vec<PartialRead>>
     where
+        S: Tables,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         if target.enabled.syntax == SyntaxGate::AcceptedOnly
@@ -398,9 +345,9 @@ where
     }
 
     /// Publishes one screen-certified `ExactCandidate` rule directly from proved tree locations.
-    fn evaluate_certified_candidate<P, Loc>(
+    fn evaluate_certified_candidate<S, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P>,
+        target: &RuleTarget<'_, S, P, O>,
         located: LocatedNodes<'_>,
         answer_words: &AnswerWords,
         buffers: &mut FileBuffers<S>,
@@ -408,6 +355,7 @@ where
         counters: &mut ScanCounters,
     ) -> RuleAnswer<S>
     where
+        S: Tables,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         let pub_start = self.instruments.enter(ScanPoint::ScanPublish.into());
@@ -456,19 +404,21 @@ where
     }
 
     /// Executes either a split cut rule or a file-local rule after fast-path screening did not exit.
-    fn run_rule_body<F, P, Loc>(
+    fn run_rule_body<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P>,
+        target: &RuleTarget<'_, S, P, O>,
         partials: Vec<PartialRead>,
         lent: &mut Option<LentFile<'_, F>>,
         muts: &mut RuleMutable<'_, S, Loc>,
     ) -> RuleAnswer<S>
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        Runner: Run<S>,
+        F: FactAccess,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         inc_rule(&mut muts.counters.evaluated);
-        let project_map = match target.layout {
+        let project_map: &[_] = match target.layout {
             BindingLayout::Selected(layout) => target
                 .loop_ctx
                 .populated
@@ -477,13 +427,13 @@ where
                     group: target.key,
                     layout,
                 })
-                .unwrap_or(target.loop_ctx.empty_map),
-            BindingLayout::NoneNeeded => target.loop_ctx.empty_map,
+                .map_or(&[], Vec::as_slice),
+            BindingLayout::NoneNeeded => &[],
         };
-        let (named_tables_ref, named_errors_ref) =
+        let (named_tables_ref, named_errors_ref): (&[_], &[_]) =
             match target.loop_ctx.group_named.get(&target.key) {
-                Some(res) => (&res.tables, &res.errors),
-                None => (target.loop_ctx.empty_map, target.loop_ctx.empty_err_map),
+                Some(res) => (res.tables.as_slice(), res.errors.as_slice()),
+                None => (&[], &[]),
             };
         let raw_bytes: &[u8] = target.loop_ctx.source_bytes.into();
         let eval_ctx = NodeEvalContext {
@@ -517,9 +467,9 @@ where
     }
 
     /// Evaluates all crossing steps of one split cut rule, staging blocks and queueing its frontier.
-    fn evaluate_cut_rule<F, P, Loc>(
+    fn evaluate_cut_rule<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P>,
+        target: &RuleTarget<'_, S, P, O>,
         split_cut: &Cut,
         mut partials: Vec<PartialRead>,
         eval_ctx: &NodeEvalContext<'_, S>,
@@ -527,7 +477,9 @@ where
         muts: &mut RuleMutable<'_, S, Loc>,
     ) -> RuleAnswer<S>
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        Runner: Run<S>,
+        F: FactAccess,
     {
         let plan = ryo_programs::bound_plan(&target.group.bound);
         let batch = muts.group_batches.entry(target.key).or_default();
@@ -548,7 +500,7 @@ where
                     .evaluate_cut_step(&run_req, &mut partials, muts.worker_group, lent);
             self.instruments.leave(gather_start, &[]);
             match eval_res {
-                Ok(Some((table, rc))) => {
+                Ok(Some(MaterializedCut { table, rows: rc })) => {
                     let restriction = if partials.is_empty() {
                         CarryRestriction::Unrestricted
                     } else {
@@ -625,16 +577,18 @@ where
     }
 
     /// Evaluates and publishes one file-local rule emit node.
-    fn evaluate_local_rule<F, P, Loc>(
+    fn evaluate_local_rule<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P>,
+        target: &RuleTarget<'_, S, P, O>,
         partials: Vec<PartialRead>,
         eval_ctx: &NodeEvalContext<'_, S>,
         lent: &mut Option<LentFile<'_, F>>,
         muts: &mut RuleMutable<'_, S, Loc>,
     ) -> RuleAnswer<S>
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        Runner: Run<S>,
+        F: FactAccess,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         let plan = ryo_programs::bound_plan(&target.group.bound);

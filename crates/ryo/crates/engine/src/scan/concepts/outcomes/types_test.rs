@@ -5,7 +5,7 @@ use super::types::{
     ScanCounters,
 };
 use crate::scan::errors::PartialCause;
-use crate::scan::service_test::fake_store::FakeStore;
+use crate::scan::service_test::fake_store::Store;
 use ryo_relations::{Catalog as _, CatalogService, Missing, RelationName};
 use ryo_table::Count;
 
@@ -25,7 +25,7 @@ fn partial_read_constructors_and_accessors() {
 
 #[test]
 fn file_answers_and_counters_behave_as_expected() {
-    type TestStore = FakeStore;
+    type TestStore = Store;
     let mut answers = FileAnswers::<TestStore>::default();
     answers.rules.push(RuleOutcome {
         binding: BindingPlace(Count::from(0_usize)),

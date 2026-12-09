@@ -5,8 +5,8 @@ use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::constants::NULL_WORD;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
-    FileBuffers, Gate, NodeTable, OperatorCall, OperatorFault, PlanInputs, PlanNodeId,
-    PreparedProgram, Resources, Run, RunPhase,
+    FileBuffers, Gate, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
+    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_relations::FileId;
 use ryo_table::{
@@ -35,45 +35,191 @@ enum AbsenceSensitivity {
     WithholdInput(Count),
 }
 
-/// Classifies an operator's absence sensitivity directly from its [`OperatorCall`] variant.
-fn sensitivity_of(plan: &PreparedProgram, node: PlanNodeId) -> AbsenceSensitivity {
-    match ryo_operators::prepare::service::call(plan, node) {
-        OperatorCall::AsOf(_) => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
-        OperatorCall::Antijoin(_) | OperatorCall::Difference(_) => {
-            AbsenceSensitivity::WithholdInput(Count::from(1_usize))
+/// Constructed completeness service owning its operator runner and operator catalog.
+#[derive(Clone, Debug)]
+pub struct CompletenessService<R, Op> {
+    /// Operator graph runner used to execute restricted uncertain steps.
+    runner: R,
+    /// Operator catalog resolving operator names for absence sensitivity.
+    operators: Op,
+}
+
+impl<R, Op> CompletenessService<R, Op> {
+    /// Constructs a [`CompletenessService`] from its injected `runner` and `operators`.
+    #[must_use = "Constructing CompletenessService has no effect unless restrict_uncertain is called."]
+    pub const fn new(runner: R, operators: Op) -> Self {
+        Self { runner, operators }
+    }
+
+    /// Borrows the owned operator runner.
+    #[must_use = "Use the borrowed runner to execute operator graphs."]
+    pub(crate) const fn runner(&self) -> &R {
+        &self.runner
+    }
+
+    /// Borrows the owned operator catalog.
+    #[must_use = "Use the borrowed operator catalog to resolve operator names."]
+    pub(crate) const fn operators(&self) -> &Op {
+        &self.operators
+    }
+}
+
+impl<R, Op> CompletenessService<R, Op>
+where
+    Op: OperatorCatalog,
+{
+    /// Classifies an operator's absence sensitivity from its catalog [`OperatorName`].
+    fn sensitivity_of(&self, plan: &PreparedProgram, node: PlanNodeId) -> AbsenceSensitivity {
+        let call = ryo_operators::prepare::service::call(plan, node);
+        match self.operators.name(call) {
+            OperatorName::AsOf => AbsenceSensitivity::OrderedRight(Count::from(1_usize)),
+            OperatorName::Antijoin | OperatorName::Difference => {
+                AbsenceSensitivity::WithholdInput(Count::from(1_usize))
+            }
+            OperatorName::GroupCount | OperatorName::GroupDigest => {
+                AbsenceSensitivity::WithholdInput(Count::from(0_usize))
+            }
+            OperatorName::Axis
+            | OperatorName::Base
+            | OperatorName::Capture
+            | OperatorName::Closure
+            | OperatorName::Cycles
+            | OperatorName::Extend
+            | OperatorName::FitsRendered
+            | OperatorName::Follow
+            | OperatorName::GroupMax
+            | OperatorName::GroupMin
+            | OperatorName::GroupOrdinal
+            | OperatorName::Intersection
+            | OperatorName::Join
+            | OperatorName::Order
+            | OperatorName::OrderedDfs
+            | OperatorName::OrderedMatch
+            | OperatorName::Prefixes
+            | OperatorName::Project
+            | OperatorName::Rank
+            | OperatorName::RenderSyntax
+            | OperatorName::Replace
+            | OperatorName::Rows
+            | OperatorName::Select
+            | OperatorName::SourceMatches
+            | OperatorName::SpanBetween
+            | OperatorName::SpanBounds
+            | OperatorName::SubtreeClass
+            | OperatorName::Union
+            | OperatorName::Words
+            | OperatorName::Worklist => AbsenceSensitivity::Monotonic,
         }
-        OperatorCall::GroupCount(_) | OperatorCall::GroupDigest(_) => {
-            AbsenceSensitivity::WithholdInput(Count::from(0_usize))
+    }
+
+    /// Propagates repository and per-file uncertainty from `incomplete` inputs through `plan` up to
+    /// `root`, withholding uncertain negative/group rows and excluding affected right partitions
+    /// before `as-of` ranking.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
+    pub fn restrict_uncertain<S>(
+        &self,
+        plan: &PreparedProgram,
+        root: PlanNodeId,
+        incomplete: &[IncompleteRead],
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Run<S>,
+    {
+        if incomplete.is_empty() {
+            return Ok(());
         }
-        OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Intersection(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Project(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Select(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::Worklist(_) => AbsenceSensitivity::Monotonic,
+        let mut direct: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
+        for item in incomplete {
+            let _inserted = direct.entry(item.input).or_default().insert(item.scope);
+        }
+        let order = topological_demanded(plan, root);
+        let mut affected: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
+        let after_last_file = matches!(inputs.phase(), RunPhase::AfterLastFile(_));
+
+        for node in order {
+            let mut here = BTreeSet::new();
+            if let Some(scopes) = direct.get(&node) {
+                here.extend(scopes.iter().copied());
+            }
+            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            for &src in node_inputs {
+                if let Some(src_scopes) = affected.get(&src) {
+                    here.extend(src_scopes.iter().copied());
+                }
+            }
+            match self.sensitivity_of(plan, node) {
+                AbsenceSensitivity::Monotonic => {}
+                AbsenceSensitivity::OrderedRight(src_idx) => {
+                    let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                        .get(usize::from(src_idx))
+                    {
+                        Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                        Some(_) => direct.get(&node),
+                        None => node_inputs
+                            .get(usize::from(src_idx))
+                            .and_then(|src| affected.get(src)),
+                    };
+                    if let Some(src_scopes) = src_scopes
+                        && !src_scopes.is_empty()
+                    {
+                        let shape = ryo_operators::prepare::service::shape(plan, node);
+                        if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
+                            seed_empty_node(buffers, shape, node);
+                        } else {
+                            let excluded =
+                                Vec::from_iter(src_scopes.iter().filter_map(|scope| match scope {
+                                    IncompleteScope::File(file_id) => {
+                                        Some(CellWord::from(u64::from(u32::from(*file_id))))
+                                    }
+                                    IncompleteScope::Repository => None,
+                                }));
+                            self.runner.as_of_excluding(
+                                plan, node, &excluded, buffers, inputs, resources,
+                            )?;
+                            match ryo_operators::run::service::table(buffers, node) {
+                                NodeTable::Materialized(table) => {
+                                    ryo_operators::run::service::seed(buffers, node, table);
+                                }
+                                NodeTable::Absent | NodeTable::Empty => {
+                                    seed_empty_node(buffers, shape, node);
+                                }
+                            }
+                        }
+                    }
+                }
+                AbsenceSensitivity::WithholdInput(src_idx) => {
+                    let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                        .get(usize::from(src_idx))
+                    {
+                        Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                        Some(_) => direct.get(&node),
+                        None => node_inputs
+                            .get(usize::from(src_idx))
+                            .and_then(|src| affected.get(src)),
+                    };
+                    if let Some(src_scopes) = src_scopes
+                        && !src_scopes.is_empty()
+                    {
+                        let shape = ryo_operators::prepare::service::shape(plan, node);
+                        if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
+                            seed_empty_node(buffers, shape, node);
+                        } else {
+                            self.runner.run(plan, node, buffers, inputs, resources)?;
+                            filter_uncertain_output(buffers, node, shape, src_scopes);
+                        }
+                    }
+                }
+            }
+            let _old = affected.insert(node, here);
+        }
+        Ok(())
     }
 }
 
@@ -176,116 +322,6 @@ fn filter_uncertain_output<S>(
     }
     let filtered = writer.finish();
     ryo_operators::run::service::seed(buffers, node, filtered);
-}
-
-/// Propagates repository and per-file uncertainty from `incomplete` inputs through `plan` up to
-/// `root`, withholding uncertain negative/group rows and excluding affected right partitions
-/// before `as-of` ranking.
-///
-/// # Errors
-///
-/// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
-// ignore: idiomatic.arch/no-collaborator-params - engine/api.txt:184 public helper signature
-pub fn restrict_uncertain<S, R>(
-    runner: &R,
-    plan: &PreparedProgram,
-    root: PlanNodeId,
-    incomplete: &[IncompleteRead],
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Run<S>,
-{
-    if incomplete.is_empty() {
-        return Ok(());
-    }
-    let mut direct: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
-    for item in incomplete {
-        let _inserted = direct.entry(item.input).or_default().insert(item.scope);
-    }
-    let order = topological_demanded(plan, root);
-    let mut affected: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
-    let after_last_file = matches!(inputs.phase(), RunPhase::AfterLastFile(_));
-
-    for node in order {
-        let mut here = BTreeSet::new();
-        if let Some(scopes) = direct.get(&node) {
-            here.extend(scopes.iter().copied());
-        }
-        let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
-        for &src in node_inputs {
-            if let Some(src_scopes) = affected.get(&src) {
-                here.extend(src_scopes.iter().copied());
-            }
-        }
-        match sensitivity_of(plan, node) {
-            AbsenceSensitivity::Monotonic => {}
-            AbsenceSensitivity::OrderedRight(src_idx) => {
-                let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
-                    .get(usize::from(src_idx))
-                {
-                    Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
-                    Some(_) => direct.get(&node),
-                    None => node_inputs
-                        .get(usize::from(src_idx))
-                        .and_then(|src| affected.get(src)),
-                };
-                if let Some(src_scopes) = src_scopes
-                    && !src_scopes.is_empty()
-                {
-                    let shape = ryo_operators::prepare::service::shape(plan, node);
-                    if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                        seed_empty_node(buffers, shape, node);
-                    } else {
-                        let excluded =
-                            Vec::from_iter(src_scopes.iter().filter_map(|scope| match scope {
-                                IncompleteScope::File(file_id) => {
-                                    Some(CellWord::from(u64::from(u32::from(*file_id))))
-                                }
-                                IncompleteScope::Repository => None,
-                            }));
-                        runner
-                            .as_of_excluding(plan, node, &excluded, buffers, inputs, resources)?;
-                        match ryo_operators::run::service::table(buffers, node) {
-                            NodeTable::Materialized(table) => {
-                                ryo_operators::run::service::seed(buffers, node, table);
-                            }
-                            NodeTable::Absent | NodeTable::Empty => {
-                                seed_empty_node(buffers, shape, node);
-                            }
-                        }
-                    }
-                }
-            }
-            AbsenceSensitivity::WithholdInput(src_idx) => {
-                let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
-                    .get(usize::from(src_idx))
-                {
-                    Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
-                    Some(_) => direct.get(&node),
-                    None => node_inputs
-                        .get(usize::from(src_idx))
-                        .and_then(|src| affected.get(src)),
-                };
-                if let Some(src_scopes) = src_scopes
-                    && !src_scopes.is_empty()
-                {
-                    let shape = ryo_operators::prepare::service::shape(plan, node);
-                    if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                        seed_empty_node(buffers, shape, node);
-                    } else {
-                        runner.run(plan, node, buffers, inputs, resources)?;
-                        filter_uncertain_output(buffers, node, shape, src_scopes);
-                    }
-                }
-            }
-        }
-        let _old = affected.insert(node, here);
-    }
-    Ok(())
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.

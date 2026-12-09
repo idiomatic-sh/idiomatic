@@ -1,8 +1,8 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
 
-use super::service::{EmptinessProof, covered_empty, reachable_partials, restrict_uncertain};
+use super::service::{CompletenessService, EmptinessProof, covered_empty, reachable_partials};
 use super::types::{IncompleteRead, IncompleteScope};
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores, FakeTable};
+use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, CompareService,
@@ -21,8 +21,7 @@ use ryo_table::{
 use ryo_tree::FileTree;
 use std::sync::Mutex;
 
-type TestStore = FakeStore;
-type TestTable = FakeTable;
+type TestStore = Store;
 
 struct DummyInputs {
     tree: FileTree,
@@ -248,7 +247,7 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 #[test]
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {
@@ -269,16 +268,18 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         tree: FileTree::default(),
         after_last_file: false,
     };
-    restrict_uncertain(
-        &runner,
-        &plan,
-        anti,
-        &incomplete,
-        &mut buffers,
-        &mut file_inputs,
-        &mut resources,
-    )
-    .expect("file-phase restrict");
+    let completeness =
+        CompletenessService::new(runner, ryo_operators::OperatorCatalogService::new(Off));
+    completeness
+        .restrict_uncertain(
+            &plan,
+            anti,
+            &incomplete,
+            &mut buffers,
+            &mut file_inputs,
+            &mut resources,
+        )
+        .expect("file-phase restrict");
     if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
         let reader = ryo_operators::run::service::read(&mut buffers, &table);
         assert_eq!(reader.rows(), RowCount::from(0_usize));
@@ -291,16 +292,16 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         tree: FileTree::default(),
         after_last_file: true,
     };
-    restrict_uncertain(
-        &runner,
-        &plan,
-        anti,
-        &incomplete,
-        &mut buffers,
-        &mut cross_inputs,
-        &mut resources,
-    )
-    .expect("cross-file restrict");
+    completeness
+        .restrict_uncertain(
+            &plan,
+            anti,
+            &incomplete,
+            &mut buffers,
+            &mut cross_inputs,
+            &mut resources,
+        )
+        .expect("cross-file restrict");
     if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
         let reader = ryo_operators::run::service::read(&mut buffers, &table);
         assert_eq!(reader.rows(), RowCount::from(1_usize));
@@ -347,7 +348,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
     let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {
@@ -366,15 +367,20 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         input: right,
         scope: IncompleteScope::File(FileId::from(5_u32)),
     }];
-    restrict_uncertain(
-        &runner,
-        &plan,
-        as_of_node,
-        &incomplete,
-        &mut buffers,
-        &mut inputs,
-        &mut resources,
-    )
-    .expect("as_of_excluding");
-    assert_eq!(*runner.excluded_seen.lock().expect("lock"), vec![5_u64]);
+    let completeness =
+        CompletenessService::new(runner, ryo_operators::OperatorCatalogService::new(Off));
+    completeness
+        .restrict_uncertain(
+            &plan,
+            as_of_node,
+            &incomplete,
+            &mut buffers,
+            &mut inputs,
+            &mut resources,
+        )
+        .expect("as_of_excluding");
+    assert_eq!(
+        *completeness.runner().excluded_seen.lock().expect("lock"),
+        vec![5_u64]
+    );
 }

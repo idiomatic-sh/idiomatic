@@ -1,7 +1,7 @@
 //! Opaque `FrozenScan`, `ScanScratch`, and internal per-group worker state types.
 
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
-use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
+use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
@@ -82,46 +82,31 @@ pub(crate) struct PreparedGroup {
     pub requirement_programs: Count,
 }
 
-/// Private backing state of [`FrozenScan`].
-pub(crate) struct FrozenScanState<'p, H> {
-    /// Canonical call bindings indexed by [`BindingPlace`].
-    pub bindings: &'p [ScanBinding],
-    /// Linked languages indexed by [`LanguageNumber`].
-    pub languages: &'p [ScanLanguage<'p>],
-    /// Run-wide repository paths.
-    pub paths: &'p [SourcePath<'p>],
-    /// Request host table suppliers.
-    pub hosted: &'p [H],
-    /// Captured static catalog metadata.
-    pub catalog: CatalogSnapshot,
-    /// Prepared immutable groups keyed by `(load, target)`.
-    pub groups: BTreeMap<GroupKey, PreparedGroup>,
-    /// Canonical bindings known to have a cross-file `RuleCut::Split` in any prepared group.
-    pub cut_bindings: FxHashSet<BindingPlace>,
-    /// Total preparation counters charged once across workers.
-    pub open_counters: OpenCounters,
-}
-
 /// Shared immutable call preparation produced by `ScanWorkers::share` and borrowed by every worker.
-pub struct FrozenScan<'p, H>(FrozenScanState<'p, H>);
-
-impl<'p, H> From<FrozenScanState<'p, H>> for FrozenScan<'p, H> {
-    fn from(state: FrozenScanState<'p, H>) -> Self {
-        Self(state)
-    }
-}
-
-impl<'p, H> AsRef<FrozenScanState<'p, H>> for FrozenScan<'p, H> {
-    fn as_ref(&self) -> &FrozenScanState<'p, H> {
-        &self.0
-    }
+pub struct FrozenScan<'p, H> {
+    /// Canonical call bindings indexed by [`BindingPlace`].
+    pub(crate) bindings: &'p [ScanBinding],
+    /// Linked languages indexed by [`LanguageNumber`].
+    pub(crate) languages: &'p [ScanLanguage<'p>],
+    /// Run-wide repository paths.
+    pub(crate) paths: &'p [SourcePath<'p>],
+    /// Request host table suppliers.
+    pub(crate) hosted: &'p [H],
+    /// Captured static catalog metadata.
+    pub(crate) catalog: CatalogSnapshot,
+    /// Prepared immutable groups keyed by `(load, target)`.
+    pub(crate) groups: BTreeMap<GroupKey, PreparedGroup>,
+    /// Canonical bindings known to have a cross-file `RuleCut::Split` in any prepared group.
+    pub(crate) cut_bindings: FxHashSet<BindingPlace>,
+    /// Total preparation counters charged once across workers.
+    pub(crate) open_counters: OpenCounters,
 }
 
 impl<H> fmt::Debug for FrozenScan<'_, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FrozenScan))
-            .field(stringify!(groups), &self.0.groups.len())
-            .field(stringify!(open_counters), &self.0.open_counters)
+            .field(stringify!(groups), &self.groups.len())
+            .field(stringify!(open_counters), &self.open_counters)
             .finish()
     }
 }
@@ -237,62 +222,19 @@ where
     pub open_counters: OpenCounters,
 }
 
-/// Private backing state of [`ScanScratch`].
-pub(crate) struct ScanScratchState<'s, S, L, H, W = (), I = ()>
+/// Opaque per-worker state created by `ScanWorkers::open` and released by `close`.
+pub struct ScanScratch<'s, S, L, H, W = (), I = ()>
 where
     S: Tables,
 {
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
-    pub core: Option<ScanScratchCore<'s, S, L, H>>,
+    pub(crate) core: Option<ScanScratchCore<'s, S, L, H>>,
     /// Setup counters observed once after `open`.
-    pub open_counters: OpenCounters,
+    pub(crate) open_counters: OpenCounters,
     /// Opened per-language typed workers indexed by [`LanguageNumber`].
-    pub workers: Vec<Option<W>>,
+    pub(crate) workers: Vec<Option<W>>,
     /// Measuring adapter retained to record `execute.close` on `WorkerState::close`.
-    pub instruments: I,
-}
-
-/// Opaque per-worker state created by `ScanWorkers::open` and released by `close`.
-pub struct ScanScratch<'s, S, L, H, W = (), I = ()>(ScanScratchState<'s, S, L, H, W, I>)
-where
-    S: Tables;
-
-impl<'s, S, L, H, W, I> From<ScanScratchState<'s, S, L, H, W, I>> for ScanScratch<'s, S, L, H, W, I>
-where
-    S: Tables,
-{
-    fn from(state: ScanScratchState<'s, S, L, H, W, I>) -> Self {
-        Self(state)
-    }
-}
-
-impl<'s, S, L, H, W, I> From<ScanScratch<'s, S, L, H, W, I>> for ScanScratchState<'s, S, L, H, W, I>
-where
-    S: Tables,
-{
-    fn from(scratch: ScanScratch<'s, S, L, H, W, I>) -> Self {
-        scratch.0
-    }
-}
-
-impl<'s, S, L, H, W, I> AsRef<ScanScratchState<'s, S, L, H, W, I>>
-    for ScanScratch<'s, S, L, H, W, I>
-where
-    S: Tables,
-{
-    fn as_ref(&self) -> &ScanScratchState<'s, S, L, H, W, I> {
-        &self.0
-    }
-}
-
-impl<'s, S, L, H, W, I> AsMut<ScanScratchState<'s, S, L, H, W, I>>
-    for ScanScratch<'s, S, L, H, W, I>
-where
-    S: Tables,
-{
-    fn as_mut(&mut self) -> &mut ScanScratchState<'s, S, L, H, W, I> {
-        &mut self.0
-    }
+    pub(crate) instruments: I,
 }
 
 impl<S, L, H, W, I> fmt::Debug for ScanScratch<'_, S, L, H, W, I>
@@ -301,8 +243,8 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanScratch))
-            .field(stringify!(open_counters), &self.0.open_counters)
-            .field(stringify!(workers), &self.0.workers.len())
+            .field(stringify!(open_counters), &self.open_counters)
+            .field(stringify!(workers), &self.workers.len())
             .finish()
     }
 }

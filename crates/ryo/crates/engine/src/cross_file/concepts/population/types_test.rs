@@ -2,22 +2,25 @@
 
 use super::types::{
     ClosedPopulationKey, ClosedPopulations, CollectedPopulation, InventoryInputsDigest,
-    OwnedAuthority, PopulationCatalog, PopulationState, ProjectPopulation,
+    OwnedAuthority, PopulationCatalog, ProjectPopulation,
 };
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
-use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{ProjectAuthority, ProjectReach, ProjectRoot};
+use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
+use ryo_language::{
+    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SymbolTableService,
+};
 use ryo_operators::RuleOrdinal;
 use ryo_relations::Relation;
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, PackTables};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
-type StorePacked = <FakeStore as PackTables>::Packed;
+type StorePacked = <Store as PackTables>::Packed;
 
 fn empty_collected() -> CollectedPopulation<StorePacked> {
     CollectedPopulation {
@@ -70,14 +73,15 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
 fn project_population_defaults_unknown_rules_to_whole_project() {
     let mut reach = FxHashMap::default();
     let _prev = reach.insert(RuleOrdinal::from(1_u32), ProjectReach::PerFile);
-    let pop = ProjectPopulation::<StorePacked, Off>::from(PopulationState {
+    let pop = ProjectPopulation::<StorePacked, Off, SymbolTableService> {
         reach,
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),
         visit: None,
         catalog: PopulationCatalog::default(),
+        symbols: Arc::new(SymbolTableService),
         instruments: Off,
-    });
+    };
     assert_eq!(
         pop.per_file(RuleOrdinal::from(1_u32)),
         ProjectReach::PerFile

@@ -6,6 +6,7 @@ use super::errors::CrossFileError;
 use super::types::{CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use instrumentation::Instruments;
+use ryo_language::{FileProject, SymbolTable};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_table::{PackTables, Tables};
@@ -19,14 +20,18 @@ pub trait CrossFile: Send + Sync {
     type Host: HostTables;
     /// Measuring adapter retained by owned per-file project populations.
     type Instruments: Instruments;
+    /// Language symbol table reader retained by owned per-file project populations.
+    type Symbols: SymbolTable + Send + Sync;
 
     /// Builds an owned per-file project population for `selected` rules before files are scanned.
-    fn project_population(
+    fn project_population<O>(
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_>,
-    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments>;
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
+    where
+        O: FileProject;
 
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
     fn receive(&self, handover: &mut Handover<Self::Store>);
@@ -38,10 +43,12 @@ pub trait CrossFile: Send + Sync {
     ///
     /// Returns [`CrossFileError::WorkersFailed`] when workers fail or [`CrossFileError::MemoryRead`]
     /// when a budget measurement read fails.
-    fn cross_file(
+    fn cross_file<O>(
         &self,
-        run: CrossFileRun<'_, Self::Host>,
+        run: CrossFileRun<'_, Self::Host, O>,
         handed: Handovers<Self::Store>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
+    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
+    where
+        O: FileProject;
 }

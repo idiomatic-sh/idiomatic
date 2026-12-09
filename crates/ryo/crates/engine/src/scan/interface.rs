@@ -5,7 +5,7 @@ use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFront
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
-use ryo_language::{Bytes, LanguageNumber, ManifestText};
+use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
 use ryo_relations::FileId;
 use ryo_table::{TableError, Tables, WorkerShare};
@@ -14,15 +14,16 @@ use ryo_tree::Locate;
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
 pub trait Scan: ScanWorkers + Send + Sync {
     /// Scans one file, appending outcomes in enabled-binding order and sending cut frontiers.
-    fn scan<'s, X>(
+    fn scan<'s, X, O>(
         &'s self,
-        file: ScanFile<'_, Self::Project>,
+        file: ScanFile<'_, Self::Project, O>,
         scratch: &mut Self::Scratch<'s>,
         findings: &mut FileAnswers<Self::Store>,
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>;
+        X: CrossFileSink<Self::Store>,
+        O: FileProject;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.

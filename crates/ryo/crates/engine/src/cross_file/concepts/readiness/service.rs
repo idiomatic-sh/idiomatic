@@ -8,9 +8,7 @@ use crate::cross_file::concepts::joined::types::{
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
     MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN, MSG_UNDECLARED_PATH_PREFIX,
-    MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD, OP_FITS_RENDERED, OP_FOLLOW,
-    OP_GROUP_ORDINAL, OP_ORDER, OP_ORDERED_DFS, OP_ORDERED_MATCH, OP_PREFIXES, OP_RENDER_SYNTAX,
-    OP_SOURCE_MATCHES, OP_SUBTREE_CLASS, OP_WORKLIST,
+    MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
 };
 use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile};
 use crate::scan::concepts::answers::types::AnswerPlace;
@@ -21,10 +19,13 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FilePath, SourcePath, ToolMessage};
-use ryo_operators::{FileBuffers, OperatorCall, PlanNodeId, PreparedProgram};
+use ryo_operators::{
+    FileBuffers, OperatorCall, OperatorCatalog, OperatorName, OperatorWord, PlanNodeId,
+    PreparedProgram,
+};
 use ryo_programs::{BoundEmit, RuleCoverage};
 use ryo_relations::{
-    Catalog, FileId, Missing, NO_SPAN, RelationName, RelationsItem as _,
+    Catalog, FileId, Missing, NO_SPAN, NameRef, RelationName, RelationsItem as _,
     filesystem_file::FilesystemFile,
 };
 use ryo_table::{CellKind, Offset, RowNumber, Shape, StoredRead as _, Tables};
@@ -131,101 +132,13 @@ pub(crate) fn resolve_admitted_paths(
     Ok(admitted)
 }
 
-/// Returns the query word of an operator call when it is unverified in cross-file scope under
-/// `is_uncertain`, or `None` when verified.
-const fn unverified_operator_word(call: &OperatorCall, is_uncertain: bool) -> Option<&'static str> {
-    match call {
-        OperatorCall::Order(_) if is_uncertain => Some(OP_ORDER),
-        OperatorCall::SubtreeClass(_) if is_uncertain => Some(OP_SUBTREE_CLASS),
-        OperatorCall::Order(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::Intersection(_)
-        | OperatorCall::Project(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Select(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Words(_) => None,
-        OperatorCall::FitsRendered(_) => Some(OP_FITS_RENDERED),
-        OperatorCall::Follow(_) => Some(OP_FOLLOW),
-        OperatorCall::GroupOrdinal(_) => Some(OP_GROUP_ORDINAL),
-        OperatorCall::OrderedDfs(_) => Some(OP_ORDERED_DFS),
-        OperatorCall::OrderedMatch(_) => Some(OP_ORDERED_MATCH),
-        OperatorCall::Prefixes(_) => Some(OP_PREFIXES),
-        OperatorCall::RenderSyntax(_) => Some(OP_RENDER_SYNTAX),
-        OperatorCall::SourceMatches(_) => Some(OP_SOURCE_MATCHES),
-        OperatorCall::Worklist(_) => Some(OP_WORKLIST),
-    }
-}
-
-/// Validates every demanded non-carried operator step in `plan` for cross-file scope safety.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Project`] with `project scope is unverified for {op}` when an operator
-/// is unverified in cross-file scope or when `order`/`subtree-class` runs on an uncertain input.
-pub(crate) fn validate_closed_plan(
-    plan: &PreparedProgram,
-    root: PlanNodeId,
-    carried_nodes: &FxHashSet<PlanNodeId>,
-    incomplete: &[IncompleteRead],
-) -> Result<(), FileRefusal> {
-    let mut demanded = Vec::new();
-    let mut visited = FxHashSet::default();
-    let mut stack = vec![(root, false)];
-    while let Some((node, done)) = stack.pop() {
-        if done {
-            demanded.push(node);
-            continue;
-        }
-        if !visited.insert(node) {
-            continue;
-        }
-        stack.push((node, true));
-        if carried_nodes.contains(&node) {
-            continue;
-        }
-        for &src in ryo_operators::prepare::service::inputs(plan, node) {
-            if !visited.contains(&src) {
-                stack.push((src, false));
-            }
-        }
-    }
-
-    let mut uncertain: FxHashSet<PlanNodeId> = incomplete.iter().map(|item| item.input).collect();
-    for node in demanded {
-        let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
-        if node_inputs.iter().any(|src| uncertain.contains(src)) {
-            let _ins = uncertain.insert(node);
-        }
-        if carried_nodes.contains(&node) {
-            continue;
-        }
-        let call = ryo_operators::prepare::service::call(plan, node);
-        let is_uncertain = uncertain.contains(&node);
-        if let Some(word) = unverified_operator_word(call, is_uncertain) {
-            return Err(FileRefusal::Project(ProjectRefusal::from(format!(
-                "{MSG_UNVERIFIED_SCOPE_PREFIX}{word}"
-            ))));
-        }
-    }
-    Ok(())
+/// Whether an operator step depends on any incomplete input during closed plan validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputCertainty {
+    /// All upstream inputs are complete.
+    Certain,
+    /// At least one upstream input is incomplete.
+    Uncertain,
 }
 
 /// Validates and locates every candidate row of `table` according to Decision 22:
@@ -355,25 +268,139 @@ struct FrontierReadiness {
     all_skipped: AllSkipped,
 }
 
-/// Sub-service owning the injected catalog for evaluating request readiness and withheld verdicts.
+/// Sub-service owning the injected catalog and operator catalog for evaluating request readiness,
+/// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(crate) struct ReadinessService<Cat> {
+pub(crate) struct ReadinessService<Cat, Op> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
+    /// Shared operator catalog metadata.
+    operators: Arc<Op>,
 }
 
-impl<Cat> ReadinessService<Cat>
+impl<Cat, Op> ReadinessService<Cat, Op>
 where
     Cat: Catalog,
+    Op: OperatorCatalog,
 {
-    /// Constructs a readiness service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
-        Self { catalog }
+    /// Constructs a readiness service owning `catalog` and `operators`.
+    pub(crate) const fn new(catalog: Arc<Cat>, operators: Arc<Op>) -> Self {
+        Self { catalog, operators }
+    }
+
+    /// Returns the query word of an operator call when it is unverified in cross-file scope under
+    /// `certainty`, or `None` when verified.
+    fn unverified_operator_word(
+        &self,
+        call: &OperatorCall,
+        certainty: InputCertainty,
+    ) -> Option<OperatorWord<'static>> {
+        let name = self.operators.name(call);
+        let unverified = match name {
+            OperatorName::Order | OperatorName::SubtreeClass => {
+                certainty == InputCertainty::Uncertain
+            }
+            OperatorName::FitsRendered
+            | OperatorName::Follow
+            | OperatorName::GroupOrdinal
+            | OperatorName::OrderedDfs
+            | OperatorName::OrderedMatch
+            | OperatorName::Prefixes
+            | OperatorName::RenderSyntax
+            | OperatorName::SourceMatches
+            | OperatorName::Worklist => true,
+            OperatorName::Antijoin
+            | OperatorName::AsOf
+            | OperatorName::Axis
+            | OperatorName::Base
+            | OperatorName::Capture
+            | OperatorName::Closure
+            | OperatorName::Cycles
+            | OperatorName::Difference
+            | OperatorName::Extend
+            | OperatorName::GroupCount
+            | OperatorName::GroupDigest
+            | OperatorName::GroupMax
+            | OperatorName::GroupMin
+            | OperatorName::Intersection
+            | OperatorName::Join
+            | OperatorName::Project
+            | OperatorName::Rank
+            | OperatorName::Replace
+            | OperatorName::Rows
+            | OperatorName::Select
+            | OperatorName::SpanBetween
+            | OperatorName::SpanBounds
+            | OperatorName::Union
+            | OperatorName::Words => false,
+        };
+        unverified.then(|| self.operators.word(name))
+    }
+
+    /// Validates every demanded non-carried operator step in `plan` for cross-file scope safety.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Project`] with `project scope is unverified for {op}` when an operator
+    /// is unverified in cross-file scope or when `order`/`subtree-class` runs on an uncertain input.
+    pub(crate) fn validate_closed_plan(
+        &self,
+        plan: &PreparedProgram,
+        root: PlanNodeId,
+        carried_nodes: &FxHashSet<PlanNodeId>,
+        incomplete: &[IncompleteRead],
+    ) -> Result<(), FileRefusal> {
+        let mut demanded = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut stack = vec![(root, false)];
+        while let Some((node, done)) = stack.pop() {
+            if done {
+                demanded.push(node);
+                continue;
+            }
+            if !visited.insert(node) {
+                continue;
+            }
+            stack.push((node, true));
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            for &src in ryo_operators::prepare::service::inputs(plan, node) {
+                if !visited.contains(&src) {
+                    stack.push((src, false));
+                }
+            }
+        }
+
+        let mut uncertain: FxHashSet<PlanNodeId> =
+            incomplete.iter().map(|item| item.input).collect();
+        for node in demanded {
+            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            if node_inputs.iter().any(|src| uncertain.contains(src)) {
+                let _ins = uncertain.insert(node);
+            }
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            let call = ryo_operators::prepare::service::call(plan, node);
+            let certainty = if uncertain.contains(&node) {
+                InputCertainty::Uncertain
+            } else {
+                InputCertainty::Certain
+            };
+            if let Some(word) = self.unverified_operator_word(call, certainty) {
+                let text: &str = word.into();
+                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
+                    "{MSG_UNVERIFIED_SCOPE_PREFIX}{text}"
+                ))));
+            }
+        }
+        Ok(())
     }
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
-    fn filesystem_file_name(&self) -> &'static str {
-        self.catalog.name(FilesystemFile::relation()).into()
+    fn filesystem_file_name(&self) -> NameRef<'static> {
+        self.catalog.name(FilesystemFile::relation())
     }
 
     /// Appends project-scope partials read by `coverage` into `partial` and `incomplete_names`.
@@ -476,7 +503,7 @@ where
         }
         skipped.sort_unstable();
         skipped.dedup();
-        let fs_name = self.filesystem_file_name();
+        let fs_name: &str = self.filesystem_file_name().into();
         let all_skipped = if !files.is_empty()
             && files.iter().all(|req_file| {
                 skipped
@@ -528,7 +555,7 @@ where
             &mut incomplete_names,
         );
 
-        let fs_name = self.filesystem_file_name();
+        let fs_name: &str = self.filesystem_file_name().into();
         if req.files.is_empty()
             && !req.inventory.is_empty()
             && req.cut_presence == CutPresence::Split

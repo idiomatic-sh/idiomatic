@@ -1,9 +1,5 @@
 //! Wire-name byte-slice constants for cross-file measuring points, counts, outcomes, budgets,
-//! operator spellings, and diagnostic text constants.
-
-use super::concepts::budget::service::budget_outcome_name;
-use super::types::CrossFileOutcome;
-use instrumentation::OutcomeName;
+//! and diagnostic text constants.
 
 /// Wire name for per-file project population layout construction.
 pub(crate) const POINT_PROJECT_POPULATION: &[u8] = b"cross_file.project_population";
@@ -104,15 +100,6 @@ pub(crate) const WIRE_OUTCOME_EXCEEDS: &[u8] = b"exceeds";
 /// Wire name for the `read_error` budget check outcome.
 pub(crate) const WIRE_OUTCOME_READ_ERROR: &[u8] = b"read_error";
 
-/// Budget check outcome when the rule fits within budget (exported per `engine/api.txt`).
-pub const OUTCOME_FITS: OutcomeName = budget_outcome_name(CrossFileOutcome::Fits);
-
-/// Budget check outcome when the rule exceeds budget (exported per `engine/api.txt`).
-pub const OUTCOME_EXCEEDS: OutcomeName = budget_outcome_name(CrossFileOutcome::Exceeds);
-
-/// Budget check outcome when reading the budget measurement fails (exported per `engine/api.txt`).
-pub const OUTCOME_READ_ERROR: OutcomeName = budget_outcome_name(CrossFileOutcome::ReadError);
-
 /// Maximum retained cells permitted for a single repeat memo entry.
 pub(crate) const ENTRY_CELL_LIMIT: usize = 4_096;
 
@@ -142,39 +129,6 @@ pub(crate) const PROJECT_RELATION_LABEL: &str = "project";
 
 /// Empty relation name fallback when a relation is absent from a captured catalog snapshot.
 pub(crate) const EMPTY_RELATION_NAME: &str = "";
-
-/// Query word for the `order` operator when unverified over uncertain inputs.
-pub(crate) const OP_ORDER: &str = "order";
-
-/// Query word for the `subtree-class` operator when unverified over uncertain inputs.
-pub(crate) const OP_SUBTREE_CLASS: &str = "subtree-class";
-
-/// Query word for the `fits-rendered` operator.
-pub(crate) const OP_FITS_RENDERED: &str = "fits-rendered";
-
-/// Query word for the `follow` operator.
-pub(crate) const OP_FOLLOW: &str = "follow";
-
-/// Query word for the `group-ordinal` operator.
-pub(crate) const OP_GROUP_ORDINAL: &str = "group-ordinal";
-
-/// Query word for the `ordered-dfs` operator.
-pub(crate) const OP_ORDERED_DFS: &str = "ordered-dfs";
-
-/// Query word for the `ordered-match` operator.
-pub(crate) const OP_ORDERED_MATCH: &str = "ordered-match";
-
-/// Query word for the `prefixes` operator.
-pub(crate) const OP_PREFIXES: &str = "prefixes";
-
-/// Query word for the `render-syntax` operator.
-pub(crate) const OP_RENDER_SYNTAX: &str = "render-syntax";
-
-/// Query word for the `source-matches` operator.
-pub(crate) const OP_SOURCE_MATCHES: &str = "source-matches";
-
-/// Query word for the `worklist` operator.
-pub(crate) const OP_WORKLIST: &str = "worklist";
 
 /// Diagnostic emitted for each skipped inventory or syntax-rejected file on a withheld rule.
 pub(crate) const MSG_WITHHELD_SKIPPED: &str = "project phase diagnostic emit: named producer is incomplete: every source partition was explicitly skipped";

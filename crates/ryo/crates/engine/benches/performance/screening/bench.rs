@@ -2,8 +2,8 @@
 
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    Availability, ClausesService, Numbering, Offered, PriceService, RelationOffer, ScreenEnv,
-    ScreenLanguage, ScreenService, WitnessRunService,
+    Availability, ClausesService, Numbering, Offered, Price, PriceService, RelationOffer,
+    ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram, WitnessRunService,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::{
@@ -11,7 +11,7 @@ use ryo_operators::{
     StopsService,
 };
 use ryo_plan::LowerService;
-use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_programs::bind::service::{BindEnv, BindService};
@@ -50,16 +50,16 @@ where
 
 /// Builds the production [`LowerService`].
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(Off),
-        Off,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
 }
 
 /// Builds the production [`BindService`] over `kit`.
@@ -134,18 +134,30 @@ impl IdentifierTest for AllIdentifiers {
 /// Static identifier classifier reference for `SourceWords::Declared`.
 static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
 
+/// Thin `Price` forwarding wrapper exercising `Price::arrange` directly in replays.
+pub(crate) struct BenchPrice<I>(PriceService<I>);
+impl<I> Price for BenchPrice<I>
+where
+    I: Instruments,
+{
+    fn arrange(&self, program: &mut WitnessProgram) {
+        self.0.arrange(program);
+    }
+}
+
 /// Production [`ScreenEnv`] wired over measuring adapter `I`.
 pub(crate) struct BenchScreenEnv<I>(PhantomData<I>);
 impl<I> ScreenEnv for BenchScreenEnv<I>
 where
     I: Instruments,
 {
-    type Price = PriceService<I>;
+    type Price = BenchPrice<I>;
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
     type Compare = CompareService<Off>;
     type Catalog = CatalogService;
     type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
     type Instruments = I;
 }
 
@@ -155,19 +167,20 @@ where
     I: Instruments,
 {
     let (price, clauses, witness) = (
-        PriceService::new(kit.clone()),
+        BenchPrice(PriceService::new(kit.clone())),
         ClausesService::new(kit.clone()),
         WitnessRunService::new(kit.clone()),
     );
-    ScreenService::new(
+    ScreenService::new(ScreenParts {
         price,
         clauses,
-        witness,
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        kit,
-    )
+        witness_run: witness,
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        instruments: kit,
+    })
 }
 
 /// Returns the static kind and field name arrays for `bench_screen_language`.

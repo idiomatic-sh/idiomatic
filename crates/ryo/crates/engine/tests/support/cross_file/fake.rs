@@ -1,6 +1,6 @@
 //! Contract-only cross-file doubles: `TwoShardSpread`, `SelectiveBudget`, and `scan_file_into_handover`.
 
-use crate::fake_store::FakeStore;
+use crate::fake_store::Store;
 use crate::program_builder::linked_language;
 use crate::scan_builder::{DemoHost, DemoProjectTables, make_scan_binding, scan_service};
 use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
@@ -20,7 +20,7 @@ use ryo_operators::RuleOrdinal;
 use ryo_relations::{FileId, Relation};
 use ryo_table::{Count, WorkerShare};
 
-type CrossFileStore = FakeStore;
+type CrossFileStore = Store;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 

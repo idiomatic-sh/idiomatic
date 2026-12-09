@@ -9,9 +9,9 @@ use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
 use crate::cross_file::concepts::population::types::{ClosedPopulationKey, ClosedPopulations};
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -19,7 +19,7 @@ use ryo_language::{
     Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguageNumber, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
-    RootPath, SourcePath, Symbols, ToolMessage, UnknownReasons,
+    RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
@@ -31,7 +31,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct RecordingObserver {
     calls: Mutex<Vec<Vec<FilePath>>>,
@@ -97,7 +97,7 @@ fn observe_sorted_entries_sorts_dedups_and_verifies_receipt() {
 
 #[test]
 fn write_packed_slice_replaces_file_and_interns_symbols() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -275,10 +275,11 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
     let svc = ProjectCollectService::new(
         Arc::clone(&lang),
         Arc::new(CatalogService),
+        Arc::new(SymbolTableService),
         StubMissing(Arc::clone(&missing_calls)),
         Off,
     );
-    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [
         FilePath::from("a.txt".to_owned()),
@@ -344,10 +345,11 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
     let svc = ProjectCollectService::new(
         lang,
         Arc::new(CatalogService),
+        Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
     );
-    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
     let scope = ProjectSearchScope::Undeclared;
@@ -381,14 +383,17 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
     assert_eq!(retained.len(), Count::from(0_usize));
 }
 
-fn collect_once(
-    svc: &ProjectCollectService<MockLang, CatalogService, StubMissing, Off>,
+fn collect_once<O>(
+    svc: &ProjectCollectService<MockLang, CatalogService, SymbolTableService, StubMissing, Off>,
     store: &mut TestStore,
-    inputs: &ProjectInputs<'_>,
+    inputs: &ProjectInputs<'_, O>,
     inv_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
-) -> Result<ClosedPopulationKey, FileRefusal> {
+) -> Result<ClosedPopulationKey, FileRefusal>
+where
+    O: FileProject,
+{
     let wanted = [Relation::PackageDependency];
     let req = ClosedCollectRequest {
         inputs,
@@ -408,10 +413,11 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
     let svc = ProjectCollectService::new(
         Arc::clone(&lang),
         Arc::new(CatalogService),
+        Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
     );
-    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
     let scope = ProjectSearchScope::Undeclared;

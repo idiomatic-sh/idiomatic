@@ -2,8 +2,8 @@
 //! [`AnswerTable::publish`], and certified location emission (`publish_locations`).
 
 use super::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, AnswerWordsInner, AnswerWordsRead, LocatedBatch, NodeOrigin, PathOrdinal,
+    AbsentWord, AdmittedFiles, AnswerPlace, AnswerTable, AnswerText, AnswerWord, AnswerWords,
+    AnswerWordsRead, AnswerWordsStorage, LocatedBatch, NodeOrigin, PathOrdinal, PublishAnswers,
     RowAdmission, RowKeeping, StoredText, TypedCandidate, TypedWord,
 };
 use crate::scan::constants::{
@@ -15,7 +15,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
-use ryo_operators::{FileBuffers, NodeTable, PreparedProgram};
+use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::{FileId, Flag, Integer};
 use ryo_symbols::{Lookup, TextBytes, TextId};
 use ryo_table::{
@@ -35,7 +35,7 @@ impl StoredText {
     }
 }
 
-impl AnswerWordsInner {
+impl AnswerWordsStorage {
     /// Interns a repository path and returns its compact origin ordinal.
     ///
     /// # Errors
@@ -100,16 +100,13 @@ impl AnswerWords {
     /// Acquires a read guard held across a full decoding loop rather than per cell.
     #[must_use = "Decode answer cells through the returned read guard."]
     pub fn read(&self) -> AnswerWordsRead<'_> {
-        let guard = self.as_ref().read().unwrap_or_else(PoisonError::into_inner);
-        AnswerWordsRead::from(guard)
+        let guard = self.storage.read().unwrap_or_else(PoisonError::into_inner);
+        AnswerWordsRead { guard }
     }
 
     /// Executes a write closure under the exclusive dictionary lock.
-    pub(crate) fn with_write<R>(&self, action: impl FnOnce(&mut AnswerWordsInner) -> R) -> R {
-        let mut guard = self
-            .as_ref()
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+    pub(crate) fn with_write<R>(&self, action: impl FnOnce(&mut AnswerWordsStorage) -> R) -> R {
+        let mut guard = self.storage.write().unwrap_or_else(PoisonError::into_inner);
         action(&mut guard)
     }
 }
@@ -120,7 +117,7 @@ impl AnswerWordsRead<'_> {
     pub fn text(&self, cell: CellWord) -> AnswerWord {
         let raw = u64::from(cell);
         match u32::try_from(raw) {
-            Ok(id) => match self.as_ref().symbol_text(TextId::from(id)) {
+            Ok(id) => match self.guard.symbol_text(TextId::from(id)) {
                 Some(text) => AnswerWord::Known(text.to_answer_text()),
                 None => AnswerWord::Unknown,
             },
@@ -133,7 +130,7 @@ impl AnswerWordsRead<'_> {
     pub fn path(&self, cell: CellWord) -> AnswerWord {
         let raw = u64::from(cell);
         match u32::try_from(raw) {
-            Ok(id) => match self.as_ref().path_text(PathOrdinal::from(id)) {
+            Ok(id) => match self.guard.path_text(PathOrdinal::from(id)) {
                 Some(path) => AnswerWord::Known(path.to_answer_text()),
                 None => AnswerWord::Unknown,
             },
@@ -172,7 +169,11 @@ enum ComparableCell<'a> {
 }
 
 /// Decodes one typed word into a comparable value under the active answer dictionary.
-fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWordsInner) -> ComparableCell<'_> {
+fn comparable_cell(
+    kind: CellKind,
+    word: TypedWord,
+    dict: &AnswerWordsStorage,
+) -> ComparableCell<'_> {
     let raw = u64::from(word);
     if raw == NULL_WORD {
         return ComparableCell::Null;
@@ -204,7 +205,7 @@ fn compare_typed_rows(
     left: &[TypedWord],
     right: &[TypedWord],
     columns: &[ShapeColumn],
-    dict: &AnswerWordsInner,
+    dict: &AnswerWordsStorage,
 ) -> Ordering {
     for ((&lhs, &rhs), col) in left.iter().zip(right.iter()).zip(columns.iter()) {
         let ord = comparable_cell(col.kind, lhs, dict).cmp(&comparable_cell(col.kind, rhs, dict));
@@ -270,7 +271,7 @@ pub(crate) fn type_cell<L>(
     absent: AbsentWord,
     source: &L,
     paths: &[SourcePath<'_>],
-    dict: &mut AnswerWordsInner,
+    dict: &mut AnswerWordsStorage,
 ) -> Result<TypedWord, FileRefusal>
 where
     L: Lookup,
@@ -329,7 +330,7 @@ pub(crate) fn retain_candidates(
     subject: ColumnNumber,
     keys: &[ColumnNumber],
     columns: &[ShapeColumn],
-    dict: &AnswerWordsInner,
+    dict: &AnswerWordsStorage,
 ) -> Vec<TypedCandidate> {
     if rows == RowKeeping::EveryRow {
         return candidates;
@@ -432,24 +433,22 @@ where
     ///
     /// Returns [`FileRefusal::Answer`] if symbol UTF-8 or file-origin resolution fails, or
     /// propagates any refusal returned by `place`.
-    // ignore: idiomatic.arch/no-lint-suppressions - engine/api.txt:179 mandates the 8-argument public AnswerTable::publish signature
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Public AnswerTable::publish contract in engine/api.txt specifies these eight arguments."
-    )]
     pub fn publish<L>(
-        words: &AnswerWords,
-        buffers: &mut FileBuffers<S>,
-        plan: &PreparedProgram,
-        emit: AnswerEmit<'_>,
-        absent: AbsentWord,
-        source: &L,
-        paths: &[SourcePath<'_>],
+        request: PublishAnswers<'_, S, L>,
         place: impl FnMut(RowNumber) -> Result<AnswerPlace, FileRefusal>,
     ) -> Result<S::Answers, FileRefusal>
     where
         L: Lookup,
     {
+        let PublishAnswers {
+            words,
+            buffers,
+            plan,
+            emit,
+            absent,
+            source,
+            paths,
+        } = request;
         let shape = ryo_operators::prepare::service::shape(plan, emit.bound.node);
         let columns = ryo_table::table::service::columns(shape);
         let handle = match ryo_operators::run::service::table(buffers, emit.bound.node) {
@@ -468,13 +467,6 @@ where
                 None => CellKind::Number,
             };
             let subj_cursor = reader.column(emit.bound.subject);
-            let col_cursors: Vec<_> = (0_usize..width)
-                .map(|col_idx| {
-                    reader.column(ColumnNumber::from(
-                        u32::try_from(col_idx).unwrap_or(u32::MAX),
-                    ))
-                })
-                .collect();
             words.with_write(|dict| -> Result<Vec<TypedCandidate>, FileRefusal> {
                 let mut typed_rows = Vec::with_capacity(row_count);
                 for row_idx in 0_usize..row_count {
@@ -486,8 +478,10 @@ where
                         continue;
                     }
                     let mut values = Vec::with_capacity(width);
-                    for (col, cursor) in columns.iter().zip(col_cursors.iter()) {
-                        let cell = cursor.at(row_num);
+                    for (col_idx, col) in columns.iter().enumerate() {
+                        let col_num =
+                            ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                        let cell = reader.column(col_num).at(row_num);
                         let typed =
                             type_cell(col.kind, cell, emit.origin, absent, source, paths, dict)?;
                         values.push(typed);

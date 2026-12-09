@@ -1,14 +1,14 @@
 //! Unit tests for `CrossFileJobs` and `JobAnswers` ordering and appending.
 
 use super::types::{CrossFileJobs, JobAnswers};
-use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{CrossFileAnswer, ShardCount, ShardOrdinal};
 use crate::scan::concepts::outcomes::types::RuleAnswer;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use ryo_operators::RuleOrdinal;
 use ryo_table::Count;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 fn empty_answer(req: u32, rule: u32) -> CrossFileAnswer<TestStore> {
     CrossFileAnswer {

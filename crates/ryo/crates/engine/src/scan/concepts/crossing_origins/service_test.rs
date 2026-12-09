@@ -1,10 +1,9 @@
 //! Unit tests for `CrossingRegistry` and `CarryBatch`.
 
-use super::service::{
-    BatchPopulation, CarryBatch, CarryRestriction, CrossingRegistry, CrossingSlot, table_row_count,
-};
+use super::service::table_row_count;
+use super::types::{BatchPopulation, CarryBatch, CarryRestriction, CrossingRegistry, CrossingSlot};
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_plan::{BindingNumber, Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
@@ -95,8 +94,8 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
 
 #[test]
 fn carry_batch_shares_only_unrestricted_registered_outputs() {
-    type TestStore = FakeStore;
-    let factory = FakeStores::default();
+    type TestStore = Store;
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {

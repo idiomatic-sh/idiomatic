@@ -2,7 +2,7 @@
 
 use crate::screen::concepts::compile::types::{
     ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
-    ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgramState,
+    ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
 use crate::screen::concepts::patterns::service::pattern_validity;
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
@@ -219,7 +219,7 @@ impl ReachableCompactor<'_> {
 }
 
 /// Folds single-use associative `Both` and `Either` chains into ordered short-circuit `Terms`.
-fn group_associative_needs(state: &mut WitnessProgramState, costs: &[Count]) {
+fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
     let mut readers = vec![0_u32; state.needs.len()];
     let mut bump = |id: NeedId| {
         if let Some(cnt) = readers.get_mut(id.0) {
@@ -303,7 +303,7 @@ fn group_associative_needs(state: &mut WitnessProgramState, costs: &[Count]) {
 }
 
 /// Compiles lazy neighbor edge descriptors for `Both(candidates, Parents/Children)`.
-#[must_use = "Store the compiled edge descriptors on WitnessProgramState."]
+#[must_use = "Store the compiled edge descriptors on WitnessProgram."]
 pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
     let mut edges = vec![None; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
@@ -358,7 +358,7 @@ pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<Witness
 }
 
 /// Computes whether each domain depends solely on syntax or reads filled facts.
-#[must_use = "Store syntax-only flags on WitnessProgramState for pre-fill scheduling."]
+#[must_use = "Store syntax-only flags on WitnessProgram for pre-fill scheduling."]
 pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFlag> {
     let mut flags = vec![SyntaxOnlyFlag::SyntaxOnly; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
@@ -384,7 +384,7 @@ pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFla
 }
 
 /// Compacts reachable instructions, folds associative terms, and extracts lazy neighbor edges.
-pub(crate) fn compact_and_optimize(state: &mut WitnessProgramState, need_costs: &[Count]) {
+pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     let old_domains = core::mem::take(&mut state.domains);
     let old_needs = core::mem::take(&mut state.needs);
     let mut compactor = ReachableCompactor {

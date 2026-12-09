@@ -8,7 +8,7 @@ use ryo_operators::{
     SelectArguments, SelectSource, SelectedColumns, SharedExpression, SourceAlias, StepNumber,
     StepScope,
 };
-use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
@@ -61,16 +61,16 @@ pub(crate) fn lower_service<I>(instruments: I) -> LowerService<BuilderEnv<I>>
 where
     I: Instruments + Clone,
 {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(Off),
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
         instruments,
-    )
+    })
 }
 
 /// Builds a real `PrepareService` with `Off` instrumentation.

@@ -1,5 +1,6 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 
+use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::types::{PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot};
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
@@ -9,13 +10,15 @@ use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, LanguageConnection,
     ProjectDependency, ProjectRequest, ProjectSearchScope, Refused, RootPath, SourcePath,
+    SymbolTable, Symbols,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::{FileId, Missing, NameRef, Relation};
-use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellKind, Count, StoredRead};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Owned repository authority key used to match retained closed populations across calls.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -134,23 +137,14 @@ pub(crate) enum PartSource {
     InVisit,
 }
 
-/// Internal backing storage for [`ClosedPopulations`].
-pub(crate) struct ClosedPopulationsState<K>
-where
-    K: StoredRead + Send + Sync + 'static,
-{
-    /// Retained collection entries matched by [`ClosedPopulationKey`].
-    pub entries: Vec<CachedPopulation<K>>,
-}
-
 /// Retained closed project populations kept by the caller across calls and matched by full
 /// authority, scope, inventory, and wanted relation set.
 pub struct ClosedPopulations<K>
 where
     K: StoredRead + Send + Sync + 'static,
 {
-    /// Internal retained collection state.
-    inner: ClosedPopulationsState<K>,
+    /// Retained collection entries matched by [`ClosedPopulationKey`].
+    pub(crate) entries: Vec<CachedPopulation<K>>,
 }
 
 impl<K> fmt::Debug for ClosedPopulations<K>
@@ -159,7 +153,7 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ClosedPopulations))
-            .field(stringify!(entries), &self.inner.entries.len())
+            .field(stringify!(entries), &self.entries.len())
             .finish()
     }
 }
@@ -170,37 +164,8 @@ where
 {
     fn default() -> Self {
         Self {
-            inner: ClosedPopulationsState {
-                entries: Vec::new(),
-            },
+            entries: Vec::new(),
         }
-    }
-}
-
-impl<K> From<ClosedPopulationsState<K>> for ClosedPopulations<K>
-where
-    K: StoredRead + Send + Sync + 'static,
-{
-    fn from(inner: ClosedPopulationsState<K>) -> Self {
-        Self { inner }
-    }
-}
-
-impl<K> AsRef<ClosedPopulationsState<K>> for ClosedPopulations<K>
-where
-    K: StoredRead + Send + Sync + 'static,
-{
-    fn as_ref(&self) -> &ClosedPopulationsState<K> {
-        &self.inner
-    }
-}
-
-impl<K> AsMut<ClosedPopulationsState<K>> for ClosedPopulations<K>
-where
-    K: StoredRead + Send + Sync + 'static,
-{
-    fn as_mut(&mut self) -> &mut ClosedPopulationsState<K> {
-        &mut self.inner
     }
 }
 
@@ -213,14 +178,14 @@ pub(crate) struct VisitContext {
     pub connections: Vec<LanguageConnection>,
 }
 
-/// Per-file in-visit project read parameters passed to [`super::service::read_visit_tables`].
-pub(crate) struct VisitReadRequest<'a, P: ?Sized> {
+/// Per-file in-visit project read parameters passed to [`ProjectPopulation::read_visit_tables`].
+pub(crate) struct VisitReadRequest<'a, O> {
     /// Target file identifier in the active scan.
     pub file: FileId,
     /// Repository-relative path of the visited file.
     pub path: SourcePath<'a>,
     /// Live entry observer for candidate project files.
-    pub observe: &'a P,
+    pub observe: &'a O,
     /// Per-file notes produced by the claiming language.
     pub notes: &'a Bytes,
     /// Language claiming the visited file (or unclaimed).
@@ -229,6 +194,29 @@ pub(crate) struct VisitReadRequest<'a, P: ?Sized> {
     pub visit_rels: &'a [Relation],
     /// Destination fill indices parallel to `visit_rels`.
     pub visit_indices: &'a [Count],
+}
+
+/// Raw precollected provider response bundled with resolved file paths and language symbols.
+pub(crate) struct PrecollectedProviderOutput {
+    /// Repository inventory followed by unlisted file paths indexed by `FileId`.
+    pub all_paths: Vec<FilePath>,
+    /// Language symbol table decoding `Symbol` cells in `collector`.
+    pub symbols: Symbols,
+    /// Staged rows and partials emitted by the language project provider.
+    pub collector: ProjectRowCollector,
+}
+
+/// Mutable build accumulator threaded across relation sets during population construction.
+pub(crate) struct PopulationBuild<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    /// Symbol dictionary collecting spellings from precollected tables.
+    pub words: Dictionary,
+    /// Per-relation population parts accumulated so far.
+    pub parts: FxHashMap<Relation, PopulationPart<K>>,
+    /// Distinct in-visit relations accumulated across eligible sets.
+    pub visit_relations: Vec<Relation>,
 }
 
 /// Ordered, deduplicated project-scope catalog relations read by one selected rule.
@@ -260,67 +248,57 @@ where
     pub slices: FxHashMap<FilePath, K>,
 }
 
-/// Internal state of [`ProjectPopulation`].
-pub(crate) struct PopulationState<K, I>
-where
-    K: StoredRead + Send + Sync + 'static,
-    I: Instruments,
-{
-    /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
-    pub reach: FxHashMap<RuleOrdinal, ProjectReach>,
-    /// Relation parts across all per-file-eligible selected layouts.
-    pub parts: FxHashMap<Relation, PopulationPart<K>>,
-    /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
-    pub words: FrozenDictionary,
-    /// Present when at least one eligible part reads live notes during file visits.
-    pub visit: Option<VisitContext>,
-    /// Snapshot of relation names and column kinds captured from the injected catalog.
-    pub catalog: PopulationCatalog,
-    /// Measuring adapter retained for `ProjectTables::file_tables`.
-    pub instruments: I,
-}
-
 /// Owned per-file project population returned by `CrossFile::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<K, I>
+pub struct ProjectPopulation<K, I, Sym>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
+    Sym: SymbolTable + Send + Sync,
 {
-    /// Internal population state.
-    inner: PopulationState<K, I>,
+    /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
+    pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
+    /// Relation parts across all per-file-eligible selected layouts.
+    pub(crate) parts: FxHashMap<Relation, PopulationPart<K>>,
+    /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
+    pub(crate) words: FrozenDictionary,
+    /// Present when at least one eligible part reads live notes during file visits.
+    pub(crate) visit: Option<VisitContext>,
+    /// Snapshot of relation names and column kinds captured from the injected catalog.
+    pub(crate) catalog: PopulationCatalog,
+    /// Shared language symbol table reader retained for in-visit project reads.
+    pub(crate) symbols: Arc<Sym>,
+    /// Measuring adapter retained for `ProjectTables::file_tables`.
+    pub(crate) instruments: I,
 }
 
-impl<K, I> fmt::Debug for ProjectPopulation<K, I>
+impl<K, I, Sym> fmt::Debug for ProjectPopulation<K, I, Sym>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
+    Sym: SymbolTable + Send + Sync,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulation))
-            .field(stringify!(reach), &self.inner.reach.len())
-            .field(stringify!(parts), &self.inner.parts.len())
-            .field(stringify!(has_visit), &self.inner.visit.is_some())
+            .field(stringify!(reach), &self.reach.len())
+            .field(stringify!(parts), &self.parts.len())
+            .field(stringify!(has_visit), &self.visit.is_some())
             .finish_non_exhaustive()
     }
 }
 
-impl<K, I> From<PopulationState<K, I>> for ProjectPopulation<K, I>
-where
-    K: StoredRead + Send + Sync + 'static,
-    I: Instruments,
-{
-    fn from(inner: PopulationState<K, I>) -> Self {
-        Self { inner }
-    }
-}
-
-impl<K, I> AsRef<PopulationState<K, I>> for ProjectPopulation<K, I>
-where
-    K: StoredRead + Send + Sync + 'static,
-    I: Instruments,
-{
-    fn as_ref(&self) -> &PopulationState<K, I> {
-        &self.inner
-    }
+/// Target file and slot mapping for draining in-visit project rows into `TableFill` sinks.
+pub(crate) struct VisitDrainTarget<'a> {
+    /// Snapshot of catalog relation names and column kinds.
+    pub catalog: &'a PopulationCatalog,
+    /// Language symbol table decoding staged symbol cells.
+    pub symbols: &'a Symbols,
+    /// File index in the project inventory.
+    pub inventory_at: FileId,
+    /// Target file identifier in the active scan.
+    pub target_file: FileId,
+    /// Requested in-visit relations in order.
+    pub visit_rels: &'a [Relation],
+    /// Destination fill indices parallel to `visit_rels`.
+    pub visit_indices: &'a [Count],
 }

@@ -4,47 +4,61 @@
 use super::interface::HostTables;
 use super::types::{
     CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
-    EngineRelationKind, ExtentBounds, FillWordState, NamedReadContext, NamedReadResult,
-    WordTranslationCache,
+    EngineRelationKind, ExtentBounds, FillWordState, NamedEntry, NamedReadBuffers,
+    NamedReadContext, NamedReadResult, WordTranslationCache,
 };
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::outcomes::types::PartialRead;
-use crate::scan::constants::{
-    FILE_COLUMN_NAME, NULL_WORD, REL_FILESYSTEM_EXECUTABLE, REL_FILESYSTEM_FILE,
-    REL_FILESYSTEM_LINE_COUNT, REL_FILESYSTEM_READ_FAILURE, WRONG_NAMED_TABLE_COUNT,
-};
+use crate::scan::constants::{FILE_COLUMN_NAME, NULL_WORD, WRONG_NAMED_TABLE_COUNT};
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, FileRelation, FileRows, NamedRequest, Symbols, WalkError};
+use ryo_language::{FileProject, FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_relations::{
     Catalog, DIAGNOSTIC_BASE, Expansions, FactForm, Missing, NO_SPAN, NameRef, NodeExtent,
-    Relation, RelationName, RowScope, TreeReading,
+    Relation, RelationName, RelationsItem as _, RowScope, TreeReading,
+    filesystem_executable::FilesystemExecutable, filesystem_file::FilesystemFile,
+    filesystem_line::FilesystemLine, filesystem_line_count::FilesystemLineCount,
+    filesystem_read_failure::FilesystemReadFailure,
 };
 use ryo_symbols::{BodyMatch, Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Half, ReservedWords,
-    RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns, TableFill,
-    TableWrite as _, Tables, WordMap, WordRenumbering,
+    RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns, TableWrite as _,
+    Tables, WordMap, WordRenumbering,
 };
 use std::collections::BTreeMap;
 
-/// Classifies an engine filesystem relation from its catalog wire name and column kinds
-/// without naming catalog enum variants or reaching for concrete `DescriptionService`.
-fn classify_engine_by_name(name: NameRef<'_>, kinds: &[CellKind]) -> Option<EngineRelationKind> {
-    let spelling: &str = name.into();
-    match (spelling, kinds) {
-        (REL_FILESYSTEM_FILE, [CellKind::File]) => Some(EngineRelationKind::File),
-        (REL_FILESYSTEM_EXECUTABLE, [CellKind::File, CellKind::Flag]) => {
-            Some(EngineRelationKind::Executable)
-        }
-        (REL_FILESYSTEM_LINE_COUNT, [CellKind::File, CellKind::Number]) => {
-            Some(EngineRelationKind::LineCount)
-        }
-        (REL_FILESYSTEM_READ_FAILURE, [CellKind::File, CellKind::Symbol, CellKind::Span]) => {
-            Some(EngineRelationKind::ReadFailure)
-        }
-        _ => None,
+/// Classifies an engine filesystem relation from its typed catalog item and column kinds
+/// without naming `Relation::*` variants or reaching for concrete `DescriptionService`.
+fn classify_engine_relation(relation: Relation, kinds: &[CellKind]) -> Option<EngineRelationKind> {
+    if relation == FilesystemFile::relation() && kinds == [CellKind::File] {
+        Some(EngineRelationKind::File)
+    } else if relation == FilesystemExecutable::relation()
+        && kinds == [CellKind::File, CellKind::Flag]
+    {
+        Some(EngineRelationKind::Executable)
+    } else if relation == FilesystemLine::relation()
+        && kinds
+            == [
+                CellKind::File,
+                CellKind::Number,
+                CellKind::Span,
+                CellKind::Symbol,
+            ]
+    {
+        Some(EngineRelationKind::Line)
+    } else if relation == FilesystemLineCount::relation()
+        && kinds == [CellKind::File, CellKind::Number]
+    {
+        Some(EngineRelationKind::LineCount)
+    } else if relation == FilesystemReadFailure::relation()
+        && kinds == [CellKind::File, CellKind::Symbol, CellKind::Span]
+    {
+        Some(EngineRelationKind::ReadFailure)
+    } else {
+        None
     }
 }
 
@@ -88,7 +102,7 @@ impl CatalogSnapshot {
                 ),
                 FactForm::Filled { .. } => (None, None),
             };
-            let engine_kind = classify_engine_by_name(name, kinds);
+            let engine_kind = classify_engine_relation(rel, kinds);
             let _old = by_relation.insert(
                 rel,
                 CatalogRelationInfo {
@@ -126,11 +140,11 @@ impl CatalogSnapshot {
             .map_or(Count::from(usize::MAX), |entry| entry.number)
     }
 
-    /// Returns the captured relation wire name.
+    /// Returns the captured relation wire name, if present in the catalog snapshot.
     #[must_use = "Use the relation wire name in diagnostics and lookups."]
-    pub(crate) fn name(&self, relation: Relation) -> &str {
+    pub(crate) fn name(&self, relation: Relation) -> Option<RelationName> {
         self.info(relation)
-            .map_or("", |entry| <&str>::from(entry.name))
+            .map(|entry| RelationName::from(<&str>::from(entry.name).to_owned()))
     }
 
     /// Returns the captured column cell kinds in row order.
@@ -413,6 +427,65 @@ where
     }
 }
 
+/// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
+fn fill_lines_table<S>(
+    file_word: CellWord,
+    bytes: FileBytes<'_>,
+    prepared: &S::Prepared,
+    buffers: &mut FileBuffers<S>,
+    run_words: &mut Dictionary,
+) -> S::Table
+where
+    S: Tables,
+{
+    let raw: &[u8] = bytes.into();
+    let line_count = usize::from(count_lines(bytes));
+    let mut writer =
+        ryo_operators::run::service::write(buffers, prepared, RowCount::from(line_count));
+    let mut push_line = |line_num: Count, start: Count, end: Count| {
+        let start_idx = usize::from(start);
+        let end_idx = usize::from(end);
+        let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
+        let sym = run_words.intern(TextBytes::from(line_slice));
+        let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
+        let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
+        let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
+        let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
+        writer.row(&[
+            file_word,
+            CellWord::from(line_word),
+            CellWord::from(span_word),
+            CellWord::from(u64::from(u32::from(sym))),
+        ]);
+    };
+    let mut line_start = 0_usize;
+    let mut line_num = 1_usize;
+    for (idx, &byte) in raw.iter().enumerate() {
+        if byte == b'\n' {
+            let line_end = if idx > line_start && raw.get(idx - 1_usize) == Some(&b'\r') {
+                idx - 1_usize
+            } else {
+                idx
+            };
+            push_line(
+                Count::from(line_num),
+                Count::from(line_start),
+                Count::from(line_end),
+            );
+            line_num = line_num.saturating_add(1_usize);
+            line_start = idx + 1_usize;
+        }
+    }
+    if line_start < raw.len() {
+        push_line(
+            Count::from(line_num),
+            Count::from(line_start),
+            Count::from(raw.len()),
+        );
+    }
+    writer.finish()
+}
+
 /// Synthesizes one built-in engine filesystem relation for the visited file.
 pub(crate) fn fill_engine_relation<S>(
     catalog: &CatalogSnapshot,
@@ -454,6 +527,15 @@ where
                 }
             }
             Err(failure) => empty_with_partial(buffers, &prepared, req.relation, failure),
+        },
+        EngineRelationKind::Line => match req.read {
+            FileRead::Available { bytes, .. } => EngineFillResult {
+                table: fill_lines_table(file_word, bytes, &prepared, buffers, run_words),
+                partial: None,
+            },
+            FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
+                empty_with_partial(buffers, &prepared, req.relation, reason)
+            }
         },
         EngineRelationKind::LineCount => match req.read {
             FileRead::Available { bytes, .. } => {
@@ -544,43 +626,12 @@ where
     results
 }
 
-/// Dispatches `FactSource::named` over typed fillers without naming any erased domain sink.
-fn invoke_named_fill<F, W>(
-    facts: &mut F,
-    request: NamedRequest<'_, '_>,
-    fillers: &mut [W],
-) -> Vec<Result<FileRows, WalkError>>
-where
-    F: FactSource + ?Sized,
-    W: TableFill,
-{
-    fn with_sinks<S, R>(
-        cap: Count,
-        call: impl FnOnce(&mut [S]) -> R,
-        build: impl FnOnce(&mut Vec<S>),
-    ) -> R {
-        let mut refs = Vec::with_capacity(usize::from(cap));
-        build(&mut refs);
-        call(&mut refs)
-    }
-
-    with_sinks(
-        Count::from(fillers.len()),
-        |sinks| facts.named(request, sinks),
-        |sinks| {
-            for filler in fillers.iter_mut() {
-                sinks.push(filler);
-            }
-        },
-    )
-}
-
 /// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
-fn finish_named_schema<S>(
+fn finish_named_schema<S, O>(
     schema: &FileRelation,
     rel_name: RelationName,
     filler: S::Filler,
-    ctx: &NamedReadContext<'_>,
+    ctx: &NamedReadContext<'_, O>,
     reserved: &ReservedWords,
     words: &mut FillWordState<'_>,
     buffers: &mut FileBuffers<S>,
@@ -621,35 +672,17 @@ where
     Ok(ryo_operators::run::service::bound(buffers, &validated))
 }
 
-/// Mutable worker handles borrowed during [`read_named_tables`].
-pub(crate) struct NamedReadBuffers<'a, S>
-where
-    S: Tables,
-{
-    /// Per-file named relation dictionary written by the language provider.
-    pub named_words: &'a mut Dictionary,
-    /// Per-file symbol arena.
-    pub symbols: &'a mut Symbols,
-    /// Worker run dictionary receiving interned symbols.
-    pub run_words: &'a mut Dictionary,
-    /// Reserved symbol-to-run translations for this group.
-    pub reserved: &'a ReservedWords,
-    /// Worker named-word translation cache.
-    pub named_cache: &'a mut WordTranslationCache,
-    /// Group evaluator buffers.
-    pub buffers: &'a mut FileBuffers<S>,
-}
-
 /// Reads all surviving language-declared named relations once in name order, retaining separate
 /// results, errors, and partials per schema.
-pub(crate) fn read_named_tables<S, F>(
+pub(crate) fn read_named_tables<S, F, O>(
     facts: &mut F,
-    ctx: &NamedReadContext<'_>,
+    ctx: &NamedReadContext<'_, O>,
     state: &mut NamedReadBuffers<'_, S>,
 ) -> NamedReadResult<S::Table>
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
+    O: FileProject,
 {
     let mut out = NamedReadResult::default();
     if ctx.schemas.is_empty() {
@@ -672,17 +705,17 @@ where
         words: state.named_words,
         symbols: state.symbols,
     };
-    let answers = invoke_named_fill(facts, request, &mut fillers);
+    let answers = facts.named(request, &mut fillers);
     if answers.len() != ctx.schemas.len() {
         for schema in ctx.schemas {
             let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
-            let _old = out.errors.insert(
-                rel_name.clone(),
-                FileRefusal::Relation {
+            out.errors.push(NamedEntry {
+                relation: rel_name.clone(),
+                value: FileRefusal::Relation {
                     relation: rel_name,
                     cause: PartialCause::from(WRONG_NAMED_TABLE_COUNT.to_owned()),
                 },
-            );
+            });
         }
         return out;
     }
@@ -691,25 +724,25 @@ where
         let rows_status = match answer {
             Ok(status) => status,
             Err(err) => {
-                let _old = out.errors.insert(
-                    rel_name.clone(),
-                    FileRefusal::Relation {
+                out.errors.push(NamedEntry {
+                    relation: rel_name.clone(),
+                    value: FileRefusal::Relation {
                         relation: rel_name,
                         cause: PartialCause::from(err.to_string()),
                     },
-                );
+                });
                 continue;
             }
         };
         if let FileRows::Partial(message) = rows_status {
-            let _old = out.partials.insert(
-                rel_name.clone(),
-                PartialRead::named(
+            out.partials.push(NamedEntry {
+                relation: rel_name.clone(),
+                value: PartialRead::named(
                     rel_name.clone(),
                     PartialCause::from(message.as_ref().to_owned()),
                     Missing::Any,
                 ),
-            );
+            });
         }
         let mut word_state = FillWordState {
             file_dict: state.named_words,
@@ -726,10 +759,16 @@ where
             state.buffers,
         ) {
             Ok(table) => {
-                let _old_table = out.tables.insert(rel_name.as_ref().to_owned(), table);
+                out.tables.push(NamedEntry {
+                    relation: rel_name,
+                    value: table,
+                });
             }
             Err(refusal) => {
-                let _old_err = out.errors.insert(rel_name, refusal);
+                out.errors.push(NamedEntry {
+                    relation: rel_name,
+                    value: refusal,
+                });
             }
         }
     }

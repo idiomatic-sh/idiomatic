@@ -1,18 +1,21 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 
-use crate::fake_store::{FakeStore, FakeStores};
+use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::subject::{
-    CrossFileEnv, CrossFileService, CrossFileSpread, MissingContribution, RuleBudget,
+    CrossFileEnv, CrossFileParts, CrossFileService, CrossFileSpread, MissingContribution,
+    RuleBudget,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     DependencyFingerprint, EntryObservation, FilePath, LanguageConnection, LanguageError,
     LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath, Symbols,
-    ToolMessage, UnknownReasons,
+    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath,
+    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_operators::{CompareService, KernelsService, RunService, StopsService};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
+};
 use ryo_relations::file_package::FilePackageRow;
 use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
@@ -22,8 +25,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type ProjectStore = FakeStore;
-type ProjectStores = FakeStores;
+type ProjectStore = Store;
+type ProjectStores = Store;
 type ProjectRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
@@ -128,6 +131,8 @@ where
     type Host = DemoHost;
     type Catalog = CatalogService;
     type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Run = ProjectRun;
     type Locate = LocateService<Off>;
     type Spread = Sp;
@@ -148,20 +153,22 @@ where
     B: RuleBudget,
     I: Instruments + Clone,
 {
-    CrossFileService::new(
-        port,
-        FakeStores::default(),
-        CatalogService,
-        DescriptionService,
-        RunService::new(
+    CrossFileService::new(CrossFileParts {
+        language: port,
+        stores: Store::default(),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: RunService::new(
             KernelsService::new(CompareService::new(Off), Off),
             StopsService::new(Off),
             Off,
         ),
-        LocateService::new(Off),
+        locate: LocateService::new(Off),
         spread,
         budget,
-        DemoMissing,
+        missing: DemoMissing,
         instruments,
-    )
+    })
 }

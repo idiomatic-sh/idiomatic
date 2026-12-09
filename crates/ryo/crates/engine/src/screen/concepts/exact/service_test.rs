@@ -1,21 +1,19 @@
 //! Tests for exact-certificate derivation.
 
-use super::service::{build_certificate, field_from_kind, propagate_exact_row};
-use super::types::{
-    ExactColumn, ExactField, ExactRowState, LocationColumn, RowDerivation, TreeDepth,
-};
+use super::service::{ExactAnalyzer, build_certificate, field_from_kind};
+use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
+    DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
 use instrumentation::Off;
 use ryo_operators::{
     AntijoinArguments, CompareService, CountMark, ExpressionColumn, Function, FunctionCall,
-    KernelsService, LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression,
-    PlanInput, PlanInputList, Prepare as _, PrepareService, ProbeMark, ProjectArguments,
-    RelationInput, RowCondition, SelectArguments, SelectSource, SelectedColumns, SetArguments,
-    SourceAlias, StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
+    KernelsService, LiteralText, LogicalNode, OperatorCall, OperatorCatalogService, PlanConstant,
+    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, ProbeMark,
+    ProjectArguments, RelationInput, RowCondition, SelectArguments, SelectSource, SelectedColumns,
+    SetArguments, SourceAlias, StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
 };
-use ryo_relations::Relation;
+use ryo_relations::{CatalogService, Relation};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::KindBits;
@@ -47,9 +45,8 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     let mut program = WitnessProgram::empty();
-    let kind_dom = DomainId(program.as_ref().domains.len());
+    let kind_dom = DomainId(program.domains.len());
     program
-        .as_mut()
         .domains
         .push(ScreenDomain::Kind(KindBits::from(2_u16)));
     let uncertified_any = ExactRowState {
@@ -278,7 +275,8 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let propagated = propagate_exact_row(
+    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let propagated = analyzer.propagate_exact_row(
         &plan,
         n_proj,
         DomainId(2_usize),
@@ -294,27 +292,31 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
     );
 
     assert!(
-        propagate_exact_row(
-            &plan,
-            n_anti,
-            DomainId(2_usize),
-            &[Some(parent_row.clone()), Some(parent_row.clone())]
-        )
-        .is_none(),
+        analyzer
+            .propagate_exact_row(
+                &plan,
+                n_anti,
+                DomainId(2_usize),
+                &[Some(parent_row.clone()), Some(parent_row.clone())]
+            )
+            .is_none(),
         "B4: Antijoin must NEVER propagate exact certificates"
     );
     assert!(
-        propagate_exact_row(
-            &plan,
-            n_diff,
-            DomainId(2_usize),
-            &[Some(parent_row.clone()), Some(parent_row.clone())]
-        )
-        .is_none(),
+        analyzer
+            .propagate_exact_row(
+                &plan,
+                n_diff,
+                DomainId(2_usize),
+                &[Some(parent_row.clone()), Some(parent_row.clone())]
+            )
+            .is_none(),
         "B4: Difference must NEVER propagate exact certificates"
     );
     assert!(
-        propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(parent_row)]).is_none(),
+        analyzer
+            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(parent_row)])
+            .is_none(),
         "B4: filtering Select must NEVER propagate exact certificates"
     );
 }

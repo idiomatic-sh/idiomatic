@@ -5,7 +5,7 @@ use ryo_engine as subject;
 
 #[path = "support/cross_file/fake.rs"]
 mod cross_file_fixture;
-#[path = "support/fake_store/fake.rs"]
+#[path = "support/tables/fake.rs"]
 mod fake_store;
 #[path = "support/programs/builder.rs"]
 mod program_builder;
@@ -21,7 +21,7 @@ mod scan_builder;
 mod scan_harness;
 #[path = "support/screen/fake.rs"]
 mod screen_fixture;
-#[path = "support/fake_store/recorder.rs"]
+#[path = "support/tables/recorder.rs"]
 mod store_recorder;
 #[path = "suites/contracts.rs"]
 mod suites;

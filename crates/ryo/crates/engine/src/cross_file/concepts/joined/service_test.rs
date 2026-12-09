@@ -3,7 +3,7 @@
 use super::service::{build_inventory_table, checked_file_id, map_collected_cell};
 use super::types::{InventoryPresence, PhaseInputs, PhaseRender, PhaseResources};
 use crate::cross_file::constants::NULL_WORD;
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::{
@@ -18,7 +18,7 @@ use ryo_table::{
 use ryo_tree::FileTree;
 use std::collections::BTreeSet;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 #[test]
 fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
@@ -84,7 +84,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
 
 #[test]
 fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut missing = BTreeSet::new();

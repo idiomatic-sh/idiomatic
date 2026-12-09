@@ -4,7 +4,7 @@ use crate::corpus::{
     FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
     write_file_tree,
 };
-use crate::fake_store::{FakeReader, FakeStore, FakeStores, FakeTable};
+use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
@@ -33,9 +33,9 @@ use ryo_tree::{ElementForm, FileTree, TreeRead as _, tree_write};
 use std::hint::black_box;
 
 /// Worker store type used by screen benchmarks.
-type BenchStore = FakeStore;
+type BenchStore = Store;
 /// Worker table type used by screen benchmarks.
-type BenchTable = FakeTable;
+type BenchTable = TestTable;
 
 /// Pre-built per-file `(path, source, tree, parse, words, functions, token_links)`.
 struct PreparedFile(
@@ -254,7 +254,7 @@ where
         },
         &mut dict,
     );
-    let stores = FakeStores::default();
+    let stores = Store::default();
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let fn_shape = store.prepare(&relation_shape(Relation::Function));
     let link_shape = store.prepare(&relation_shape(Relation::TokenLink));

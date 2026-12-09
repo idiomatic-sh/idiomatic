@@ -7,18 +7,20 @@ use super::service::{
 };
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::service::{
-    CarryBatch, CarryRestriction, CrossingRegistry,
+use crate::scan::concepts::crossing_origins::types::{
+    CarriedBlock, CarriedInput, CutFrontier, FileTablesRequest, ProjectFileRead, SinkEvent,
+    WitnessAvailability,
 };
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedBlock, CarriedInput, CutFrontier, ProjectFileRead, SinkEvent, WitnessAvailability,
+    CarryBatch, CarryRestriction, CrossingRegistry,
 };
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
 use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, FrozenScanState, GroupKey, PreparedGroup, ScanScratch,
+    FileDemand, FrozenScan, GroupKey, PreparedGroup, ScanScratch,
 };
 use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleOutcome,
@@ -28,7 +30,7 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ManifestRole, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
@@ -39,12 +41,12 @@ use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Scre
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    Bytes, FactSource, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
+    Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run,
+    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
+    PreparedProgram, Resources, RuleOrdinal, Run,
 };
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
@@ -62,7 +64,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct EmptyHost;
 impl HostTables for EmptyHost {
@@ -97,18 +99,12 @@ impl ProjectTables for EmptyProject {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _: FileId,
-        _: SourcePath<'_>,
-        _: &dyn FileProject,
-        _: &Bytes,
-        _: FileLanguage,
-        _: &[Relation],
-        _: &mut Dictionary,
-        _: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         if self.fail {
@@ -143,22 +139,16 @@ impl ProjectTables for CountingProject {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _: FileId,
-        _: SourcePath<'_>,
-        _: &dyn FileProject,
-        _: &Bytes,
-        _: FileLanguage,
-        wanted: &[Relation],
-        _: &mut Dictionary,
-        fills: &mut [W],
+        request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
-        for (&rel, filler) in wanted.iter().zip(fills.iter_mut()) {
+        for (&rel, filler) in request.wanted.iter().zip(request.fills.iter_mut()) {
             if self.malformed {
                 let mut col = filler.take();
                 col.push(CellWord::from(1_u64));
@@ -274,6 +264,7 @@ impl Screen for EmptyScreen {
 struct PassEnv;
 impl ScreeningPassEnv for PassEnv {
     type Screen = EmptyScreen;
+    type Symbols = SymbolTableService;
     type Instruments = Off;
 }
 
@@ -471,7 +462,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let paths = [SourcePath::from("project.manifest")];
     let hosts: [EmptyHost; 0] = [];
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         EmptyBind,
         EmptyScreen,
         LocateService::new(Off),
@@ -500,8 +491,8 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ());
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
-    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, Off);
-    let eval_svc = EvaluationService::new(pass, EmptyRunner, Off);
+    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
     let mut file = ScanFile {
         file: FileId::from(0_u32),
         path: paths[0],
@@ -532,7 +523,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             Ok(())
         };
         eval_svc
-            .evaluate_file_body::<dyn FactSource>(
+            .evaluate_file_body::<_, _, _, _, _, NoFactSource>(
                 &file,
                 &FileDemand::default(),
                 None,
@@ -557,7 +548,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     file.project_tables = &fail_projects;
     file.project = ProjectNotes::Unwanted;
     let mut noop_sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
-    let err_res = eval_svc.evaluate_file_body::<dyn FactSource>(
+    let err_res = eval_svc.evaluate_file_body::<_, _, _, _, _, NoFactSource>(
         &file,
         &FileDemand::default(),
         None,
@@ -594,7 +585,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
     };
     let groups = BTreeMap::from([(key0, empty_group()), (key1, empty_group())]);
     let hosts: [EmptyHost; 0] = [];
-    let frozen = FrozenScan::<EmptyHost>::from_state(FrozenScanState {
+    let frozen = FrozenScan::<EmptyHost> {
         bindings: &bindings,
         languages: &[],
         paths: &[],
@@ -603,9 +594,9 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         groups,
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
-    });
+    };
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         EmptyBind,
         EmptyScreen,
         LocateService::new(Off),
@@ -795,7 +786,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
         ),
         (key1, make_group_with_reads(&[(places[1], Some(rel))])),
     ]);
-    let frozen = FrozenScan::<()>::from_state(FrozenScanState {
+    let frozen = FrozenScan::<()> {
         bindings: &bindings,
         languages: &[],
         paths: &[],
@@ -804,7 +795,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
         groups,
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
-    });
+    };
     let mk_rule = |binding| EnabledRule {
         binding,
         syntax: SyntaxGate::AnySyntax,

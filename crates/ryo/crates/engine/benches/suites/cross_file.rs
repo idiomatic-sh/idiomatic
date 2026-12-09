@@ -2,7 +2,7 @@
 
 use super::scan::carry_files_into_handovers;
 use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
-use crate::fake_store::{FakeStore, FakeStores};
+use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::build_run_service;
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
@@ -10,17 +10,19 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileEnv,
-    CrossFileRequest, CrossFileRun, CrossFileService, FileBytes, Handover, Handovers,
-    MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile,
-    RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
+    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes, Handover,
+    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
+    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
     ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath,
-    Symbols, ToolMessage, UnknownReasons,
+    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_operators::{CompareService, KernelsService, RuleOrdinal, RunService, StopsService};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
+};
 use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
@@ -35,9 +37,9 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 /// Worker store type used by cross-file benchmarks.
-type BenchStore = FakeStore;
+type BenchStore = Store;
 /// Shared store factory type used by cross-file benchmarks.
-type BenchStores = FakeStores;
+type BenchStores = Store;
 /// Concrete operator graph runner type used by cross-file benchmarks.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
@@ -127,6 +129,8 @@ where
     type Host = EmptyHost;
     type Catalog = CatalogService;
     type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Run = BenchRunner;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<I>;
@@ -165,18 +169,20 @@ where
         .iter()
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
-    let svc = CrossFileService::new(
-        BenchLanguagePort(memberships),
-        FakeStores::default(),
-        CatalogService,
-        DescriptionService,
-        build_run_service(),
-        LocateService::new(Off),
-        SerialSpread::new(kit.clone()),
-        UnboundedBudget::new(kit.clone()),
-        BenchMissing,
-        kit,
-    );
+    let svc = CrossFileService::new(CrossFileParts {
+        language: BenchLanguagePort(memberships),
+        stores: Store::default(),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: build_run_service(),
+        locate: LocateService::new(Off),
+        spread: SerialSpread::new(kit.clone()),
+        budget: UnboundedBudget::new(kit.clone()),
+        missing: BenchMissing,
+        instruments: kit,
+    });
     CrossFilePrepared(svc, programs, present.to_owned(), files, inv)
 }
 
@@ -232,7 +238,7 @@ where
             bytes: FileBytes::from(file.source.as_slice()),
         })
         .collect();
-    let mk_req = |req_id: u32| CrossFileRequest::<EmptyHost> {
+    let mk_req = |req_id: u32| CrossFileRequest::<EmptyHost, BenchMissing> {
         programs: &state.1,
         request: RequestPlace::from(req_id),
         inputs: mk_in(),

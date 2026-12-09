@@ -1,4 +1,4 @@
-//! Static `HostTables` contract implemented by callers supplying request host tables.
+//! Static `HostTables` contract for file-scope host table fills.
 
 use crate::scan::errors::FileRefusal;
 use ryo_operators::HostedNumber;

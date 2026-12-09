@@ -2,7 +2,7 @@
 
 use super::types::{PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::service_test::fake_store::FakeStore;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes,
     RequestPlace, ScanFile, Selection,
@@ -18,7 +18,7 @@ use ryo_tree::Presence;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct DummyObserve(ProjectSearchScope);
 impl FileProject for DummyObserve {
@@ -65,9 +65,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
         visit_projects: Count::from(0_usize),
     };
     let group_named = BTreeMap::new();
-    let empty_map = BTreeMap::new();
-    let empty_err_map = FxHashMap::default();
-    let ctx = RuleLoopContext::<TestStore, ()> {
+    let ctx = RuleLoopContext::<TestStore, (), DummyObserve> {
         file: &file,
         source_bytes: FileBytes::from(&b""[..]),
         syntax_rejected: Presence::Absent,
@@ -76,8 +74,6 @@ fn rule_loop_context_and_queued_frontier_construct() {
         verdicts: &[],
         populated: &populated,
         group_named: &group_named,
-        empty_map: &empty_map,
-        empty_err_map: &empty_err_map,
     };
     assert_eq!(ctx.syntax_rejected, Presence::Absent);
 

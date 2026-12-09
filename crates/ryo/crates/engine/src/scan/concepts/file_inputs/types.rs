@@ -1,23 +1,23 @@
 //! Shared per-file fact cache, `WordSlice`, `FileInputs`, `FileResources`, and `StepRenderer`.
 
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
+    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
 };
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use crate::screen::types::{Completeness, ParseRecovery};
 use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, FillCompleteness, SourcePath};
-use ryo_operators::{FieldWords, FileBuffers, TextCarriage};
+use ryo_language::{FillCompleteness, SourcePath};
+use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
-use ryo_relations::{FileId, LanguageName, Relation, RelationName};
+use ryo_relations::{FileId, LanguageName, Relation};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, ReservedWords, Tables};
 use ryo_tree::FileTree;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::BTreeMap;
 
 /// Whether a fill runs eagerly between screening passes or lazily on first use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,11 +90,31 @@ where
     pub completeness: FillCompleteness,
 }
 
+/// Bundled read-only parameters for [`super::service::fill_catalog_relation`].
+pub(crate) struct CatalogFillRequest<'a, 'f, S, F>
+where
+    S: Tables,
+    F: FactAccess,
+{
+    /// Captured catalog metadata snapshot.
+    pub catalog: &'a CatalogSnapshot,
+    /// Target catalog relation.
+    pub relation: Relation,
+    /// Requested fill demand.
+    pub demand: &'a Demand,
+    /// Lent provider handles.
+    pub provider: &'a LentProvider<'a, 'f, F>,
+    /// Shared per-file fact cache.
+    pub facts: &'a FileFactCache<S>,
+    /// Whether this fill is eager or lazy.
+    pub timing: FillTiming,
+}
+
 /// Scoped interior-mutable handles to the lent language provider and file dictionary, held only
 /// during synchronous fill or render calls.
 pub(crate) struct LentProvider<'a, 'f, F>
 where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     /// Lent concrete fact source.
     pub facts: &'a RefCell<&'f mut F>,
@@ -114,7 +134,7 @@ where
 pub(crate) struct FileInputs<'a, 'f, S, F>
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     /// Visited file identifier.
     pub file: FileId,
@@ -149,11 +169,11 @@ where
     /// Host tables populated at worker open, indexed by `HostedNumber`.
     pub hosted: &'a FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>,
     /// Language-declared named tables read for this file.
-    pub named_tables: &'a BTreeMap<String, S::Table>,
+    pub named_tables: &'a [NamedEntry<S::Table>],
     /// Per-schema named relation errors.
-    pub named_errors: &'a FxHashMap<RelationName, FileRefusal>,
+    pub named_errors: &'a [NamedEntry<FileRefusal>],
     /// Project tables populated for the active binding's layout.
-    pub project_tables: &'a BTreeMap<String, S::Table>,
+    pub project_tables: &'a [NamedEntry<S::Table>],
     /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
     pub partial_snapshot: &'a [Relation],
     /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
@@ -170,7 +190,7 @@ where
 /// constructing step-scoped syntax renderers.
 pub(crate) struct FileResources<'a, 'f, F>
 where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     /// Mutable run dictionary owned/lent exclusively through `FileResources`.
     pub symbols: &'a mut Dictionary,
@@ -189,7 +209,7 @@ where
 /// Step-scoped syntax renderer returned by `FileResources::renderer`.
 pub(crate) struct StepRenderer<'a, 'f, F>
 where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     /// Disjoint mutable borrow of the run dictionary for spelling translation.
     pub run_words: &'a mut Dictionary,

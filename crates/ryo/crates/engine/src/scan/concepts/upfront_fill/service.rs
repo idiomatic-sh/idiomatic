@@ -1,58 +1,30 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
 
+use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
-use crate::scan::concepts::file_inputs::service::{CatalogFillRequest, fill_catalog_relation};
-use crate::scan::concepts::file_inputs::types::{FillTiming, LentProvider, RelationSlot};
+use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_inputs::service::fill_catalog_relation;
+use crate::scan::concepts::file_inputs::types::{
+    CatalogFillRequest, FillTiming, LentProvider, RelationSlot,
+};
 use crate::scan::concepts::file_relations::service::fill_engine_relation;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, EngineFillRequest, ExtentBounds,
 };
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_language::{FactSource, FillCompleteness, NumberedFile};
+use ryo_language::FillCompleteness;
 use ryo_operators::Demand;
 use ryo_plan::BindingNumber;
-use ryo_relations::{FactForm, LanguageName, Relation, RelationName, RowScope};
+use ryo_relations::{FactForm, Relation, RelationName, RowScope};
 use ryo_table::{Count, Shape, Tables};
 use ryo_tree::TreeRead as _;
 use std::cell::RefCell;
-
-/// One enabled rule entry grouped under its target `(load, language)` group.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GroupRuleEntry {
-    /// Position in `ScanFile.rules.rules`.
-    pub rule_index: Count,
-    /// Per-group binding ordinal.
-    pub binding: BindingNumber,
-    /// Selected project layout, if any.
-    pub layout: BindingLayout,
-}
-
-/// Bundled read-only inputs for [`fill_group_upfront`].
-pub(crate) struct UpfrontFillContext<'a, P> {
-    /// Captured catalog metadata snapshot.
-    pub catalog: &'a CatalogSnapshot,
-    /// Prepared immutable group.
-    pub group: &'a PreparedGroup,
-    /// Active rule entries for this group.
-    pub entries: &'a [GroupRuleEntry],
-    /// Dense per-group binding numbers matching `entries`.
-    pub binding_nums: &'a [BindingNumber],
-    /// Contents-pass verdicts matching `entries`.
-    pub verdicts: &'a [Verdict],
-    /// Whether every fill of this file is guaranteed complete.
-    pub fills_complete: FillCompleteness,
-    /// Producing language name for provider diagnostics.
-    pub language_name: &'a LanguageName,
-    /// Source file byte length.
-    pub source_bytes: Count,
-    /// File request being scanned.
-    pub file: &'a ScanFile<'a, P>,
-}
 
 /// Collects catalog relations that must be filled before the checks pass runs.
 #[must_use = "Fill every returned catalog relation before invoking Screen::checks."]
@@ -96,11 +68,11 @@ pub(crate) fn collect_upfront_relations(
 }
 
 /// Populates one project-scope witness relation into `worker_group.fact_cache` if `Known`.
-fn fill_project_witness<S, P>(
+fn fill_project_witness<S, P, O>(
     catalog: &CatalogSnapshot,
     rel: Relation,
     entries: &[GroupRuleEntry],
-    file: &ScanFile<'_, P>,
+    file: &ScanFile<'_, P, O>,
     worker_group: &mut GroupWorkerState<S>,
 ) where
     S: Tables,
@@ -143,7 +115,9 @@ fn fill_project_witness<S, P>(
             RelationSlot::Table(table)
         }
         Err(error) => {
-            let relation = RelationName::from(catalog.name(rel).to_owned());
+            let relation = catalog
+                .name(rel)
+                .unwrap_or_else(|| RelationName::from(String::new()));
             RelationSlot::Refused(FileRefusal::Fill { relation, error })
         }
     };
@@ -153,14 +127,14 @@ fn fill_project_witness<S, P>(
 }
 
 /// Fills all up-front engine, project witness, and language-provided catalog relations for one group.
-pub(crate) fn fill_group_upfront<S, P, F>(
-    ctx: &UpfrontFillContext<'_, P>,
-    lent_file: Option<&mut NumberedFile<'_, F>>,
+pub(crate) fn fill_group_upfront<S, P, O, F>(
+    ctx: &UpfrontFillContext<'_, P, O>,
+    lent_file: Option<&mut LentWalk<'_, '_, F>>,
     worker_group: &mut GroupWorkerState<S>,
 ) where
     S: Tables,
     P: ProjectTables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     let upfront = collect_upfront_relations(
         ctx.catalog,
@@ -222,7 +196,7 @@ pub(crate) fn fill_group_upfront<S, P, F>(
                 relation: rel,
                 demand: &Demand::Exists,
                 provider: &provider,
-                cache: &worker_group.fact_cache,
+                facts: &worker_group.fact_cache,
                 timing: FillTiming::Eager,
             };
             let _res = fill_catalog_relation(

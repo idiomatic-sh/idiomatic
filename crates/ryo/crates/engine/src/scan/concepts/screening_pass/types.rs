@@ -1,19 +1,21 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
 
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::LentProvider;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileBytes;
+use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
 use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, FillCompleteness, NumberedFile, SourcePath, Symbols};
+use ryo_language::{Bytes, FieldNames, FileCompleteness, FillCompleteness, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, HostedNumber};
-use ryo_relations::FileId;
-use ryo_symbols::TextId;
+use ryo_relations::{FileId, LanguageName, Relation, Symbol};
+use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
+use ryo_tree::FileTree;
 use std::cell::RefCell;
 
 /// Screening verdict assigned to one enabled binding of a visited file.
@@ -41,32 +43,49 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
     }
 }
 
+/// Borrowed fields of a walked file lent into [`super::interface::ScreeningPass::pass`].
+pub struct LentWalk<'l, 'a, F> {
+    /// Finished file tree written by the walk.
+    pub tree: &'a FileTree,
+    /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
+    pub words: &'a [Symbol],
+    /// Per-file dictionary for catalog fills and concrete renders.
+    pub fact_words: &'l mut Dictionary,
+    /// Independent per-file dictionary for named relation rows.
+    pub named_words: &'l mut Dictionary,
+    /// Field names of the language's tree vocabulary.
+    pub fields: &'a FieldNames,
+    /// Syntax and lexical completeness of the walk.
+    pub completeness: FileCompleteness,
+    /// Per-file notes written when requested.
+    pub notes: &'a Bytes,
+    /// Concrete fact source for filling, rendering, and named reads.
+    pub facts: &'l mut F,
+    /// Lent per-file symbol arena.
+    pub symbols: &'l mut Symbols,
+}
+
+impl<F> fmt::Debug for LentWalk<'_, '_, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(LentWalk))
+            .field(stringify!(fields), &self.fields)
+            .field(stringify!(completeness), &self.completeness)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Language lend passed into [`super::interface::ScreeningPass::pass`].
-pub enum FileLend<'l, 'a, F>
-where
-    F: FactSource + ?Sized,
-{
-    /// Language's numbered file and symbol arena borrowed inside `TypedReader::visit`.
-    Lent {
-        /// Lent numbered file (tree, words, dictionaries, notes, concrete `FactSource`).
-        file: &'l mut NumberedFile<'a, F>,
-        /// Lent per-file symbol arena.
-        symbols: &'l mut Symbols,
-    },
+pub enum FileLend<'l, 'a, F> {
+    /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
+    Lent(LentWalk<'l, 'a, F>),
     /// No language lend (unclaimed file, failed read, or notes-only path).
     NotLent,
 }
 
-impl<F> fmt::Debug for FileLend<'_, '_, F>
-where
-    F: FactSource + ?Sized,
-{
+impl<F> fmt::Debug for FileLend<'_, '_, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Lent { file, .. } => f
-                .debug_struct(stringify!(Lent))
-                .field(stringify!(file), file)
-                .finish_non_exhaustive(),
+            Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),
             Self::NotLent => f.write_str(stringify!(NotLent)),
         }
     }
@@ -96,12 +115,30 @@ pub(crate) struct LendState {
 pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     /// Lent language provider for first-use catalog fills.
     pub provider: LentProvider<'a, 'f, F>,
     /// Mutable group buffers handle for first-use catalog fills.
     pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
+}
+
+/// Empty fallback slices borrowed by `FileInputs` during contents and checks screening.
+pub(crate) struct ScreenFallbackMaps<'a> {
+    /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
+    pub partial_snapshot: &'a [Relation],
+}
+
+/// Read-only per-file parameters shared across groups screened by `ScreeningPassService`.
+pub(crate) struct GroupScreenContext<'a, P, O> {
+    /// File request being scanned.
+    pub file: &'a ScanFile<'a, P, O>,
+    /// Raw file source bytes (or empty when unreadable/missing).
+    pub source_bytes: FileBytes<'a>,
+    /// Completeness and recovery classification of the lend.
+    pub lend_state: LendState,
+    /// Producing language name.
+    pub language_name: &'a LanguageName,
 }
 
 /// Static per-group projection inputs shared between `contents` and `checks` passes.
@@ -131,4 +168,12 @@ where
     pub reader_store: &'a S,
     /// Host tables by number.
     pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+}
+
+/// Reusable scratch slices updated per group during field and position word projection.
+pub(crate) struct GroupProjectionBuffers<'a> {
+    /// Per-file field word projection buffer.
+    pub file_field_words: &'a mut crate::scan::concepts::file_inputs::types::WordSlice,
+    /// Per-file token position word projection buffer.
+    pub position_words: &'a mut Vec<TextId>,
 }

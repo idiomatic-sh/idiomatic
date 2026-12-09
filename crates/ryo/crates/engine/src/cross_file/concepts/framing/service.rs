@@ -13,7 +13,7 @@ use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::service::{
-    request_file_id, request_file_path, resolve_admitted_paths, validate_closed_plan,
+    ReadinessService, request_file_id, request_file_path, resolve_admitted_paths,
 };
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
@@ -25,7 +25,9 @@ use crate::scan::types::{FileBytes, ScanBinding};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FilePath;
-use ryo_operators::{FileBuffers, HostedNumber, PlanNodeId, RelationInput, RuleOrdinal};
+use ryo_operators::{
+    FileBuffers, HostedNumber, OperatorCatalog, PlanNodeId, RelationInput, RuleOrdinal,
+};
 use ryo_plan::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{
@@ -158,32 +160,37 @@ where
     out
 }
 
-/// Sub-service owning catalog, joined table materialization, last-reader counting, and
-/// instrumentation for work-group planning and per-entry input framing.
+/// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
+/// counting, and instrumentation for work-group planning and per-entry input framing.
 #[derive(Debug)]
-pub(crate) struct FramingService<Cat, I> {
+pub(crate) struct FramingService<Cat, Op, I> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Joined project table materialization sub-service.
     joined: JoinedService<Cat>,
+    /// Readiness and closed-plan validation sub-service.
+    readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
     last_reader: LastReaderService<I>,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Cat, I> FramingService<Cat, I>
+impl<Cat, Op, I> FramingService<Cat, Op, I>
 where
     Cat: Catalog,
+    Op: OperatorCatalog,
     I: Instruments + Clone,
 {
-    /// Constructs a framing service owning `catalog` and `instruments`.
-    pub(crate) fn new(catalog: Arc<Cat>, instruments: I) -> Self {
+    /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
+    pub(crate) fn new(catalog: Arc<Cat>, operators: Arc<Op>, instruments: I) -> Self {
         let joined = JoinedService::new(Arc::clone(&catalog));
+        let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
         Self {
             catalog,
             joined,
+            readiness,
             last_reader,
             instruments,
         }
@@ -211,9 +218,9 @@ where
 
     /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
     /// `(load_index, rule, binding)`.
-    pub(crate) fn plan_work_groups<S, H>(
+    pub(crate) fn plan_work_groups<S, H, O>(
         &self,
-        run: &CrossFileRun<'_, H>,
+        run: &CrossFileRun<'_, H, O>,
         request_pop_slots: &[ProjectPopulationSlot],
         joined: &JoinedHandovers<S>,
     ) -> WorkPlan
@@ -443,9 +450,9 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
-    pub(crate) fn frame_ready_entry<'a, S, H, L>(
+    pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
         &self,
-        input: &FrameEntryInput<'a, S, H>,
+        input: &FrameEntryInput<'a, S, H, O>,
         scratch: &mut ShardScratch<S, L, I>,
     ) -> Result<FramedEval<'a, S>, FileRefusal>
     where
@@ -515,7 +522,8 @@ where
         }
         let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
         ryo_operators::run::service::protect(&mut scratch.buffers, &carried_vec);
-        validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
+        self.readiness
+            .validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
 
         let accepted_slices = partition_accepted_files(&accepted, &admitted_files);
         let inventory_state = if input.req.inputs.inventory.is_empty() {

@@ -10,7 +10,7 @@ use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern}
 #[test]
 fn refused_invalid_pattern_compacts_to_need_any() {
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     state.patterns.push(CompiledPattern {
         outcome: CompiledOutcome::Refused,
     });

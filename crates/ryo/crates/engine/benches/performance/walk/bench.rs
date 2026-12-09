@@ -1,12 +1,12 @@
 //! engine's walk workload.
 
 use crate::corpus::{FixtureFile, write_file_tree};
-use crate::fake_store::{FakeStore, FakeTable};
+use crate::fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_engine::{
     BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule, EnabledRules,
-    ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, HostTables,
-    ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile, Selection,
+    ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, FileTablesRequest,
+    HostTables, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile, Selection,
     SelectionNumber, WitnessAvailability,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -84,18 +84,12 @@ impl ProjectTables for EmptyHost {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _: FileId,
-        _: SourcePath<'_>,
-        _: &dyn FileProject,
-        _: &Bytes,
-        _: FileLanguage,
-        _: &[Relation],
-        _: &mut Dictionary,
-        _: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         Ok(ProjectFileRead::default())
@@ -205,10 +199,10 @@ impl FillItem for TokenLinkFill {
 pub(crate) fn fill_token_links(
     file: FileId,
     links: &[(u32, u32)],
-    store: &mut FakeStore,
+    store: &mut Store,
     shape: &Shape,
     dict: &mut Dictionary,
-) -> Result<FakeTable, ReplayError> {
+) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
     let mut source = ConnectionService.file_source::<ScanWalk, Off>(&mut state, &Off);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
@@ -225,10 +219,10 @@ pub(crate) fn fill_functions(
     file: FileId,
     tree: Option<&FileTree>,
     source_bytes: &[u8],
-    store: &mut FakeStore,
+    store: &mut Store,
     shape: &Shape,
     dict: &mut Dictionary,
-) -> Result<FakeTable, ReplayError> {
+) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
     let mut source = ConnectionService.file_source::<ScanWalk, Off>(&mut state, &Off);
     let demand = Demand::Columns(ColumnSet(Box::new([
@@ -383,16 +377,16 @@ impl WalkUseCase for ScanWalk {
 /// Counting [`CrossFileSink`] recording carried `(blocks, frontiers)` during `ScanReplay`.
 #[derive(Default)]
 pub(crate) struct CountingSink(pub u64, pub u64);
-impl CrossFileSink<FakeStore> for CountingSink {
+impl CrossFileSink<Store> for CountingSink {
     fn carry<'t>(
         &mut self,
         _: CarrySource<'_>,
-        _: &mut FileBuffers<FakeStore>,
+        _: &mut FileBuffers<Store>,
         _: FileId,
-        tables: impl IntoIterator<Item = CarryTable<'t, FakeTable>>,
+        tables: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
     ) -> Result<(), TableError>
     where
-        FakeTable: 't,
+        TestTable: 't,
     {
         self.0 = self
             .0
@@ -414,7 +408,7 @@ pub(crate) fn mk_scan_file<'a>(
     enabled: &'a [EnabledRule],
     obs: &'a EmptyHost,
     root: &'a RootPath,
-) -> ScanFile<'a, EmptyHost> {
+) -> ScanFile<'a, EmptyHost, EmptyHost> {
     let perm = ExecutablePermission::NotExecutable;
     ScanFile {
         file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),

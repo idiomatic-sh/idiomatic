@@ -1,10 +1,11 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
 
-use super::types::{SinkCallback, WorkerFile, WorkerFileParts};
+use super::types::{VisitConsumer, WorkerFile};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::SinkEvent;
+use crate::scan::concepts::crossing_origins::types::{SinkCallback, SinkEvent};
 use crate::scan::concepts::evaluation::service::EvaluationService;
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
@@ -17,27 +18,12 @@ use crate::scan::types::{
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{
-    ByteSlice, FactSource, FieldRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    RelationNeeds, SymbolTable as _, SymbolTableService, Symbols, TypedReader, WalkRequest,
+    ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
+    RelationNeeds, SymbolTable, Symbols, TypedReader, WalkRequest,
 };
-use ryo_operators::Run;
+use ryo_operators::{OperatorCatalog, Run};
 use ryo_table::{Count, TableError, Tables};
 use ryo_tree::{Locate, Presence};
-
-impl<'a, 's, S, L, H, P> WorkerFile<'a, 's, S, L, H, P>
-where
-    S: Tables,
-{
-    /// Constructs a [`WorkerFile`] for dispatch to a language worker.
-    pub(crate) fn from_parts(parts: WorkerFileParts<'a, 's, S, L, H, P>) -> Self {
-        Self::from(parts)
-    }
-
-    /// Consumes the [`WorkerFile`] into its borrowed parts for `visit_with`.
-    pub(crate) fn into_parts(self) -> WorkerFileParts<'a, 's, S, L, H, P> {
-        WorkerFileParts::from(self)
-    }
-}
 
 /// Bridges `CrossFileSink` calls into the erased `WorkerFile` callback closure.
 ///
@@ -85,7 +71,10 @@ where
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]
-pub(crate) fn effective_notes<P>(file: &ScanFile<'_, P>, bindings: &[ScanBinding]) -> NoteRequest
+pub(crate) fn effective_notes<P, O>(
+    file: &ScanFile<'_, P, O>,
+    bindings: &[ScanBinding],
+) -> NoteRequest
 where
     P: ProjectTables,
 {
@@ -104,39 +93,17 @@ where
     NoteRequest::Unwanted
 }
 
-/// Concrete [`NumberedConsumer`] driving `EvaluationService::evaluate_file_body` inside a
-/// `TypedReader::visit` lend.
-struct VisitConsumer<'a, 's, Pass, Runner, I, S, L, H, P>
-where
-    S: Tables,
-{
-    /// Borrowed per-file evaluation service.
-    eval: &'a EvaluationService<S, L, H, P, Pass, Runner, I>,
-    /// File request being scanned.
-    file: &'a ScanFile<'a, P>,
-    /// Resolved file demand.
-    demand: &'a FileDemand,
-    /// Borrowed worker scratch.
-    scratch: &'a mut ScanScratch<'s, S, L, H>,
-    /// Destination findings buffer.
-    findings: &'a mut FileAnswers<S>,
-    /// Erased cross-file sink callback.
-    sink: SinkCallback<'a, S>,
-    /// Number of files delivered by the reader during this visit.
-    delivered: Count,
-    /// Evaluation result captured on delivery.
-    result: Option<ScanResult>,
-}
-
-impl<Pass, Runner, I, S, L, H, P> NumberedConsumer
-    for VisitConsumer<'_, '_, Pass, Runner, I, S, L, H, P>
+impl<Pass, Runner, Op, I, S, L, H, P, O> NumberedConsumer
+    for VisitConsumer<'_, '_, Pass, Runner, Op, I, S, L, H, P, O>
 where
     S: Tables,
     L: Locate,
     H: HostTables,
     P: ProjectTables,
+    O: FileProject,
     Pass: ScreeningPass<S, L, H, P>,
     Runner: Run<S>,
+    Op: OperatorCatalog,
     I: Instruments,
 {
     fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
@@ -148,7 +115,7 @@ where
             self.result = Some(self.eval.evaluate_file_body(
                 self.file,
                 self.demand,
-                Some(LentFile { file, symbols }),
+                Some(LentFile::from_numbered(file, symbols)),
                 self.scratch,
                 self.findings,
                 self.sink,
@@ -158,37 +125,43 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<S, L, H, P, Pass, Runner, I> {
+pub(crate) struct FileLendService<Pass, Runner, Op, Sym, I> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<S, L, H, P, Pass, Runner, I>,
+    eval: EvaluationService<Pass, Runner, Op, I>,
+    /// Language symbol table collaborator for clearing per-visit arenas.
+    symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<S, L, H, P, Pass, Runner, I> core::fmt::Debug
-    for FileLendService<S, L, H, P, Pass, Runner, I>
-{
+impl<Pass, Runner, Op, Sym, I> core::fmt::Debug for FileLendService<Pass, Runner, Op, Sym, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
 }
 
-impl<S, L, H, P, Pass, Runner, I> FileLendService<S, L, H, P, Pass, Runner, I>
+impl<Pass, Runner, Op, Sym, I> FileLendService<Pass, Runner, Op, Sym, I>
 where
-    S: Tables,
-    L: Locate,
-    H: HostTables,
-    P: ProjectTables,
-    Pass: ScreeningPass<S, L, H, P>,
-    Runner: Run<S>,
+    Op: OperatorCatalog,
+    Sym: SymbolTable,
     I: Instruments,
 {
-    /// Constructs a [`FileLendService`] owning `pass`, `runner`, and `instruments`.
+    /// Constructs a [`FileLendService`] owning `pass`, `runner`, `operators`, `symbols`, and `instruments`.
     #[must_use = "Store FileLendService inside ScanService."]
-    pub(crate) fn new(pass: Pass, runner: Runner, instruments: I) -> Self {
-        let eval = EvaluationService::new(pass, runner, instruments.clone());
-        Self { eval, instruments }
+    pub(crate) fn new(
+        pass: Pass,
+        runner: Runner,
+        operators: Op,
+        symbols: Sym,
+        instruments: I,
+    ) -> Self {
+        let eval = EvaluationService::new(pass, runner, operators, instruments.clone());
+        Self {
+            eval,
+            symbols,
+            instruments,
+        }
     }
 
     /// Leaves `ScanPoint::Scan` with `ScanCount::RowsIn` and `ScanCount::RowsOut` counts.
@@ -211,53 +184,73 @@ where
     }
 
     /// Evaluates one file on the no-lend path (unclaimed, unavailable, or inactive language).
-    pub(crate) fn evaluate_no_lend(
+    pub(crate) fn evaluate_no_lend<S, L, H, P, O>(
         &self,
-        file: &ScanFile<'_, P>,
+        file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
         scratch: &mut ScanScratch<'_, S, L, H>,
         findings: &mut FileAnswers<S>,
         sink: SinkCallback<'_, S>,
-    ) -> ScanResult {
-        // ignore: idiomatic.arch/no-dyn-trait - uninhabited type argument for FileLend::NotLent when calling ScreeningPass::pass<F: FactSource + ?Sized>
-        self.eval
-            .evaluate_file_body::<dyn FactSource>(file, demand, None, scratch, findings, sink)
+    ) -> ScanResult
+    where
+        S: Tables,
+        L: Locate,
+        P: ProjectTables,
+        O: FileProject,
+        Pass: ScreeningPass<S, L, H, P>,
+        Runner: Run<S>,
+    {
+        self.eval.evaluate_file_body::<S, L, H, P, O, NoFactSource>(
+            file, demand, None, scratch, findings, sink,
+        )
     }
 
     /// Drives one claimed [`WorkerFile`] through the worker's retained [`TypedReader`].
-    pub(crate) fn visit_with_reader<R>(
+    pub(crate) fn visit_with_reader<S, L, H, P, O, R>(
         &self,
-        worker_file: WorkerFile<'_, '_, S, L, H, P>,
+        worker_file: WorkerFile<'_, '_, S, L, H, P, O>,
         reader: &mut R,
     ) -> ScanResult
     where
+        S: Tables,
+        L: Locate,
+        H: HostTables,
+        P: ProjectTables,
+        O: FileProject,
+        Pass: ScreeningPass<S, L, H, P>,
+        Runner: Run<S>,
         R: TypedReader,
     {
         let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());
-        let parts = worker_file.into_parts();
-        let Some(core) = parts.scratch.core_mut() else {
+        let WorkerFile {
+            file,
+            demand,
+            scratch,
+            findings,
+            sink,
+        } = worker_file;
+        let Some(core) = scratch.core_mut() else {
             self.instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
                 status: Ok(()),
             };
         };
-        let demand = parts.demand;
-        let source_bytes: &[u8] = match parts.file.read {
+        let source_bytes: &[u8] = match file.read {
             FileRead::Available { bytes, .. } => bytes.into(),
             FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
         };
-        let notes = effective_notes(&parts.file, core.shared.state().bindings);
+        let notes = effective_notes(&file, core.shared.state().bindings);
         let fields = if demand.needs_fields == Presence::Present {
             FieldRequest::Wanted
         } else {
             FieldRequest::Unwanted
         };
         let request = WalkRequest {
-            path: parts.file.path,
-            file: parts.file.file,
+            path: file.path,
+            file: file.file,
             source: ByteSlice::from(source_bytes),
-            naming: parts.file.naming,
+            naming: file.naming,
             notes,
             fields,
         };
@@ -266,11 +259,11 @@ where
 
         let mut consumer = VisitConsumer {
             eval: &self.eval,
-            file: &parts.file,
+            file: &file,
             demand: &demand,
-            scratch: parts.scratch,
-            findings: parts.findings,
-            sink: parts.sink,
+            scratch,
+            findings,
+            sink,
             delivered: Count::from(0_usize),
             result: None,
         };
@@ -278,7 +271,7 @@ where
             request,
             RelationNeeds(&demand.relations),
             &demand.named,
-            parts.file.observe,
+            file.observe,
             &mut tree,
             &mut symbols,
             &mut consumer,
@@ -287,9 +280,8 @@ where
         let eval_result = consumer.result;
 
         let clear_start = self.instruments.enter(ScanPoint::ScanClear.into());
-        // ignore: idiomatic.arch/no-concrete-collaborator-in-core - ryo_language::Symbols has no inherent clear method and ScanEnv does not inject SymbolTable per engine/api.txt
-        SymbolTableService.clear_symbols(&mut symbols);
-        if let Some(core_back) = parts.scratch.core_mut() {
+        self.symbols.clear_symbols(&mut symbols);
+        if let Some(core_back) = scratch.core_mut() {
             core_back.visit_tree = tree;
             core_back.visit_symbols = symbols;
         }

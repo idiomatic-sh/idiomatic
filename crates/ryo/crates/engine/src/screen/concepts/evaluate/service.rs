@@ -15,12 +15,11 @@ use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
     NeedId, ReachMode, ScreenDomain, ScreenNeed, StepDirection, WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::patterns::service::{
-    eval_syntax_matches, eval_text_matching_domain, match_bytes_direct,
-};
+use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::PatternMatch;
 use crate::screen::concepts::probe::service::{
-    eval_fact_column_need, eval_fact_domain, for_each_position, probe_fact_exists,
+    eval_fact_column_need, eval_fact_domain, eval_syntax_matches, eval_text_matching_domain,
+    for_each_position, probe_fact_exists,
 };
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -367,9 +366,9 @@ where
     {
         return cached.clone();
     }
-    let result = if let Some(Some(edge)) = program.as_ref().edges.get(id.0).copied() {
+    let result = if let Some(Some(edge)) = program.edges.get(id.0).copied() {
         eval_lazy_edge(program, edge, file, eval)
-    } else if let Some(domain) = program.as_ref().domains.get(id.0) {
+    } else if let Some(domain) = program.domains.get(id.0) {
         compute_domain(program, domain, file, eval)
     } else {
         DomainMemoAnswer::Unconstrained
@@ -582,7 +581,7 @@ where
     {
         return cached;
     }
-    let Some(need) = program.as_ref().needs.get(id.0) else {
+    let Some(need) = program.needs.get(id.0) else {
         return NeedMemoAnswer::MayHold;
     };
     let answer = match need {
@@ -658,6 +657,14 @@ where
     answer
 }
 
+/// Outcome of evaluating a cut binding's crossing roots and origin domains.
+struct CutBindingOutcome {
+    /// Resulting checks verdict for the cut binding.
+    verdict: Verdict,
+    /// Number of non-empty crossing roots.
+    alive_roots: Count,
+}
+
 /// Evaluates a cut binding's crossing roots and demanded origin domains.
 fn evaluate_cut_binding<F>(
     screens: &Screens,
@@ -665,20 +672,18 @@ fn evaluate_cut_binding<F>(
     plan: &BindingWitnessPlan,
     file: &F,
     scratch: &mut ScreenScratch,
-) -> (Verdict, usize)
+) -> CutBindingOutcome
 where
     F: ScreenFile,
 {
-    let program = &screens.as_ref().program;
-    let prog_state = program.as_ref();
+    let program = &screens.program;
+    let prog_state = program;
     let crossing_len = usize::from(plan.crossing_count);
     let mut absent_mask = vec![Presence::Present; crossing_len];
     let mut alive_roots = 0_usize;
     for (idx, &root_idx) in plan.roots.iter().enumerate() {
         if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
-            if eval_need(program, need_id, file, &mut scratch.as_mut().eval)
-                == NeedMemoAnswer::Empty
-            {
+            if eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty {
                 if let Some(slot) = absent_mask.get_mut(idx) {
                     *slot = Presence::Absent;
                 }
@@ -694,8 +699,7 @@ where
         };
         if file.projection_domain(binding, place) == DomainDemand::Needed
             && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
-            && eval_need(program, need_id, file, &mut scratch.as_mut().eval)
-                == NeedMemoAnswer::Empty
+            && eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty
             && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
         {
             *slot = Presence::Absent;
@@ -705,28 +709,36 @@ where
     let all_absent =
         !absent_mask.is_empty() && absent_mask.iter().all(|&item| item == Presence::Absent);
     let verdict = if all_absent {
-        let _old = scratch.as_mut().absent.insert(binding, absent_mask);
+        let _old = scratch.absent.insert(binding, absent_mask);
         Verdict::DeferredEmpty
     } else if any_absent {
-        let _old = scratch.as_mut().absent.insert(binding, absent_mask);
+        let _old = scratch.absent.insert(binding, absent_mask);
         Verdict::Absent
     } else {
         Verdict::Run
     };
-    (verdict, alive_roots)
+    CutBindingOutcome {
+        verdict,
+        alive_roots: Count::from(alive_roots),
+    }
 }
 
 /// Reports whether `file` and `plan` meet the preconditions to attempt exact certification.
-fn exact_preconditions_met<F>(plan: &BindingWitnessPlan, file: &F) -> bool
+fn exact_preconditions_met<F>(plan: &BindingWitnessPlan, file: &F) -> Presence
 where
     F: ScreenFile,
 {
     let complete = file.complete();
-    file.read_in_part().is_empty()
+    if file.read_in_part().is_empty()
         && complete.words == ProjectionCoverage::Complete
         && complete.kinds == ProjectionCoverage::Complete
         && matches!(file.words(), PositionWords::Projected(_))
         && !plan.roots.is_empty()
+    {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
 }
 
 /// Certifies exact node sets for an uncut, whole binding when projections are complete.
@@ -740,8 +752,8 @@ fn certify_exact_nodes<F>(
 where
     F: ScreenFile,
 {
-    let program = &screens.as_ref().program;
-    let prog_state = program.as_ref();
+    let program = &screens.program;
+    let prog_state = program;
     let mut masks = Vec::with_capacity(plan.roots.len());
     for root_idx in &plan.roots {
         let Ok(cert_pos) = prog_state
@@ -753,8 +765,7 @@ where
         let Some(cert) = prog_state.exact.get(cert_pos) else {
             return Presence::Absent;
         };
-        if eval_need(program, cert.guard, file, &mut scratch.as_mut().eval) != NeedMemoAnswer::Empty
-        {
+        if eval_need(program, cert.guard, file, &mut scratch.eval) != NeedMemoAnswer::Empty {
             return Presence::Absent;
         }
         let all_facts_known = cert.facts.iter().all(|&slot| {
@@ -762,13 +773,13 @@ where
                 .facts
                 .get(slot.0)
                 .is_some_and(|fact| !file.read_in_part().contains(&fact.relation))
-                && probe_fact_exists(program, slot, file, &mut scratch.as_mut().eval)
+                && probe_fact_exists(program, slot, file, &mut scratch.eval)
                     != FactSlotStatus::Unknown
         });
         if !all_facts_known {
             return Presence::Absent;
         }
-        match eval_domain(program, cert.nodes, file, &mut scratch.as_mut().eval) {
+        match eval_domain(program, cert.nodes, file, &mut scratch.eval) {
             DomainMemoAnswer::Nodes {
                 mask,
                 precision: DomainPrecision::Exact,
@@ -783,16 +794,16 @@ where
             }
         }
     }
-    let _old = scratch.as_mut().exact.insert(binding, masks);
+    let _old = scratch.exact.insert(binding, masks);
     Presence::Present
 }
 
 /// Resets per-file witness evaluation scratch buffers ahead of a checks pass.
 fn reset_checks_scratch(screens: &Screens, scratch: &mut ScreenScratch) {
-    let prog_state = screens.as_ref().program.as_ref();
-    scratch.as_mut().absent.clear();
-    scratch.as_mut().exact.clear();
-    scratch.as_mut().eval.reset_file(
+    let prog_state = &screens.program;
+    scratch.absent.clear();
+    scratch.exact.clear();
+    scratch.eval.reset_file(
         Count::from(prog_state.needs.len()),
         Count::from(prog_state.domains.len()),
         Count::from(prog_state.facts.len()),
@@ -821,8 +832,8 @@ where
     if verdict == Verdict::Skip {
         return GuardDecision::Resolved(Verdict::Skip);
     }
-    let screen_state = screens.as_ref();
-    let prog_state = screen_state.program.as_ref();
+    let screen_state = screens;
+    let prog_state = &screen_state.program;
     let partials = file.read_in_part();
     let recovered = file.parse() == ParseRecovery::Recovered;
     let clause_plan = screen_state.clauses.by_binding.get(&binding);
@@ -834,12 +845,7 @@ where
     let has_late_reads = witness_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present)
         || clause_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present);
 
-    if scratch
-        .as_ref()
-        .clauses
-        .deferred_excluded
-        .contains(&binding)
-    {
+    if scratch.clauses.deferred_excluded.contains(&binding) {
         let resolved = if reads_partial || (has_late_reads && !partials.is_empty()) {
             Verdict::Run
         } else if has_late_reads {
@@ -863,28 +869,43 @@ where
     GuardDecision::Evaluate(plan)
 }
 
-/// Evaluates witness roots for one uncut binding, returning `(all_empty, alive_roots)`.
+/// Summary of evaluating all witness roots for one uncut binding.
+struct UncutRootOutcome {
+    /// `Presence::Present` when every root evaluated empty.
+    all_empty: Presence,
+    /// Number of non-empty roots.
+    alive_roots: Count,
+}
+
+/// Evaluates witness roots for one uncut binding.
 fn evaluate_uncut_roots<F>(
     screens: &Screens,
     plan: &BindingWitnessPlan,
     file: &F,
     scratch: &mut ScreenScratch,
-) -> (bool, usize)
+) -> UncutRootOutcome
 where
     F: ScreenFile,
 {
-    let program = &screens.as_ref().program;
-    let prog_state = program.as_ref();
+    let program = &screens.program;
+    let prog_state = program;
     let mut alive_roots = 0_usize;
     for root_idx in &plan.roots {
         let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
-            eval_need(program, need_id, file, &mut scratch.as_mut().eval) == NeedMemoAnswer::Empty
+            eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty
         });
         if !is_empty {
             alive_roots = alive_roots.saturating_add(1_usize);
         }
     }
-    (alive_roots == 0_usize, alive_roots)
+    UncutRootOutcome {
+        all_empty: if alive_roots == 0_usize {
+            Presence::Present
+        } else {
+            Presence::Absent
+        },
+        alive_roots: Count::from(alive_roots),
+    }
 }
 
 /// Executes the pure unmeasured post-fill checks pass for direct `Screens::checks` delegation.
@@ -907,16 +928,16 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
             }
             GuardDecision::Evaluate(plan) => plan,
         };
-        let prev_pairs = usize::from(scratch.as_ref().eval.distinct_pairs);
-        scratch.as_mut().eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
+        let prev_pairs = usize::from(scratch.eval.distinct_pairs);
+        scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
 
         if usize::from(plan.crossing_count) > 0_usize {
-            let (result, _alive) = evaluate_cut_binding(screens, binding, plan, file, scratch);
-            *verdict = result;
+            let outcome = evaluate_cut_binding(screens, binding, plan, file, scratch);
+            *verdict = outcome.verdict;
             continue;
         }
-        let (all_empty, _alive) = evaluate_uncut_roots(screens, plan, file, scratch);
-        if all_empty {
+        let outcome = evaluate_uncut_roots(screens, plan, file, scratch);
+        if outcome.all_empty == Presence::Present {
             *verdict = if plan.has_late_reads == Presence::Present {
                 Verdict::DeferredEmpty
             } else {
@@ -924,7 +945,7 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
             };
             continue;
         }
-        if exact_preconditions_met(plan, file)
+        if exact_preconditions_met(plan, file) == Presence::Present
             && certify_exact_nodes(screens, binding, plan, file, scratch) == Presence::Present
         {
             *verdict = Verdict::ExactCandidate;
@@ -963,7 +984,7 @@ where
     where
         F: ScreenFile,
     {
-        if !exact_preconditions_met(plan, file) {
+        if exact_preconditions_met(plan, file) == Presence::Absent {
             return Presence::Absent;
         }
         let exact_start = self.instruments.enter(ScreenPoint::ChecksExact.into());
@@ -992,7 +1013,7 @@ where
         F: ScreenFile,
     {
         reset_checks_scratch(screens, scratch);
-        let prog_state = screens.as_ref().program.as_ref();
+        let prog_state = &screens.program;
         let mut survivors = 0_usize;
         let mut alive_roots = 0_usize;
         let mut guards_tried = 0_usize;
@@ -1009,7 +1030,7 @@ where
                         survivors = survivors.saturating_add(1_usize);
                     }
                 }
-                GuardDecision::Evaluate(_) => scratch.as_mut().eval.active_bindings.push(idx),
+                GuardDecision::Evaluate(_) => scratch.eval.active_bindings.push(Count::from(idx)),
             }
         }
         self.instruments.leave(
@@ -1021,11 +1042,12 @@ where
         );
 
         let witness_start = self.instruments.enter(ScreenPoint::ChecksWitness.into());
-        let active_len = scratch.as_ref().eval.active_bindings.len();
+        let active_len = scratch.eval.active_bindings.len();
         for pos in 0_usize..active_len {
-            let Some(&idx) = scratch.as_ref().eval.active_bindings.get(pos) else {
+            let Some(&idx_count) = scratch.eval.active_bindings.get(pos) else {
                 break;
             };
+            let idx = usize::from(idx_count);
             let Some(&binding) = bindings.get(idx) else {
                 continue;
             };
@@ -1035,22 +1057,22 @@ where
             let Some(verdict) = verdicts.get_mut(idx) else {
                 continue;
             };
-            let prev_pairs = usize::from(scratch.as_ref().eval.distinct_pairs);
-            scratch.as_mut().eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
+            let prev_pairs = usize::from(scratch.eval.distinct_pairs);
+            scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
 
             if usize::from(plan.crossing_count) > 0_usize {
-                let (result, alive) = evaluate_cut_binding(screens, binding, plan, file, scratch);
-                alive_roots = alive_roots.saturating_add(alive);
-                *verdict = result;
-                if result == Verdict::Run {
+                let outcome = evaluate_cut_binding(screens, binding, plan, file, scratch);
+                alive_roots = alive_roots.saturating_add(usize::from(outcome.alive_roots));
+                *verdict = outcome.verdict;
+                if outcome.verdict == Verdict::Run {
                     survivors = survivors.saturating_add(1_usize);
                 }
                 continue;
             }
 
-            let (all_empty, alive) = evaluate_uncut_roots(screens, plan, file, scratch);
-            alive_roots = alive_roots.saturating_add(alive);
-            if all_empty {
+            let outcome = evaluate_uncut_roots(screens, plan, file, scratch);
+            alive_roots = alive_roots.saturating_add(usize::from(outcome.alive_roots));
+            if outcome.all_empty == Presence::Present {
                 *verdict = if plan.has_late_reads == Presence::Present {
                     Verdict::DeferredEmpty
                 } else {

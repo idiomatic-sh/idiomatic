@@ -15,7 +15,7 @@ use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,
-    RowsKnown, ScreenScratch, ScreenWord, Screens, ScreensState, Verdict, WordMatch, WordScan,
+    RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -281,7 +281,7 @@ fn tree_with_kind(kind: u16) -> FileTree {
 fn fixture_screens() -> Screens {
     let rel = CatalogService.all().first().copied();
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     if let Some(relation) = rel {
         state.facts.push(WitnessFact {
             relation,
@@ -334,13 +334,13 @@ fn fixture_screens() -> Screens {
             has_late_reads: Presence::Absent,
         },
     );
-    Screens::from(ScreensState {
+    Screens {
         program,
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
         requirement_programs: Count::from(0_usize),
-    })
+    }
 }
 
 #[test]
@@ -432,7 +432,7 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
 #[test]
 fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     let alive_root = RootIndex(state.roots.len());
     state.roots.push(NeedId(0_usize));
     let dead_dom_root = RootIndex(state.roots.len());
@@ -454,13 +454,13 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
             has_late_reads: Presence::Absent,
         },
     );
-    let screens = Screens::from(ScreensState {
+    let screens = Screens {
         program,
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
         requirement_programs: Count::from(0_usize),
-    });
+    };
     let service = WitnessRunService::new(Off);
     let mut scratch = ScreenScratch::default();
 
@@ -504,7 +504,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
 #[test]
 fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     if let Some(&rel) = CatalogService.all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
@@ -549,9 +549,9 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     };
     let mut eval = WitnessEvalState::default();
     eval.reset_file(
-        Count::from(program.as_ref().needs.len()),
-        Count::from(program.as_ref().domains.len()),
-        Count::from(program.as_ref().facts.len()),
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
     );
 
     let first = eval_domain(&program, filter_a, &file, &mut eval);
@@ -575,9 +575,9 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     );
 
     eval.reset_file(
-        Count::from(program.as_ref().needs.len()),
-        Count::from(program.as_ref().domains.len()),
-        Count::from(program.as_ref().facts.len()),
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
     );
     let _after_reset = eval_domain(&program, filter_a, &file, &mut eval);
     assert_eq!(
@@ -589,7 +589,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
 
 fn build_coverage_and_unknown_program() -> (WitnessProgram, DomainId, DomainId, DomainId, NeedId) {
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     if let Some(&rel) = CatalogService.all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
@@ -641,9 +641,9 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     };
     let mut eval = WitnessEvalState::default();
     eval.reset_file(
-        Count::from(program.as_ref().needs.len()),
-        Count::from(program.as_ref().domains.len()),
-        Count::from(program.as_ref().facts.len()),
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
     );
     assert!(
         matches!(
@@ -695,9 +695,9 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
     };
     let mut eval = WitnessEvalState::default();
     eval.reset_file(
-        Count::from(program.as_ref().needs.len()),
-        Count::from(program.as_ref().domains.len()),
-        Count::from(program.as_ref().facts.len()),
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
     );
     assert!(
         matches!(

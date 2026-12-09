@@ -43,7 +43,7 @@ fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
     );
 
     let mut program = WitnessProgram::empty();
-    program.as_mut().patterns.push(CompiledPattern {
+    program.patterns.push(CompiledPattern {
         outcome: CompiledOutcome::Refused,
     });
     assert_eq!(
@@ -179,7 +179,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         .first()
         .copied()
         .expect("catalog relation");
-    program.as_mut().facts.push(WitnessFact {
+    program.facts.push(WitnessFact {
         relation: rel,
         family: WitnessFamily::Fact,
         key_column: Some(ColumnNumber::from(0_u32)),
@@ -187,7 +187,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         absent: Presence::Present,
         exact: ExactEligibility::Eligible,
     });
-    program.as_mut().patterns.push(CompiledPattern {
+    program.patterns.push(CompiledPattern {
         outcome: CompiledOutcome::Refused,
     });
     let file = HugeKeyFile {

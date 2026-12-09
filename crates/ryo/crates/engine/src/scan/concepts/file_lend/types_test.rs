@@ -1,10 +1,10 @@
 //! Unit tests for `WorkerFile` parts round-trip and debug formatting.
 
-use super::types::{WorkerFile, WorkerFileParts};
+use super::types::WorkerFile;
 use crate::scan::concepts::crossing_origins::types::SinkEvent;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, OpenCounters};
-use crate::scan::service_test::fake_store::FakeStore;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, ScanFile,
     Selection,
@@ -18,7 +18,7 @@ use ryo_relations::FileId;
 use ryo_tree::LocateService;
 use std::path::Path;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct DummyObserve(ProjectSearchScope);
 impl FileProject for DummyObserve {
@@ -65,14 +65,13 @@ fn worker_file_parts_round_trip_and_debug() {
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
     };
-    let worker_file = WorkerFile::from_parts(WorkerFileParts {
+    let worker_file = WorkerFile {
         file,
         demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,
-    });
+    };
     assert_ne!(format!("{worker_file:?}"), "");
-    let parts = worker_file.into_parts();
-    assert_eq!(parts.file.file, FileId::from(1_u32));
+    assert_eq!(worker_file.file.file, FileId::from(1_u32));
 }

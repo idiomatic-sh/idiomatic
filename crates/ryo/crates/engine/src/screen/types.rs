@@ -215,27 +215,11 @@ pub enum Occupancy {
     Occupied,
 }
 
-/// Private backing storage for [`NodeSet`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct NodeSetState<'a> {
-    /// Borrowed bitset words encoding present tree positions.
-    pub words: &'a [BitWord],
-}
-
 /// A borrowed set of tree positions; opaque, so no bit mask crosses the boundary.
 #[derive(Clone, Copy, Debug)]
-pub struct NodeSet<'a>(NodeSetState<'a>);
-
-impl<'a> From<NodeSetState<'a>> for NodeSet<'a> {
-    fn from(value: NodeSetState<'a>) -> Self {
-        Self(value)
-    }
-}
-
-impl<'a> AsRef<NodeSetState<'a>> for NodeSet<'a> {
-    fn as_ref(&self) -> &NodeSetState<'a> {
-        &self.0
-    }
+pub struct NodeSet<'a> {
+    /// Borrowed bitset words encoding present tree positions.
+    pub(crate) words: &'a [BitWord],
 }
 
 /// The nodes one emit of an `ExactCandidate` rule proved, with the columns to write them under.
@@ -359,79 +343,37 @@ pub(crate) struct ProgramRequirementSlot {
     pub by_target: Mutex<FxHashMap<TargetCacheKey, Arc<RuleRequirements>>>,
 }
 
-/// Private backing storage for [`ScreenRequirements`].
-#[derive(Debug, Default)]
-pub(crate) struct ScreenRequirementsState {
-    /// Per-program lock slots indexed by `RuleOrdinal`, synchronizing each program independently.
-    pub programs: Mutex<FxHashMap<RuleOrdinal, Arc<ProgramRequirementSlot>>>,
-}
-
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
 #[derive(Debug, Default)]
-pub struct ScreenRequirements(ScreenRequirementsState);
-
-impl AsRef<ScreenRequirementsState> for ScreenRequirements {
-    fn as_ref(&self) -> &ScreenRequirementsState {
-        &self.0
-    }
-}
-
-/// Private backing storage for [`Screens`].
-#[derive(Debug)]
-pub(crate) struct ScreensState {
-    /// Compiled witness program for this target.
-    pub program: WitnessProgram,
-    /// Deduplicated content-screen clauses for this target.
-    pub clauses: ClauseTable,
-    /// Relations to fill in one provider call before the checks pass runs.
-    pub asked_first: Box<[Relation]>,
-    /// Union of binding and clause tree projection needs, keyed by `BindingNumber`.
-    pub tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>>,
-    /// Number of first requirement insertions performed during this preparation.
-    pub requirement_programs: Count,
+pub struct ScreenRequirements {
+    /// Per-program lock slots indexed by `RuleOrdinal`, synchronizing each program independently.
+    pub(crate) programs: Mutex<FxHashMap<RuleOrdinal, Arc<ProgramRequirementSlot>>>,
 }
 
 /// Immutable, `Send + Sync` screens shared by workers for one target.
 #[derive(Debug)]
-pub struct Screens(ScreensState);
-
-impl From<ScreensState> for Screens {
-    fn from(value: ScreensState) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<ScreensState> for Screens {
-    fn as_ref(&self) -> &ScreensState {
-        &self.0
-    }
-}
-
-/// Private backing storage for [`ScreenScratch`].
-#[derive(Debug, Default)]
-pub(crate) struct ScreenScratchState {
-    /// File-local content-clause memo and deferred-exclusion set.
-    pub clauses: FileClauseState,
-    /// File-local witness evaluation state plus cross-file 4096-slot tagged cache.
-    pub eval: WitnessEvalState,
-    /// Per-binding carried-input absence masks for `Verdict::Absent`.
-    pub absent: FxHashMap<BindingNumber, Vec<Presence>>,
-    /// Per-binding certified exact node sets for `Verdict::ExactCandidate`.
-    pub exact: FxHashMap<BindingNumber, Vec<WitnessBitMask>>,
+pub struct Screens {
+    /// Compiled witness program for this target.
+    pub(crate) program: WitnessProgram,
+    /// Deduplicated content-screen clauses for this target.
+    pub(crate) clauses: ClauseTable,
+    /// Relations to fill in one provider call before the checks pass runs.
+    pub(crate) asked_first: Box<[Relation]>,
+    /// Union of binding and clause tree projection needs, keyed by `BindingNumber`.
+    pub(crate) tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>>,
+    /// Number of first requirement insertions performed during this preparation.
+    pub(crate) requirement_programs: Count,
 }
 
 /// One worker's mutable state for screening files: shared between `contents` and `checks`.
 #[derive(Debug, Default)]
-pub struct ScreenScratch(ScreenScratchState);
-
-impl AsRef<ScreenScratchState> for ScreenScratch {
-    fn as_ref(&self) -> &ScreenScratchState {
-        &self.0
-    }
-}
-
-impl AsMut<ScreenScratchState> for ScreenScratch {
-    fn as_mut(&mut self) -> &mut ScreenScratchState {
-        &mut self.0
-    }
+pub struct ScreenScratch {
+    /// File-local content-clause memo and deferred-exclusion set.
+    pub(crate) clauses: FileClauseState,
+    /// File-local witness evaluation state plus cross-file 4096-slot tagged cache.
+    pub(crate) eval: WitnessEvalState,
+    /// Per-binding carried-input absence masks for `Verdict::Absent`.
+    pub(crate) absent: FxHashMap<BindingNumber, Vec<Presence>>,
+    /// Per-binding certified exact node sets for `Verdict::ExactCandidate`.
+    pub(crate) exact: FxHashMap<BindingNumber, Vec<WitnessBitMask>>,
 }

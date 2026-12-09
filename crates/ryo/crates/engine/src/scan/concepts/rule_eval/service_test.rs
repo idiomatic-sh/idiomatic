@@ -1,28 +1,29 @@
 //! Unit tests for `RuleEvalService`, `locate_answer_rows`, `build_incomplete_reads`, B6
 //! restriction, and typed error preservation.
 
-use super::service::{RuleEvalService, build_incomplete_reads, locate_answer_rows};
+use super::service::{RuleEvalService, locate_answer_rows};
 use super::types::{LentFile, NodeEvalContext, NodeRunRequest};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
 use crate::scan::concepts::completeness::types::IncompleteScope;
-use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
+use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
+    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
 };
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileBytes;
 use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FactSource, FillCompleteness, SourcePath};
+use ryo_language::{FillCompleteness, SourcePath};
 use ryo_operators::{
     AntijoinArguments, CompareService, KernelsService, LogicalNode, NodeTable, OperatorCall,
-    PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService, PreparedProgram,
-    RelationInput, RunService, StepScope, StopsService,
+    OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
+    PreparedProgram, RelationInput, RunService, StepScope, StopsService,
 };
 use ryo_programs::InputSource;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Missing, RelationName};
@@ -37,7 +38,7 @@ use ryo_tree::{
 };
 use std::collections::BTreeMap;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan) -> AnswerPlace {
     let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
@@ -54,7 +55,7 @@ fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan
 
 #[test]
 fn locate_answer_rows_resolves_span_and_node_columns() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -160,7 +161,11 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         PartialCause::from("partial right".to_owned()),
         Missing::Any,
     )];
-    let built = build_incomplete_reads(&plan, anti, &snapshot, file, Presence::Absent, &partials);
+    let kernels_svc = KernelsService::new(CompareService::new(Off), Off);
+    let runner_svc = RunService::new(kernels_svc, StopsService::new(Off), Off);
+    let eval_svc = RuleEvalService::new(runner_svc, OperatorCatalogService::new(Off), Off);
+    let built =
+        eval_svc.build_incomplete_reads(&plan, anti, &snapshot, file, Presence::Absent, &partials);
     assert_eq!(built.len(), 1_usize);
     assert_eq!(built[0].input, right);
     assert_ne!(built[0].input, left);
@@ -258,7 +263,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
@@ -292,12 +297,17 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     )
     .finish();
 
-    let mut named_tables = BTreeMap::new();
-    let _old_l = named_tables.insert(left_name.as_ref().to_owned(), left_tbl);
-    let _old_r = named_tables.insert(right_name.as_ref().to_owned(), right_tbl);
-    let named_errors = FxHashMap::default();
+    let named_tables = vec![
+        NamedEntry {
+            relation: left_name,
+            value: left_tbl,
+        },
+        NamedEntry {
+            relation: right_name.clone(),
+            value: right_tbl,
+        },
+    ];
     let hosted = FxHashMap::default();
-    let project_tables = BTreeMap::new();
     let tree = FileTree::default();
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
@@ -318,15 +328,15 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         reader_store: &reader_store,
         hosted: &hosted,
         named_tables: &named_tables,
-        named_errors: &named_errors,
-        project_tables: &project_tables,
+        named_errors: &[],
+        project_tables: &[],
         syntax_rejected: Presence::Absent,
         paths: &paths,
     };
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let runner = RunService::new(kernels, StopsService::new(Off), Off);
-    let eval_svc = RuleEvalService::new(runner, Off);
-    let mut lent: Option<LentFile<'_, dyn FactSource>> = None;
+    let eval_svc = RuleEvalService::new(runner, OperatorCatalogService::new(Off), Off);
+    let mut lent: Option<LentFile<'_, NoFactSource>> = None;
 
     // 1) Complete right input: Antijoin produces 1 row.
     let mut no_partials = Vec::new();
@@ -377,14 +387,16 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     );
 
     // 3) Typed ProviderFault refusal is preserved across OperatorFault (not flattened to string).
-    let mut provider_errors = FxHashMap::default();
     let bad_rel = RelationName::from("left_rel".to_owned());
     let expected = FileRefusal::Provider {
         language: lang.clone(),
         relation: bad_rel.clone(),
         fault: ProviderFault::FileNotVisited,
     };
-    let _old = provider_errors.insert(bad_rel, expected.clone());
+    let provider_errors = vec![NamedEntry {
+        relation: bad_rel,
+        value: expected.clone(),
+    }];
     let err_ctx = NodeEvalContext {
         named_errors: &provider_errors,
         ..eval_ctx

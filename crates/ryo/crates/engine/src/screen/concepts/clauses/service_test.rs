@@ -11,7 +11,7 @@ use crate::screen::concepts::exact::service::ExactAnalyzer;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    ScreenScratch, ScreenWord, Screens, ScreensState, Verdict, WordMatch, WordScan,
+    ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
 use bumpalo::Bump;
 use instrumentation::Off;
@@ -282,7 +282,10 @@ fn prepare_chain(
 
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
-    let analyzer = ExactAnalyzer::new(CatalogService);
+    let analyzer = ExactAnalyzer::new(
+        CatalogService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
     analyzer
         .collect_word_clauses(
             &plan,
@@ -529,13 +532,13 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
             has_late_reads: Presence::Absent,
         },
     );
-    let screens = Screens::from(ScreensState {
+    let screens = Screens {
         program: WitnessProgram::empty(),
         clauses: table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
         requirement_programs: Count::from(0_usize),
-    });
+    };
     let word_zero = CellWord::from(10_u64);
     let file = counting_file(
         build_tree(&[0_u16], &[0_u16]),
@@ -601,13 +604,13 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
             has_late_reads: Presence::Absent,
         },
     );
-    let screens = Screens::from(ScreensState {
+    let screens = Screens {
         program: WitnessProgram::empty(),
         clauses: table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
         requirement_programs: Count::from(0_usize),
-    });
+    };
     let arena = Bump::new();
     let field_words = arena.alloc_slice_fill_with(301_usize, |idx| {
         CellWord::from(u64::try_from(idx).unwrap_or(0_u64))
@@ -677,13 +680,13 @@ fn cut_bindings_are_never_skipped_by_contents() {
             has_late_reads: Presence::Absent,
         },
     );
-    let cut_screens = Screens::from(ScreensState {
+    let cut_screens = Screens {
         program: WitnessProgram::empty(),
         clauses: cut_table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
         requirement_programs: Count::from(0_usize),
-    });
+    };
     let file = counting_file(
         build_tree(&[1_u16], &[0_u16]),
         Completeness {

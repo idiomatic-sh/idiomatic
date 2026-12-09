@@ -6,15 +6,15 @@ use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{PartialPlace, RequestFile};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
-use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::{OperatorCatalogService, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
     LoadEntry, RuleCoverage,
@@ -31,7 +31,7 @@ use ryo_table::{
 use ryo_tree::{Line, LineColumn, LocateService};
 use std::sync::{Arc, RwLock};
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 #[test]
 fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
@@ -73,7 +73,7 @@ fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
 
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -168,7 +168,10 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 
 #[test]
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
-    let svc = ReadinessService::new(Arc::new(CatalogService));
+    let svc = ReadinessService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+    );
     let rule = RuleOrdinal::from(0_u32);
     let progs = dummy_programs(rule);
     let fs_name: &str = CatalogService.name(FilesystemFile::relation()).into();

@@ -36,7 +36,7 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
     let service = PriceService::new(Off);
     let cloned = service.clone();
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     if let Some(&rel) = CatalogService.all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
@@ -69,27 +69,22 @@ fn arrangement_preserves_tests_and_orders_cheaper_first() {
 
     cloned.arrange(&mut program);
     assert_eq!(
-        program.as_ref().roots.len(),
+        program.roots.len(),
         1_usize,
         "arrangement must preserve every root"
     );
-    let root_id = program
-        .as_ref()
-        .roots
-        .first()
-        .copied()
-        .unwrap_or(NeedId(0_usize));
+    let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     let ordered = matches!(
-        program.as_ref().needs.get(root_id.0),
+        program.needs.get(root_id.0),
         Some(ScreenNeed::Both { left, right })
             if matches!(
-                program.as_ref().needs.get(left.0),
+                program.needs.get(left.0),
                 Some(ScreenNeed::Some(dom))
-                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Kind(_)))
+                    if matches!(program.domains.get(dom.0), Some(ScreenDomain::Kind(_)))
             ) && matches!(
-                program.as_ref().needs.get(right.0),
+                program.needs.get(right.0),
                 Some(ScreenNeed::Some(dom))
-                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Fact { .. }))
+                    if matches!(program.domains.get(dom.0), Some(ScreenDomain::Fact { .. }))
             )
     );
     assert!(

@@ -216,7 +216,7 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
 
     // File 2: empty -> filled rule0 stays Run until checks, syntax rule1 skips in contents, split rule2 defers to DeferredEmpty.
     let mut file2 = make_projected_file(&programs, "src/empty.ext", b"", &[]);
-    file2.set_fact_rows(Relation::Function, &[]);
+    file2.set_fact_rows::<&[CellWord]>(Relation::Function, &[]);
     let mut verdicts2 = [Verdict::Run; 3];
     service.contents(&screens, &bindings, &file2, &mut scratch, &mut verdicts2);
     assert_eq!(verdicts2, [Verdict::Run, Verdict::Skip, Verdict::Run]);
@@ -311,7 +311,7 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
     );
 
     let mut file = make_projected_file(&programs, "src/clean.ext", b"", &[]);
-    file.set_fact_rows(Relation::Function, &[]);
+    file.set_fact_rows::<&[CellWord]>(Relation::Function, &[]);
 
     let mut verdicts = [Verdict::Run];
     service.contents(&screens, &bindings, &file, &mut scratch, &mut verdicts);

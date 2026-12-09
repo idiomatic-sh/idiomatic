@@ -2,10 +2,10 @@
 
 use super::service::CarryService;
 use super::types::{Handover, TransferVocabulary};
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource, CarryTable};
 use crate::scan::interface::CrossFileSink as _;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, SourcePath};
@@ -16,7 +16,7 @@ use ryo_table::{
     TableWrite as _, WorkerShare,
 };
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 #[test]
 fn handover_keeps_nothing_of_a_silent_file() {
@@ -26,8 +26,8 @@ fn handover_keeps_nothing_of_a_silent_file() {
         let _silent = handover.file();
     }
     assert_eq!(handover.record_count(), Count::from(0_usize));
-    assert_eq!(handover.as_ref().paths.len(), 0_usize);
-    assert_eq!(u64::from(handover.as_ref().words.count()), 0_u64);
+    assert_eq!(handover.paths.len(), 0_usize);
+    assert_eq!(u64::from(handover.words.count()), 0_u64);
 }
 
 #[test]
@@ -51,21 +51,18 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
         },
     ];
     let handover = Handover::<TestStore>::new(&frozen, AbsentWord::Missing, &vocabs);
-    let lang0 = &handover.as_ref().reserved_reasons[&LanguageNumber::from(0_u32)];
-    let lang1 = &handover.as_ref().reserved_reasons[&LanguageNumber::from(1_u32)];
+    let lang0 = &handover.reserved_reasons[&LanguageNumber::from(0_u32)];
+    let lang1 = &handover.reserved_reasons[&LanguageNumber::from(1_u32)];
     assert_ne!(lang0[0], lang1[0]);
     assert_eq!(
-        handover
-            .as_ref()
-            .words
-            .find(TextBytes::from(&b"ambiguous"[..])),
+        handover.words.find(TextBytes::from(&b"ambiguous"[..])),
         TextLookup::Found(ryo_symbols::TextId::from(0_u32))
     );
 }
 
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));

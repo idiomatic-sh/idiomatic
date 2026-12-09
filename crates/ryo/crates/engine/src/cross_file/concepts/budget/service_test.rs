@@ -2,7 +2,6 @@
 
 use super::interface::RuleBudget as _;
 use super::service::UnboundedBudget;
-use crate::cross_file::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR};
 use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
@@ -70,24 +69,21 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
         (
             "outcome",
             CrossFilePoint::BudgetCheck.into(),
-            Some(OUTCOME_FITS)
+            Some(OutcomeName::from(CrossFileOutcome::Fits))
         )
     );
     assert_eq!(
         events[2],
         ("leave", CrossFilePoint::BudgetCheck.into(), None)
     );
-    assert_eq!(OutcomeName::from(CrossFileOutcome::Fits), OUTCOME_FITS);
-    assert_eq!(
+    assert_ne!(
+        OutcomeName::from(CrossFileOutcome::Fits),
+        OutcomeName::from(CrossFileOutcome::Exceeds)
+    );
+    assert_ne!(
         OutcomeName::from(CrossFileOutcome::Exceeds),
-        OUTCOME_EXCEEDS
+        OutcomeName::from(CrossFileOutcome::ReadError)
     );
-    assert_eq!(
-        OutcomeName::from(CrossFileOutcome::ReadError),
-        OUTCOME_READ_ERROR
-    );
-    assert_ne!(OUTCOME_FITS, OUTCOME_EXCEEDS);
-    assert_ne!(OUTCOME_EXCEEDS, OUTCOME_READ_ERROR);
 }
 
 #[test]

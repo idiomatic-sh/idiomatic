@@ -1,57 +1,12 @@
 //! Crossing projection deduplication registry and per-file carried block batching.
 
-use super::types::{CarriedBlock, CarriedInput, CarryTable, CrossingOutput};
-use rustc_hash::FxHashMap;
-use ryo_operators::PlanNodeId;
+use super::types::{
+    BatchPopulation, CarriedBlock, CarriedInput, CarryBatch, CarryRestriction, CarryTable,
+    CrossingKeySignature, CrossingOutput, CrossingRegistry, CrossingSlot, StagedCarry,
+};
 use ryo_plan::{BindingNumber, Crossing, CrossingBound, RuleCut};
 use ryo_programs::BoundPrograms;
 use ryo_table::{ColumnNumber, Count, RowCount, StoredRead as _, Tables};
-
-/// Whether a carried crossing may reuse a registered unrestricted [`CrossingOutput`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CarryRestriction {
-    /// Local coverage is complete: shared output deduplication is permitted.
-    Unrestricted,
-    /// Local coverage has partial reads: stage an independent block.
-    Restricted,
-}
-
-/// Whether a per-file [`CarryBatch`] has staged any non-empty blocks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BatchPopulation {
-    /// No non-empty carried blocks staged.
-    Empty,
-    /// At least one carried block awaits `CrossFileSink::carry`.
-    NonEmpty,
-}
-
-/// Key addressing one crossing slot within a prepared target group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct CrossingSlot {
-    /// Per-group binding ordinal.
-    pub binding: BindingNumber,
-    /// Crossing ordinal within `RuleCut::Split`.
-    pub index: Count,
-}
-
-/// Structural identity of a reusable unrestricted crossing projection.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct CrossingKeySignature {
-    /// Merged plan node producing the crossing rows.
-    node: PlanNodeId,
-    /// Ordered retained columns read by cross-file consumers.
-    retained: Box<[ColumnNumber]>,
-}
-
-/// Assigns deduplicated [`CrossingOutput`] numbers to unrestricted crossings free of demands
-/// and tree/key filters within one prepared target.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct CrossingRegistry {
-    /// Map from structural projection key to canonical output number.
-    outputs: FxHashMap<CrossingKeySignature, CrossingOutput>,
-    /// Per crossing slot registered output when eligible for sharing.
-    by_crossing: FxHashMap<CrossingSlot, CrossingOutput>,
-}
 
 impl CrossingRegistry {
     /// Registers every eligible crossing of `binding` from `bound`.
@@ -94,39 +49,6 @@ impl CrossingRegistry {
     #[must_use = "Use the registered CrossingOutput to share carried blocks across unrestricted rules."]
     pub(crate) fn output_of(&self, slot: CrossingSlot) -> Option<CrossingOutput> {
         self.by_crossing.get(&slot).copied()
-    }
-}
-
-/// One queued crossing table awaiting single-call handover through `CrossFileSink::carry`.
-pub(crate) struct StagedCarry<T> {
-    /// Dense block number assigned for this file.
-    pub block: CarriedBlock,
-    /// Shared store table handle (cheap clone, zero cell copies).
-    pub table: T,
-    /// Retained columns for packing.
-    pub retained: Box<[ColumnNumber]>,
-}
-
-/// Accumulates distinct carried blocks for one visited file before calling `CrossFileSink::carry`.
-pub(crate) struct CarryBatch<S>
-where
-    S: Tables,
-{
-    /// Ordered blocks to stream to `CrossFileSink::carry`.
-    staged: Vec<StagedCarry<S::Table>>,
-    /// Already-assigned block numbers for shared unrestricted [`CrossingOutput`]s.
-    shared: FxHashMap<CrossingOutput, CarriedInput>,
-}
-
-impl<S> Default for CarryBatch<S>
-where
-    S: Tables,
-{
-    fn default() -> Self {
-        Self {
-            staged: Vec::new(),
-            shared: FxHashMap::default(),
-        }
     }
 }
 

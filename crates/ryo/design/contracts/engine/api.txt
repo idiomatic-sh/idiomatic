@@ -17,7 +17,7 @@ pub fn ryo_engine::screen::interface::Screen::checks<F>(&self, &ryo_engine::scre
 
 # ---- scan ----
 pub trait ryo_engine::scan::interface::Scan: ryo_engine::scan::interface::ScanWorkers + core::marker::Send + core::marker::Sync
-pub fn ryo_engine::scan::interface::Scan::scan<'s, X>(&'s self, ryo_engine::scan::types::ScanFile<'_, Self::Project>, &mut Self::Scratch<'s>, &mut ryo_engine::scan::concepts::outcomes::types::FileAnswers<Self::Store>, &mut X) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where X: ryo_engine::scan::interface::CrossFileSink<Self::Store>
+pub fn ryo_engine::scan::interface::Scan::scan<'s, X, O>(&'s self, ryo_engine::scan::types::ScanFile<'_, Self::Project, O>, &mut Self::Scratch<'s>, &mut ryo_engine::scan::concepts::outcomes::types::FileAnswers<Self::Store>, &mut X) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where X: ryo_engine::scan::interface::CrossFileSink<Self::Store>, O: ryo_language::connection::concepts::file_project::interface::FileProject
 
 pub trait ryo_engine::scan::interface::ScanWorkers
 pub type ryo_engine::scan::interface::ScanWorkers::Locate: ryo_tree::locate::interface::Locate + core::clone::Clone + core::marker::Send + core::marker::Sync
@@ -33,16 +33,19 @@ pub trait ryo_engine::scan::interface::WorkerState
 pub fn ryo_engine::scan::interface::WorkerState::open_counters(&self) -> ryo_engine::scan::concepts::outcomes::types::OpenCounters
 pub fn ryo_engine::scan::interface::WorkerState::close(self)
 
-pub fn ryo_engine::scan::concepts::completeness::service::restrict_uncertain<S, R>(&R, &ryo_operators::prepare::types::PreparedProgram, ryo_operators::prepare::types::PlanNodeId, &[ryo_engine::scan::concepts::completeness::types::IncompleteRead], &mut ryo_operators::run::types::FileBuffers<S>, &mut impl ryo_operators::run::interface::PlanInputs<S>, &mut impl ryo_operators::run::concepts::resources::interface::Resources) -> Result<(), ryo_operators::operator_catalog::types::OperatorFault> where R: ryo_operators::run::interface::Run<S>, S: ryo_table::table::interface::Tables
+pub struct ryo_engine::scan::concepts::completeness::service::CompletenessService<R, Op>  [derives: Clone, Debug]
+pub fn ryo_engine::scan::concepts::completeness::service::CompletenessService::new(R, Op) -> Self
+pub fn ryo_engine::scan::concepts::completeness::service::CompletenessService::restrict_uncertain<S>(&self, &ryo_operators::prepare::types::PreparedProgram, ryo_operators::prepare::types::PlanNodeId, &[ryo_engine::scan::concepts::completeness::types::IncompleteRead], &mut ryo_operators::run::types::FileBuffers<S>, &mut impl ryo_operators::run::interface::PlanInputs<S>, &mut impl ryo_operators::run::concepts::resources::interface::Resources) -> Result<(), ryo_operators::operator_catalog::types::OperatorFault> where Op: ryo_operators::operator_catalog::interface::OperatorCatalog, R: ryo_operators::run::interface::Run<S>, S: ryo_table::table::interface::Tables
 
 # ---- cross_file ----
 pub trait ryo_engine::cross_file::interface::CrossFile: core::marker::Send + core::marker::Sync
 pub type ryo_engine::cross_file::interface::CrossFile::Store: ryo_table::table::interface::Tables
 pub type ryo_engine::cross_file::interface::CrossFile::Host: ryo_engine::scan::concepts::file_relations::interface::HostTables
 pub type ryo_engine::cross_file::interface::CrossFile::Instruments: instrumentation::Instruments
-pub fn ryo_engine::cross_file::interface::CrossFile::project_population(&self, &ryo_programs::load::types::Programs, &[ryo_operators::prepare::types::RuleOrdinal], ryo_engine::cross_file::types::ProjectInputs<'_>) -> ryo_engine::cross_file::concepts::population::types::ProjectPopulation<Self::Store::Packed, Self::Instruments>
+pub type ryo_engine::cross_file::interface::CrossFile::Symbols: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
+pub fn ryo_engine::cross_file::interface::CrossFile::project_population<O>(&self, &ryo_programs::load::types::Programs, &[ryo_operators::prepare::types::RuleOrdinal], ryo_engine::cross_file::types::ProjectInputs<'_, O>) -> ryo_engine::cross_file::concepts::population::types::ProjectPopulation<Self::Store::Packed, Self::Instruments, Self::Symbols> where O: ryo_language::connection::concepts::file_project::interface::FileProject
 pub fn ryo_engine::cross_file::interface::CrossFile::receive(&self, &mut ryo_engine::cross_file::concepts::carry::types::Handover<Self::Store>)
-pub fn ryo_engine::cross_file::interface::CrossFile::cross_file(&self, ryo_engine::cross_file::types::CrossFileRun<'_, Self::Host>, ryo_engine::cross_file::types::Handovers<Self::Store>, &mut ryo_engine::cross_file::concepts::population::types::ClosedPopulations<Self::Store::Packed>) -> Result<ryo_engine::cross_file::types::CrossFileAnswers<Self::Store>, ryo_engine::cross_file::errors::CrossFileError>
+pub fn ryo_engine::cross_file::interface::CrossFile::cross_file<O>(&self, ryo_engine::cross_file::types::CrossFileRun<'_, Self::Host, O>, ryo_engine::cross_file::types::Handovers<Self::Store>, &mut ryo_engine::cross_file::concepts::population::types::ClosedPopulations<Self::Store::Packed>) -> Result<ryo_engine::cross_file::types::CrossFileAnswers<Self::Store>, ryo_engine::cross_file::errors::CrossFileError> where O: ryo_language::connection::concepts::file_project::interface::FileProject
 
 # PORTS
 
@@ -81,6 +84,18 @@ pub fn ryo_engine::scan::interface::CrossFileSink::frontier(&mut self, ryo_relat
 pub fn ryo_engine::scan::interface::CrossFileSink::notes(&mut self, ryo_relations::cells::types::FileId, ryo_language::connection::concepts::language_port::types::LanguageNumber, ryo_language::author::types::Bytes)
 pub fn ryo_engine::scan::interface::CrossFileSink::manifest(&mut self, ryo_relations::cells::types::FileId, ryo_language::connection::concepts::manifest::types::ManifestText)
 
+pub trait ryo_engine::scan::concepts::fact_access::interface::FactAccess
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::completeness(&self) -> ryo_language::connection::types::FileCompleteness
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::fill<W>(&mut self, ryo_relations::catalog::types::Relation, &ryo_operators::prepare::types::Demand, &mut ryo_symbols::intern::types::Dictionary, &mut W) -> ryo_language::connection::types::FactAnswer where W: ryo_table::table::interface::TableFill
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::fills_are_complete(&mut self) -> ryo_language::connection::types::FillCompleteness
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::named<W>(&mut self, ryo_language::connection::types::NamedRequest<'_, '_>, &mut [W]) -> Vec<Result<ryo_language::connection::types::FileRows, ryo_language::connection::errors::WalkError>> where W: ryo_table::table::interface::TableFill
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::notes(&mut self, &ryo_tree::tree_read::types::FileTree, ryo_language::author::types::ByteSlice<'_>, &mut ryo_language::author::types::Bytes)
+pub fn ryo_engine::scan::concepts::fact_access::interface::FactAccess::render(&mut self, ryo_operators::run::types::RenderRequest<'_>, &mut ryo_symbols::intern::types::Dictionary) -> Result<ryo_operators::run::types::RenderOutcome, ryo_language::connection::errors::WalkError>
+impl<F> ryo_engine::scan::concepts::fact_access::interface::FactAccess for F where F: ryo_language::connection::interface::FactSource
+
+pub struct ryo_engine::scan::concepts::fact_access::types::NoFactSource  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+impl ryo_engine::scan::concepts::fact_access::interface::FactAccess for ryo_engine::scan::concepts::fact_access::types::NoFactSource
+
 pub trait ryo_engine::scan::concepts::file_relations::interface::HostTables: core::marker::Sync
 pub fn ryo_engine::scan::concepts::file_relations::interface::HostTables::shapes(&self) -> &[ryo_table::table::schema::Shape]
 pub fn ryo_engine::scan::concepts::file_relations::interface::HostTables::fill<W>(&self, ryo_operators::prepare::types::HostedNumber, &mut ryo_symbols::intern::types::Dictionary, &mut W) -> Result<(), ryo_engine::scan::errors::FileRefusal> where W: ryo_table::table::interface::TableFill
@@ -88,17 +103,17 @@ pub fn ryo_engine::scan::concepts::file_relations::interface::HostTables::fill<W
 pub trait ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables: core::marker::Sync
 pub fn ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables::reads_in_visit(&self) -> ryo_language::connection::types::NoteRequest
 pub fn ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables::witness<W>(&self, ryo_relations::catalog::types::Relation, ryo_language::author::types::SourcePath<'_>, ryo_relations::cells::types::FileId, &mut ryo_symbols::intern::types::Dictionary, &mut W) -> ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability where W: ryo_table::table::interface::TableFill
-pub fn ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables::file_tables<W>(&self, ryo_relations::cells::types::FileId, ryo_language::author::types::SourcePath<'_>, &dyn ryo_language::connection::concepts::file_project::interface::FileProject, &ryo_language::author::types::Bytes, ryo_engine::scan::types::FileLanguage, &[ryo_relations::catalog::types::Relation], &mut ryo_symbols::intern::types::Dictionary, &mut [W]) -> Result<ryo_engine::scan::concepts::crossing_origins::types::ProjectFileRead, ryo_engine::scan::errors::FileRefusal> where W: ryo_table::table::interface::TableFill
+pub fn ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables::file_tables<O, W>(&self, ryo_engine::scan::concepts::crossing_origins::types::FileTablesRequest<'_, O, W>) -> Result<ryo_engine::scan::concepts::crossing_origins::types::ProjectFileRead, ryo_engine::scan::errors::FileRefusal> where O: ryo_language::connection::concepts::file_project::interface::FileProject, W: ryo_table::table::interface::TableFill
 
 pub trait ryo_engine::scan::concepts::file_lend::interface::WholeFileOpeners<S, L, H, P, C> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate, H: ryo_engine::scan::concepts::file_relations::interface::HostTables, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables
 pub type ryo_engine::scan::concepts::file_lend::interface::WholeFileOpeners::Worker<'s>: ryo_engine::scan::concepts::file_lend::interface::WholeFileWorker<S, L, H, P> + 's where Self: 's, C: 's
 pub fn ryo_engine::scan::concepts::file_lend::interface::WholeFileOpeners::open<'s>(&'s self, ryo_language::connection::concepts::language_port::types::LanguageNumber, &'s C) -> Self::Worker<'s>
 
 pub trait ryo_engine::scan::concepts::file_lend::interface::WholeFileWorker<S, L, H, P> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate, H: ryo_engine::scan::concepts::file_relations::interface::HostTables, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables
-pub fn ryo_engine::scan::concepts::file_lend::interface::WholeFileWorker::scan(&mut self, ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, S, L, H, P>) -> ryo_engine::scan::concepts::outcomes::types::ScanResult
+pub fn ryo_engine::scan::concepts::file_lend::interface::WholeFileWorker::scan<O>(&mut self, ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, S, L, H, P, O>) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where O: ryo_language::connection::concepts::file_project::interface::FileProject
 
 pub trait ryo_engine::scan::concepts::screening_pass::interface::ScreeningPass<S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate, H, P>: core::marker::Send + core::marker::Sync
-pub fn ryo_engine::scan::concepts::screening_pass::interface::ScreeningPass::pass<F>(&self, &ryo_engine::scan::types::ScanFile<'_, P>, ryo_engine::scan::concepts::screening_pass::types::FileLend<'_, '_, F>, &mut ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H>) -> ryo_engine::scan::concepts::screening_pass::types::ScreenedFile where F: ryo_language::connection::interface::FactSource + ?Sized
+pub fn ryo_engine::scan::concepts::screening_pass::interface::ScreeningPass::pass<O, F>(&self, &ryo_engine::scan::types::ScanFile<'_, P, O>, ryo_engine::scan::concepts::screening_pass::types::FileLend<'_, '_, F>, &mut ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H>) -> ryo_engine::scan::concepts::screening_pass::types::ScreenedFile where O: ryo_language::connection::concepts::file_project::interface::FileProject, F: ryo_engine::scan::concepts::fact_access::interface::FactAccess
 
 # ---- cross_file ports ----
 pub trait ryo_engine::cross_file::concepts::budget::interface::RuleBudget: core::marker::Send + core::marker::Sync
@@ -120,10 +135,13 @@ pub type ryo_engine::screen::service::ScreenEnv::WitnessRun: ryo_engine::screen:
 pub type ryo_engine::screen::service::ScreenEnv::Compare: ryo_operators::compare::interface::Compare + core::marker::Send + core::marker::Sync + 'static
 pub type ryo_engine::screen::service::ScreenEnv::Catalog: ryo_relations::catalog::interface::Catalog + core::marker::Send + core::marker::Sync
 pub type ryo_engine::screen::service::ScreenEnv::Description: ryo_relations::description::interface::Description + core::marker::Send + core::marker::Sync
+pub type ryo_engine::screen::service::ScreenEnv::Operators: ryo_operators::operator_catalog::interface::OperatorCatalog + core::marker::Send + core::marker::Sync
 pub type ryo_engine::screen::service::ScreenEnv::Instruments: instrumentation::Instruments
 
+pub struct ryo_engine::screen::service::ScreenParts<E: ryo_engine::screen::service::ScreenEnv> { pub price: E::Price, pub clauses: E::Clauses, pub witness_run: E::WitnessRun, pub compare: E::Compare, pub catalog: E::Catalog, pub description: E::Description, pub operators: E::Operators, pub instruments: E::Instruments }  [derives: Debug]
+
 pub struct ryo_engine::screen::service::ScreenService<E: ryo_engine::screen::service::ScreenEnv>  [derives: Debug]
-pub fn ryo_engine::screen::service::ScreenService::new(E::Price, E::Clauses, E::WitnessRun, E::Compare, E::Catalog, E::Description, E::Instruments) -> Self
+pub fn ryo_engine::screen::service::ScreenService::new(ryo_engine::screen::service::ScreenParts<E>) -> Self
 impl<E: ryo_engine::screen::service::ScreenEnv> ryo_engine::screen::interface::Screen for ryo_engine::screen::service::ScreenService<E>
 
 pub struct ryo_engine::screen::concepts::clauses::service::ClausesService<I>  [derives: Clone, Debug]
@@ -150,20 +168,27 @@ pub type ryo_engine::scan::service::ScanEnv::Run: ryo_operators::run::interface:
 pub type ryo_engine::scan::service::ScanEnv::Bind: ryo_programs::bind::interface::Bind + core::marker::Send + core::marker::Sync
 pub type ryo_engine::scan::service::ScanEnv::PrepareScreens: ryo_engine::screen::interface::Screen
 pub type ryo_engine::scan::service::ScanEnv::Catalog: ryo_relations::catalog::interface::Catalog + core::marker::Send + core::marker::Sync
+pub type ryo_engine::scan::service::ScanEnv::Operators: ryo_operators::operator_catalog::interface::OperatorCatalog + core::marker::Send + core::marker::Sync
+pub type ryo_engine::scan::service::ScanEnv::Symbols: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
 pub type ryo_engine::scan::service::ScanEnv::Terms: ryo_relations::terms::interface::Terms + core::marker::Send + core::marker::Sync
 pub type ryo_engine::scan::service::ScanEnv::Instruments: instrumentation::Instruments
 
-pub struct ryo_engine::scan::service::ScanService<E> where E: ryo_engine::scan::service::ScanEnv  [derives: Debug]
-pub fn ryo_engine::scan::service::ScanService::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Openers, E::Instruments) -> Self
+pub struct ryo_engine::scan::service::ScanParts<E> { pub pass: E::ScreeningPass, pub run: E::Run, pub stores: E::Stores, pub bind: E::Bind, pub prepare_screens: E::PrepareScreens, pub locate: E::Locate, pub catalog: E::Catalog, pub operators: E::Operators, pub symbols: E::Symbols, pub terms: E::Terms, pub openers: E::Openers, pub instruments: E::Instruments } where E: ryo_engine::scan::service::ScanEnv
+impl<E> core::fmt::Debug for ryo_engine::scan::service::ScanParts<E> where E: ryo_engine::scan::service::ScanEnv  [hand-written]
+
+pub struct ryo_engine::scan::service::ScanService<E> where E: ryo_engine::scan::service::ScanEnv
+impl<E> core::fmt::Debug for ryo_engine::scan::service::ScanService<E> where E: ryo_engine::scan::service::ScanEnv  [hand-written]
+pub fn ryo_engine::scan::service::ScanService::new(ryo_engine::scan::service::ScanParts<E>) -> Self
 impl<E> ryo_engine::scan::interface::ScanWorkers for ryo_engine::scan::service::ScanService<E> where E: ryo_engine::scan::service::ScanEnv
 impl<E> ryo_engine::scan::interface::Scan for ryo_engine::scan::service::ScanService<E> where E: ryo_engine::scan::service::ScanEnv
 
 pub trait ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv: core::marker::Send + core::marker::Sync
 pub type ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv::Screen: ryo_engine::screen::interface::Screen
+pub type ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv::Symbols: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
 pub type ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv::Instruments: instrumentation::Instruments
 
 pub struct ryo_engine::scan::concepts::screening_pass::service::ScreeningPassService<E> where E: ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv  [derives: Debug]
-pub fn ryo_engine::scan::concepts::screening_pass::service::ScreeningPassService::new(E::Screen, E::Instruments) -> Self
+pub fn ryo_engine::scan::concepts::screening_pass::service::ScreeningPassService::new(E::Screen, E::Symbols, E::Instruments) -> Self
 impl<S, L, H, P, E> ryo_engine::scan::concepts::screening_pass::interface::ScreeningPass<S, L, H, P> for ryo_engine::scan::concepts::screening_pass::service::ScreeningPassService<E> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables, E: ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv
 
 # ---- cross_file factories ----
@@ -173,6 +198,8 @@ pub type ryo_engine::cross_file::service::CrossFileEnv::Stores: ryo_table::store
 pub type ryo_engine::cross_file::service::CrossFileEnv::Host: ryo_engine::scan::concepts::file_relations::interface::HostTables
 pub type ryo_engine::cross_file::service::CrossFileEnv::Catalog: ryo_relations::catalog::interface::Catalog + core::marker::Send + core::marker::Sync
 pub type ryo_engine::cross_file::service::CrossFileEnv::Description: ryo_relations::description::interface::Description + core::marker::Send + core::marker::Sync
+pub type ryo_engine::cross_file::service::CrossFileEnv::Operators: ryo_operators::operator_catalog::interface::OperatorCatalog + core::marker::Send + core::marker::Sync
+pub type ryo_engine::cross_file::service::CrossFileEnv::Symbols: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
 pub type ryo_engine::cross_file::service::CrossFileEnv::Run: ryo_operators::run::interface::Run<Self::Stores::Store> + core::marker::Send + core::marker::Sync
 pub type ryo_engine::cross_file::service::CrossFileEnv::Locate: ryo_tree::locate::interface::Locate + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub type ryo_engine::cross_file::service::CrossFileEnv::Spread: ryo_engine::cross_file::concepts::spread::interface::CrossFileSpread<Self::Stores::Store>
@@ -180,8 +207,12 @@ pub type ryo_engine::cross_file::service::CrossFileEnv::Budget: ryo_engine::cros
 pub type ryo_engine::cross_file::service::CrossFileEnv::Missing: ryo_engine::cross_file::concepts::missing::interface::MissingContribution
 pub type ryo_engine::cross_file::service::CrossFileEnv::Instruments: instrumentation::Instruments + core::clone::Clone
 
-pub struct ryo_engine::cross_file::service::CrossFileService<E> where E: ryo_engine::cross_file::service::CrossFileEnv  [derives: Debug]
-pub fn ryo_engine::cross_file::service::CrossFileService::new(E::Language, E::Stores, E::Catalog, E::Description, E::Run, E::Locate, E::Spread, E::Budget, E::Missing, E::Instruments) -> Self
+pub struct ryo_engine::cross_file::service::CrossFileParts<E> { pub language: E::Language, pub stores: E::Stores, pub catalog: E::Catalog, pub description: E::Description, pub operators: E::Operators, pub symbols: E::Symbols, pub run: E::Run, pub locate: E::Locate, pub spread: E::Spread, pub budget: E::Budget, pub missing: E::Missing, pub instruments: E::Instruments } where E: ryo_engine::cross_file::service::CrossFileEnv
+impl<E> core::fmt::Debug for ryo_engine::cross_file::service::CrossFileParts<E> where E: ryo_engine::cross_file::service::CrossFileEnv  [hand-written]
+
+pub struct ryo_engine::cross_file::service::CrossFileService<E> where E: ryo_engine::cross_file::service::CrossFileEnv
+impl<E> core::fmt::Debug for ryo_engine::cross_file::service::CrossFileService<E> where E: ryo_engine::cross_file::service::CrossFileEnv  [hand-written]
+pub fn ryo_engine::cross_file::service::CrossFileService::new(ryo_engine::cross_file::service::CrossFileParts<E>) -> Self
 impl<E> ryo_engine::cross_file::interface::CrossFile for ryo_engine::cross_file::service::CrossFileService<E> where E: ryo_engine::cross_file::service::CrossFileEnv
 
 pub struct ryo_engine::cross_file::concepts::budget::service::UnboundedBudget<I>  [derives: Clone, Debug]
@@ -322,8 +353,11 @@ pub struct ryo_engine::scan::concepts::answers::types::AnswerEmit<'e> { pub boun
 
 pub struct ryo_engine::scan::concepts::answers::types::AnswerPlace { pub line: ryo_tree::locate::types::Line, pub column: ryo_tree::locate::types::LineColumn }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
+pub struct ryo_engine::scan::concepts::answers::types::PublishAnswers<'a, S, L> { pub words: &'a ryo_engine::scan::concepts::answers::types::AnswerWords, pub buffers: &'a mut ryo_operators::run::types::FileBuffers<S>, pub plan: &'a ryo_operators::prepare::types::PreparedProgram, pub emit: ryo_engine::scan::concepts::answers::types::AnswerEmit<'a>, pub absent: ryo_engine::scan::concepts::answers::types::AbsentWord, pub source: &'a L, pub paths: &'a [ryo_language::author::types::SourcePath<'a>] } where S: ryo_table::table::interface::Tables
+impl<S, L> core::fmt::Debug for ryo_engine::scan::concepts::answers::types::PublishAnswers<'_, S, L> where S: ryo_table::table::interface::Tables  [hand-written]
+
 pub struct ryo_engine::scan::concepts::answers::types::AnswerTable<S> where S: ryo_table::table::interface::Tables  [derives: Debug]
-pub fn ryo_engine::scan::concepts::answers::types::AnswerTable::publish<L>(&ryo_engine::scan::concepts::answers::types::AnswerWords, &mut ryo_operators::run::types::FileBuffers<S>, &ryo_operators::prepare::types::PreparedProgram, ryo_engine::scan::concepts::answers::types::AnswerEmit<'_>, ryo_engine::scan::concepts::answers::types::AbsentWord, &L, &[ryo_language::author::types::SourcePath<'_>], impl FnMut(ryo_table::table::types::RowNumber) -> Result<ryo_engine::scan::concepts::answers::types::AnswerPlace, ryo_engine::scan::errors::FileRefusal>) -> Result<S::Answers, ryo_engine::scan::errors::FileRefusal> where L: ryo_symbols::lookup::interface::Lookup
+pub fn ryo_engine::scan::concepts::answers::types::AnswerTable::publish<L>(ryo_engine::scan::concepts::answers::types::PublishAnswers<'_, S, L>, impl FnMut(ryo_table::table::types::RowNumber) -> Result<ryo_engine::scan::concepts::answers::types::AnswerPlace, ryo_engine::scan::errors::FileRefusal>) -> Result<S::Answers, ryo_engine::scan::errors::FileRefusal> where L: ryo_symbols::lookup::interface::Lookup
 
 pub struct ryo_engine::scan::concepts::answers::types::AnswerText  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 impl core::convert::From<String> for ryo_engine::scan::concepts::answers::types::AnswerText
@@ -379,22 +413,25 @@ pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::Empty
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::SyntaxRejected
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::Refused(&'a ryo_engine::scan::errors::FileRefusal)
 
+pub struct ryo_engine::scan::concepts::crossing_origins::types::FileTablesRequest<'a, O, W> { pub file: ryo_relations::cells::types::FileId, pub path: ryo_language::author::types::SourcePath<'a>, pub observe: &'a O, pub notes: &'a ryo_language::author::types::Bytes, pub language: ryo_engine::scan::types::FileLanguage, pub wanted: &'a [ryo_relations::catalog::types::Relation], pub words: &'a mut ryo_symbols::intern::types::Dictionary, pub fills: &'a mut [W] }
+impl<O, W> core::fmt::Debug for ryo_engine::scan::concepts::crossing_origins::types::FileTablesRequest<'_, O, W>  [hand-written]
+
 pub struct ryo_engine::scan::concepts::crossing_origins::types::ProjectFileRead { pub partial: Vec<ryo_engine::scan::concepts::outcomes::types::PartialRead>, pub visit_projects: ryo_table::table::types::Count }  [derives: Clone, Debug, Default, PartialEq, Eq]
 
 pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability::Known
 pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability::Unavailable
 
-pub struct ryo_engine::scan::concepts::file_lend::types::WorkerFile<'a, 's, S, L, H, P> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate
-impl<S, L, H, P> core::fmt::Debug for ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, S, L, H, P> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate  [hand-written]
-pub fn ryo_engine::scan::concepts::file_lend::types::WorkerFile::visit_with<E, R>(self, &ryo_engine::scan::service::ScanService<E>, &mut R) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where E: ryo_engine::scan::service::ScanEnv<Locate = L, Host = H, Project = P>, E::Stores: ryo_table::store_factory::interface::StoreFactory<Store = S>, H: ryo_engine::scan::concepts::file_relations::interface::HostTables, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables, R: ryo_language::connection::concepts::typed_reader::interface::TypedReader
+pub struct ryo_engine::scan::concepts::file_lend::types::WorkerFile<'a, 's, S, L, H, P, O> where S: ryo_table::table::interface::Tables
+impl<S, L, H, P, O> core::fmt::Debug for ryo_engine::scan::concepts::file_lend::types::WorkerFile<'_, '_, S, L, H, P, O> where S: ryo_table::table::interface::Tables  [hand-written]
+pub fn ryo_engine::scan::concepts::file_lend::types::WorkerFile::visit_with<E, R>(self, &ryo_engine::scan::service::ScanService<E>, &mut R) -> ryo_engine::scan::concepts::outcomes::types::ScanResult where E: ryo_engine::scan::service::ScanEnv<Locate = L, Host = H, Project = P>, E::Stores: ryo_table::store_factory::interface::StoreFactory<Store = S>, L: ryo_tree::locate::interface::Locate, H: ryo_engine::scan::concepts::file_relations::interface::HostTables, P: ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables, O: ryo_language::connection::concepts::file_project::interface::FileProject, R: ryo_language::connection::concepts::typed_reader::interface::TypedReader
 
 pub struct ryo_engine::scan::concepts::file_visit::types::FrozenScan<'p, H>
 impl<H> core::fmt::Debug for ryo_engine::scan::concepts::file_visit::types::FrozenScan<'_, H>  [hand-written]
 
-pub struct ryo_engine::scan::concepts::file_visit::types::ScanScratch<'s, S, L, H, W = ()> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate
-impl<S, L, H, W> core::fmt::Debug for ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H, W> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate  [hand-written]
-impl<S, L, H, W> ryo_engine::scan::interface::WorkerState for ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H, W> where S: ryo_table::table::interface::Tables, L: ryo_tree::locate::interface::Locate
+pub struct ryo_engine::scan::concepts::file_visit::types::ScanScratch<'s, S, L, H, W = (), I = ()> where S: ryo_table::table::interface::Tables
+impl<S, L, H, W, I> core::fmt::Debug for ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H, W, I> where S: ryo_table::table::interface::Tables  [hand-written]
+impl<S, L, H, W, I> ryo_engine::scan::interface::WorkerState for ryo_engine::scan::concepts::file_visit::types::ScanScratch<'_, S, L, H, W, I> where S: ryo_table::table::interface::Tables, I: instrumentation::Instruments
 
 pub struct ryo_engine::scan::concepts::outcomes::types::BindingPlace(pub ryo_table::table::types::Count)  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 
@@ -432,12 +469,18 @@ impl core::default::Default for ryo_engine::scan::concepts::outcomes::types::Sca
 
 pub struct ryo_engine::scan::concepts::outcomes::types::ScanResult { pub counters: ryo_engine::scan::concepts::outcomes::types::ScanCounters, pub status: Result<(), ryo_engine::scan::errors::ScanError> }  [derives: Debug]
 
-pub enum ryo_engine::scan::concepts::screening_pass::types::FileLend<'l, 'a, F> where F: ryo_language::connection::interface::FactSource + ?Sized
-pub enum ryo_engine::scan::concepts::screening_pass::types::FileLend::Lent { file: &'l mut ryo_language::connection::concepts::typed_reader::types::NumberedFile<'a, F>, symbols: &'l mut ryo_language::author::concepts::symbol_table::types::Symbols }
+pub struct ryo_engine::scan::concepts::screening_pass::types::LentWalk<'l, 'a, F> { pub tree: &'a ryo_tree::tree_read::types::FileTree, pub words: &'a [ryo_relations::terms::types::Symbol], pub fact_words: &'l mut ryo_symbols::intern::types::Dictionary, pub named_words: &'l mut ryo_symbols::intern::types::Dictionary, pub fields: &'a ryo_language::connection::concepts::vocabulary::types::FieldNames, pub completeness: ryo_language::connection::types::FileCompleteness, pub notes: &'a ryo_language::author::types::Bytes, pub facts: &'l mut F, pub symbols: &'l mut ryo_language::author::concepts::symbol_table::types::Symbols }
+impl<F> core::fmt::Debug for ryo_engine::scan::concepts::screening_pass::types::LentWalk<'_, '_, F>  [hand-written]
+pub fn ryo_engine::scan::concepts::screening_pass::types::LentWalk::from_numbered(&'l mut ryo_language::connection::concepts::typed_reader::types::NumberedFile<'a, F>, &'l mut ryo_language::author::concepts::symbol_table::types::Symbols) -> Self where F: ryo_language::connection::interface::FactSource
+
+pub enum ryo_engine::scan::concepts::screening_pass::types::FileLend<'l, 'a, F>
+pub enum ryo_engine::scan::concepts::screening_pass::types::FileLend::Lent(ryo_engine::scan::concepts::screening_pass::types::LentWalk<'l, 'a, F>)
 pub enum ryo_engine::scan::concepts::screening_pass::types::FileLend::NotLent
-impl<F> core::fmt::Debug for ryo_engine::scan::concepts::screening_pass::types::FileLend<'_, '_, F> where F: ryo_language::connection::interface::FactSource + ?Sized  [hand-written]
+impl<F> core::fmt::Debug for ryo_engine::scan::concepts::screening_pass::types::FileLend<'_, '_, F>  [hand-written]
 
 pub struct ryo_engine::scan::concepts::screening_pass::types::ScreenedFile  [derives: Clone, Debug, Default, PartialEq, Eq]
+impl core::convert::From<Vec<ryo_engine::scan::concepts::screening_pass::types::ScreenedRule>> for ryo_engine::scan::concepts::screening_pass::types::ScreenedFile
+impl core::convert::AsRef<[ryo_engine::scan::concepts::screening_pass::types::ScreenedRule]> for ryo_engine::scan::concepts::screening_pass::types::ScreenedFile
 pub fn ryo_engine::scan::concepts::screening_pass::types::ScreenedFile::new(Vec<ryo_engine::scan::concepts::screening_pass::types::ScreenedRule>) -> Self
 
 pub struct ryo_engine::scan::concepts::screening_pass::types::ScreenedRule { pub binding: ryo_engine::scan::concepts::outcomes::types::BindingPlace, pub verdict: ryo_engine::screen::types::Verdict }  [derives: Clone, Copy, Debug, PartialEq, Eq]
@@ -533,10 +576,10 @@ impl core::convert::From<ryo_engine::scan::types::RequestPlace> for u32
 
 pub struct ryo_engine::scan::types::ScanBinding { pub load: ryo_table::table::types::Count, pub rule: ryo_operators::prepare::types::RuleOrdinal, pub slice: ryo_plan::lower::types::BindingSlice, pub hosted: Box<[ryo_engine::scan::types::HostSource]>, pub layout: ryo_engine::scan::types::BindingLayout, pub given: Box<[ryo_plan::lower::types::GivenBase]> }  [derives: Clone, Debug, PartialEq, Eq]
 
-pub struct ryo_engine::scan::types::ScanFile<'f, P> { pub file: ryo_relations::cells::types::FileId, pub path: ryo_language::author::types::SourcePath<'f>, pub language: ryo_engine::scan::types::FileLanguage, pub read: ryo_engine::scan::types::FileRead<'f>, pub rules: ryo_engine::scan::types::EnabledRules<'f>, pub naming: ryo_language::connection::types::LanguageNaming, pub observe: &'f dyn ryo_language::connection::concepts::file_project::interface::FileProject, pub project_tables: &'f [P], pub project: ryo_engine::scan::types::ProjectNotes, pub executable: Result<ryo_engine::scan::types::ExecutablePermission, &'f ryo_engine::scan::types::InputReadFailure>, pub root: &'f ryo_language::author::types::RootPath }
-impl<P> core::clone::Clone for ryo_engine::scan::types::ScanFile<'_, P>  [hand-written]
-impl<P> core::marker::Copy for ryo_engine::scan::types::ScanFile<'_, P>  [hand-written]
-impl<P> core::fmt::Debug for ryo_engine::scan::types::ScanFile<'_, P>  [hand-written]
+pub struct ryo_engine::scan::types::ScanFile<'f, P, O> { pub file: ryo_relations::cells::types::FileId, pub path: ryo_language::author::types::SourcePath<'f>, pub language: ryo_engine::scan::types::FileLanguage, pub read: ryo_engine::scan::types::FileRead<'f>, pub rules: ryo_engine::scan::types::EnabledRules<'f>, pub naming: ryo_language::connection::types::LanguageNaming, pub observe: &'f O, pub project_tables: &'f [P], pub project: ryo_engine::scan::types::ProjectNotes, pub executable: Result<ryo_engine::scan::types::ExecutablePermission, &'f ryo_engine::scan::types::InputReadFailure>, pub root: &'f ryo_language::author::types::RootPath }
+impl<P, O> core::clone::Clone for ryo_engine::scan::types::ScanFile<'_, P, O>  [hand-written]
+impl<P, O> core::marker::Copy for ryo_engine::scan::types::ScanFile<'_, P, O>  [hand-written]
+impl<P, O> core::fmt::Debug for ryo_engine::scan::types::ScanFile<'_, P, O>  [hand-written]
 
 pub struct ryo_engine::scan::types::ScanInputs<'p, H> { pub loads: &'p [ryo_engine::scan::types::ScanLoad<'p>], pub bindings: &'p [ryo_engine::scan::types::ScanBinding], pub languages: &'p [ryo_engine::scan::types::ScanLanguage<'p>], pub targets: &'p [ryo_engine::scan::types::ScanTarget<'p>], pub paths: &'p [ryo_language::author::types::SourcePath<'p>], pub hosted: &'p [H] }
 impl<H> core::clone::Clone for ryo_engine::scan::types::ScanInputs<'_, H>  [hand-written]
@@ -561,10 +604,12 @@ pub enum ryo_engine::scan::types::SyntaxGate  [derives: Clone, Copy, Debug, Part
 pub enum ryo_engine::scan::types::SyntaxGate::AcceptedOnly
 pub enum ryo_engine::scan::types::SyntaxGate::AnySyntax
 
-# ---- cross_file constants, types, and errors ----
-pub const ryo_engine::cross_file::constants::OUTCOME_FITS: instrumentation::OutcomeName
-pub const ryo_engine::cross_file::constants::OUTCOME_EXCEEDS: instrumentation::OutcomeName
-pub const ryo_engine::cross_file::constants::OUTCOME_READ_ERROR: instrumentation::OutcomeName
+# ---- cross_file types and errors ----
+pub enum ryo_engine::cross_file::types::CrossFileOutcome  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::CrossFileOutcome::Fits
+pub enum ryo_engine::cross_file::types::CrossFileOutcome::Exceeds
+pub enum ryo_engine::cross_file::types::CrossFileOutcome::ReadError
+impl core::convert::From<ryo_engine::cross_file::types::CrossFileOutcome> for instrumentation::OutcomeName
 
 pub struct ryo_engine::cross_file::concepts::carry::types::FileHandover<'h, S> where S: ryo_table::table::interface::Tables
 impl<S> core::fmt::Debug for ryo_engine::cross_file::concepts::carry::types::FileHandover<'_, S> where S: ryo_table::table::interface::Tables  [hand-written]
@@ -583,9 +628,9 @@ impl<K> core::fmt::Debug for ryo_engine::cross_file::concepts::population::types
 impl<K> core::default::Default for ryo_engine::cross_file::concepts::population::types::ClosedPopulations<K> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static  [hand-written]
 pub fn ryo_engine::cross_file::concepts::population::types::ClosedPopulations::new() -> Self
 
-pub struct ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments
-impl<K, I> core::fmt::Debug for ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments  [hand-written]
-impl<K, I> ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables for ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments
+pub struct ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I, Sym> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments, Sym: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
+impl<K, I, Sym> core::fmt::Debug for ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I, Sym> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments, Sym: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync  [hand-written]
+impl<K, I, Sym> ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables for ryo_engine::cross_file::concepts::population::types::ProjectPopulation<K, I, Sym> where K: ryo_table::table::interface::StoredRead + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments, Sym: ryo_language::author::concepts::symbol_table::interface::SymbolTable + core::marker::Send + core::marker::Sync
 pub fn ryo_engine::cross_file::concepts::population::types::ProjectPopulation::per_file(&self, ryo_operators::prepare::types::RuleOrdinal) -> ryo_engine::cross_file::types::ProjectReach
 
 pub struct ryo_engine::cross_file::concepts::spread::types::CrossFileJobs<'r, S> where S: ryo_table::table::interface::Tables
@@ -618,11 +663,11 @@ impl<S> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileAnswers<S> 
 
 pub struct ryo_engine::cross_file::types::CrossFilePartial { pub at: ryo_engine::cross_file::types::PartialPlace, pub read: ryo_engine::scan::concepts::outcomes::types::PartialRead }  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
-pub struct ryo_engine::cross_file::types::CrossFileRequest<'r, H> { pub inputs: ryo_engine::cross_file::types::ProjectInputs<'r>, pub rules: &'r [ryo_engine::cross_file::types::ClosedRule], pub programs: &'r ryo_programs::load::types::Programs, pub request: ryo_engine::scan::types::RequestPlace, pub inventory_files: &'r [ryo_engine::cross_file::types::RequestFile<'r>], pub files: &'r [ryo_engine::cross_file::types::RequestFile<'r>], pub hosted: &'r [H] }
-impl<H> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileRequest<'_, H>  [hand-written]
+pub struct ryo_engine::cross_file::types::CrossFileRequest<'r, H, O> { pub inputs: ryo_engine::cross_file::types::ProjectInputs<'r, O>, pub rules: &'r [ryo_engine::cross_file::types::ClosedRule], pub programs: &'r ryo_programs::load::types::Programs, pub request: ryo_engine::scan::types::RequestPlace, pub inventory_files: &'r [ryo_engine::cross_file::types::RequestFile<'r>], pub files: &'r [ryo_engine::cross_file::types::RequestFile<'r>], pub hosted: &'r [H] }
+impl<H, O> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileRequest<'_, H, O>  [hand-written]
 
-pub struct ryo_engine::cross_file::types::CrossFileRun<'r, H> { pub requests: &'r [ryo_engine::cross_file::types::CrossFileRequest<'r, H>], pub bindings: &'r [ryo_engine::scan::types::ScanBinding], pub registered_work: ryo_table::table::types::Count }
-impl<H> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileRun<'_, H>  [hand-written]
+pub struct ryo_engine::cross_file::types::CrossFileRun<'r, H, O> { pub requests: &'r [ryo_engine::cross_file::types::CrossFileRequest<'r, H, O>], pub bindings: &'r [ryo_engine::scan::types::ScanBinding], pub registered_work: ryo_table::table::types::Count }
+impl<H, O> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileRun<'_, H, O>  [hand-written]
 
 pub struct ryo_engine::cross_file::types::Handovers<S>(pub Vec<ryo_engine::cross_file::concepts::carry::types::Handover<S>>) where S: ryo_table::table::interface::Tables
 impl<S> core::fmt::Debug for ryo_engine::cross_file::types::Handovers<S> where S: ryo_table::table::interface::Tables  [hand-written]
@@ -635,8 +680,8 @@ pub enum ryo_engine::cross_file::types::ProjectAuthority<'a>  [derives: Clone, C
 pub enum ryo_engine::cross_file::types::ProjectAuthority::Given
 pub enum ryo_engine::cross_file::types::ProjectAuthority::Disk(&'a std::path::Path)
 
-pub struct ryo_engine::cross_file::types::ProjectInputs<'a> { pub root: &'a ryo_language::author::types::RootPath, pub authority: ryo_engine::cross_file::types::ProjectAuthority<'a>, pub root_check: ryo_engine::cross_file::types::ProjectRoot, pub inventory: &'a [ryo_language::author::types::FilePath], pub observe: &'a dyn ryo_language::connection::concepts::file_project::interface::FileProject, pub scope: &'a ryo_language::author::types::ProjectSearchScope, pub given_inventory: &'a ryo_language::author::types::GivenProjectInventory }
-impl core::fmt::Debug for ryo_engine::cross_file::types::ProjectInputs<'_>  [hand-written]
+pub struct ryo_engine::cross_file::types::ProjectInputs<'a, O> { pub root: &'a ryo_language::author::types::RootPath, pub authority: ryo_engine::cross_file::types::ProjectAuthority<'a>, pub root_check: ryo_engine::cross_file::types::ProjectRoot, pub inventory: &'a [ryo_language::author::types::FilePath], pub observe: &'a O, pub scope: &'a ryo_language::author::types::ProjectSearchScope, pub given_inventory: &'a ryo_language::author::types::GivenProjectInventory }
+impl<O> core::fmt::Debug for ryo_engine::cross_file::types::ProjectInputs<'_, O>  [hand-written]
 
 pub enum ryo_engine::cross_file::types::ProjectReach  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::cross_file::types::ProjectReach::PerFile
@@ -679,11 +724,13 @@ pub use ryo_engine::cross_file::concepts::spread::types::JobAnswers
 pub use ryo_engine::cross_file::errors::CrossFileError
 pub use ryo_engine::cross_file::interface::CrossFile
 pub use ryo_engine::cross_file::service::CrossFileEnv
+pub use ryo_engine::cross_file::service::CrossFileParts
 pub use ryo_engine::cross_file::service::CrossFileService
 pub use ryo_engine::cross_file::types::BudgetCheck
 pub use ryo_engine::cross_file::types::ClosedRule
 pub use ryo_engine::cross_file::types::CrossFileAnswer
 pub use ryo_engine::cross_file::types::CrossFileAnswers
+pub use ryo_engine::cross_file::types::CrossFileOutcome
 pub use ryo_engine::cross_file::types::CrossFilePartial
 pub use ryo_engine::cross_file::types::CrossFileRequest
 pub use ryo_engine::cross_file::types::CrossFileRun
@@ -709,8 +756,9 @@ pub use ryo_engine::scan::concepts::answers::types::AnswerWord
 pub use ryo_engine::scan::concepts::answers::types::AnswerWords
 pub use ryo_engine::scan::concepts::answers::types::AnswerWordsRead
 pub use ryo_engine::scan::concepts::answers::types::NodeOrigin
+pub use ryo_engine::scan::concepts::answers::types::PublishAnswers
 pub use ryo_engine::scan::concepts::answers::types::RowKeeping
-pub use ryo_engine::scan::concepts::completeness::service::restrict_uncertain
+pub use ryo_engine::scan::concepts::completeness::service::CompletenessService
 pub use ryo_engine::scan::concepts::completeness::types::IncompleteRead
 pub use ryo_engine::scan::concepts::completeness::types::IncompleteScope
 pub use ryo_engine::scan::concepts::crossing_origins::interface::ProjectTables
@@ -720,8 +768,11 @@ pub use ryo_engine::scan::concepts::crossing_origins::types::CarrySource
 pub use ryo_engine::scan::concepts::crossing_origins::types::CarryTable
 pub use ryo_engine::scan::concepts::crossing_origins::types::CrossingOutput
 pub use ryo_engine::scan::concepts::crossing_origins::types::CutFrontier
+pub use ryo_engine::scan::concepts::crossing_origins::types::FileTablesRequest
 pub use ryo_engine::scan::concepts::crossing_origins::types::ProjectFileRead
 pub use ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability
+pub use ryo_engine::scan::concepts::fact_access::interface::FactAccess
+pub use ryo_engine::scan::concepts::fact_access::types::NoFactSource
 pub use ryo_engine::scan::concepts::file_lend::interface::WholeFileOpeners
 pub use ryo_engine::scan::concepts::file_lend::interface::WholeFileWorker
 pub use ryo_engine::scan::concepts::file_lend::types::WorkerFile
@@ -742,6 +793,7 @@ pub use ryo_engine::scan::concepts::screening_pass::interface::ScreeningPass
 pub use ryo_engine::scan::concepts::screening_pass::service::ScreeningPassEnv
 pub use ryo_engine::scan::concepts::screening_pass::service::ScreeningPassService
 pub use ryo_engine::scan::concepts::screening_pass::types::FileLend
+pub use ryo_engine::scan::concepts::screening_pass::types::LentWalk
 pub use ryo_engine::scan::concepts::screening_pass::types::ScreenedFile
 pub use ryo_engine::scan::concepts::screening_pass::types::ScreenedRule
 pub use ryo_engine::scan::errors::BindingRefusal
@@ -755,6 +807,7 @@ pub use ryo_engine::scan::interface::Scan
 pub use ryo_engine::scan::interface::ScanWorkers
 pub use ryo_engine::scan::interface::WorkerState
 pub use ryo_engine::scan::service::ScanEnv
+pub use ryo_engine::scan::service::ScanParts
 pub use ryo_engine::scan::service::ScanService
 pub use ryo_engine::scan::types::BindingLayout
 pub use ryo_engine::scan::types::EnabledRule
@@ -790,6 +843,7 @@ pub use ryo_engine::screen::concepts::exact::types::LocationColumn
 pub use ryo_engine::screen::interface::Screen
 pub use ryo_engine::screen::interface::ScreenFile
 pub use ryo_engine::screen::service::ScreenEnv
+pub use ryo_engine::screen::service::ScreenParts
 pub use ryo_engine::screen::service::ScreenService
 pub use ryo_engine::screen::types::Availability
 pub use ryo_engine::screen::types::Completeness

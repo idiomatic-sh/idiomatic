@@ -3,6 +3,7 @@
 
 use super::types::{
     MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
+    SharedOperators,
 };
 use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::framing::service::FramingService;
@@ -33,8 +34,9 @@ use crate::cross_file::types::{
 };
 use crate::scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin,
+    PublishAnswers,
 };
-use crate::scan::concepts::completeness::service::restrict_uncertain;
+use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
@@ -42,7 +44,7 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
-use ryo_operators::{FileBuffers, NodeTable, Run};
+use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::RuleCut;
 use ryo_relations::Catalog;
 use ryo_symbols::Dictionary;
@@ -84,21 +86,54 @@ where
     }
 }
 
-/// Sub-service owning store factory, operator runner, locator template, budget guard, sub-services,
-/// and instrumentation for interleaved cross-file shard evaluation.
-pub(crate) struct EvaluateService<F, Cat, R, L, B, I> {
+impl<Op> OperatorCatalog for SharedOperators<Op>
+where
+    Op: OperatorCatalog,
+{
+    fn operators(&self) -> &'static [ryo_operators::OperatorName] {
+        self.0.operators()
+    }
+
+    fn name(&self, call: &ryo_operators::OperatorCall) -> ryo_operators::OperatorName {
+        self.0.name(call)
+    }
+
+    fn word(&self, name: ryo_operators::OperatorName) -> ryo_operators::OperatorWord<'static> {
+        self.0.word(name)
+    }
+
+    fn shape(
+        &self,
+        call: &ryo_operators::OperatorCall,
+        inputs: &[&ryo_table::Shape],
+    ) -> Result<ryo_table::Shape, ryo_operators::OperatorFault> {
+        self.0.shape(call, inputs)
+    }
+
+    fn find(&self, word: ryo_operators::OperatorWord<'_>) -> ryo_operators::OperatorLookup {
+        self.0.find(word)
+    }
+
+    fn inputs(&self, call: &ryo_operators::OperatorCall) -> ryo_operators::StepInputs {
+        self.0.inputs(call)
+    }
+}
+
+/// Sub-service owning store factory, completeness runner, locator template, budget guard,
+/// sub-services, and instrumentation for interleaved cross-file shard evaluation.
+pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I> {
     /// Shared table store factory creating one worker store per shard.
     stores: Arc<F>,
-    /// Operator graph evaluator.
-    runner: R,
+    /// Completeness and operator graph evaluation sub-service.
+    completeness: CompletenessService<R, SharedOperators<Op>>,
     /// Template locator cloned per file on each shard.
     locate: L,
     /// Per-rule memory/work budget guard.
     budget: B,
     /// Framing sub-service for host/frontier/fact binding.
-    framing: FramingService<Cat, I>,
+    framing: FramingService<Cat, Op, I>,
     /// Readiness sub-service for withheld and partial-read evaluation.
-    readiness: ReadinessService<Cat>,
+    readiness: ReadinessService<Cat, Op>,
     /// Last-reader sub-service for releasing carried tables immediately after their final reader.
     last_reader: LastReaderService<I>,
     /// Repeats analysis sub-service for intermediate node reuse.
@@ -107,17 +142,18 @@ pub(crate) struct EvaluateService<F, Cat, R, L, B, I> {
     instruments: I,
 }
 
-impl<F, Cat, R, L, B, I> fmt::Debug for EvaluateService<F, Cat, R, L, B, I> {
+impl<F, Cat, Op, R, L, B, I> fmt::Debug for EvaluateService<F, Cat, Op, R, L, B, I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(EvaluateService))
             .finish_non_exhaustive()
     }
 }
 
-impl<F, Cat, R, L, B, I> EvaluateService<F, Cat, R, L, B, I>
+impl<F, Cat, Op, R, L, B, I> EvaluateService<F, Cat, Op, R, L, B, I>
 where
     F: StoreFactory,
     Cat: Catalog,
+    Op: OperatorCatalog,
     R: Run<F::Store>,
     L: Locate + Clone,
     B: RuleBudget,
@@ -127,18 +163,25 @@ where
     pub(crate) fn new(
         stores: Arc<F>,
         catalog: Arc<Cat>,
+        operators: Arc<Op>,
         runner: R,
         locate: L,
         budget: B,
         instruments: I,
     ) -> Self {
-        let framing = FramingService::new(Arc::clone(&catalog), instruments.clone());
-        let readiness = ReadinessService::new(Arc::clone(&catalog));
+        let completeness =
+            CompletenessService::new(runner, SharedOperators(Arc::clone(&operators)));
+        let framing = FramingService::new(
+            Arc::clone(&catalog),
+            Arc::clone(&operators),
+            instruments.clone(),
+        );
+        let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
         let repeats = RepeatsService::new(catalog);
         Self {
             stores,
-            runner,
+            completeness,
             locate,
             budget,
             framing,
@@ -154,9 +197,9 @@ where
     /// # Errors
     ///
     /// Propagates [`CrossFileError::MemoryRead`] if any rule's budget check returns a read error.
-    pub(crate) fn run_shard<H>(
+    pub(crate) fn run_shard<H, O>(
         &self,
-        data: &ShardData<'_, F::Store, H>,
+        data: &ShardData<'_, F::Store, H, O>,
         ordinal: ShardOrdinal,
         width: ShardCount,
     ) -> Result<JobAnswers<F::Store>, CrossFileError>
@@ -200,9 +243,9 @@ where
     }
 
     /// Evaluates one work entry inside a shard, always calling `request_ended` on every exit.
-    fn evaluate_work_entry<H>(
+    fn evaluate_work_entry<H, O>(
         &self,
-        data: &ShardData<'_, F::Store, H>,
+        data: &ShardData<'_, F::Store, H, O>,
         entry: &WorkEntry,
         scratch: &mut ShardScratch<F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
@@ -307,9 +350,9 @@ where
     }
 
     /// Core evaluation of a ready entry; `evaluate_work_entry` ensures `request_ended` runs on all exits.
-    fn evaluate_ready_entry<H>(
+    fn evaluate_ready_entry<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         scratch: &mut ShardScratch<F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
@@ -387,9 +430,9 @@ where
 
     /// Probes `memos.reuse` for reusable intermediate nodes, seeding hits into `scratch.buffers`
     /// and returning missed candidates for post-run retention.
-    fn seed_reusable_nodes<H>(
+    fn seed_reusable_nodes<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
         scratch: &mut ShardScratch<F::Store, L, I>,
@@ -435,9 +478,9 @@ where
     }
 
     /// Runs the operator plan (or seeds from repeat/node memos) for a framed entry.
-    fn execute_or_reuse_plan<H>(
+    fn execute_or_reuse_plan<H, O>(
         &self,
-        input: &ReadyEntryInput<'_, F::Store, H>,
+        input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
         scratch: &mut ShardScratch<F::Store, L, I>,
@@ -493,18 +536,19 @@ where
             paths: &scratch.paths.paths,
             absent: ryo_programs::absent_word(input.req.programs),
         };
-        restrict_uncertain(
-            &self.runner,
-            framed.plan,
-            framed.emit.node,
-            input.incomplete,
-            &mut scratch.buffers,
-            &mut phase_inputs,
-            &mut phase_resources,
-        )
-        .map_err(FileRefusal::Operator)?;
+        self.completeness
+            .restrict_uncertain(
+                framed.plan,
+                framed.emit.node,
+                input.incomplete,
+                &mut scratch.buffers,
+                &mut phase_inputs,
+                &mut phase_resources,
+            )
+            .map_err(FileRefusal::Operator)?;
         self.instruments.leave(frame_start, &[]);
-        self.runner
+        self.completeness
+            .runner()
             .run(
                 framed.plan,
                 framed.emit.node,
@@ -593,18 +637,20 @@ where
             .map(|path| SourcePath::from(path.as_ref()))
             .collect();
         let published = AnswerTable::<F::Store>::publish(
-            answer_words,
-            buffers,
-            req.plan,
-            AnswerEmit {
-                bound: req.emit,
-                rows: req.rows,
-                admitted: AdmittedFiles::Listed(req.admitted_files),
-                origin: NodeOrigin::InCell,
+            PublishAnswers {
+                words: answer_words,
+                buffers,
+                plan: req.plan,
+                emit: AnswerEmit {
+                    bound: req.emit,
+                    rows: req.rows,
+                    admitted: AdmittedFiles::Listed(req.admitted_files),
+                    origin: NodeOrigin::InCell,
+                },
+                absent: req.absent_word,
+                source: words,
+                paths: &source_paths,
             },
-            req.absent_word,
-            words,
-            &source_paths,
             |rn| {
                 let idx = usize::try_from(u32::from(rn)).unwrap_or(usize::MAX);
                 Ok(places.get(idx).copied().unwrap_or(AnswerPlace {

@@ -1,6 +1,6 @@
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 
-use crate::fake_store::FakeStores;
+use crate::fake_store::Store;
 use crate::program_builder::{
     base, build_programs, catalog_plan_relation, catalog_shape, col_glob_any, linked_language,
     local_planned_rule, select_where,
@@ -28,6 +28,7 @@ use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
 use ryo_relations::{FileId, Relation};
+use ryo_table::{ColumnNumber, RowNumber};
 use ryo_table::{Count, RowCount, StoredRead as _, Tables, WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
@@ -548,7 +549,7 @@ fn scan_crossing_file<'a>(
 #[test]
 fn scan_crossings_equal_the_cells_read() {
     let crossings = Crossings::default();
-    let service = scan_service_with(Off, FakeStores(crossings.clone()));
+    let service = scan_service_with(Off, Store::new(crossings.clone()));
     let programs = build_crossing_programs();
     let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
     let linked = linked_language(
@@ -647,4 +648,114 @@ fn scan_crossings_equal_the_cells_read() {
         large_snap.gathered_cells,
         4_usize * small_snap.gathered_cells
     );
+}
+
+#[test]
+fn scan_filesystem_line_on_demand_end_to_end() {
+    let log = PointLog::default();
+    let relations = [catalog_plan_relation(Relation::FilesystemLine)];
+    let rules = [
+        // Rule 0: emit all lines of filesystem.line
+        local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &["span"]),
+        // Rule 1: filter filesystem.line by text glob "*needle*"
+        local_planned_rule(
+            1_u32,
+            vec![
+                base(0_u32),
+                select_where(0_usize, col_glob_any("text", "*needle*")),
+            ],
+            1_usize,
+            "file",
+            0_u32,
+            &["span"],
+        ),
+    ];
+    let programs = build_programs(&relations, &rules, &KIND_NAMES);
+    let paths = [
+        SourcePath::from("src/lines.txt"),
+        SourcePath::from("src/empty.txt"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::FilesystemLine],
+        offered_relations: &[],
+        rule_count: 2_usize,
+        unclaimed_count: 2_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        assert_eq!(session.places.len(), 2_usize);
+        let enabled = [
+            enabled_rule(
+                session.places[0],
+                SyntaxGate::AnySyntax,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            enabled_rule(
+                session.places[1],
+                SyntaxGate::AnySyntax,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+        ];
+        // Mixed LF, CRLF, and final line without trailing newline.
+        let content = b"first line\nsecond needle line\r\nthird line";
+        let perm = ExecutablePermission::NotExecutable;
+        let (res, ans) = session.scan_with_read(
+            0_u32,
+            FileLanguage::Unclaimed,
+            FileRead::Available {
+                bytes: FileBytes::from(&content[..]),
+                executable: perm,
+            },
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+            Ok(perm),
+        );
+        res.status.expect("filesystem.line scan ok");
+        assert_rows(&ans.rules[0].answer, 3_usize, "all 3 lines");
+        assert_rows(&ans.rules[1].answer, 1_usize, "1 matching needle line");
+
+        let RuleAnswer::Rows { rows, words, .. } = &ans.rules[1].answer else {
+            panic!("expected Rows for rule 1");
+        };
+        let dict = words.read();
+        let rn = RowNumber::from(0_u32);
+        assert_eq!(u64::from(rows.cell(rn, ColumnNumber::from(1_u32))), 2_u64);
+        let span = u64::from(rows.cell(rn, ColumnNumber::from(2_u32)));
+        assert_eq!(span >> 32_u32, 11_u64);
+        assert_eq!(span & u64::from(u32::MAX), 29_u64);
+        assert_eq!(
+            dict.text(rows.cell(rn, ColumnNumber::from(3_u32))),
+            crate::subject::AnswerWord::Known(crate::subject::AnswerText::from(
+                "second needle line".to_owned()
+            ))
+        );
+
+        // Empty file yields 0 rows for both rules.
+        let (empty_res, empty_ans) = session.scan_with_read(
+            1_u32,
+            FileLanguage::Unclaimed,
+            FileRead::Available {
+                bytes: FileBytes::from(&b""[..]),
+                executable: perm,
+            },
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+            Ok(perm),
+        );
+        empty_res.status.expect("empty file scan ok");
+        assert!(matches!(
+            empty_ans.rules[0].answer,
+            RuleAnswer::Empty { .. }
+        ));
+        assert!(matches!(
+            empty_ans.rules[1].answer,
+            RuleAnswer::Empty { .. }
+        ));
+    });
+    log.assert_all_balanced();
 }

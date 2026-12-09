@@ -1,7 +1,7 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
 use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
-use crate::fake_store::{FakeStore, FakeStores};
+use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchBindEnv, BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
@@ -13,14 +13,17 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, EnabledRule, FileAnswers, FileLanguage, Handover,
     JobRules, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanEnv, ScanInputs,
-    ScanLanguage, ScanLoad, ScanResult, ScanService, ScanTarget, ScanWorkers, ScreenRequirements,
-    ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners, WholeFileWorker,
-    WorkerFile, WorkerState as _,
+    ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanService, ScanTarget, ScanWorkers,
+    ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners,
+    WholeFileWorker, WorkerFile, WorkerState as _,
 };
 use ryo_language::{
-    LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath, SourcePath,
+    FileProject, LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath,
+    SourcePath, SymbolTableService,
 };
-use ryo_operators::{CompareService, KernelsService, RuleOrdinal, RunService, StopsService};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
+};
 use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::{CatalogService, LanguageName, TermsService};
@@ -33,12 +36,12 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 /// Worker store type used by scan benchmarks.
-type BenchStore = FakeStore;
+type BenchStore = Store;
 /// Concrete scan service alias used by scan benchmarks.
 type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Worker file alias for `WholeFileWorker` and `WholeFileOpeners`.
-type BenchWorkerFile<'a, 'b> =
-    WorkerFile<'a, 'b, BenchStore, LocateService<Off>, EmptyHost, EmptyHost>;
+type BenchWorkerFile<'a, 'b, O> =
+    WorkerFile<'a, 'b, BenchStore, LocateService<Off>, EmptyHost, EmptyHost, O>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
@@ -51,7 +54,10 @@ impl<I> WholeFileWorker<BenchStore, LocateService<Off>, EmptyHost, EmptyHost>
 where
     I: Instruments,
 {
-    fn scan(&mut self, file: BenchWorkerFile<'_, '_>) -> ScanResult {
+    fn scan<O>(&mut self, file: BenchWorkerFile<'_, '_, O>) -> ScanResult
+    where
+        O: FileProject,
+    {
         let mut reader = self.1.open_typed();
         file.visit_with(self.0, &mut reader)
     }
@@ -80,6 +86,7 @@ where
     I: Instruments,
 {
     type Screen = ryo_engine::ScreenService<BenchScreenEnv<Off>>;
+    type Symbols = SymbolTableService;
     type Instruments = I;
 }
 impl<I> ScanEnv for BenchScanEnv<I>
@@ -88,7 +95,7 @@ where
 {
     type Host = EmptyHost;
     type Project = EmptyHost;
-    type Stores = FakeStores;
+    type Stores = Store;
     type Locate = LocateService<Off>;
     type Openers = ScanOpeners;
     type ScreeningPass = ScreeningPassService<Self>;
@@ -97,6 +104,8 @@ where
     type PrepareScreens = ryo_engine::ScreenService<BenchScreenEnv<Off>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
@@ -145,18 +154,20 @@ where
         conn_walk,
         EmptyHost,
     );
-    let svc = ScanService::new(
-        ScreeningPassService::new(build_screen_service(Off), kit.clone()),
-        build_run_service(),
-        FakeStores::default(),
-        build_binder(Off),
-        build_screen_service(Off),
-        LocateService::new(Off),
-        CatalogService,
-        TermsService,
-        ScanOpeners(walk_arc),
-        kit,
-    );
+    let svc = ScanService::new(ScanParts {
+        pass: ScreeningPassService::new(build_screen_service(Off), SymbolTableService, kit.clone()),
+        run: build_run_service(),
+        stores: Store::default(),
+        bind: build_binder(Off),
+        prepare_screens: build_screen_service(Off),
+        locate: LocateService::new(Off),
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        openers: ScanOpeners(walk_arc),
+        instruments: kit,
+    });
     Ok(ScanPrepared(svc, programs, conn, files))
 }
 
@@ -219,6 +230,7 @@ where
     let mut scratch = state
         .0
         .open(&shared, WorkerShare(Count::from(1)), JobRules(&places));
+    let _open_counters = scratch.open_counters();
     let out = body(&state.0, &mut scratch);
     scratch.close();
     out

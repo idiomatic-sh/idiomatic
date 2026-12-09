@@ -2,9 +2,7 @@
 //! operations.
 
 use super::interface::CrossFileSpread;
-use super::types::{
-    CrossFileJobs, CrossFileJobsState, JobAnswers, JobAnswersState, ShardRunner, TaggedAnswer,
-};
+use super::types::{CrossFileJobs, JobAnswers, ShardRunner, TaggedAnswer};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::{
     CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
@@ -23,23 +21,23 @@ where
         registered_work: Count,
         runner: &'r ShardRunner<'r, S>,
     ) -> Self {
-        Self::from(CrossFileJobsState {
+        Self {
             group_count,
             registered_work,
             runner,
-        })
+        }
     }
 
     /// Counts nonempty program groups so a spread driver bounds its shard count.
     #[must_use = "Use group_count to bound the number of interleaved shards."]
     pub fn group_count(&self) -> Count {
-        self.as_ref().group_count
+        self.group_count
     }
 
     /// Returns total registered work including non-closed work for the parallel threshold check.
     #[must_use = "Compare registered_work against the parallel spread threshold."]
     pub fn registered_work(&self) -> Count {
-        self.as_ref().registered_work
+        self.registered_work
     }
 
     /// Executes program groups at interleaved `(ordinal, width)` and returns their tagged answers.
@@ -52,7 +50,7 @@ where
         ordinal: ShardOrdinal,
         width: ShardCount,
     ) -> Result<JobAnswers<S>, CrossFileError> {
-        (self.as_ref().runner)(ordinal, width)
+        (self.runner)(ordinal, width)
     }
 }
 
@@ -63,35 +61,30 @@ where
     /// Starts an empty result accumulator before the first shard.
     #[must_use = "Append shard answers into this JobAnswers accumulator."]
     pub fn new() -> Self {
-        Self::from(JobAnswersState {
+        Self {
             entries: Vec::new(),
-        })
+        }
     }
 
     /// Appends another shard's tagged answers so the coordinator can restore original request order.
     pub fn append(&mut self, mut shard: Self) {
-        self.as_mut().entries.append(&mut shard.as_mut().entries);
+        self.entries.append(&mut shard.entries);
     }
 
     /// Records one tagged answer inside the crate.
     pub(crate) fn push_tagged(&mut self, order: Count, answer: CrossFileAnswer<S>) {
-        self.as_mut().entries.push(TaggedAnswer { order, answer });
+        self.entries.push(TaggedAnswer { order, answer });
     }
 
     /// Returns the number of accumulated rule answers.
     pub(crate) fn len(&self) -> Count {
-        Count::from(self.as_ref().entries.len())
+        Count::from(self.entries.len())
     }
 
     /// Restores original coordinator order and yields the accumulated rule answers.
-    pub(crate) fn into_ordered(self) -> Vec<CrossFileAnswer<S>> {
-        let mut state: JobAnswersState<S> = self.into();
-        state.entries.sort_by_key(|entry| entry.order);
-        state
-            .entries
-            .into_iter()
-            .map(|entry| entry.answer)
-            .collect()
+    pub(crate) fn into_ordered(mut self) -> Vec<CrossFileAnswer<S>> {
+        self.entries.sort_by_key(|entry| entry.order);
+        self.entries.into_iter().map(|entry| entry.answer).collect()
     }
 }
 

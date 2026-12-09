@@ -1,14 +1,14 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
 
 use super::service::{FileVisitService, compute_file_demand, resolve_file_demand};
-use super::types::{FrozenScan, FrozenScanState, GroupKey, ScanScratch};
+use super::types::{FrozenScan, GroupKey, ScanScratch};
 use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, JobRules, RequestPlace, ScanBinding,
     ScanInputs, ScanLoad, ScanTarget, Selection, SelectionNumber, SyntaxGate,
@@ -136,8 +136,8 @@ impl Instruments for RecordingInstruments {
 
 #[test]
 fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    type TestStore = FakeStore;
-    let frozen = FrozenScan::<()>::from_state(FrozenScanState {
+    type TestStore = Store;
+    let frozen = FrozenScan::<()> {
         bindings: &[],
         languages: &[],
         paths: &[],
@@ -146,7 +146,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         groups: BTreeMap::new(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
-    });
+    };
     let enabled = [EnabledRule {
         binding: BindingPlace(Count::from(4_usize)),
         syntax: SyntaxGate::AnySyntax,
@@ -210,7 +210,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 
     let recorder = RecordingInstruments::default();
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         RefusingBind,
         EmptyScreen,
         LocateService::new(Off),
@@ -354,7 +354,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     };
 
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         RefusingBind,
         EmptyScreen,
         LocateService::new(Off),

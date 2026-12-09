@@ -1,6 +1,5 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
 
-use crate::screen::concepts::compile::types::{DomainId, NeedId};
 use ryo_relations::Relation;
 use ryo_table::ColumnNumber;
 
@@ -60,17 +59,4 @@ pub(crate) enum ColumnProvenance {
     },
     /// Derived (`ColumnOrigin::Made`) or non-text/other column.
     Other,
-}
-
-/// Intermediate exact-row provenance for one prepared node.
-#[derive(Clone, Debug)]
-pub(crate) struct ExactRowState {
-    /// Node domain equal to this step's exact anchor positions.
-    pub nodes: DomainId,
-    /// Optional exclusion guard that must fail for this exact set to hold.
-    pub guard: NeedId,
-    /// Per-column location provenance in output column order.
-    pub columns: Box<[ExactColumn]>,
-    /// Whether any non-location column is still present in the row.
-    pub derivation: RowDerivation,
 }

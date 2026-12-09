@@ -2,11 +2,11 @@
 //! (`FileVisitService::open_core`), worker scratch lifecycle, locator helpers, and demand resolution.
 
 use super::types::{
-    FileDemand, FrozenScan, FrozenScanState, GroupKey, GroupWorkerState, InitialRefusal,
-    PreparedGroup, ScanScratch, ScanScratchCore, ScanScratchState, SelectionKey, WorkerLocator,
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, InitialRefusal, PreparedGroup, ScanScratch,
+    ScanScratchCore, SelectionKey, WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
-use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
+use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::service::fill_job_host_tables;
@@ -74,15 +74,10 @@ where
     }
 }
 
-impl<'p, H> FrozenScan<'p, H> {
-    /// Wraps prepared shared state.
-    pub(crate) fn from_state(state: FrozenScanState<'p, H>) -> Self {
-        Self::from(state)
-    }
-
-    /// Borrows the internal prepared state.
-    pub(crate) fn state(&self) -> &FrozenScanState<'p, H> {
-        self.as_ref()
+impl<H> FrozenScan<'_, H> {
+    /// Borrows this prepared shared scan state.
+    pub(crate) const fn state(&self) -> &Self {
+        self
     }
 }
 
@@ -91,44 +86,44 @@ where
     S: Tables,
 {
     /// Constructs a new worker scratch from core state, counters, opened workers, and instruments.
-    pub(crate) fn from_parts(
+    pub(crate) const fn from_parts(
         core: Option<ScanScratchCore<'s, S, L, H>>,
         open_counters: OpenCounters,
         workers: Vec<Option<W>>,
         instruments: I,
     ) -> Self {
-        Self::from(ScanScratchState {
+        Self {
             core,
             open_counters,
             workers,
             instruments,
-        })
+        }
     }
 
     /// Mutably borrows the core worker state if present.
     pub(crate) fn core_mut(&mut self) -> Option<&mut ScanScratchCore<'s, S, L, H>> {
-        self.as_mut().core.as_mut()
+        self.core.as_mut()
     }
 
     /// Temporarily takes ownership of the core worker state.
     pub(crate) fn take_core(&mut self) -> Option<ScanScratchCore<'s, S, L, H>> {
-        self.as_mut().core.take()
+        self.core.take()
     }
 
     /// Restores the core worker state after a visit or pass completes.
     pub(crate) fn restore_core(&mut self, core: Option<ScanScratchCore<'s, S, L, H>>) {
-        self.as_mut().core = core;
+        self.core = core;
     }
 
     /// Mutably borrows the opened per-language workers.
     pub(crate) fn workers_mut(&mut self) -> &mut [Option<W>] {
-        &mut self.as_mut().workers
+        &mut self.workers
     }
 
     /// Returns the worker's setup counters observed after `open`.
     #[must_use = "Record open_counters once per worker after open."]
-    pub(crate) fn counters_snapshot(&self) -> OpenCounters {
-        self.as_ref().open_counters
+    pub(crate) const fn counters_snapshot(&self) -> OpenCounters {
+        self.open_counters
     }
 }
 
@@ -139,10 +134,9 @@ where
 {
     /// Ends the worker on its opening thread, recording `execute.close` and releasing every held
     /// table back to the pool.
-    pub(crate) fn release_scratch(self) {
-        let mut state = ScanScratchState::from(self);
-        let close_start = state.instruments.enter(ScanPoint::Close.into());
-        if let Some(mut core) = state.core.take() {
+    pub(crate) fn release_scratch(mut self) {
+        let close_start = self.instruments.enter(ScanPoint::Close.into());
+        if let Some(mut core) = self.core.take() {
             for group in core.groups.values_mut() {
                 group.fact_cache.release_all(&mut group.buffers);
                 ryo_operators::run::service::ended(&mut group.buffers);
@@ -154,8 +148,8 @@ where
                 }
             }
         }
-        state.workers.clear();
-        state.instruments.leave(close_start, &[]);
+        self.workers.clear();
+        self.instruments.leave(close_start, &[]);
     }
 }
 
@@ -430,7 +424,7 @@ where
         }
 
         self.instruments.leave(share_start, &[]);
-        FrozenScan::from_state(FrozenScanState {
+        FrozenScan {
             bindings: inputs.bindings,
             languages: inputs.languages,
             paths: inputs.paths,
@@ -442,7 +436,7 @@ where
                 requirement_bindings: Count::from(total_bindings),
                 requirement_programs: Count::from(total_programs),
             },
-        })
+        }
     }
 
     /// Builds the [`ReservedWords`] map for a prepared group from `&self.terms` and reserved unknown reasons.

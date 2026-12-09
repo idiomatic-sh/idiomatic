@@ -4,11 +4,14 @@ use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileLanguage, RequestPlace};
+use core::fmt;
+use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
-use ryo_operators::FileBuffers;
-use ryo_relations::FileId;
+use ryo_operators::{FileBuffers, PlanNodeId};
+use ryo_plan::BindingNumber;
+use ryo_relations::{FileId, Relation};
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{ColumnNumber, Count, Tables};
+use ryo_table::{ColumnNumber, Count, TableError, Tables};
 
 /// Whether a stored project part can decide a pre-screen witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,6 +29,38 @@ pub struct ProjectFileRead {
     pub partial: Vec<PartialRead>,
     /// One for an actual successful in-visit layout read; zero for a slice-only read.
     pub visit_projects: Count,
+}
+
+/// Borrowed per-file inputs and output fills passed to [`super::interface::ProjectTables::file_tables`].
+pub struct FileTablesRequest<'a, O, W> {
+    /// File identifier within the current run.
+    pub file: FileId,
+    /// Relative source path for the file.
+    pub path: SourcePath<'a>,
+    /// Live project entry observer.
+    pub observe: &'a O,
+    /// Per-file project notes extracted during the walk (or empty).
+    pub notes: &'a Bytes,
+    /// Claimed or unclaimed language status for this file.
+    pub language: FileLanguage,
+    /// Ordered list of layout relations to fill.
+    pub wanted: &'a [Relation],
+    /// Worker symbol dictionary for interning filled text cells.
+    pub words: &'a mut Dictionary,
+    /// Output table fills matching `wanted` in length and order.
+    pub fills: &'a mut [W],
+}
+
+impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(FileTablesRequest))
+            .field(stringify!(file), &self.file)
+            .field(stringify!(path), &self.path)
+            .field(stringify!(language), &self.language)
+            .field(stringify!(wanted), &self.wanted.len())
+            .field(stringify!(fills), &self.fills.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
@@ -157,4 +192,88 @@ where
         /// Manifest text.
         text: ManifestText,
     },
+}
+
+/// Erased cross-file sink callback type used inside `WorkerFile`.
+// ignore: idiomatic.arch/no-dyn-trait - opaque WorkerFile<'a, 's, S, L, H, P, O> erases CrossFileSink under forbid(unsafe_code)
+pub(crate) type SinkCallback<'a, S> =
+    &'a mut dyn FnMut(SinkEvent<'_, '_, S>) -> Result<(), TableError>;
+
+/// Whether a carried crossing may reuse a registered unrestricted [`CrossingOutput`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CarryRestriction {
+    /// Local coverage is complete: shared output deduplication is permitted.
+    Unrestricted,
+    /// Local coverage has partial reads: stage an independent block.
+    Restricted,
+}
+
+/// Whether a per-file [`CarryBatch`] has staged any non-empty blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BatchPopulation {
+    /// No non-empty carried blocks staged.
+    Empty,
+    /// At least one carried block awaits `CrossFileSink::carry`.
+    NonEmpty,
+}
+
+/// Key addressing one crossing slot within a prepared target group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct CrossingSlot {
+    /// Per-group binding ordinal.
+    pub binding: BindingNumber,
+    /// Crossing ordinal within `RuleCut::Split`.
+    pub index: Count,
+}
+
+/// Structural identity of a reusable unrestricted crossing projection.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CrossingKeySignature {
+    /// Merged plan node producing the crossing rows.
+    pub(super) node: PlanNodeId,
+    /// Ordered retained columns read by cross-file consumers.
+    pub(super) retained: Box<[ColumnNumber]>,
+}
+
+/// Assigns deduplicated [`CrossingOutput`] numbers to unrestricted crossings free of demands
+/// and tree/key filters within one prepared target.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CrossingRegistry {
+    /// Map from structural projection key to canonical output number.
+    pub(super) outputs: FxHashMap<CrossingKeySignature, CrossingOutput>,
+    /// Per crossing slot registered output when eligible for sharing.
+    pub(super) by_crossing: FxHashMap<CrossingSlot, CrossingOutput>,
+}
+
+/// One queued crossing table awaiting single-call handover through `CrossFileSink::carry`.
+pub(crate) struct StagedCarry<T> {
+    /// Dense block number assigned for this file.
+    pub block: CarriedBlock,
+    /// Shared store table handle (cheap clone, zero cell copies).
+    pub table: T,
+    /// Retained columns for packing.
+    pub retained: Box<[ColumnNumber]>,
+}
+
+/// Accumulates distinct carried blocks for one visited file before calling `CrossFileSink::carry`.
+pub(crate) struct CarryBatch<S>
+where
+    S: Tables,
+{
+    /// Ordered blocks to stream to `CrossFileSink::carry`.
+    pub(super) staged: Vec<StagedCarry<S::Table>>,
+    /// Already-assigned block numbers for shared unrestricted [`CrossingOutput`]s.
+    pub(super) shared: FxHashMap<CrossingOutput, CarriedInput>,
+}
+
+impl<S> Default for CarryBatch<S>
+where
+    S: Tables,
+{
+    fn default() -> Self {
+        Self {
+            staged: Vec::new(),
+            shared: FxHashMap::default(),
+        }
+    }
 }

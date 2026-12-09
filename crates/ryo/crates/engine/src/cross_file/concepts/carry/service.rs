@@ -3,9 +3,9 @@
 
 use super::interface::CarryNumbers;
 use super::types::{
-    CanonicalMaps, CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FileHandoverState,
-    FinalizeState, FrontierRecord, Handover, HandoverState, IntakeState, SourceNumbers,
-    TransferVocabulary, WordSlot, WorkerTransfer,
+    CanonicalMaps, CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState,
+    FrontierRecord, Handover, IntakeState, SourceNumbers, TransferVocabulary, WordSlot,
+    WorkerTransfer,
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::joined::types::{
@@ -52,7 +52,7 @@ where
             let _prev = reserved_reasons.insert(vocab.language, ids);
         }
         let prefix_count = WordSlot(u64::from(words.count()));
-        Self::from(HandoverState {
+        Self {
             prefix: prefix.clone(),
             words,
             prefix_count,
@@ -63,7 +63,7 @@ where
             records: Vec::new(),
             finalized_suffix: Vec::new(),
             finalized: FinalizeState::Open,
-        })
+        }
     }
 
     /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
@@ -72,11 +72,11 @@ where
     /// refuses `carry` calls and commits nothing on drop.
     #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
     pub fn file(&mut self) -> FileHandover<'_, S> {
-        let intake = match self.as_ref().finalized {
+        let intake = match self.finalized {
             FinalizeState::Open => IntakeState::Open,
             FinalizeState::Finalized => IntakeState::Finalized,
         };
-        FileHandover::from(FileHandoverState {
+        FileHandover {
             handover: self,
             intake,
             file: None,
@@ -85,26 +85,25 @@ where
             frontiers: Vec::new(),
             notes: None,
             manifest: None,
-        })
+        }
     }
 
     /// Interns `path` in this worker's transfer world on first encounter and returns its ordinal.
     pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
         let owned = FilePath::from(path.as_ref().to_owned());
-        let state = self.as_mut();
-        if let Some(&existing) = state.path_ids.get(&owned) {
+        if let Some(&existing) = self.path_ids.get(&owned) {
             return Ok(existing);
         }
-        let id = checked_file_id(Count::from(state.paths.len()))?;
-        state.paths.push(owned.clone());
-        let _prev = state.path_ids.insert(owned, id);
+        let id = checked_file_id(Count::from(self.paths.len()))?;
+        self.paths.push(owned.clone());
+        let _prev = self.path_ids.insert(owned, id);
         Ok(id)
     }
 
     /// Returns the number of committed non-silent file records in this handover.
     #[cfg(test)]
     pub(crate) fn record_count(&self) -> Count {
-        Count::from(self.as_ref().records.len())
+        Count::from(self.records.len())
     }
 }
 
@@ -113,27 +112,25 @@ where
     S: Tables,
 {
     fn drop(&mut self) {
-        let state = self.as_mut();
-        if state.intake == IntakeState::Finalized {
+        if self.intake == IntakeState::Finalized {
             return;
         }
-        let has_data = !state.blocks.is_empty()
-            || !state.frontiers.is_empty()
-            || state.notes.is_some()
-            || state.manifest.is_some();
+        let has_data = !self.blocks.is_empty()
+            || !self.frontiers.is_empty()
+            || self.notes.is_some()
+            || self.manifest.is_some();
         if !has_data {
             return;
         }
-        let Some(file) = state.file else {
+        let Some(file) = self.file else {
             return;
         };
-        let owner = state.handover.as_mut();
-        owner.records.push(FileHandoverRecord {
+        self.handover.records.push(FileHandoverRecord {
             file,
-            blocks: std::mem::take(&mut state.blocks),
-            frontiers: std::mem::take(&mut state.frontiers),
-            notes: state.notes.take(),
-            manifest: state.manifest.take(),
+            blocks: std::mem::take(&mut self.blocks),
+            frontiers: std::mem::take(&mut self.frontiers),
+            notes: self.notes.take(),
+            manifest: self.manifest.take(),
         });
     }
 }
@@ -256,7 +253,6 @@ where
         let mut words = FxHashMap::default();
         let dst_reasons: &[TextId] = match source.language {
             FileLanguage::Claimed(lang) => handover
-                .as_ref()
                 .reserved_reasons
                 .get(&lang)
                 .map_or(&[][..], Vec::as_slice),
@@ -311,7 +307,7 @@ where
             u32::try_from(u64::from(word)).map_err(|_err| TableError::UnboundWord { word })?;
         let src_id = TextId::from(raw);
         if self.source.absent == AbsentWord::Known(src_id) {
-            return match self.handover.as_ref().absent {
+            return match self.handover.absent {
                 AbsentWord::Known(dst_absent) => {
                     Ok(CellWord::from(u64::from(u32::from(dst_absent))))
                 }
@@ -325,7 +321,7 @@ where
             return Err(TableError::UnboundWord { word });
         }
         let spelling = self.source.symbols.text(src_id);
-        let dst_id = self.handover.as_mut().words.intern(spelling);
+        let dst_id = self.handover.words.intern(spelling);
         let mapped = CellWord::from(u64::from(u32::from(dst_id)));
         let _prev = self.words.insert(src_id, mapped);
         Ok(mapped)
@@ -346,23 +342,22 @@ where
     where
         S::Table: 't,
     {
-        let state = self.as_mut();
-        if state.intake == IntakeState::Finalized {
+        if self.intake == IntakeState::Finalized {
             return Err(TableError::UnboundFile {
                 file: CellWord::from(u64::from(u32::from(file))),
             });
         }
-        state.file = Some(file);
+        self.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
-        let mut mapper = SourceNumbers::new(source, state.handover)?;
+        let mut mapper = SourceNumbers::new(source, self.handover)?;
         let mut transfer = WorkerTransfer::new(buffers, &mut mapper);
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,
             table: entry.table,
             retained: entry.retained,
         });
-        let blocks = &mut state.blocks;
-        let positions = &mut state.block_positions;
+        let blocks = &mut self.blocks;
+        let positions = &mut self.block_positions;
         transfer.carry(home, iter, |block, packed| {
             if let Some(&pos) = positions.get(&block) {
                 if let Some(slot) = blocks.get_mut(usize::from(pos)) {
@@ -383,11 +378,10 @@ where
         request: RequestPlace,
         part: CutFrontier<'_>,
     ) {
-        let state = self.as_mut();
-        if state.intake == IntakeState::Finalized {
+        if self.intake == IntakeState::Finalized {
             return;
         }
-        state.file = Some(file);
+        self.file = Some(file);
         let owned = match part {
             CutFrontier::Rows { inputs, partial } => OwnedCutFrontier::Rows {
                 inputs: Box::from(inputs),
@@ -399,7 +393,7 @@ where
             CutFrontier::SyntaxRejected => OwnedCutFrontier::SyntaxRejected,
             CutFrontier::Refused(refusal) => OwnedCutFrontier::Refused(refusal.clone()),
         };
-        state.frontiers.push(FrontierRecord {
+        self.frontiers.push(FrontierRecord {
             file,
             binding,
             request,
@@ -408,24 +402,22 @@ where
     }
 
     fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes) {
-        let state = self.as_mut();
-        if state.intake == IntakeState::Finalized {
+        if self.intake == IntakeState::Finalized {
             return;
         }
-        state.file = Some(file);
-        state.notes = Some(LanguageNotes {
+        self.file = Some(file);
+        self.notes = Some(LanguageNotes {
             language,
             bytes: notes,
         });
     }
 
     fn manifest(&mut self, file: FileId, text: ManifestText) {
-        let state = self.as_mut();
-        if state.intake == IntakeState::Finalized {
+        if self.intake == IntakeState::Finalized {
             return;
         }
-        state.file = Some(file);
-        state.manifest = Some(text);
+        self.file = Some(file);
+        self.manifest = Some(text);
     }
 }
 
@@ -434,7 +426,7 @@ fn seed_joined_words<S>(handed: &[Handover<S>]) -> Dictionary
 where
     S: Tables,
 {
-    match handed.first().map(AsRef::as_ref) {
+    match handed.first() {
         Some(first) => {
             let mut words = ryo_symbols::intern::service::seeded(&first.prefix);
             let frozen_count = u64::from(first.prefix.count());
@@ -462,11 +454,10 @@ where
     let mut distinct_words: Vec<&[u8]> = Vec::new();
     let mut distinct_paths: Vec<&str> = Vec::new();
     for handover in handed {
-        let state = handover.as_ref();
-        for word_bytes in &state.finalized_suffix {
+        for word_bytes in &handover.finalized_suffix {
             distinct_words.push(<&[u8]>::from(word_bytes.as_slice()));
         }
-        for path in &state.paths {
+        for path in &handover.paths {
             distinct_paths.push(path.as_ref());
         }
     }
@@ -485,15 +476,14 @@ where
     let mut file_maps = Vec::with_capacity(handed.len());
     let mut word_maps = Vec::with_capacity(handed.len());
     for handover in handed {
-        let state = handover.as_ref();
-        let prefix = state.prefix_count.0;
+        let prefix = handover.prefix_count.0;
         let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
-        let mut wmap = Vec::with_capacity(prefix_usize + state.finalized_suffix.len());
+        let mut wmap = Vec::with_capacity(prefix_usize + handover.finalized_suffix.len());
         for slot in 0_u64..prefix {
             let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
             wmap.push(Half::from(raw));
         }
-        for word_bytes in &state.finalized_suffix {
+        for word_bytes in &handover.finalized_suffix {
             let dst = joined
                 .words
                 .intern(TextBytes::from(<&[u8]>::from(word_bytes.as_slice())));
@@ -501,8 +491,8 @@ where
         }
         word_maps.push(wmap);
 
-        let mut fmap = Vec::with_capacity(state.paths.len());
-        for path in &state.paths {
+        let mut fmap = Vec::with_capacity(handover.paths.len());
+        for path in &handover.paths {
             let dst = joined.intern_path(SourcePath::from(path.as_ref()))?;
             fmap.push(Half::from(u32::from(dst)));
         }
@@ -514,25 +504,25 @@ where
     })
 }
 
-/// Extracts suffix word spellings past `state.prefix_count` and marks the handover finalized.
-fn freeze_suffix<S>(state: &mut HandoverState<S>)
+/// Extracts suffix word spellings past `handover.prefix_count` and marks the handover finalized.
+fn freeze_suffix<S>(handover: &mut Handover<S>)
 where
     S: Tables,
 {
-    let total_words = u64::from(state.words.count());
+    let total_words = u64::from(handover.words.count());
     let mut suffix = Vec::new();
-    if total_words > state.prefix_count.0 {
-        let count = usize::try_from(total_words - state.prefix_count.0).unwrap_or(0_usize);
+    if total_words > handover.prefix_count.0 {
+        let count = usize::try_from(total_words - handover.prefix_count.0).unwrap_or(0_usize);
         suffix.reserve(count);
-        for slot in state.prefix_count.0..total_words {
+        for slot in handover.prefix_count.0..total_words {
             if let Ok(raw) = u32::try_from(slot) {
-                let bytes: &[u8] = state.words.text(TextId::from(raw)).into();
+                let bytes: &[u8] = handover.words.text(TextId::from(raw)).into();
                 suffix.push(Bytes::from(bytes.to_vec()));
             }
         }
     }
-    state.finalized_suffix = suffix;
-    state.finalized = FinalizeState::Finalized;
+    handover.finalized_suffix = suffix;
+    handover.finalized = FinalizeState::Finalized;
 }
 
 /// Ensures `handover` has a finalized suffix even if a caller omitted an explicit `receive` call.
@@ -540,9 +530,8 @@ fn ensure_suffix<S>(handover: &mut Handover<S>)
 where
     S: Tables,
 {
-    let state = handover.as_mut();
-    if state.finalized == FinalizeState::Open {
-        freeze_suffix(state);
+    if handover.finalized == FinalizeState::Open {
+        freeze_suffix(handover);
     }
 }
 
@@ -563,8 +552,7 @@ where
         let w_slice = word_maps.get(worker_idx).map_or(&[][..], Vec::as_slice);
         let f_renum = FileRenumbering(f_slice);
         let w_renum = WordRenumbering(w_slice);
-        let state: HandoverState<S> = handover.into();
-        for rec in state.records {
+        for rec in handover.records {
             for entry in rec.blocks {
                 let renumbered = store.renumber(entry.packed, f_renum, w_renum);
                 let key = BlockKey {
@@ -615,9 +603,8 @@ where
         S: Tables,
     {
         let start = self.instruments.enter(CrossFilePoint::Receive.into());
-        let state = handover.as_mut();
-        freeze_suffix(state);
-        let blocks_in: u64 = state
+        freeze_suffix(handover);
+        let blocks_in: u64 = handover
             .records
             .iter()
             .map(|rec| u64::try_from(rec.blocks.len()).unwrap_or(u64::MAX))

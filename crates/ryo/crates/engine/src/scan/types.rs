@@ -21,9 +21,7 @@ use core::fmt;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_language::{
-    FileProject, LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath,
-};
+use ryo_language::{LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath};
 use ryo_operators::{HostedNumber, RuleOrdinal};
 use ryo_plan::{BindingSlice, GivenBase};
 use ryo_programs::{LinkedLanguage, Programs};
@@ -380,7 +378,7 @@ pub enum ManifestRole {
 }
 
 /// One file version and its per-file enabled rules handed to `Scan::scan`.
-pub struct ScanFile<'f, P> {
+pub struct ScanFile<'f, P, O> {
     /// Run-wide file identifier.
     pub file: FileId,
     /// Repository-relative path.
@@ -394,8 +392,7 @@ pub struct ScanFile<'f, P> {
     /// Whether the language was explicitly named or detected.
     pub naming: LanguageNaming,
     /// Read-only project observation view for this file.
-    // ignore: idiomatic.arch/no-dyn-trait - public ScanFile::observe field type mandated by engine/api.txt
-    pub observe: &'f dyn FileProject,
+    pub observe: &'f O,
     /// Project table providers indexed by `BindingLayout::Selected`.
     pub project_tables: &'f [P],
     /// Whether project notes and/or manifest text are requested for this file.
@@ -406,15 +403,15 @@ pub struct ScanFile<'f, P> {
     pub root: &'f RootPath,
 }
 
-impl<P> Clone for ScanFile<'_, P> {
+impl<P, O> Clone for ScanFile<'_, P, O> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P> Copy for ScanFile<'_, P> {}
+impl<P, O> Copy for ScanFile<'_, P, O> {}
 
-impl<P> fmt::Debug for ScanFile<'_, P> {
+impl<P, O> fmt::Debug for ScanFile<'_, P, O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanFile))
             .field(stringify!(file), &self.file)

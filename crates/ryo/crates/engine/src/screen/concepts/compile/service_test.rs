@@ -78,7 +78,7 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
 fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     let mut program = WitnessProgram::empty();
     if let Some(&rel) = CatalogService.all().first() {
-        program.as_mut().facts.push(WitnessFact {
+        program.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Fact,
             key_column: None,
@@ -87,7 +87,7 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
             exact: ExactEligibility::Ineligible,
         });
     }
-    let state = program.as_mut();
+    let state = &mut program;
     let fact_dom = DomainId(state.domains.len());
     state.domains.push(ScreenDomain::Fact {
         slot: FactSlot(0_usize),
@@ -111,23 +111,18 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     state.roots.push(both_need);
 
     program.arrange_by(default_family_cost);
-    let root_id = program
-        .as_ref()
-        .roots
-        .first()
-        .copied()
-        .unwrap_or(NeedId(0_usize));
+    let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     let ordered = matches!(
-        program.as_ref().needs.get(root_id.0),
+        program.needs.get(root_id.0),
         Some(ScreenNeed::Both { left, right })
             if matches!(
-                program.as_ref().needs.get(left.0),
+                program.needs.get(left.0),
                 Some(ScreenNeed::Some(dom))
-                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Kind(_)))
+                    if matches!(program.domains.get(dom.0), Some(ScreenDomain::Kind(_)))
             ) && matches!(
-                program.as_ref().needs.get(right.0),
+                program.needs.get(right.0),
                 Some(ScreenNeed::Some(dom))
-                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Fact { .. }))
+                    if matches!(program.domains.get(dom.0), Some(ScreenDomain::Fact { .. }))
             )
     );
     assert!(
@@ -135,7 +130,7 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
         "cheaper Kind check must be scheduled before Fact check"
     );
     assert!(
-        !program.as_ref().domains.contains(&ScreenDomain::HasParent),
+        !program.domains.contains(&ScreenDomain::HasParent),
         "unreachable domains must be compacted away"
     );
 }
@@ -143,7 +138,7 @@ fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
 #[test]
 fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
     let mut program = WitnessProgram::empty();
-    let state = program.as_mut();
+    let state = &mut program;
     let kind_a = DomainId(state.domains.len());
     state
         .domains
@@ -178,15 +173,10 @@ fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
     state.roots.push(triple);
 
     program.arrange_by(default_family_cost);
-    let root_id = program
-        .as_ref()
-        .roots
-        .first()
-        .copied()
-        .unwrap_or(NeedId(0_usize));
+    let root_id = program.roots.first().copied().unwrap_or(NeedId(0_usize));
     assert!(
         matches!(
-            program.as_ref().needs.get(root_id.0),
+            program.needs.get(root_id.0),
             Some(ScreenNeed::Terms {
                 kind: ConjunctionKind::All,
                 terms
@@ -195,7 +185,7 @@ fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
         "three-term single-use Both chain must fold into Need::Terms"
     );
     let has_lazy_edge =
-        program.as_ref().edges.iter().flatten().any(|edge| {
+        program.edges.iter().flatten().any(|edge| {
             edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Direct
         });
     assert!(
@@ -387,8 +377,12 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let target = CompileTarget {
         offers: FxHashMap::default(),
     };
-    let compiler =
-        WitnessCompiler::new(CompareService::new(Off), CatalogService, DescriptionService);
+    let compiler = WitnessCompiler::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
     let mut state = CompileState::with_scope(Count::from(1_usize));
     let input = CompileInput {
         loaded: &programs,
@@ -399,7 +393,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let w_reordered = compiler.compile_node(&mut state, input, n_reordered);
     assert!(
         matches!(
-            state.program.as_ref().domains.get(w_reordered.domain.0),
+            state.program.domains.get(w_reordered.domain.0),
             Some(ScreenDomain::Text(pat)) if pat.0.as_ref() == "target_fn"
         ),
         "B3: reordered output putting File at index 2 must still read input col 2 as source text"
@@ -407,7 +401,6 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     assert!(
         !state
             .program
-            .as_ref()
             .needs
             .iter()
             .any(|need| matches!(need, ScreenNeed::PathMatches { .. })),

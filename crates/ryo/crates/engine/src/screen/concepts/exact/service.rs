@@ -1,8 +1,7 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::types::{
-    ColumnProvenance, ExactColumn, ExactField, ExactRowState, LocationColumn, RowDerivation,
-    TreeDepth,
+    ColumnProvenance, ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
 use crate::screen::concepts::clauses::types::{
@@ -10,8 +9,8 @@ use crate::screen::concepts::clauses::types::{
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
 };
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactEligibility, FactSlot, NEED_EMPTY, RootCertificate, RootIndex,
-    TargetOffer, WitnessProgram,
+    DOMAIN_ANY, DomainId, ExactEligibility, ExactRowState, FactSlot, NEED_EMPTY, RootCertificate,
+    RootIndex, TargetOffer, WitnessProgram,
 };
 use crate::screen::types::{
     ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
@@ -19,8 +18,8 @@ use crate::screen::types::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{SourceWords, WordForm};
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCall, PlanNodeId,
-    PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
+    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCatalog, OperatorName,
+    PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
@@ -34,21 +33,33 @@ use std::sync::{Arc, PoisonError};
 /// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_TEXT_COLUMN: u32 = 2_u32;
 
-/// Sub-service owning the injected `Catalog` collaborator for provenance and relation queries.
-#[derive(Debug)]
-pub(crate) struct ExactAnalyzer<Cat> {
-    /// Injected catalog lookup collaborator.
-    catalog: Cat,
+/// Whether a step preserves exact row identity for certificate propagation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdentityPreservation {
+    /// Preserves exact row identity.
+    Preserving,
+    /// May alter, drop, or combine rows.
+    NonPreserving,
 }
 
-impl<Cat> ExactAnalyzer<Cat>
+/// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
+#[derive(Debug)]
+pub(crate) struct ExactAnalyzer<Cat, Op> {
+    /// Injected catalog lookup collaborator.
+    catalog: Cat,
+    /// Injected operator catalog resolving operator names.
+    operators: Op,
+}
+
+impl<Cat, Op> ExactAnalyzer<Cat, Op>
 where
     Cat: Catalog,
+    Op: OperatorCatalog,
 {
-    /// Constructs an exact analyzer owning its `Catalog` collaborator.
+    /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
     #[must_use = "Store ExactAnalyzer inside WitnessCompiler to query catalog provenance."]
-    pub(crate) const fn new(catalog: Cat) -> Self {
-        Self { catalog }
+    pub(crate) const fn new(catalog: Cat, operators: Op) -> Self {
+        Self { catalog, operators }
     }
 
     /// Reports whether `relation` covers the file's own syntax tree under `expands`.
@@ -92,7 +103,10 @@ where
                     .columns(relation)
                     .iter()
                     .position(|&candidate| candidate == col)?;
-                u32::try_from(pos).ok().map(ColumnNumber::from)
+                match u32::try_from(pos) {
+                    Ok(val) => Some(ColumnNumber::from(val)),
+                    Err(_) => None,
+                }
             }
             FactForm::Filled {
                 key: FilledKey::Whole,
@@ -110,7 +124,9 @@ where
         source: &BoundSource,
         column: ColumnNumber,
     ) -> Option<CellKind> {
-        let idx = usize::try_from(u32::from(column)).ok()?;
+        let Ok(idx) = usize::try_from(u32::from(column)) else {
+            return None;
+        };
         match source {
             BoundSource::Node(upstream) => {
                 let cols = ryo_table::table::service::columns(
@@ -125,7 +141,9 @@ where
                 relation, columns, ..
             } => {
                 let phys = physical_column(columns, column)?;
-                let phys_idx = usize::try_from(u32::from(phys)).ok()?;
+                let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
+                    return None;
+                };
                 self.catalog.kinds(*relation).get(phys_idx).copied()
             }
             BoundSource::Other => None,
@@ -211,7 +229,6 @@ where
     ) -> CachedRequirementLookup {
         let slot = {
             let mut guard = cache
-                .as_ref()
                 .programs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -374,10 +391,11 @@ where
             let mut alts = BTreeSet::new();
             let mut all_plain = true;
             for &word_id in &test.literals {
-                let bytes: &[u8] = symbols.text(word_id).into();
+                let text = symbols.text(word_id);
+                let bytes: &[u8] = text.into();
                 if let Ok(spelling) = core::str::from_utf8(bytes)
                     && !spelling.is_empty()
-                    && is_wildcard_free(bytes)
+                    && is_wildcard_free(text) == ryo_tree::Presence::Present
                 {
                     let _inserted = alts.insert(ClauseSpelling(Box::from(spelling)));
                 } else {
@@ -424,6 +442,106 @@ where
             insertions: Count::from(insertions),
         }
     }
+    /// Classifies whether `node` is a single-input identity-preserving step allowed to propagate exact rows.
+    fn identity_preservation(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+    ) -> IdentityPreservation {
+        let call = ryo_operators::prepare::service::call(plan, node);
+        match self.operators.name(call) {
+            OperatorName::Project | OperatorName::Order | OperatorName::Extend => {
+                IdentityPreservation::Preserving
+            }
+            OperatorName::Antijoin
+            | OperatorName::AsOf
+            | OperatorName::Axis
+            | OperatorName::Base
+            | OperatorName::Capture
+            | OperatorName::Closure
+            | OperatorName::Cycles
+            | OperatorName::Difference
+            | OperatorName::FitsRendered
+            | OperatorName::Follow
+            | OperatorName::GroupCount
+            | OperatorName::GroupDigest
+            | OperatorName::GroupMax
+            | OperatorName::GroupMin
+            | OperatorName::GroupOrdinal
+            | OperatorName::Intersection
+            | OperatorName::Join
+            | OperatorName::OrderedDfs
+            | OperatorName::OrderedMatch
+            | OperatorName::Prefixes
+            | OperatorName::Rank
+            | OperatorName::RenderSyntax
+            | OperatorName::Replace
+            | OperatorName::Rows
+            | OperatorName::Select
+            | OperatorName::SourceMatches
+            | OperatorName::SpanBetween
+            | OperatorName::SpanBounds
+            | OperatorName::SubtreeClass
+            | OperatorName::Union
+            | OperatorName::Words
+            | OperatorName::Worklist => IdentityPreservation::NonPreserving,
+        }
+    }
+
+    /// Propagates exact row provenance across one identity-preserving prepared step.
+    #[must_use = "Store the propagated exact row when the step preserves exact node identity."]
+    pub(crate) fn propagate_exact_row(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        node_domain: DomainId,
+        input_rows: &[Option<ExactRowState>],
+    ) -> Option<ExactRowState> {
+        if self.identity_preservation(plan, node) != IdentityPreservation::Preserving
+            || input_rows.len() != 1_usize
+            || ryo_operators::prepare::service::sources(plan, node).len() != 1_usize
+        {
+            return None;
+        }
+        let summary = ryo_operators::prepare::service::summary(plan, node);
+        if !matches!(summary.fails, RowFailure::Never) || !summary.tests.is_empty() {
+            return None;
+        }
+        let single_input = match &summary.gate {
+            Gate::AllOf(inputs) if inputs.0.len() == 1_usize => inputs.0.first().copied(),
+            Gate::AllOf(_) | Gate::AnyOf(_) | Gate::Always => None,
+        }?;
+        let parent_row = input_rows.get(usize::from(single_input))?.as_ref()?;
+        let shape_cols =
+            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
+        let mut cols = Vec::with_capacity(shape_cols.len());
+        let mut derivation = RowDerivation::Pure;
+        for col_idx in 0_usize..shape_cols.len() {
+            let origin = summary.columns.get(col_idx)?;
+            let exact_col = match *origin {
+                ColumnOrigin::Input { input, column } if input == single_input => {
+                    let Ok(idx) = usize::try_from(u32::from(column)) else {
+                        return None;
+                    };
+                    *parent_row.columns.get(idx)?
+                }
+                ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
+                    depth: TreeDepth(0_u8),
+                    field: ExactField::Other,
+                },
+            };
+            if exact_col.field == ExactField::Other {
+                derivation = RowDerivation::HasDerived;
+            }
+            cols.push(exact_col);
+        }
+        Some(ExactRowState {
+            nodes: node_domain,
+            guard: parent_row.guard,
+            columns: cols.into_boxed_slice(),
+            derivation,
+        })
+    }
 }
 
 /// Maps a projected tree column ordinal to its physical native column ordinal.
@@ -435,7 +553,9 @@ pub(crate) fn physical_column(
     if columns.is_empty() {
         return Some(column);
     }
-    let idx = usize::try_from(u32::from(column)).ok()?;
+    let Ok(idx) = usize::try_from(u32::from(column)) else {
+        return None;
+    };
     columns.get(idx).copied()
 }
 
@@ -495,7 +615,6 @@ pub(crate) fn base_exact_row(
         }
         BoundSource::Catalog { relation, .. } => {
             let fact = program
-                .as_ref()
                 .facts
                 .iter()
                 .find(|entry| entry.relation == *relation)?;
@@ -524,97 +643,6 @@ pub(crate) fn base_exact_row(
         }
         BoundSource::Node(_) | BoundSource::Other => None,
     }
-}
-
-/// Returns true only for single-input identity-preserving steps allowed to propagate exact rows.
-fn is_identity_preserving_step(plan: &PreparedProgram, node: PlanNodeId) -> bool {
-    let call = ryo_operators::prepare::service::call(plan, node);
-    match call {
-        OperatorCall::Project(_) | OperatorCall::Order(_) | OperatorCall::Extend(_) => true,
-        OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Intersection(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Select(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::Worklist(_) => false,
-    }
-}
-
-/// Propagates exact row provenance across one identity-preserving prepared step.
-#[must_use = "Store the propagated exact row when the step preserves exact node identity."]
-pub(crate) fn propagate_exact_row(
-    plan: &PreparedProgram,
-    node: PlanNodeId,
-    node_domain: DomainId,
-    input_rows: &[Option<ExactRowState>],
-) -> Option<ExactRowState> {
-    if !is_identity_preserving_step(plan, node)
-        || input_rows.len() != 1_usize
-        || ryo_operators::prepare::service::sources(plan, node).len() != 1_usize
-    {
-        return None;
-    }
-    let summary = ryo_operators::prepare::service::summary(plan, node);
-    if !matches!(summary.fails, RowFailure::Never) || !summary.tests.is_empty() {
-        return None;
-    }
-    let single_input = match &summary.gate {
-        Gate::AllOf(inputs) if inputs.0.len() == 1_usize => inputs.0.first().copied(),
-        Gate::AllOf(_) | Gate::AnyOf(_) | Gate::Always => None,
-    }?;
-    let parent_row = input_rows.get(usize::from(single_input))?.as_ref()?;
-    let shape_cols =
-        ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
-    let mut cols = Vec::with_capacity(shape_cols.len());
-    let mut derivation = RowDerivation::Pure;
-    for col_idx in 0_usize..shape_cols.len() {
-        let origin = summary.columns.get(col_idx)?;
-        let exact_col = match *origin {
-            ColumnOrigin::Input { input, column } if input == single_input => {
-                let idx = usize::try_from(u32::from(column)).ok()?;
-                *parent_row.columns.get(idx)?
-            }
-            ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
-                depth: TreeDepth(0_u8),
-                field: ExactField::Other,
-            },
-        };
-        if exact_col.field == ExactField::Other {
-            derivation = RowDerivation::HasDerived;
-        }
-        cols.push(exact_col);
-    }
-    Some(ExactRowState {
-        nodes: node_domain,
-        guard: parent_row.guard,
-        columns: cols.into_boxed_slice(),
-        derivation,
-    })
 }
 
 /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.

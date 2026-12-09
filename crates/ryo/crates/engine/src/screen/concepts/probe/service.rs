@@ -11,7 +11,9 @@ use crate::screen::concepts::evaluate::types::{
 use crate::screen::concepts::patterns::service::{match_bytes_direct, test_pattern};
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::interface::ScreenFile;
-use crate::screen::types::{Facts, RowsKnown, ScreenWord, WordMatch, WordScan};
+use crate::screen::types::{
+    Facts, PositionWords, ProjectionCoverage, RowsKnown, ScreenWord, WordMatch, WordScan,
+};
 use rustc_hash::FxHashMap;
 use ryo_symbols::TextId;
 use ryo_table::{
@@ -40,7 +42,7 @@ pub(crate) fn match_word_cached<F>(
 where
     F: ScreenFile,
 {
-    let state = program.as_ref();
+    let state = program;
     let Some(pattern) = state.patterns.get(pattern_slot.0) else {
         return PatternMatch::Unknown;
     };
@@ -90,7 +92,7 @@ where
     {
         return cached;
     }
-    let Some(fact) = program.as_ref().facts.get(slot.0) else {
+    let Some(fact) = program.facts.get(slot.0) else {
         return FactSlotStatus::Unknown;
     };
     let status = if file.read_in_part().contains(&fact.relation) {
@@ -114,21 +116,28 @@ where
     status
 }
 
+/// Resolved complete fact relation and its key column ordinal.
+struct FactKeyColumn {
+    /// Catalog relation backing the fact slot.
+    relation: ryo_relations::Relation,
+    /// Key column ordinal carrying tree node positions.
+    key_col: ColumnNumber,
+}
+
 /// Resolves `(relation, key_column)` for a complete fact slot, returning `None` if unreadable/partial.
-fn fact_relation_key<F>(
-    program: &WitnessProgram,
-    slot: FactSlot,
-    file: &F,
-) -> Option<(ryo_relations::Relation, ColumnNumber)>
+fn fact_relation_key<F>(program: &WitnessProgram, slot: FactSlot, file: &F) -> Option<FactKeyColumn>
 where
     F: ScreenFile,
 {
-    let fact = program.as_ref().facts.get(slot.0)?;
+    let fact = program.facts.get(slot.0)?;
     let key_col = fact.key_column?;
     if file.read_in_part().contains(&fact.relation) {
         return None;
     }
-    Some((fact.relation, key_col))
+    Some(FactKeyColumn {
+        relation: fact.relation,
+        key_col,
+    })
 }
 
 /// Builds or reuses the per-file lazy value-to-position index for `(slot, column)` in place.
@@ -142,7 +151,7 @@ fn fact_filtered_nodes<F>(
 where
     F: ScreenFile,
 {
-    let Some((relation, key_col)) = fact_relation_key(program, slot, file) else {
+    let Some(FactKeyColumn { relation, key_col }) = fact_relation_key(program, slot, file) else {
         return DomainMemoAnswer::Unconstrained;
     };
     let cache_key = FactColumnKey {
@@ -199,11 +208,10 @@ fn fact_matching_nodes<F>(
 where
     F: ScreenFile,
 {
-    let Some((relation, key_col)) = fact_relation_key(program, slot, file) else {
+    let Some(FactKeyColumn { relation, key_col }) = fact_relation_key(program, slot, file) else {
         return DomainMemoAnswer::Unconstrained;
     };
     if program
-        .as_ref()
         .patterns
         .get(pattern.0)
         .is_none_or(|pat| matches!(pat.outcome, CompiledOutcome::Refused))
@@ -263,7 +271,8 @@ where
             filter: Some(col_filter),
         } => fact_filtered_nodes(program, *slot, col_filter, file, eval),
         ScreenDomain::Fact { slot, filter: None } => {
-            let Some((relation, key_col)) = fact_relation_key(program, *slot, file) else {
+            let Some(FactKeyColumn { relation, key_col }) = fact_relation_key(program, *slot, file)
+            else {
                 return DomainMemoAnswer::Unconstrained;
             };
             let Facts::Rows(reader) = file.facts(relation) else {
@@ -318,7 +327,7 @@ pub(crate) fn eval_fact_column_need<F>(
 where
     F: ScreenFile,
 {
-    let Some(fact) = program.as_ref().facts.get(slot.0) else {
+    let Some(fact) = program.facts.get(slot.0) else {
         return NeedMemoAnswer::MayHold;
     };
     if file.read_in_part().contains(&fact.relation) {
@@ -368,6 +377,74 @@ where
             }
         },
     }
+}
+
+/// Evaluates `ScreenDomain::TextMatching` over projected words under complete coverage.
+#[must_use = "Inspect DomainMemoAnswer for text pattern matching positions."]
+pub(crate) fn eval_text_matching_domain<F>(
+    program: &WitnessProgram,
+    pattern: PatternSlot,
+    polarity: Polarity,
+    file: &F,
+    eval: &mut WitnessEvalState,
+) -> DomainMemoAnswer
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return DomainMemoAnswer::Unconstrained;
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    let mut mask = WitnessBitMask::default();
+    for (idx, &word) in words.iter().enumerate() {
+        match match_word_cached(program, pattern, word, polarity, file, eval) {
+            PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
+            PatternMatch::Misses => {}
+            PatternMatch::Matches => {
+                if let Ok(pos_u32) = u32::try_from(idx) {
+                    mask.insert_position(Position::from(pos_u32));
+                }
+            }
+        }
+    }
+    DomainMemoAnswer::exact(mask)
+}
+
+/// Evaluates `ScreenNeed::SyntaxMatches` using the lazy distinct-word scanner and tagged cache.
+#[must_use = "Inspect NeedMemoAnswer to decide whether any syntax word matches."]
+pub(crate) fn eval_syntax_matches<F>(
+    program: &WitnessProgram,
+    pattern: PatternSlot,
+    polarity: Polarity,
+    file: &F,
+    eval: &mut WitnessEvalState,
+) -> NeedMemoAnswer
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return NeedMemoAnswer::MayHold;
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return NeedMemoAnswer::MayHold;
+    };
+    let existing_len = eval.distinct_words.unique.len();
+    for idx in 0_usize..existing_len {
+        let Some(&word) = eval.distinct_words.unique.get(idx) else {
+            break;
+        };
+        if match_word_cached(program, pattern, word, polarity, file, eval) != PatternMatch::Misses {
+            return NeedMemoAnswer::MayHold;
+        }
+    }
+    while let Some(word) = eval.distinct_words.next_distinct(words) {
+        if match_word_cached(program, pattern, word, polarity, file, eval) != PatternMatch::Misses {
+            return NeedMemoAnswer::MayHold;
+        }
+    }
+    NeedMemoAnswer::Empty
 }
 
 /// Iterates every set [`Position`] in `mask` and invokes `visit`.

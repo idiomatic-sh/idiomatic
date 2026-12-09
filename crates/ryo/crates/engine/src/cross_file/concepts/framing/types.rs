@@ -80,12 +80,12 @@ pub(crate) struct WorkPlan {
 }
 
 /// Shared immutable run data borrowed by every interleaved shard during `CrossFileSpread::spread`.
-pub(crate) struct ShardData<'r, S, H>
+pub(crate) struct ShardData<'r, S, H, O>
 where
     S: Tables,
 {
     /// Original cross-file run with requests and canonical bindings.
-    pub run: &'r CrossFileRun<'r, H>,
+    pub run: &'r CrossFileRun<'r, H, O>,
     /// Coordinator-joined handovers (interior-mutable for immediate last-reader release across shards).
     pub joined: &'r JoinedHandovers<S>,
     /// Shared frozen dictionary snapshot of `joined.words`.
@@ -155,7 +155,7 @@ where
 }
 
 /// Pure request inputs for framing one ready cross-file entry before operator execution.
-pub(crate) struct FrameEntryInput<'a, S, H>
+pub(crate) struct FrameEntryInput<'a, S, H, O>
 where
     S: Tables,
 {
@@ -164,7 +164,7 @@ where
     /// Work entry being framed.
     pub entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
-    pub req: &'a CrossFileRequest<'a, H>,
+    pub req: &'a CrossFileRequest<'a, H, O>,
     /// Canonical binding descriptor.
     pub binding: &'a ScanBinding,
     /// Rule cut classification.

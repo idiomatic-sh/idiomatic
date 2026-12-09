@@ -3,7 +3,7 @@
 use super::interface::Price;
 use super::types::{FamilyMask, TestPrice, WitnessFamily};
 use crate::screen::concepts::compile::types::{
-    DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram, WitnessProgramState,
+    DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::types::ScreenPoint;
 use instrumentation::Instruments;
@@ -127,7 +127,7 @@ pub(crate) fn need_family(
 /// Recursive cost-ordering pass swapping expensive operands behind cheaper ones.
 struct CostScheduler<'a, F> {
     /// Program state being ordered in place.
-    state: &'a mut WitnessProgramState,
+    state: &'a mut WitnessProgram,
     /// Pricing callback supplied by `Price`.
     price: F,
     /// Memoized prices per domain index.
@@ -254,7 +254,7 @@ where
 /// Visits exact outputs first, then positive roots, ordering tests and returning per-need costs.
 #[must_use = "Pass the returned per-need cost table into compaction and associative grouping."]
 pub(crate) fn schedule_program(
-    state: &mut WitnessProgramState,
+    state: &mut WitnessProgram,
     price: impl Fn(WitnessFamily) -> Count,
 ) -> Vec<Count> {
     let domain_len = state.domains.len();

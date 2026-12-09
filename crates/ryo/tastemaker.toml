@@ -1098,11 +1098,14 @@ native-suite-modules = [
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"project/contracts_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"rows/contracts_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"walk/contracts_suite.rs"' },
+  { file = "crates/engine/src/scan/service_test.rs", arguments = '"../../tests/support/tables/fake.rs"' },
+  { file = "crates/engine/benches/performance.rs", arguments = '"../tests/support/tables/fake.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"support/programs/builder.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"support/project/fake.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"support/scan/builder.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"support/screen/fake.rs"' },
+  { file = "crates/engine/tests/allocations.rs", arguments = '"support/tables/fake.rs"' },
   { file = "crates/engine/tests/allocations.rs", arguments = '"support/walk/fake.rs"' },
   { file = "crates/engine/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
   { file = "crates/engine/tests/contracts.rs", arguments = '"support/cross_file/fake.rs"' },
@@ -1113,6 +1116,8 @@ native-suite-modules = [
   { file = "crates/engine/tests/contracts.rs", arguments = '"support/scan/builder.rs"' },
   { file = "crates/engine/tests/contracts.rs", arguments = '"support/scan_harness/builder.rs"' },
   { file = "crates/engine/tests/contracts.rs", arguments = '"support/screen/fake.rs"' },
+  { file = "crates/engine/tests/contracts.rs", arguments = '"support/tables/fake.rs"' },
+  { file = "crates/engine/tests/contracts.rs", arguments = '"support/tables/recorder.rs"' },
   { file = "crates/engine/tests/contracts.rs", arguments = '"support/walk/fake.rs"' },
   { file = "crates/engine/tests/suites/allocations.rs", arguments = '"cross_file/allocations_suite.rs"' },
   { file = "crates/engine/tests/suites/allocations.rs", arguments = '"scan/allocations_suite.rs"' },
@@ -1185,6 +1190,11 @@ test-contracts = [
   { path = "ryo_table::Position" },
   { path = "ryo_table::Count" },
   { path = "ryo_table::IndexBuilder" },
+  { path = "ryo_table::ColumnIndex" },
+  { path = "ryo_table::IndexSpare" },
+  { path = "ryo_table::row_lookup::service" },
+  { path = "ryo_plan::lower::service::LowerParts" },
+  { path = "ryo_language::SymbolTableService" },
   { path = "ryo_table::NO_SPAN" },
   { path = "ryo_replay::OracleChecks" },
   { path = "instrumentation::Off" },
@@ -1833,7 +1843,7 @@ rule = "idiomatic.arch/no-cell-copies"
 include = ["crates/**/src/**/*.rs", "crates/**/tests/**/*.rs", "crates/**/benches/**/*.rs"]
 exclude = ["crates/kernel/table/interface/**", "crates/kernel/table/adapters/store/**"]
 [rules.params]
-test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface"]
+test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/engine", "crates/engine"]
 cell-types = [
   "CellWord",
   "*::CellWord",

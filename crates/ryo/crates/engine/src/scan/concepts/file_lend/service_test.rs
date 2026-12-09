@@ -1,11 +1,11 @@
 //! Unit tests for `FileLendService::visit_with_reader` and `effective_notes`.
 
 use super::service::{FileLendService, effective_notes};
-use super::types::{WorkerFile, WorkerFileParts};
+use super::types::WorkerFile;
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
-    ProjectFileRead, SinkEvent, WitnessAvailability,
+    FileTablesRequest, ProjectFileRead, SinkEvent, WitnessAvailability,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::service::FileVisitService;
@@ -13,7 +13,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ScanError};
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile, ScanInputs, ScanLoad,
@@ -23,13 +23,13 @@ use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;
 use ryo_language::{
-    Bytes, FilePath, FileProject, FileRelation, LanguageNaming, NoteRequest, NumberedConsumer,
+    FilePath, FileProject, FileRelation, LanguageNaming, NoteRequest, NumberedConsumer,
     ObservedEntries, ObservedEntryState, ProjectSearchScope, RelationNeeds, RootPath, SourcePath,
-    Symbols, TypedReader, WalkError, WalkRequest,
+    SymbolTableService, Symbols, TypedReader, WalkError, WalkRequest,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run,
+    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
+    PreparedProgram, Resources, RuleOrdinal, Run,
 };
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
@@ -42,7 +42,7 @@ use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct EmptyHost;
 impl HostTables for EmptyHost {
@@ -82,18 +82,12 @@ impl ProjectTables for StubProject {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _file: FileId,
-        _path: SourcePath<'_>,
-        _observe: &dyn FileProject,
-        _notes: &Bytes,
-        _language: FileLanguage,
-        _wanted: &[Relation],
-        _words: &mut Dictionary,
-        _sinks: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         Ok(ProjectFileRead::default())
@@ -193,6 +187,7 @@ impl Screen for StubScreen {
 struct StubPassEnv;
 impl ScreeningPassEnv for StubPassEnv {
     type Screen = StubScreen;
+    type Symbols = SymbolTableService;
     type Instruments = Off;
 }
 
@@ -258,7 +253,7 @@ fn make_scan_file<'a>(
     observe: &'a StubObserve,
     projects: &'a [StubProject],
     root: &'a RootPath,
-) -> ScanFile<'a, StubProject> {
+) -> ScanFile<'a, StubProject, StubObserve> {
     ScanFile {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -304,7 +299,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     let hosts: [EmptyHost; 0] = [];
     let paths = [SourcePath::from("a.src")];
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         StubBind,
         StubScreen,
         LocateService::new(Off),
@@ -342,29 +337,35 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     let file = make_scan_file(&enabled, &observe, &projects, &root);
     assert_eq!(effective_notes(&file, &bindings), NoteRequest::Wanted);
 
-    let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, Off);
-    let lend_svc = FileLendService::new(pass, StubRunner, Off);
+    let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
+    let lend_svc = FileLendService::new(
+        pass,
+        StubRunner,
+        OperatorCatalogService::new(Off),
+        SymbolTableService,
+        Off,
+    );
     let mut findings = FileAnswers::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
 
-    let wf_none = WorkerFile::from_parts(WorkerFileParts {
+    let wf_none = WorkerFile {
         file,
         demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,
-    });
+    };
     let mut silent = FailingReader { walk_err: None };
     let silent_res = lend_svc.visit_with_reader(wf_none, &mut silent);
     assert!(matches!(silent_res.status, Err(ScanError::NotDelivered)));
 
-    let wf_err = WorkerFile::from_parts(WorkerFileParts {
+    let wf_err = WorkerFile {
         file,
         demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,
-    });
+    };
     let mut broken = FailingReader {
         walk_err: Some(WalkError::Unsupported),
     };

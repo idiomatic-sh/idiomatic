@@ -1,16 +1,17 @@
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 
+use super::types::{DispatchedRules, EvalFileView};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::service::{BatchPopulation, CarryBatch};
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedBlock, CarrySource, CutFrontier, SinkEvent,
+    BatchPopulation, CarriedBlock, CarryBatch, CarrySource, CutFrontier, FileTablesRequest,
+    SinkCallback, SinkEvent,
 };
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::LazyFillState;
-use crate::scan::concepts::file_lend::types::SinkCallback;
-use crate::scan::concepts::file_relations::service::{NamedReadBuffers, read_named_tables};
+use crate::scan::concepts::file_relations::service::read_named_tables;
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, NamedReadContext, NamedReadResult,
+    CatalogSnapshot, ExtentBounds, NamedEntry, NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, ScanScratch, ScanScratchCore,
@@ -32,14 +33,13 @@ use crate::scan::types::{
     ScanFile, ScanPoint,
 };
 use crate::screen::types::Verdict;
-use core::marker::PhantomData;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    ByteSlice, Bytes, FactSource, FieldRequest, ManifestText, NoteRequest, SyntaxCompleteness,
+    ByteSlice, Bytes, FieldRequest, FileProject, ManifestText, NoteRequest, SyntaxCompleteness,
     WalkRequest,
 };
-use ryo_operators::{FileBuffers, Run};
+use ryo_operators::{FileBuffers, OperatorCatalog, Run};
 use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
 use ryo_table::{Count, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
@@ -69,15 +69,15 @@ where
 
 /// Releases already-populated project tables back to their owning group buffers.
 fn release_populated_tables<S, L, H>(
-    tables: BTreeMap<GroupLayoutKey, BTreeMap<String, S::Table>>,
+    tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
 ) where
     S: Tables,
 {
-    for (table_key, rel_map) in tables {
+    for (table_key, rel_entries) in tables {
         if let Some(worker_group) = core.groups.get_mut(&table_key.group) {
-            for (_, table) in rel_map {
-                ryo_operators::run::service::release(&mut worker_group.buffers, table);
+            for entry in rel_entries {
+                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
             }
         }
     }
@@ -92,8 +92,8 @@ fn release_named_tables<S, L, H>(
 {
     for (key, named_res) in group_named {
         if let Some(worker_group) = core.groups.get_mut(&key) {
-            for (_, table) in named_res.tables {
-                ryo_operators::run::service::release(&mut worker_group.buffers, table);
+            for entry in named_res.tables {
+                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
             }
         }
     }
@@ -105,30 +105,35 @@ fn finish_layout_fillers<S>(
     wanted: Vec<Relation>,
     fillers: Vec<S::Filler>,
     buffers: &mut FileBuffers<S>,
-) -> Result<BTreeMap<String, S::Table>, FileRefusal>
+) -> Result<Vec<NamedEntry<S::Table>>, FileRefusal>
 where
     S: Tables,
 {
-    let mut tables_map: BTreeMap<String, S::Table> = BTreeMap::new();
+    let mut tables_list: Vec<NamedEntry<S::Table>> = Vec::with_capacity(wanted.len());
     for (rel, filler) in wanted.into_iter().zip(fillers) {
-        let rel_str = catalog.name(rel).to_owned();
+        let rel_name = catalog
+            .name(rel)
+            .unwrap_or_else(|| RelationName::from(String::new()));
         match ryo_operators::run::service::filled(buffers, filler) {
             Ok(validated) => {
                 let table = ryo_operators::run::service::bound(buffers, &validated);
-                let _old_rel = tables_map.insert(rel_str, table);
+                tables_list.push(NamedEntry {
+                    relation: rel_name,
+                    value: table,
+                });
             }
             Err(error) => {
-                for (_, table) in tables_map {
-                    ryo_operators::run::service::release(buffers, table);
+                for entry in tables_list {
+                    ryo_operators::run::service::release(buffers, entry.value);
                 }
                 return Err(FileRefusal::Fill {
-                    relation: RelationName::from(rel_str),
+                    relation: rel_name,
                     error,
                 });
             }
         }
     }
-    Ok(tables_map)
+    Ok(tables_list)
 }
 
 /// Populates each live `(group, layout)` pair once per file visit, propagating any `TableError`.
@@ -136,8 +141,8 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when a layout read or table validation fails (which aborts the file).
-pub(crate) fn populate_project_layouts<S, L, H, P>(
-    file: &ScanFile<'_, P>,
+pub(crate) fn populate_project_layouts<S, L, H, P, O>(
+    file: &ScanFile<'_, P, O>,
     verdicts: &[Verdict],
     initial_refusals: &FxHashMap<Count, FileRefusal>,
     notes: &Bytes,
@@ -146,8 +151,9 @@ pub(crate) fn populate_project_layouts<S, L, H, P>(
 where
     S: Tables,
     P: ProjectTables,
+    O: FileProject,
 {
-    let mut tables: BTreeMap<GroupLayoutKey, BTreeMap<String, S::Table>> = BTreeMap::new();
+    let mut tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>> = BTreeMap::new();
     let mut partials: FxHashMap<GroupLayoutKey, Vec<PartialRead>> = FxHashMap::default();
     let mut visit_projects = 0_usize;
 
@@ -200,16 +206,16 @@ where
                 &prepared,
             ));
         }
-        let read_res = match project_tables.file_tables(
-            file.file,
-            file.path,
-            file.observe,
+        let read_res = match project_tables.file_tables(FileTablesRequest {
+            file: file.file,
+            path: file.path,
+            observe: file.observe,
             notes,
-            file.language,
-            &wanted,
-            &mut worker_group.dictionary,
-            &mut fillers,
-        ) {
+            language: file.language,
+            wanted: &wanted,
+            words: &mut worker_group.dictionary,
+            fills: &mut fillers,
+        }) {
             Ok(res) => res,
             Err(err) => {
                 release_populated_tables(tables, core);
@@ -362,21 +368,21 @@ pub(crate) fn apply_scoped_lazy_failures<S, H>(
 }
 
 /// Forwards requested per-file project notes and manifest text through `sink`.
-fn emit_requested_notes<S, P, F>(
-    file: &ScanFile<'_, P>,
+fn emit_requested_notes<S, P, O, F>(
+    file: &ScanFile<'_, P, O>,
     source_bytes: FileBytes<'_>,
     lent: Option<&LentFile<'_, F>>,
     sink: SinkCallback<'_, S>,
 ) where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     let ProjectNotes::Wanted { manifest } = file.project else {
         return;
     };
     if let FileLanguage::Claimed(lang_num) = file.language {
         let notes = match lent {
-            Some(lent_file) => lent_file.file.notes.clone(),
+            Some(lent_file) => lent_file.notes.clone(),
             None => Bytes::default(),
         };
         let _res = sink(SinkEvent::Notes {
@@ -398,8 +404,8 @@ fn emit_requested_notes<S, P, F>(
 }
 
 /// Reads all surviving language-declared named tables for every active group matching `file.language`.
-fn read_group_named_tables<S, L, H, P, F>(
-    file: &ScanFile<'_, P>,
+fn read_group_named_tables<S, L, H, P, O, F>(
+    file: &ScanFile<'_, P, O>,
     demand: &FileDemand,
     source_bytes: FileBytes<'_>,
     language_name: &LanguageName,
@@ -408,7 +414,8 @@ fn read_group_named_tables<S, L, H, P, F>(
 ) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    O: FileProject,
+    F: FactAccess,
 {
     let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
     let Some(lent_file) = lent else {
@@ -420,7 +427,7 @@ where
     let raw_bytes: &[u8] = source_bytes.into();
     let bounds = ExtentBounds {
         home: file.file,
-        elements: Count::from(usize::from(lent_file.file.tree.element_count())),
+        elements: Count::from(usize::from(lent_file.tree.element_count())),
         bytes: Count::from(raw_bytes.len()),
     };
     let walk = WalkRequest {
@@ -438,7 +445,7 @@ where
     let named_ctx = NamedReadContext {
         language: language_name,
         schemas: &demand.named,
-        tree: lent_file.file.tree,
+        tree: lent_file.tree,
         walk,
         observe: file.observe,
         bounds,
@@ -446,14 +453,14 @@ where
     for (&key, worker_group) in &mut core.groups {
         if key.language == file.language {
             let mut buffers = NamedReadBuffers {
-                named_words: lent_file.file.named_words,
+                named_words: lent_file.named_words,
                 symbols: lent_file.symbols,
                 run_words: &mut worker_group.dictionary,
                 reserved: &worker_group.reserved,
                 named_cache: &mut worker_group.named_word_cache,
                 buffers: &mut worker_group.buffers,
             };
-            let res = read_named_tables(lent_file.file.facts, &named_ctx, &mut buffers);
+            let res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
             let _old = group_named.insert(key, res);
         }
     }
@@ -488,67 +495,43 @@ where
     failed_by_group
 }
 
-/// Immutable per-file inputs bundled for [`EvaluationService::run_evaluation_phase`].
-struct EvalFileView<'a, P> {
-    /// File request being evaluated.
-    file: &'a ScanFile<'a, P>,
-    /// Pre-resolved file demand.
-    demand: &'a FileDemand,
-    /// Raw source bytes (or empty when unreadable/missing).
-    source_bytes: FileBytes<'a>,
-    /// Screening verdicts in enabled-rule order.
-    verdicts: &'a [Verdict],
-}
-
-/// Zero-sized invariant marker tying `(S, L, H, P)` collaborator bounds to [`EvaluationService`].
-type EvalTypeMarker<S, L, H, P> = PhantomData<fn() -> (S, L, H, P)>;
-
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<S, L, H, P, Pass, Runner, I> {
+pub(crate) struct EvaluationService<Pass, Runner, Op, I> {
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
-    dispatch: RuleDispatchService<S, Runner, I>,
+    dispatch: RuleDispatchService<Runner, Op, I>,
     /// Measuring adapter.
     instruments: I,
-    /// Marker tying collaborator bounds to the service `impl` block.
-    _types: EvalTypeMarker<S, L, H, P>,
 }
 
-impl<S, L, H, P, Pass, Runner, I> core::fmt::Debug
-    for EvaluationService<S, L, H, P, Pass, Runner, I>
-{
+impl<Pass, Runner, Op, I> core::fmt::Debug for EvaluationService<Pass, Runner, Op, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<S, L, H, P, Pass, Runner, I> EvaluationService<S, L, H, P, Pass, Runner, I>
+impl<Pass, Runner, Op, I> EvaluationService<Pass, Runner, Op, I>
 where
-    S: Tables,
-    L: Locate,
-    P: ProjectTables,
-    Pass: ScreeningPass<S, L, H, P>,
-    Runner: Run<S>,
+    Op: OperatorCatalog,
     I: Instruments,
 {
-    /// Constructs an [`EvaluationService`] owning `pass`, `runner`, and `instruments`.
+    /// Constructs an [`EvaluationService`] owning `pass`, `runner`, `operators`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, runner: Runner, instruments: I) -> Self {
-        let dispatch = RuleDispatchService::new(runner, instruments.clone());
+    pub(crate) fn new(pass: Pass, runner: Runner, operators: Op, instruments: I) -> Self {
+        let dispatch = RuleDispatchService::new(runner, operators, instruments.clone());
         Self {
             pass,
             dispatch,
             instruments,
-            _types: PhantomData,
         }
     }
 
     /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-    pub(crate) fn evaluate_file_body<F>(
+    pub(crate) fn evaluate_file_body<S, L, H, P, O, F>(
         &self,
-        file: &ScanFile<'_, P>,
+        file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
         mut lent: Option<LentFile<'_, F>>,
         scratch: &mut ScanScratch<'_, S, L, H>,
@@ -556,7 +539,13 @@ where
         sink: SinkCallback<'_, S>,
     ) -> ScanResult
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        L: Locate,
+        P: ProjectTables,
+        O: FileProject,
+        Pass: ScreeningPass<S, L, H, P>,
+        Runner: Run<S>,
+        F: FactAccess,
     {
         let mut counters = ScanCounters::default();
         if lent.is_some() {
@@ -570,10 +559,7 @@ where
 
         let screened = {
             let file_lend = match &mut lent {
-                Some(lent_file) => FileLend::Lent {
-                    file: &mut lent_file.file,
-                    symbols: lent_file.symbols,
-                },
+                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
                 None => FileLend::NotLent,
             };
             self.pass.pass(file, file_lend, scratch)
@@ -602,9 +588,9 @@ where
     }
 
     /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
-    fn run_evaluation_phase<F>(
+    fn run_evaluation_phase<S, L, H, P, O, F>(
         &self,
-        view: &EvalFileView<'_, P>,
+        view: &EvalFileView<'_, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
         core: &mut ScanScratchCore<'_, S, L, H>,
         findings: &mut FileAnswers<S>,
@@ -612,11 +598,16 @@ where
         counters: &mut ScanCounters,
     ) -> Result<(), ScanError>
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        L: Locate,
+        P: ProjectTables,
+        O: FileProject,
+        Runner: Run<S>,
+        F: FactAccess,
     {
         let syntax_rejected = if lent
             .as_ref()
-            .is_some_and(|lf| lf.file.completeness.syntax == SyntaxCompleteness::Incomplete)
+            .is_some_and(|lf| lf.completeness.syntax == SyntaxCompleteness::Incomplete)
         {
             Presence::Present
         } else {
@@ -631,7 +622,7 @@ where
             .collect();
         let proj_start = self.instruments.enter(ScanPoint::ScanProjectTables.into());
         let default_notes = Bytes::default();
-        let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.file.notes);
+        let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.notes);
         let populated = match populate_project_layouts(
             view.file,
             view.verdicts,
@@ -664,7 +655,6 @@ where
         );
         self.instruments.leave(named_start, &[]);
 
-        let (empty_map, empty_err_map) = (BTreeMap::new(), FxHashMap::default());
         let first_finding_idx = Count::from(findings.rules.len());
         let loop_ctx = RuleLoopContext {
             file: view.file,
@@ -675,16 +665,13 @@ where
             verdicts: view.verdicts,
             populated: &populated,
             group_named: &group_named,
-            empty_map: &empty_map,
-            empty_err_map: &empty_err_map,
         };
-        let (group_batches, queued_frontiers, certified_rules) =
-            self.dispatch_enabled_rules(&loop_ctx, lent, core, findings, counters);
+        let dispatched = self.dispatch_enabled_rules(&loop_ctx, lent, core, findings, counters);
         flush_carried_frontiers(
             view.file.file,
             view.file.language,
-            &group_batches,
-            &queued_frontiers,
+            &dispatched.group_batches,
+            &dispatched.queued_frontiers,
             core,
             sink,
         );
@@ -695,7 +682,7 @@ where
             &failed_by_group,
             view.file.language,
             view.file.rules.rules,
-            &certified_rules,
+            &dispatched.certified_rules,
             core.shared,
             findings,
             first_finding_idx,
@@ -705,20 +692,19 @@ where
 
     /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
     /// and the set of screen-certified rule ordinals.
-    fn dispatch_enabled_rules<F>(
+    fn dispatch_enabled_rules<S, L, H, P, O, F>(
         &self,
-        loop_ctx: &RuleLoopContext<'_, S, P>,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
         lent: &mut Option<LentFile<'_, F>>,
         core: &mut ScanScratchCore<'_, S, L, H>,
         findings: &mut FileAnswers<S>,
         counters: &mut ScanCounters,
-    ) -> (
-        BTreeMap<GroupKey, CarryBatch<S>>,
-        Vec<QueuedFrontier>,
-        FxHashSet<Count>,
-    )
+    ) -> DispatchedRules<S>
     where
-        F: FactSource + ?Sized,
+        S: Tables,
+        L: Locate,
+        Runner: Run<S>,
+        F: FactAccess,
     {
         let (mut group_batches, mut queued_frontiers, mut certified_rules) =
             (BTreeMap::new(), Vec::new(), FxHashSet::default());
@@ -751,6 +737,10 @@ where
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
         }
-        (group_batches, queued_frontiers, certified_rules)
+        DispatchedRules {
+            group_batches,
+            queued_frontiers,
+            certified_rules,
+        }
     }
 }

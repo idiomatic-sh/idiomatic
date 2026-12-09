@@ -1,19 +1,21 @@
+// ignore: idiomatic.arch/file-length - Cohesive worker-local Tables/StoreFactory test double with column pooling, packed columns, and crossing observation.
 // Self-contained worker-local `Tables` / `StoreFactory` double with column pooling and optional crossing observation.
+
+mod builder;
 
 use instrumentation::Off;
 use ryo_table::row_lookup::service as row_lookup;
 use ryo_table::table::service::{columns as shape_columns, run_word};
 use ryo_table::{
     AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnIndex, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, Half, IndexBuilder, IndexSpare, KeyReach, MatchedRows, PackTables,
-    PackedColumn, PopulationEquality, RowCount, RowHit, RowNumber, Shape, StoreFactory, StoredRead,
-    TableColumns, TableError, TableFill, TableRead, TableWrite, Tables, WordMap, WordRenumbering,
-    WorkerShare,
+    FileRenumbering, Half, IndexBuilder, IndexSpare, MatchedRows, PackedColumn, RowCount, RowHit,
+    RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableError, TableFill, TableRead,
+    TableWrite, WordMap, WordRenumbering, WorkerShare,
 };
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Boundary counter hook observed by [`FakeStore`] readers and writers.
 pub(crate) trait CrossingCounter: Clone + Default + Send + Sync {
@@ -38,74 +40,90 @@ impl CrossingCounter for NoCount {
     fn on_set_call(&self, _gathered: usize) {}
 }
 
-/// Worker-local reusable column buffers avoiding steady-state per-row allocations.
-#[derive(Debug, Default)]
-pub(crate) struct ColumnPool {
-    /// Reusable owned column vectors cleared for subsequent writes.
-    pub spare: Vec<Vec<CellWord>>,
-    /// Reusable fill column vectors keyed by shape.
-    pub fill_spares: Vec<(Shape, Vec<Vec<CellWord>>)>,
-}
-
-/// Shared [`StoreFactory`] opening independent worker-local [`FakeStore`] instances.
-#[derive(Clone, Debug)]
-pub(crate) struct FakeStores<C = NoCount>(pub C);
-
-impl Default for FakeStores<NoCount> {
-    fn default() -> Self {
-        Self(NoCount)
-    }
-}
-
-impl<C> StoreFactory for FakeStores<C>
-where
-    C: CrossingCounter,
-{
-    type Store = FakeStore<C>;
-
-    fn worker(&self, _share: WorkerShare) -> Self::Store {
-        FakeStore {
-            indexes: IndexBuilder::new(Off),
-            pool: Rc::new(RefCell::new(ColumnPool::default())),
-            counter: self.0.clone(),
-        }
-    }
-}
-
-/// Worker-local [`Tables`] and [`PackTables`] implementation with column pooling.
+/// Worker-local pooled [`StoreFactory`], [`Tables`], and [`PackTables`] test double.
 #[derive(Debug)]
-pub(crate) struct FakeStore<C = NoCount> {
+pub(crate) struct Store<C = NoCount> {
     /// Index builder used for lazy column postings.
-    indexes: IndexBuilder<Off>,
-    /// Reusable column vectors shared between this worker's store and open writers.
-    pool: Rc<RefCell<ColumnPool>>,
+    pub(crate) indexes: IndexBuilder<Off>,
+    /// Reusable column vectors stored inside a [`Contents::Pool`] carrier.
+    pub(crate) pool: Arc<Mutex<Contents>>,
     /// Crossing counter hook shared with tables created by this worker.
-    counter: C,
+    pub(crate) counter: C,
 }
 
-impl<C> Default for FakeStore<C>
+impl<C> Store<C>
 where
     C: CrossingCounter,
 {
-    fn default() -> Self {
+    /// Constructs a [`Store`] carrying `counter`.
+    pub(crate) fn new(counter: C) -> Self {
         Self {
             indexes: IndexBuilder::new(Off),
-            pool: Rc::new(RefCell::new(ColumnPool::default())),
-            counter: C::default(),
+            pool: Arc::new(Mutex::new(Contents::empty_pool())),
+            counter,
         }
+    }
+}
+
+impl Store<NoCount> {
+    /// Creates a `Written` columns carrier.
+    pub(crate) fn written_contents(columns: Vec<Vec<CellWord>>) -> Contents {
+        Contents {
+            kind: ContentsKind::Written,
+            columns,
+            ..Contents::default()
+        }
+    }
+
+    /// Creates a `Filled` columns carrier.
+    pub(crate) fn filled_contents(columns: Vec<Vec<CellWord>>) -> Contents {
+        Contents {
+            kind: ContentsKind::Filled,
+            columns,
+            ..Contents::default()
+        }
+    }
+
+    /// Compacts an owned buffer or adopts it at full width.
+    pub(crate) fn packed_owned(words: Vec<CellWord>) -> Contents {
+        match compact(words.iter().copied()) {
+            PackingChoice::Compact(stored) => stored,
+            PackingChoice::FullWidth => Contents {
+                kind: ContentsKind::PackedWords,
+                words,
+                ..Contents::default()
+            },
+        }
+    }
+}
+
+impl Default for Store<NoCount> {
+    fn default() -> Self {
+        Self::new(NoCount)
+    }
+}
+
+impl<C> StoreFactory for Store<C>
+where
+    C: CrossingCounter,
+{
+    type Store = Self;
+
+    fn worker(&self, _share: WorkerShare) -> Self::Store {
+        Self::new(self.counter.clone())
     }
 }
 
 /// Sorted distinct key iterator independent of the source table lifetime.
 #[derive(Clone, Debug)]
-pub(crate) struct FakeKeys {
+pub(crate) struct DistinctKeys {
     /// Shared immutable slice of sorted unique words.
-    words: Rc<[CellWord]>,
+    pub(crate) words: Rc<[CellWord]>,
     /// Next element index.
-    next: usize,
+    pub(crate) next: usize,
 }
 
-impl Iterator for FakeKeys {
+impl Iterator for DistinctKeys {
     type Item = CellWord;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -120,346 +138,7 @@ impl Iterator for FakeKeys {
     }
 }
 
-impl ExactSizeIterator for FakeKeys {}
-
-/// Checks row addition for overflow before indexing.
-fn sum_rows(left: usize, right: usize) -> Result<usize, TableError> {
-    left.checked_add(right).ok_or(TableError::TooManyRows)
-}
-
-impl<C> PackTables for FakeStore<C>
-where
-    C: CrossingCounter,
-{
-    type Table = FakeTable<C>;
-    type Packed = FakePacked;
-
-    fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t, C>
-    where
-        Self: 't,
-    {
-        self.read(table)
-    }
-
-    fn pack(
-        &mut self,
-        table: &Self::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<Self::Packed, TableError> {
-        let reader = self.read(table);
-        FakePacked::capture(
-            usize::from(reader.rows()),
-            |row, col| reader.word(row, col),
-            table.shape(),
-            origin,
-            columns,
-        )
-    }
-}
-
-impl<C> Tables for FakeStore<C>
-where
-    C: CrossingCounter,
-{
-    type Reader<'t>
-        = FakeReader<'t, C>
-    where
-        Self: 't;
-    type Prepared = Shape;
-    type Writer = FakeWriter<C>;
-    type Filler = FakeWriter<C>;
-    type Validated = FakeTable<C>;
-    type Answers = FakeAnswers;
-    type AnswerWriter = FakeAnswerWriter;
-    type DistinctKeys = FakeKeys;
-    type Pieces<'t>
-        = FakePieces<'t, C>
-    where
-        Self: 't;
-
-    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
-    where
-        Self: 't,
-    {
-        FakeReader::local(table.inner(), false, self.indexes)
-    }
-
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        shape.clone()
-    }
-
-    fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer {
-        FakeWriter::new(
-            shape,
-            usize::from(room),
-            shape_columns(shape).len(),
-            Rc::clone(&self.pool),
-            true,
-            self.counter.clone(),
-        )
-    }
-
-    fn write_prefix(&mut self, shape: &Self::Prepared, source: &impl StoredRead) -> Self::Writer {
-        FakeWriter::new(
-            shape,
-            usize::from(source.rows()),
-            usize::from(source.width()),
-            Rc::clone(&self.pool),
-            true,
-            self.counter.clone(),
-        )
-    }
-
-    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer {
-        FakeWriter::new(
-            shape,
-            usize::from(room),
-            shape_columns(shape).len(),
-            Rc::clone(&self.pool),
-            false,
-            self.counter.clone(),
-        )
-    }
-
-    fn write_filled(&mut self, shape: &Self::Prepared) -> Self::Filler {
-        let mut writer = FakeWriter::new(
-            shape,
-            0_usize,
-            0_usize,
-            Rc::clone(&self.pool),
-            false,
-            self.counter.clone(),
-        );
-        let spares = {
-            let mut pool = self.pool.borrow_mut();
-            pool.fill_spares
-                .iter()
-                .position(|(cached, _)| cached == shape)
-                .map(|idx| pool.fill_spares.swap_remove(idx).1)
-        };
-        if let Some(buffers) = spares {
-            writer.adopt_spares(buffers);
-        }
-        writer
-    }
-
-    fn filled(&mut self, fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        fill.validate()
-    }
-
-    fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t, C>
-    where
-        Self: 't,
-    {
-        FakeReader::local(slot.inner(), true, self.indexes)
-    }
-
-    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
-        let inner = slot.inner();
-        if inner.rows != 0_usize
-            && shape_columns(&inner.shape)
-                .iter()
-                .any(|col| col.kind == CellKind::Symbol)
-        {
-            let _map = inner.words.get_or_init(make);
-        }
-    }
-
-    fn bound(&self, slot: &Self::Validated) -> Self::Table {
-        slot.clone()
-    }
-
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
-        let row_count = table.inner().rows;
-        let mut order: Vec<usize> = (0_usize..row_count).collect();
-        let reader = self.read(&table);
-        order.sort_unstable_by(|&first, &second| {
-            reader.compare_rows(first, second).then(first.cmp(&second))
-        });
-        order.dedup_by(|first, second| reader.compare_rows(*first, *second).is_eq());
-        if order.len() == row_count {
-            return table;
-        }
-        order.sort_unstable();
-        let width = shape_columns(table.shape()).len();
-        let columns: Vec<Vec<CellWord>> = (0_usize..width)
-            .map(|col| order.iter().map(|&row| reader.word(row, col)).collect())
-            .collect();
-        FakeTable::new(LocalTable::new(
-            table.shape().clone(),
-            order.len(),
-            Contents::Written(columns),
-            self.counter.clone(),
-        ))
-    }
-
-    fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
-        let col_idx = slot_index(u32::from(column));
-        let reader = self.read(table);
-        let words = table.inner().columns.get(col_idx).map_or_else(
-            || Rc::from(Vec::new()),
-            |cache| {
-                let cached = cache.keys.get_or_init(|| {
-                    let mut vals: Vec<CellWord> = (0_usize..table.inner().rows)
-                        .map(|row| reader.word(row, col_idx))
-                        .collect();
-                    vals.sort_unstable();
-                    vals.dedup();
-                    Rc::from(vals)
-                });
-                Rc::clone(cached)
-            },
-        );
-        FakeKeys {
-            words,
-            next: 0_usize,
-        }
-    }
-
-    fn same_rows(&self, left: &Self::Table, right: &Self::Table) -> PopulationEquality {
-        let (left_in, right_in) = (left.inner(), right.inner());
-        let equal = left_in.shape == right_in.shape
-            && match (&left_in.data, &right_in.data) {
-                (Contents::Population(l_pieces), Contents::Population(r_pieces)) => {
-                    l_pieces == r_pieces
-                }
-                (Contents::Population(_), _) | (_, Contents::Population(_)) => false,
-                _ => {
-                    let width = shape_columns(&left_in.shape).len();
-                    left_in.rows == right_in.rows
-                        && (0_usize..left_in.rows).all(|row| {
-                            (0_usize..width).all(|col| {
-                                self.read(left).word(row, col) == self.read(right).word(row, col)
-                            })
-                        })
-                }
-            };
-        if equal {
-            PopulationEquality::Same
-        } else {
-            PopulationEquality::Different
-        }
-    }
-
-    fn release(&mut self, table: Self::Table) {
-        if let Some(local) = table.into_unique() {
-            let mut pool = self.pool.borrow_mut();
-            match local.data {
-                Contents::Written(mut cols) => {
-                    for col in &mut cols {
-                        col.clear();
-                    }
-                    pool.spare.append(&mut cols);
-                }
-                Contents::Filled(mut cols) => {
-                    for col in &mut cols {
-                        col.clear();
-                    }
-                    pool.fill_spares.push((local.shape, cols));
-                }
-                Contents::Population(_) => {}
-            }
-        }
-    }
-
-    fn renumber(
-        &mut self,
-        packed: Self::Packed,
-        files: FileRenumbering<'_>,
-        words: WordRenumbering<'_>,
-    ) -> Self::Packed {
-        packed.remap(files, words)
-    }
-
-    fn population(
-        &mut self,
-        shape: &Self::Prepared,
-        pieces: &[&Self::Packed],
-    ) -> Result<Self::Table, TableError> {
-        let mut rows = 0_usize;
-        if let Some(first) = pieces.first() {
-            for piece in pieces {
-                if piece.shape() != first.shape() {
-                    return Err(TableError::ProviderShapesDiffer {
-                        existing: first.shape().clone(),
-                        incoming: piece.shape().clone(),
-                    });
-                }
-                rows = sum_rows(rows, usize::from(piece.rows()))?;
-            }
-            if shape != first.shape() {
-                return Err(TableError::ShapesDiffer);
-            }
-        }
-        let retained: Vec<FakePacked> = pieces
-            .iter()
-            .filter(|piece| usize::from(piece.rows()) > 0_usize)
-            .map(|piece| (*piece).clone())
-            .collect();
-        Ok(FakeTable::new(LocalTable::new(
-            shape.clone(),
-            rows,
-            Contents::Population(retained),
-            self.counter.clone(),
-        )))
-    }
-
-    fn write_answers(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::AnswerWriter {
-        FakeAnswerWriter::new(shape, usize::from(room))
-    }
-
-    fn pieces<'t>(
-        &self,
-        table: &'t Self::Table,
-        column: ColumnNumber,
-        key: CellWord,
-    ) -> Self::Pieces<'t>
-    where
-        Self: 't,
-    {
-        let col_idx = slot_index(u32::from(column));
-        let col_kind = shape_columns(table.shape())
-            .get(col_idx)
-            .map_or(CellKind::Number, |decl| decl.kind);
-        let reach = self.reach(table, column);
-        let home = (reach == KeyReach::FilePieces && u64::from(key) != NULL).then(|| {
-            let bits = u64::from(key);
-            if col_kind == CellKind::Node {
-                bits >> u32::BITS
-            } else {
-                bits
-            }
-        });
-        FakePieces::new(table.inner(), home, self.indexes)
-    }
-
-    fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
-        let Contents::Population(pieces) = &table.inner().data else {
-            return KeyReach::EveryPiece;
-        };
-        let col_idx = slot_index(u32::from(column));
-        let Some(decl) = shape_columns(table.shape()).get(col_idx) else {
-            return KeyReach::EveryPiece;
-        };
-        match decl.kind {
-            CellKind::Node => KeyReach::FilePieces,
-            CellKind::File => {
-                let all_local = pieces
-                    .iter()
-                    .all(|piece| piece.is_home_file_column(col_idx));
-                if all_local {
-                    KeyReach::FilePieces
-                } else {
-                    KeyReach::EveryPiece
-                }
-            }
-            CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                KeyReach::EveryPiece
-            }
-        }
-    }
-}
+impl ExactSizeIterator for DistinctKeys {}
 
 /// Raw null sentinel word in carried tables.
 pub(crate) const NULL: u64 = u64::MAX;
@@ -488,28 +167,15 @@ pub(crate) struct PackedBlock {
     /// Row count independent of width.
     pub rows: usize,
     /// Compacted columns in schema order.
-    pub payload: Vec<StoredColumn>,
+    pub payload: Vec<Contents>,
     /// Lazily constructed equality postings per column.
     pub indexes: Vec<OnceLock<ColumnIndex>>,
-}
-
-/// Compact column representation retained inside a [`PackedBlock`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum StoredColumn {
-    /// One repeated word across all rows.
-    Constant(CellWord),
-    /// Consecutive values starting at base.
-    Sequence(u64),
-    /// Narrow little-endian offsets from a base value.
-    Offsets(u64, usize, Vec<u8>),
-    /// Full-width cell words.
-    Words(Vec<CellWord>),
 }
 
 /// Result of inspecting a column's value range for compaction.
 enum PackingChoice {
     /// Values fit in a compact representation.
-    Compact(StoredColumn),
+    Compact(Contents),
     /// Values require full 64-bit cell width.
     FullWidth,
 }
@@ -530,10 +196,10 @@ fn compact(cells: impl ExactSizeIterator<Item = CellWord> + Clone) -> PackingCho
             == Some(bits);
     }
     if low == high {
-        return PackingChoice::Compact(StoredColumn::Constant(first.into()));
+        return PackingChoice::Compact(Contents::packed_constant(first.into()));
     }
     if consecutive {
-        return PackingChoice::Compact(StoredColumn::Sequence(first));
+        return PackingChoice::Compact(Contents::packed_sequence(first));
     }
     let width = match high - low {
         0_u64..=255_u64 => 1_usize,
@@ -548,37 +214,7 @@ fn compact(cells: impl ExactSizeIterator<Item = CellWord> + Clone) -> PackingCho
             offsets.extend_from_slice(slice);
         }
     }
-    PackingChoice::Compact(StoredColumn::Offsets(low, width, offsets))
-}
-
-impl StoredColumn {
-    /// Compacts an owned buffer or adopts it at full width.
-    fn owned(words: Vec<CellWord>) -> Self {
-        match compact(words.iter().copied()) {
-            PackingChoice::Compact(stored) => stored,
-            PackingChoice::FullWidth => Self::Words(words),
-        }
-    }
-
-    /// Decodes one cell word at `row`.
-    pub(crate) fn at(&self, row: usize) -> CellWord {
-        match self {
-            Self::Constant(word) => *word,
-            Self::Sequence(base) => base
-                .saturating_add(u64::try_from(row).unwrap_or(u64::MAX))
-                .into(),
-            Self::Offsets(base, width, bytes) => {
-                let start = row.saturating_mul(*width);
-                let end = start.saturating_add(*width);
-                let mut offset = [0_u8; 8];
-                if let (Some(src), Some(dst)) = (bytes.get(start..end), offset.get_mut(..*width)) {
-                    dst.copy_from_slice(src);
-                }
-                base.saturating_add(u64::from_le_bytes(offset)).into()
-            }
-            Self::Words(words) => words.get(row).copied().unwrap_or_else(|| NULL.into()),
-        }
-    }
+    PackingChoice::Compact(Contents::packed_offsets(low, width, offsets))
 }
 
 impl PartialEq for FakePacked {
@@ -594,7 +230,7 @@ impl PartialEq for FakePacked {
 impl Eq for FakePacked {}
 
 /// Looks up `index` inside `mapping`, returning `0` if out of bounds.
-fn mapped_half(mapping: &[Half], index: u64) -> u64 {
+pub(super) fn mapped_half(mapping: &[Half], index: u64) -> u64 {
     usize::try_from(index)
         .ok()
         .and_then(|pos| mapping.get(pos))
@@ -602,7 +238,7 @@ fn mapped_half(mapping: &[Half], index: u64) -> u64 {
 }
 
 /// Remaps one cell word of `kind` through file and symbol renumberings.
-fn remap_word(
+pub(super) fn remap_word(
     kind: CellKind,
     word: CellWord,
     files: FileRenumbering<'_>,
@@ -633,7 +269,7 @@ impl FakePacked {
         self.0.payload.get(col_idx).is_some_and(|stored| {
             matches!(
                 stored,
-                StoredColumn::Constant(word) if *word == self.0.home || u64::from(*word) == NULL
+                Contents { kind: ContentsKind::PackedConstant(word), .. } if *word == self.0.home || u64::from(*word) == NULL
             )
         })
     }
@@ -659,14 +295,14 @@ impl FakePacked {
                     let source = (0_usize..rows).map(|row| word_at(row, col_idx));
                     match compact(source.clone()) {
                         PackingChoice::Compact(item) => item,
-                        PackingChoice::FullWidth => StoredColumn::Words(source.collect()),
+                        PackingChoice::FullWidth => Store::packed_owned(source.collect()),
                     }
                 }
                 PackedColumn::Translated(cells) if cells.len() == rows => {
-                    StoredColumn::owned(cells)
+                    Store::packed_owned(cells)
                 }
                 PackedColumn::Translated(_) => return Err(TableError::UnequalColumnLengths),
-                PackedColumn::Constant(word) => StoredColumn::Constant(word),
+                PackedColumn::Constant(word) => Contents::packed_constant(word),
             };
             payload.push(stored);
         }
@@ -691,52 +327,6 @@ impl FakePacked {
                 .map(|_| OnceLock::new())
                 .collect(),
         })))
-    }
-
-    /// Re-numbers file, node, and symbol columns into the receiving worker's namespace.
-    pub(crate) fn remap(self, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self {
-        let mut block = Arc::try_unwrap(self.0).unwrap_or_else(|shared| PackedBlock {
-            shape: shared.shape.clone(),
-            home: shared.home,
-            rows: shared.rows,
-            payload: shared.payload.clone(),
-            indexes: shape_columns(&shared.shape)
-                .iter()
-                .map(|_| OnceLock::new())
-                .collect(),
-        });
-        for (col_decl, data) in shape_columns(&block.shape).iter().zip(&mut block.payload) {
-            if block.rows == 0_usize
-                || !matches!(
-                    col_decl.kind,
-                    CellKind::File | CellKind::Node | CellKind::Symbol
-                )
-            {
-                continue;
-            }
-            *data = match &*data {
-                StoredColumn::Constant(word) => {
-                    StoredColumn::Constant(remap_word(col_decl.kind, *word, files, words))
-                }
-                other @ (StoredColumn::Sequence(_)
-                | StoredColumn::Offsets(..)
-                | StoredColumn::Words(_)) => StoredColumn::owned(
-                    (0_usize..block.rows)
-                        .map(|row| remap_word(col_decl.kind, other.at(row), files, words))
-                        .collect(),
-                ),
-            };
-        }
-        block.home = if block.rows == 0_usize {
-            0_u64.into()
-        } else {
-            mapped_half(files.0, u64::from(block.home)).into()
-        };
-        block.indexes = shape_columns(&block.shape)
-            .iter()
-            .map(|_| OnceLock::new())
-            .collect();
-        Self(Arc::new(block))
     }
 }
 
@@ -770,9 +360,9 @@ impl StoredRead for FakePacked {
 #[derive(Debug)]
 pub(crate) struct FakeAnswers {
     /// Payload schema excluding trailing line and column coordinates.
-    shape: Shape,
-    /// Kept rows in publication order.
-    data: Vec<(Box<[CellWord]>, AnswerLocation)>,
+    pub(crate) shape: Shape,
+    /// Kept rows in publication order inside a [`Contents::Answers`] carrier.
+    pub(crate) data: Contents,
 }
 
 impl StoredRead for FakeAnswers {
@@ -787,62 +377,32 @@ impl StoredRead for FakeAnswers {
     }
 
     fn rows(&self) -> RowCount {
-        self.data.len().into()
+        self.data.answers.len().into()
     }
 
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
-        let Some((words, location)) = self.data.get(slot_index(u32::from(row))) else {
+        let Some((words, line, col)) = self.data.answers.get(slot_index(u32::from(row))) else {
             return NULL.into();
         };
         let col_idx = slot_index(u32::from(column));
-        words.get(col_idx).copied().unwrap_or_else(|| {
-            u64::from(u32::from(if col_idx == words.len() {
-                location.line
-            } else {
-                location.column
-            }))
-            .into()
-        })
-    }
-}
-
-/// Answer writer collecting boxed rows into [`FakeAnswers`].
-#[derive(Debug)]
-pub(crate) struct FakeAnswerWriter(FakeAnswers);
-
-impl FakeAnswerWriter {
-    /// Creates an answer writer pre-sized for `room` rows.
-    pub(crate) fn new(shape: &Shape, room: usize) -> Self {
-        Self(FakeAnswers {
-            shape: shape.clone(),
-            data: Vec::with_capacity(room),
-        })
-    }
-}
-
-impl AnswerWrite for FakeAnswerWriter {
-    type Table = FakeAnswers;
-
-    fn answer(&mut self, words: Box<[CellWord]>, location: AnswerLocation) {
-        self.0.data.push((words, location));
-    }
-
-    fn finish(self) -> Self::Table {
-        self.0
+        words
+            .get(col_idx)
+            .copied()
+            .unwrap_or_else(|| u64::from(if col_idx == words.len() { *line } else { *col }).into())
     }
 }
 
 /// Shared worker-local table handle whose clones never copy cell data.
 #[derive(Debug)]
-pub(crate) struct FakeTable<C = NoCount>(Rc<LocalTable<C>>);
+pub(crate) struct TestTable<C = NoCount>(Rc<LocalTable<C>>);
 
-impl<C> Clone for FakeTable<C> {
+impl<C> Clone for TestTable<C> {
     fn clone(&self) -> Self {
         Self(Rc::clone(&self.0))
     }
 }
 
-impl<C> FakeTable<C> {
+impl<C> TestTable<C> {
     /// Wraps a newly created [`LocalTable`].
     pub(crate) fn new(table: Rc<LocalTable<C>>) -> Self {
         Self(table)
@@ -864,20 +424,129 @@ impl<C> FakeTable<C> {
     }
 }
 
-/// Backing storage variants for a worker-local table.
-#[derive(Debug)]
-pub(crate) enum Contents {
-    /// Engine-written owned columns.
-    Written(Vec<Vec<CellWord>>),
-    /// Language-filled columns awaiting lazy translation.
-    Filled(Vec<Vec<CellWord>>),
-    /// Cross-file population pieces read in place.
-    Population(Vec<FakePacked>),
+/// Discriminant tagging which storage payload a [`Contents`] carrier holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ContentsKind {
+    /// Engine-written owned columns (`columns`).
+    #[default]
+    Written,
+    /// Language-filled columns awaiting lazy translation (`columns`).
+    Filled,
+    /// Cross-file population pieces read in place (`population`).
+    Population,
+    /// Worker-local reusable column buffers (`columns` = spare, `fill_spares`).
+    Pool,
+    /// Packed column: one repeated word across all rows.
+    PackedConstant(CellWord),
+    /// Packed column: consecutive values starting at base.
+    PackedSequence(u64),
+    /// Packed column: narrow little-endian offsets from a base value.
+    PackedOffsets(u64, usize, Vec<u8>),
+    /// Packed column: full-width cell words (`words`).
+    PackedWords,
+    /// Published answer rows paired with source `(line, column)` coordinates (`answers`).
+    Answers,
+}
+
+/// Backing storage carrier for tables, pools, packed columns, and answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Contents {
+    /// Active payload variant.
+    pub(crate) kind: ContentsKind,
+    /// Owned column vectors (for `Written`, `Filled`, and `Pool` spares).
+    pub(crate) columns: Vec<Vec<CellWord>>,
+    /// Packed pieces (for `Population`).
+    pub(crate) population: Vec<FakePacked>,
+    /// Shape-keyed fill spare buffers (for `Pool`).
+    pub(crate) fill_spares: Vec<(Shape, Vec<Vec<CellWord>>)>,
+    /// Full-width packed words (for `PackedWords`).
+    pub(crate) words: Vec<CellWord>,
+    /// Published answer rows paired with `(line, column)` (for `Answers`).
+    pub(crate) answers: Vec<(Box<[CellWord]>, u32, u32)>,
+}
+
+impl Contents {
+    /// Creates an empty column buffer pool carrier.
+    pub(crate) fn empty_pool() -> Self {
+        Self {
+            kind: ContentsKind::Pool,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a `Population` carrier.
+    pub(crate) fn population(population: Vec<FakePacked>) -> Self {
+        Self {
+            kind: ContentsKind::Population,
+            population,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a `PackedConstant` carrier.
+    pub(crate) fn packed_constant(word: CellWord) -> Self {
+        Self {
+            kind: ContentsKind::PackedConstant(word),
+            ..Self::default()
+        }
+    }
+
+    /// Creates a `PackedSequence` carrier.
+    pub(crate) fn packed_sequence(base: u64) -> Self {
+        Self {
+            kind: ContentsKind::PackedSequence(base),
+            ..Self::default()
+        }
+    }
+
+    /// Creates a `PackedOffsets` carrier.
+    pub(crate) fn packed_offsets(base: u64, width: usize, offsets: Vec<u8>) -> Self {
+        Self {
+            kind: ContentsKind::PackedOffsets(base, width, offsets),
+            ..Self::default()
+        }
+    }
+
+    /// Creates an `Answers` carrier with initial capacity `room`.
+    pub(crate) fn answers_with_capacity(room: usize) -> Self {
+        Self {
+            kind: ContentsKind::Answers,
+            answers: Vec::with_capacity(room),
+            ..Self::default()
+        }
+    }
+
+    /// Decodes one packed cell word at `row`.
+    pub(crate) fn at(&self, row: usize) -> CellWord {
+        match &self.kind {
+            ContentsKind::PackedConstant(word) => *word,
+            ContentsKind::PackedSequence(base) => base
+                .saturating_add(u64::try_from(row).unwrap_or(u64::MAX))
+                .into(),
+            ContentsKind::PackedOffsets(base, width, bytes) => {
+                let start = row.saturating_mul(*width);
+                let end = start.saturating_add(*width);
+                let mut offset = [0_u8; 8];
+                if let (Some(src), Some(dst)) = (bytes.get(start..end), offset.get_mut(..*width)) {
+                    dst.copy_from_slice(src);
+                }
+                base.saturating_add(u64::from_le_bytes(offset)).into()
+            }
+            ContentsKind::PackedWords => {
+                self.words.get(row).copied().unwrap_or_else(|| NULL.into())
+            }
+            ContentsKind::Written
+            | ContentsKind::Filled
+            | ContentsKind::Population
+            | ContentsKind::Pool
+            | ContentsKind::Answers => NULL.into(),
+        }
+    }
 }
 
 /// Per-column lazy translation, posting index, and distinct-key caches.
 #[derive(Debug, Default)]
-pub(crate) struct ColumnCache {
+pub(crate) struct Postings {
     /// Number of reads requested before caching translated words.
     pub asked: Cell<usize>,
     /// Cached translated words for filled `Node` or `Symbol` columns.
@@ -898,7 +567,7 @@ pub(crate) struct LocalTable<C> {
     /// Backing columns or population pieces.
     pub data: Contents,
     /// Per-column lazy caches.
-    pub columns: Vec<ColumnCache>,
+    pub columns: Vec<Postings>,
     /// Installed word mapping for filled symbol columns.
     pub words: OnceCell<WordMap>,
     /// Crossing counter hook for reads through this table.
@@ -910,7 +579,7 @@ impl<C> LocalTable<C> {
     pub(crate) fn new(shape: Shape, rows: usize, data: Contents, counter: C) -> Rc<Self> {
         let columns = shape_columns(&shape)
             .iter()
-            .map(|_| ColumnCache::default())
+            .map(|_| Postings::default())
             .collect();
         Rc::new(Self {
             shape,
@@ -923,7 +592,7 @@ impl<C> LocalTable<C> {
     }
 }
 
-/// Underlying storage borrowed by a [`FakeReader`].
+/// Underlying storage borrowed by a [`TestReader`].
 #[derive(Debug)]
 enum Source<'t, C> {
     /// A worker-local table and whether raw untranslated words are exposed.
@@ -942,7 +611,7 @@ impl<C> Copy for Source<'_, C> {}
 
 /// Copyable borrowed table reader that retains no owned cells.
 #[derive(Debug)]
-pub(crate) struct FakeReader<'t, C = NoCount> {
+pub(crate) struct TestReader<'t, C = NoCount> {
     /// Borrowed table or population piece.
     source: Source<'t, C>,
     /// Index builder for lazy postings.
@@ -951,15 +620,15 @@ pub(crate) struct FakeReader<'t, C = NoCount> {
     counter: &'t C,
 }
 
-impl<C> Clone for FakeReader<'_, C> {
+impl<C> Clone for TestReader<'_, C> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C> Copy for FakeReader<'_, C> {}
+impl<C> Copy for TestReader<'_, C> {}
 
-impl<'t, C> FakeReader<'t, C>
+impl<'t, C> TestReader<'t, C>
 where
     C: CrossingCounter,
 {
@@ -997,18 +666,22 @@ where
     pub(crate) fn word(self, row: usize, col_idx: usize) -> CellWord {
         match self.source {
             Source::Piece(piece) => piece.cell(ordinal(row).into(), ordinal(col_idx).into()),
-            Source::Local(table, raw) => match &table.data {
-                Contents::Written(cols) => cols
+            Source::Local(table, raw) => match &table.data.kind {
+                ContentsKind::Written => table
+                    .data
+                    .columns
                     .get(col_idx)
                     .and_then(|vec| vec.get(row))
                     .copied()
                     .unwrap_or_else(|| NULL.into()),
-                Contents::Filled(cols) if raw => cols
+                ContentsKind::Filled if raw => table
+                    .data
+                    .columns
                     .get(col_idx)
                     .and_then(|vec| vec.get(row))
                     .copied()
                     .unwrap_or_else(|| NULL.into()),
-                Contents::Filled(cols) => {
+                ContentsKind::Filled => {
                     if let Some(cached) = table
                         .columns
                         .get(col_idx)
@@ -1016,16 +689,18 @@ where
                     {
                         return cached.get(row).copied().unwrap_or_else(|| NULL.into());
                     }
-                    let raw_word = cols
+                    let raw_word = table
+                        .data
+                        .columns
                         .get(col_idx)
                         .and_then(|vec| vec.get(row))
                         .copied()
                         .unwrap_or_else(|| NULL.into());
                     Self::translate(table, col_idx, raw_word)
                 }
-                Contents::Population(pieces) => {
+                ContentsKind::Population => {
                     let mut remaining = row;
-                    for piece in pieces {
+                    for piece in &table.data.population {
                         if remaining < piece.0.rows {
                             return piece.cell(ordinal(remaining).into(), ordinal(col_idx).into());
                         }
@@ -1033,6 +708,12 @@ where
                     }
                     NULL.into()
                 }
+                ContentsKind::Pool
+                | ContentsKind::PackedConstant(_)
+                | ContentsKind::PackedSequence(_)
+                | ContentsKind::PackedOffsets(..)
+                | ContentsKind::PackedWords
+                | ContentsKind::Answers => NULL.into(),
             },
         }
     }
@@ -1043,7 +724,10 @@ where
             self.source,
             Source::Local(
                 LocalTable {
-                    data: Contents::Filled(_),
+                    data: Contents {
+                        kind: ContentsKind::Filled,
+                        ..
+                    },
                     ..
                 },
                 _
@@ -1065,9 +749,10 @@ where
         let Source::Local(table, false) = self.source else {
             return;
         };
-        let Contents::Filled(cols) = &table.data else {
+        if table.data.kind != ContentsKind::Filled {
             return;
-        };
+        }
+        let cols = &table.data.columns;
         let needs_translation = shape_columns(&table.shape)
             .get(col_idx)
             .is_some_and(|decl| matches!(decl.kind, CellKind::Node | CellKind::Symbol));
@@ -1095,7 +780,7 @@ where
     }
 }
 
-impl<C> StoredRead for FakeReader<'_, C>
+impl<C> StoredRead for TestReader<'_, C>
 where
     C: CrossingCounter,
 {
@@ -1130,24 +815,24 @@ where
     }
 }
 
-/// Borrowed cursor on a single column of a [`FakeReader`].
+/// Borrowed cursor on a single column of a [`TestReader`].
 #[derive(Debug)]
-pub(crate) struct FakeColumn<'t, C> {
+pub(crate) struct TestCursor<'t, C> {
     /// Parent table reader.
-    reader: FakeReader<'t, C>,
+    reader: TestReader<'t, C>,
     /// Physical column ordinal.
     col_idx: usize,
 }
 
-impl<C> Clone for FakeColumn<'_, C> {
+impl<C> Clone for TestCursor<'_, C> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C> Copy for FakeColumn<'_, C> {}
+impl<C> Copy for TestCursor<'_, C> {}
 
-impl<C> ColumnRead for FakeColumn<'_, C>
+impl<C> ColumnRead for TestCursor<'_, C>
 where
     C: CrossingCounter,
 {
@@ -1157,12 +842,12 @@ where
     }
 }
 
-impl<C> TableColumns for FakeReader<'_, C>
+impl<C> TableColumns for TestReader<'_, C>
 where
     C: CrossingCounter,
 {
     type Cursor<'c>
-        = FakeColumn<'c, C>
+        = TestCursor<'c, C>
     where
         Self: 'c;
 
@@ -1172,14 +857,14 @@ where
             self.counter.on_raw_column();
         }
         self.maybe_cache(col_idx, 4_usize);
-        FakeColumn {
+        TestCursor {
             reader: *self,
             col_idx,
         }
     }
 }
 
-impl<C> TableRead for FakeReader<'_, C>
+impl<C> TableRead for TestReader<'_, C>
 where
     C: CrossingCounter,
 {
@@ -1221,7 +906,10 @@ where
     ) -> RowHit {
         let col_idx = slot_index(u32::from(column));
         if let Source::Piece(piece) = self.source
-            && let Some(StoredColumn::Constant(word)) = piece.0.payload.get(col_idx)
+            && let Some(Contents {
+                kind: ContentsKind::PackedConstant(word),
+                ..
+            }) = piece.0.payload.get(col_idx)
         {
             if *word != key {
                 return RowHit::Miss;
@@ -1275,17 +963,18 @@ impl<'t, C> Iterator for FakePieces<'t, C>
 where
     C: CrossingCounter,
 {
-    type Item = FakeReader<'t, C>;
+    type Item = TestReader<'t, C>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if let Contents::Population(pieces) = &self.table.data {
+        if self.table.data.kind == ContentsKind::Population {
+            let pieces = &self.table.data.population;
             while let Some(piece) = pieces.get(self.next) {
                 self.next += 1_usize;
                 if self
                     .home
                     .is_none_or(|target| target == u64::from(piece.0.home))
                 {
-                    return Some(FakeReader {
+                    return Some(TestReader {
                         source: Source::Piece(piece),
                         indexes: self.indexes,
                         counter: &self.table.counter,
@@ -1296,15 +985,15 @@ where
         }
         if self.next == 0_usize {
             self.next = 1_usize;
-            return Some(FakeReader::local(self.table, false, self.indexes));
+            return Some(TestReader::local(self.table, false, self.indexes));
         }
         None
     }
 }
 
-/// Writer and filler assembling columns for a [`FakeTable`].
+/// Writer and filler assembling columns for a [`TestTable`].
 #[derive(Debug)]
-pub(crate) struct FakeWriter<C = NoCount> {
+pub(crate) struct TestWriter<C = NoCount> {
     /// Prepared schema.
     shape: Shape,
     /// Columns written or pre-acquired in schema order.
@@ -1320,24 +1009,27 @@ pub(crate) struct FakeWriter<C = NoCount> {
     /// Shape-specific spares lent to a fill.
     spare: Vec<Vec<CellWord>>,
     /// Shared worker-local column pool.
-    pool: Rc<RefCell<ColumnPool>>,
+    pool: Arc<Mutex<Contents>>,
     /// Crossing counter hook.
     counter: C,
+    /// Optional answer rows buffer when opened via `write_answers`.
+    answers: Contents,
 }
 
-impl<C> Drop for FakeWriter<C> {
+impl<C> Drop for TestWriter<C> {
     fn drop(&mut self) {
-        if !self.spare.is_empty() {
-            let mut pool = self.pool.borrow_mut();
+        if !self.spare.is_empty()
+            && let Ok(mut guard) = self.pool.lock()
+        {
             for mut buf in self.spare.drain(..) {
                 buf.clear();
-                pool.spare.push(buf);
+                guard.columns.push(buf);
             }
         }
     }
 }
 
-impl<C> FakeWriter<C>
+impl<C> TestWriter<C>
 where
     C: CrossingCounter,
 {
@@ -1346,16 +1038,15 @@ where
         shape: &Shape,
         room: usize,
         prefix: usize,
-        pool: Rc<RefCell<ColumnPool>>,
+        pool: Arc<Mutex<Contents>>,
         use_pool: bool,
         counter: C,
     ) -> Self {
         let mut cols = Vec::with_capacity(shape_columns(shape).len());
-        {
-            let mut guard = pool.borrow_mut();
+        if let Ok(mut guard) = pool.lock() {
             for _ in 0_usize..prefix {
                 let mut cells = if use_pool {
-                    guard.spare.pop().unwrap_or_default()
+                    guard.columns.pop().unwrap_or_default()
                 } else {
                     Vec::new()
                 };
@@ -1373,6 +1064,28 @@ where
             spare: Vec::new(),
             pool,
             counter,
+            answers: Contents::answers_with_capacity(0_usize),
+        }
+    }
+
+    /// Opens a writer configured for collecting answer rows.
+    pub(crate) fn for_answers(
+        shape: &Shape,
+        room: usize,
+        pool: Arc<Mutex<Contents>>,
+        counter: C,
+    ) -> Self {
+        Self {
+            shape: shape.clone(),
+            cols: Vec::new(),
+            pre_acquired: 0_usize,
+            filled_columns: 0_usize,
+            next_take: 0_usize,
+            rows: 0_usize,
+            spare: Vec::new(),
+            pool,
+            counter,
+            answers: Contents::answers_with_capacity(room),
         }
     }
 
@@ -1395,13 +1108,15 @@ where
         if displaced.capacity() > 0_usize {
             let mut returned = displaced;
             returned.clear();
-            self.pool.borrow_mut().spare.push(returned);
+            if let Ok(mut guard) = self.pool.lock() {
+                guard.columns.push(returned);
+            }
         }
         self.filled_columns = self.filled_columns.saturating_add(1_usize);
     }
 
-    /// Validates a provider fill and publishes it as a shared [`FakeTable`].
-    pub(crate) fn validate(mut self) -> Result<FakeTable<C>, TableError> {
+    /// Validates a provider fill and publishes it as a shared [`TestTable`].
+    pub(crate) fn validate(mut self) -> Result<TestTable<C>, TableError> {
         let width = shape_columns(&self.shape).len();
         let submitted = self.filled_columns;
         let rows = self.cols.first().map_or(0_usize, Vec::len);
@@ -1426,10 +1141,10 @@ where
         let shape = self.shape.clone();
         let cols = std::mem::take(&mut self.cols);
         let counter = self.counter.clone();
-        Ok(FakeTable::new(LocalTable::new(
+        Ok(TestTable::new(LocalTable::new(
             shape,
             rows,
-            Contents::Filled(cols),
+            Store::filled_contents(cols),
             counter,
         )))
     }
@@ -1461,7 +1176,7 @@ where
     }
 }
 
-impl<C> TableFill for FakeWriter<C>
+impl<C> TableFill for TestWriter<C>
 where
     C: CrossingCounter,
 {
@@ -1477,7 +1192,11 @@ where
             taken.clear();
             taken
         } else {
-            self.pool.borrow_mut().spare.pop().unwrap_or_default()
+            self.pool
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.columns.pop())
+                .unwrap_or_default()
         };
         self.next_take = idx.saturating_add(1_usize);
         buf
@@ -1488,11 +1207,11 @@ where
     }
 }
 
-impl<C> TableWrite for FakeWriter<C>
+impl<C> TableWrite for TestWriter<C>
 where
     C: CrossingCounter,
 {
-    type Table = FakeTable<C>;
+    type Table = TestTable<C>;
 
     fn row(&mut self, cells: &[CellWord]) {
         let width = shape_columns(&self.shape).len();
@@ -1541,11 +1260,32 @@ where
         let rows = self.rows;
         let cols = std::mem::take(&mut self.cols);
         let counter = self.counter.clone();
-        FakeTable::new(LocalTable::new(
+        TestTable::new(LocalTable::new(
             shape,
             rows,
-            Contents::Written(cols),
+            Store::written_contents(cols),
             counter,
         ))
+    }
+}
+
+impl<C> AnswerWrite for TestWriter<C>
+where
+    C: CrossingCounter,
+{
+    type Table = FakeAnswers;
+
+    fn answer(&mut self, words: Box<[CellWord]>, location: AnswerLocation) {
+        self.answers
+            .answers
+            .push((words, u32::from(location.line), u32::from(location.column)));
+    }
+
+    fn finish(mut self) -> Self::Table {
+        let data = std::mem::replace(&mut self.answers, Contents::answers_with_capacity(0_usize));
+        FakeAnswers {
+            shape: self.shape.clone(),
+            data,
+        }
     }
 }

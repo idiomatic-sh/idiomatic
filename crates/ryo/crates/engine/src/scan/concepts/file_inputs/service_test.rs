@@ -1,15 +1,17 @@
 //! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`, native tree extent regression,
 //! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
 
-use super::service::{CatalogFillRequest, fill_catalog_relation};
+use super::service::fill_catalog_relation;
 use super::types::{
-    FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState, LentProvider, RunWordsView,
+    CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
+    LentProvider, RunWordsView,
 };
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::errors::FileRefusal;
-use crate::scan::service_test::fake_store::FakeStores;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
@@ -161,7 +163,7 @@ impl FactSource for ModeFacts {
 
 #[test]
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
@@ -198,9 +200,6 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = FileTree::default();
     let hosted = FxHashMap::default();
-    let named = BTreeMap::new();
-    let named_err = FxHashMap::default();
-    let project = BTreeMap::new();
 
     let inputs = FileInputs {
         file: FileId::from(0_u32),
@@ -234,9 +233,9 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
             word_cache: &word_cache_cell,
         }),
         hosted: &hosted,
-        named_tables: &named,
-        named_errors: &named_err,
-        project_tables: &project,
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
         partial_snapshot: &[],
         run_words_view: RunWordsView::Lazy(&run_words_cell),
         lazy_buffers: Some(&buffers_cell),
@@ -311,7 +310,7 @@ fn file_resources_renders_and_translates_by_spelling() {
 fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let paths = [SourcePath::from("src/main.txt")];
-    let mut resources = FileResources::<dyn FactSource> {
+    let mut resources = FileResources::<NoFactSource> {
         symbols: &mut dict,
         paths: &paths,
         absent: TextId::from(0_u32),
@@ -347,7 +346,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
 )]
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
@@ -370,9 +369,6 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = FileTree::default();
     let hosted = FxHashMap::default();
-    let named = BTreeMap::new();
-    let named_err = FxHashMap::default();
-    let project = BTreeMap::new();
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
         let mut facts = ModeFacts { mode };
@@ -400,7 +396,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             relation: rel,
             demand: &Demand::Exists,
             provider: &provider,
-            cache: &cache,
+            facts: &cache,
             timing: FillTiming::Lazy,
         };
         let outcome = fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
@@ -426,9 +422,9 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             cache: &cache,
             provider: None,
             hosted: &hosted,
-            named_tables: &named,
-            named_errors: &named_err,
-            project_tables: &project,
+            named_tables: &[],
+            named_errors: &[],
+            project_tables: &[],
             partial_snapshot: &[],
             run_words_view: RunWordsView::Borrowed(&run_words),
             lazy_buffers: None,
@@ -521,7 +517,7 @@ fn prepare_supply_tree_plan(
 
 #[test]
 fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
@@ -552,12 +548,9 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         FillCompleteness::Complete,
     );
     let hosted = FxHashMap::default();
-    let named = BTreeMap::new();
-    let named_err = FxHashMap::default();
-    let project = BTreeMap::new();
     let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
 
-    let mut file_inputs = FileInputs::<_, dyn FactSource> {
+    let mut file_inputs = FileInputs::<_, NoFactSource> {
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
         source: FileBytes::from(&b"foo"[..]),
@@ -578,9 +571,9 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         cache: &cache,
         provider: None,
         hosted: &hosted,
-        named_tables: &named,
-        named_errors: &named_err,
-        project_tables: &project,
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
         partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(&view_dict),
         lazy_buffers: None,
@@ -593,7 +586,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ));
 
     let paths = [SourcePath::from("src/tree.src")];
-    let mut resources = FileResources::<dyn FactSource> {
+    let mut resources = FileResources::<NoFactSource> {
         symbols: &mut dict,
         paths: &paths,
         absent,

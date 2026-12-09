@@ -114,11 +114,17 @@ pub(crate) fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relati
         .collect()
 }
 
-/// Returns true when `bytes` contains no glob metacharacters.
-pub(crate) fn is_wildcard_free(bytes: &[u8]) -> bool {
-    !bytes
+/// Reports `Presence::Present` when `text` contains no glob metacharacters.
+pub(crate) fn is_wildcard_free(text: TextBytes<'_>) -> Presence {
+    let bytes: &[u8] = text.into();
+    if bytes
         .iter()
         .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+    {
+        Presence::Absent
+    } else {
+        Presence::Present
+    }
 }
 
 /// Deduplicates and packs one unbound shape clause into a `KindsPresent` bitmap and field list.
@@ -310,7 +316,7 @@ pub(crate) fn project_present_fields<F>(file: &F, scratch: &mut ScreenScratch)
 where
     F: ScreenFile,
 {
-    let clause_state = &mut scratch.as_mut().clauses;
+    let clause_state = &mut scratch.clauses;
     if clause_state.fields_loaded == FieldProjectionState::Loaded {
         return;
     }
@@ -329,19 +335,28 @@ where
 }
 
 /// Reports whether evaluating `clause` requires projecting field words for this file first.
-fn clause_needs_field_load<F>(clause: &BoundShapeClause, file: &F, scratch: &ScreenScratch) -> bool
+fn clause_needs_field_load<F>(
+    clause: &BoundShapeClause,
+    file: &F,
+    scratch: &ScreenScratch,
+) -> Presence
 where
     F: ScreenFile,
 {
-    if let Some(&cached) = scratch.as_ref().clauses.shape_answers.get(clause.id.0)
+    if let Some(&cached) = scratch.clauses.shape_answers.get(clause.id.0)
         && cached != ClauseAnswer::Unknown
     {
-        return false;
+        return Presence::Absent;
     }
-    clause.has_unknown == Presence::Absent
+    if clause.has_unknown == Presence::Absent
         && !clause.fields.is_empty()
         && file.complete().fields == ProjectionCoverage::Complete
-        && scratch.as_ref().clauses.fields_loaded == FieldProjectionState::Unloaded
+        && scratch.clauses.fields_loaded == FieldProjectionState::Unloaded
+    {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
 }
 
 /// Evaluates one deduplicated shape clause once per file after any needed field projection.
@@ -353,7 +368,7 @@ fn eval_shape_clause_loaded<F>(
 where
     F: ScreenFile,
 {
-    if let Some(&cached) = scratch.as_ref().clauses.shape_answers.get(clause.id.0)
+    if let Some(&cached) = scratch.clauses.shape_answers.get(clause.id.0)
         && cached != ClauseAnswer::Unknown
     {
         return cached;
@@ -382,7 +397,6 @@ where
                 let code_idx = usize::from(u16::from(code));
                 match field_words.get(code_idx) {
                     Some(&word) => !scratch
-                        .as_ref()
                         .clauses
                         .present_fields
                         .contains(&FieldWordKey(u64::from(word))),
@@ -396,7 +410,7 @@ where
             ClauseAnswer::Satisfied
         }
     };
-    if let Some(slot) = scratch.as_mut().clauses.shape_answers.get_mut(clause.id.0) {
+    if let Some(slot) = scratch.clauses.shape_answers.get_mut(clause.id.0) {
         *slot = answer;
     }
     answer
@@ -411,7 +425,7 @@ fn word_clause_missing<F>(
 where
     F: ScreenFile,
 {
-    if let Some(&cached) = scratch.as_ref().clauses.word_answers.get(clause.id.0)
+    if let Some(&cached) = scratch.clauses.word_answers.get(clause.id.0)
         && cached != ClauseAnswer::Unknown
     {
         return cached;
@@ -422,12 +436,7 @@ where
         ClauseAnswer::Satisfied
     } else if let PositionWords::Projected(word_ids) = file.words() {
         let all_missing = clause.words.iter().all(|&word_id| {
-            scratch
-                .as_mut()
-                .eval
-                .distinct_words
-                .contains_word(word_ids, word_id)
-                == BitHit::Absent
+            scratch.eval.distinct_words.contains_word(word_ids, word_id) == BitHit::Absent
         });
         if all_missing {
             ClauseAnswer::Missing
@@ -437,7 +446,7 @@ where
     } else {
         ClauseAnswer::Satisfied
     };
-    if let Some(slot) = scratch.as_mut().clauses.word_answers.get_mut(clause.id.0) {
+    if let Some(slot) = scratch.clauses.word_answers.get_mut(clause.id.0) {
         *slot = answer;
     }
     answer
@@ -445,34 +454,34 @@ where
 
 /// Resets per-file clause scratch buffers ahead of a contents pass.
 fn reset_contents_scratch(clause_table: &ClauseTable, scratch: &mut ScreenScratch) {
-    scratch.as_mut().clauses.reset_file(
+    scratch.clauses.reset_file(
         Count::from(clause_table.shape_clauses.len()),
         Count::from(clause_table.word_clauses.len()),
     );
-    scratch.as_mut().eval.distinct_words.clear();
+    scratch.eval.distinct_words.clear();
 }
 
 /// Applies the contents exclusion decision for one binding and returns whether it survives.
 fn record_binding_verdict(
     binding: BindingNumber,
     plan: &BindingClausePlan,
-    excluded: bool,
+    excluded: Presence,
     partials: &[Relation],
     scratch: &mut ScreenScratch,
     verdict: &mut Verdict,
-) -> bool {
-    if excluded {
+) -> Presence {
+    if excluded == Presence::Present {
         if plan.early_retire == EarlyRetireEligibility::Eligible && partials.is_empty() {
             *verdict = Verdict::Skip;
-            false
+            Presence::Absent
         } else {
-            let _inserted = scratch.as_mut().clauses.deferred_excluded.insert(binding);
+            let _inserted = scratch.clauses.deferred_excluded.insert(binding);
             *verdict = Verdict::Run;
-            true
+            Presence::Present
         }
     } else {
         *verdict = Verdict::Run;
-        true
+        Presence::Present
     }
 }
 
@@ -486,7 +495,7 @@ pub(crate) fn run_contents_pass_unmeasured<F>(
 ) where
     F: ScreenFile,
 {
-    let clause_table = &screens.as_ref().clauses;
+    let clause_table = &screens.clauses;
     reset_contents_scratch(clause_table, scratch);
     let partials = file.read_in_part();
 
@@ -503,18 +512,22 @@ pub(crate) fn run_contents_pass_unmeasured<F>(
         let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
             || plan.shape_clauses.iter().any(|&cid| {
                 clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                    if clause_needs_field_load(clause, file, scratch) {
+                    if clause_needs_field_load(clause, file, scratch) == Presence::Present {
                         project_present_fields(file, scratch);
                     }
                     eval_shape_clause_loaded(clause, file, scratch) == ClauseAnswer::Missing
                 })
             });
-        let excluded = shape_excluded
+        let excluded = if shape_excluded
             || plan.word_clauses.iter().any(|&cid| {
                 clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
                     word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
                 })
-            });
+            }) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
         let _survived = record_binding_verdict(binding, plan, excluded, partials, scratch, verdict);
     }
 }
@@ -546,7 +559,7 @@ where
     where
         F: ScreenFile,
     {
-        if clause_needs_field_load(clause, file, scratch) {
+        if clause_needs_field_load(clause, file, scratch) == Presence::Present {
             let pop_start = self.instruments.enter(ScreenPoint::ContentsPopulate.into());
             project_present_fields(file, scratch);
             self.instruments.leave(pop_start, &[]);
@@ -566,7 +579,7 @@ where
     where
         F: ScreenFile,
     {
-        let clause_table = &screens.as_ref().clauses;
+        let clause_table = &screens.clauses;
         reset_contents_scratch(clause_table, scratch);
         let partials = file.read_in_part();
         let mut survivors = 0_usize;
@@ -590,13 +603,19 @@ where
                         self.shape_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
                     })
                 });
-            let excluded = shape_excluded
+            let excluded = if shape_excluded
                 || plan.word_clauses.iter().any(|&cid| {
                     clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
                         word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
                     })
-                });
-            if record_binding_verdict(binding, plan, excluded, partials, scratch, verdict) {
+                }) {
+                Presence::Present
+            } else {
+                Presence::Absent
+            };
+            if record_binding_verdict(binding, plan, excluded, partials, scratch, verdict)
+                == Presence::Present
+            {
                 survivors = survivors.saturating_add(1_usize);
             }
         }

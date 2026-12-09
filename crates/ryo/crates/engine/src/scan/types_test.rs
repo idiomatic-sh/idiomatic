@@ -11,7 +11,7 @@ use super::types::{
     InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanOutcome, ScanPoint,
     Selection, SelectionNumber, SyntaxGate,
 };
-use crate::scan::service_test::fake_store::FakeStore;
+use crate::scan::service_test::fake_store::Store;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
 use ryo_relations::{Missing, RelationName};
@@ -42,7 +42,7 @@ fn newtype_conversions_roundtrip() {
 
 #[test]
 fn file_answers_clear_and_defaults_work() {
-    type TestStore = FakeStore;
+    type TestStore = Store;
     let mut answers = FileAnswers::<TestStore>::default();
     answers.rules.push(RuleOutcome {
         binding: BindingPlace(Count::from(0_usize)),

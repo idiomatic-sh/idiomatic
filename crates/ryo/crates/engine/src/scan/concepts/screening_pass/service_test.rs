@@ -2,14 +2,17 @@
 
 use super::interface::ScreeningPass as _;
 use super::service::{
-    ScreeningPassEnv, ScreeningPassService, lend_completeness, project_position_words,
-    refresh_file_fields, with_checks_view_for_test,
+    ScreeningPassEnv, ScreeningPassService, lend_completeness, refresh_file_fields,
+    with_checks_view_for_test,
 };
-use super::types::{FieldVocabulary, FileLend, GroupViewInputs};
+use super::types::{FieldVocabulary, FileLend, GroupViewInputs, LentWalk};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
-use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
+use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
+use crate::scan::concepts::crossing_origins::types::{
+    FileTablesRequest, ProjectFileRead, WitnessAvailability,
+};
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{
@@ -19,7 +22,7 @@ use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup, ScanScratch};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
@@ -36,7 +39,8 @@ use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FilePath, FileProject,
     FileRows, FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
     NumberedFile, ObservedEntries, ObservedEntryState, ProjectSearchScope, RenderOutcome,
-    RenderRequest, RootPath, SourcePath, Symbols, SyntaxCompleteness, WalkError,
+    RenderRequest, RootPath, SourcePath, SymbolTableService, Symbols, SyntaxCompleteness,
+    WalkError,
 };
 use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
@@ -91,18 +95,12 @@ impl ProjectTables for TestProject {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _file: FileId,
-        _path: SourcePath<'_>,
-        _observe: &dyn FileProject,
-        _notes: &Bytes,
-        _language: FileLanguage,
-        _wanted: &[Relation],
-        _words: &mut Dictionary,
-        _fills: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         Ok(ProjectFileRead::default())
@@ -211,6 +209,7 @@ impl Screen for RecordingScreen {
 struct TestPassEnv;
 impl ScreeningPassEnv for TestPassEnv {
     type Screen = RecordingScreen;
+    type Symbols = SymbolTableService;
     type Instruments = Off;
 }
 
@@ -262,15 +261,23 @@ impl FactSource for LazyCheckFacts {
 
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_projections() {
-    let mut lend = FileLend::<dyn FactSource>::NotLent;
+    let mut lend = FileLend::<NoFactSource>::NotLent;
     let state = lend_completeness(&mut lend);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
     assert_eq!(state.fills_complete, FillCompleteness::Complete);
 
+    let pass = ScreeningPassService::<TestPassEnv>::new(
+        RecordingScreen {
+            contents_calls: AtomicUsize::new(0_usize),
+            checks_calls: AtomicUsize::new(0_usize),
+        },
+        SymbolTableService,
+        Off,
+    );
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut words = Vec::new();
-    project_position_words(&lend, FileBytes::from(&b"abc"[..]), &mut dict, &mut words);
+    pass.project_position_words(&lend, FileBytes::from(&b"abc"[..]), &mut dict, &mut words);
     assert_eq!(words.len(), 0_usize);
 
     let mut fields = WordSlice::default();
@@ -278,13 +285,9 @@ fn not_lent_produces_complete_lend_state_and_empty_projections() {
     assert_eq!(fields.as_slice(), []);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Regression test verifies lazy catalog fill reachability during Screen::checks on a lent file."
-)]
 #[test]
 fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
-    type TestStore = FakeStore;
+    type TestStore = Store;
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let rel = *CatalogService
         .all()
@@ -314,7 +317,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
@@ -351,10 +354,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         named_words: &mut named_words,
         notes: &notes,
     };
-    let mut lend = FileLend::Lent {
-        file: &mut num_file,
-        symbols: &mut symbols,
-    };
+    let mut lend = FileLend::Lent(LentWalk::from_numbered(&mut num_file, &mut symbols));
     let lend_state = lend_completeness(&mut lend);
     let view_inputs = GroupViewInputs {
         file_id: FileId::from(0_u32),
@@ -427,7 +427,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         hosted: &hosts,
     };
     let visit = FileVisitService::new(
-        FakeStores::default(),
+        Store::default(),
         StubBind,
         RecordingScreen {
             contents_calls: AtomicUsize::new(0_usize),
@@ -451,7 +451,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         contents_calls: AtomicUsize::new(0_usize),
         checks_calls: AtomicUsize::new(0_usize),
     };
-    let pass = ScreeningPassService::<TestPassEnv>::new(screen, Off);
+    let pass = ScreeningPassService::<TestPassEnv>::new(screen, SymbolTableService, Off);
 
     let enabled = [EnabledRule {
         binding: places[0],
@@ -482,7 +482,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
     };
-    let screened = pass.pass::<dyn FactSource>(&ok_file, FileLend::NotLent, &mut scratch);
+    let screened = pass.pass::<_, NoFactSource>(&ok_file, FileLend::NotLent, &mut scratch);
     assert_eq!(screened.rules().len(), 1_usize);
     assert_eq!(screened.rules()[0].verdict, Verdict::Skip);
 
@@ -491,7 +491,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         read: FileRead::Unreadable(&failed),
         ..ok_file
     };
-    let screened_fail = pass.pass::<dyn FactSource>(&fail_file, FileLend::NotLent, &mut scratch);
+    let screened_fail = pass.pass::<_, NoFactSource>(&fail_file, FileLend::NotLent, &mut scratch);
     // Failed read bypasses contents exclusion, so verdict stays Run.
     assert_eq!(screened_fail.rules()[0].verdict, Verdict::Run);
 }

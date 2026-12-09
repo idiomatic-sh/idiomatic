@@ -3,38 +3,57 @@
 
 use super::interface::ScreeningPass;
 use super::types::{
-    FieldVocabulary, FileLend, GroupViewInputs, LazyScreenHandles, LendState, ScreenedFile,
-    ScreenedRule,
+    FieldVocabulary, FileLend, GroupProjectionBuffers, GroupScreenContext, GroupViewInputs,
+    LazyScreenHandles, LendState, LentWalk, ScreenFallbackMaps, ScreenedFile, ScreenedRule,
 };
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView, WordSlice,
 };
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds};
+use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
-use crate::scan::concepts::upfront_fill::service::{
-    GroupRuleEntry, UpfrontFillContext, fill_group_upfront,
-};
-use crate::scan::errors::FileRefusal;
+use crate::scan::concepts::upfront_fill::service::fill_group_upfront;
+use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::Screen;
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage, Verdict};
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
 use ryo_language::{
-    ByteSlice, FactSource, FillCompleteness, SymbolTable as _, SymbolTableService, SymbolText,
-    SyntaxCompleteness,
+    ByteSlice, FactSource, FileProject, FillCompleteness, NumberedFile, SymbolTable, SymbolText,
+    Symbols, SyntaxCompleteness,
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
-use ryo_relations::{LanguageName, NO_SYMBOL, Relation, RelationName};
+use ryo_relations::{LanguageName, NO_SYMBOL, Relation};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Locate, TreeRead as _};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+
+impl<'l, 'a, F> LentWalk<'l, 'a, F>
+where
+    F: FactSource,
+{
+    /// Borrows all fields from a `NumberedFile` and its `Symbols` arena.
+    #[must_use = "Pass LentWalk into FileLend::Lent for screening."]
+    pub fn from_numbered(file: &'l mut NumberedFile<'a, F>, symbols: &'l mut Symbols) -> Self {
+        Self {
+            tree: file.tree,
+            words: file.words,
+            fact_words: file.fact_words,
+            named_words: file.named_words,
+            fields: file.fields,
+            completeness: file.completeness,
+            notes: file.notes,
+            facts: file.facts,
+            symbols,
+        }
+    }
+}
 
 impl ScreenedFile {
     /// Wraps the ordered verdicts returned by a [`ScreeningPass`].
@@ -54,10 +73,10 @@ impl ScreenedFile {
 #[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
 pub(crate) fn lend_completeness<F>(lend: &mut FileLend<'_, '_, F>) -> LendState
 where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     match lend {
-        FileLend::Lent { file, .. } => {
+        FileLend::Lent(file) => {
             let syntax_ok = file.completeness.syntax == SyntaxCompleteness::Complete;
             let lexical_ok = file.completeness.lexical == SyntaxCompleteness::Complete;
             let parse = if syntax_ok {
@@ -94,38 +113,6 @@ where
     }
 }
 
-/// Projects per-element language `Symbol` words into run dictionary `TextId`s for contents screening.
-pub(crate) fn project_position_words<F>(
-    lend: &FileLend<'_, '_, F>,
-    source: FileBytes<'_>,
-    dict: &mut Dictionary,
-    out: &mut Vec<TextId>,
-) where
-    F: FactSource + ?Sized,
-{
-    out.clear();
-    let FileLend::Lent { file, symbols } = lend else {
-        return;
-    };
-    if file.words.is_empty() {
-        return;
-    }
-    let slice = ByteSlice::from(<&[u8]>::from(source));
-    out.reserve(file.words.len());
-    for &sym in file.words {
-        if sym == NO_SYMBOL {
-            out.push(TextId::from(0_u32));
-            continue;
-        }
-        // ignore: idiomatic.arch/no-concrete-collaborator-in-core - ryo_language::Symbols has no inherent text reader and ScreeningPassEnv does not inject SymbolTable per engine/api.txt
-        let id = match SymbolTableService.text_of(symbols, slice, sym) {
-            SymbolText::Text(name) => dict.intern(TextBytes::from(<&str>::from(name).as_bytes())),
-            SymbolText::NoBytes | SymbolText::NotUtf8 => TextId::from(0_u32),
-        };
-        out.push(id);
-    }
-}
-
 /// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
 pub(crate) fn refresh_file_fields<F>(
     lend: &FileLend<'_, '_, F>,
@@ -133,12 +120,12 @@ pub(crate) fn refresh_file_fields<F>(
     dict: &mut Dictionary,
     buf: &mut WordSlice,
 ) where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     if vocab == FieldVocabulary::Fixed {
         return;
     }
-    if let FileLend::Lent { file: num_file, .. } = lend {
+    if let FileLend::Lent(num_file) = lend {
         let ids: Vec<_> = num_file
             .fields
             .0
@@ -151,19 +138,6 @@ pub(crate) fn refresh_file_fields<F>(
     }
 }
 
-/// Empty fallback maps shared by screen views during contents and checks passes.
-struct ScreenFallbackMaps<'a, S>
-where
-    S: Tables,
-{
-    /// Empty named and project table map.
-    empty_tables: &'a BTreeMap<String, S::Table>,
-    /// Empty named error map.
-    empty_errors: &'a FxHashMap<RelationName, FileRefusal>,
-    /// Partial catalog relations snapshot.
-    partial_snapshot: &'a [Relation],
-}
-
 /// Builds a `FileInputs` view over `inputs` and `fallback` for `Screen::contents`/`checks`.
 #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
 fn make_screen_view<'a, 'f, S, F>(
@@ -172,11 +146,11 @@ fn make_screen_view<'a, 'f, S, F>(
     cache: &'a FileFactCache<S>,
     run_words: RunWordsView<'a>,
     lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    fallback: &ScreenFallbackMaps<'a, S>,
+    fallback: &ScreenFallbackMaps<'a>,
 ) -> FileInputs<'a, 'f, S, F>
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     let (provider, lazy_buffers) = match lazy {
         Some(handles) => (Some(handles.provider), Some(handles.buffers)),
@@ -202,9 +176,9 @@ where
         cache,
         provider,
         hosted: inputs.hosted,
-        named_tables: fallback.empty_tables,
-        named_errors: fallback.empty_errors,
-        project_tables: fallback.empty_tables,
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
         partial_snapshot: fallback.partial_snapshot,
         run_words_view: run_words,
         lazy_buffers,
@@ -215,9 +189,9 @@ where
 
 /// Groups active non-refused enabled bindings of `file` by `(load, language)`.
 #[must_use = "Iterate the grouped bindings to screen each target group."]
-pub(crate) fn group_entries_for_file<H, P>(
+pub(crate) fn group_entries_for_file<H, P, O>(
     shared: &FrozenScan<'_, H>,
-    file: &ScanFile<'_, P>,
+    file: &ScanFile<'_, P, O>,
 ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
     let mut by_group: BTreeMap<GroupKey, Vec<GroupRuleEntry>> = BTreeMap::new();
     for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
@@ -248,66 +222,30 @@ pub(crate) fn group_entries_for_file<H, P>(
 #[must_use = "Pass the selected tree into ScreenViewContext."]
 fn lend_tree<'a, F>(lend: &'a FileLend<'a, '_, F>, empty_tree: &'a FileTree) -> &'a FileTree
 where
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
     match lend {
-        FileLend::Lent { file: num_file, .. } => num_file.tree,
+        FileLend::Lent(num_file) => num_file.tree,
         FileLend::NotLent => empty_tree,
     }
-}
-
-/// Resets the per-group fact cache and refreshes per-file field and position word projections.
-fn prepare_group_projections<S, F>(
-    catalog: &CatalogSnapshot,
-    group: &PreparedGroup,
-    worker_group: &mut GroupWorkerState<S>,
-    lend: &FileLend<'_, '_, F>,
-    source_bytes: FileBytes<'_>,
-    fills_complete: FillCompleteness,
-    proj_bufs: (&mut WordSlice, &mut Vec<TextId>),
-) -> FieldVocabulary
-where
-    S: Tables,
-    F: FactSource + ?Sized,
-{
-    let (file_field_words, position_words) = proj_bufs;
-    worker_group
-        .fact_cache
-        .release_all(&mut worker_group.buffers);
-    worker_group.fact_cache = FileFactCache::new(Count::from(catalog.all.len()), fills_complete);
-    let vocab = if group.fixed_field_words.as_slice().is_empty() {
-        FieldVocabulary::PerFile
-    } else {
-        FieldVocabulary::Fixed
-    };
-    refresh_file_fields(lend, vocab, &mut worker_group.dictionary, file_field_words);
-    project_position_words(
-        lend,
-        source_bytes,
-        &mut worker_group.dictionary,
-        position_words,
-    );
-    vocab
-}
-
-/// Read-only per-file parameters shared across groups screened by [`ScreeningPassService`].
-struct GroupScreenContext<'a, P> {
-    /// File request being scanned.
-    file: &'a ScanFile<'a, P>,
-    /// File raw bytes.
-    source_bytes: FileBytes<'a>,
-    /// Extracted lend completeness state.
-    lend_state: LendState,
-    /// Producing language name.
-    language_name: &'a LanguageName,
 }
 
 /// Collaborator environment injected into [`ScreeningPassService`].
 pub trait ScreeningPassEnv: Send + Sync {
     /// Two-pass file screener (`contents` and `checks`).
     type Screen: Screen;
+    /// Language symbol table reader for position word projection.
+    type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.scan.{contents,fill,checks}`.
     type Instruments: Instruments;
+}
+
+/// Counts recorded during the witness checks pass for one group.
+struct ChecksCounts {
+    /// Distinct literal pairs evaluated.
+    distinct_pairs: Count,
+    /// Literal positions inspected.
+    literal_positions: Count,
 }
 
 /// Concrete [`ScreeningPass`] driving contents screening, up-front filling, and witness checks.
@@ -318,6 +256,8 @@ where
 {
     /// Foreign screen service.
     screen: E::Screen,
+    /// Language symbol table collaborator.
+    symbols: E::Symbols,
     /// Measuring kit.
     instruments: E::Instruments,
 }
@@ -326,19 +266,92 @@ impl<E> ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
-    /// Builds the screening pass over `screen` and `instruments`.
+    /// Builds the screening pass over `screen`, `symbols`, and `instruments`.
     #[must_use = "Pass ScreeningPassService into ScanService::new."]
-    pub fn new(screen: E::Screen, instruments: E::Instruments) -> Self {
+    pub fn new(screen: E::Screen, symbols: E::Symbols, instruments: E::Instruments) -> Self {
         Self {
             screen,
+            symbols,
             instruments,
         }
     }
 
-    /// Runs the pre-fill contents pass for one group, bypassing contents exclusion on cut bindings.
-    fn run_group_contents<S, P, F>(
+    /// Projects per-element language `Symbol` words into run dictionary `TextId`s for contents screening.
+    pub(crate) fn project_position_words<F>(
         &self,
-        file: &ScanFile<'_, P>,
+        lend: &FileLend<'_, '_, F>,
+        source: FileBytes<'_>,
+        dict: &mut Dictionary,
+        out: &mut Vec<TextId>,
+    ) where
+        F: FactAccess,
+    {
+        out.clear();
+        let FileLend::Lent(walk) = lend else {
+            return;
+        };
+        if walk.words.is_empty() {
+            return;
+        }
+        let slice = ByteSlice::from(<&[u8]>::from(source));
+        out.reserve(walk.words.len());
+        for &sym in walk.words {
+            if sym == NO_SYMBOL {
+                out.push(TextId::from(0_u32));
+                continue;
+            }
+            let id = match self.symbols.text_of(walk.symbols, slice, sym) {
+                SymbolText::Text(name) => {
+                    dict.intern(TextBytes::from(<&str>::from(name).as_bytes()))
+                }
+                SymbolText::NoBytes | SymbolText::NotUtf8 => TextId::from(0_u32),
+            };
+            out.push(id);
+        }
+    }
+
+    /// Resets the per-group fact cache and refreshes per-file field and position word projections.
+    fn prepare_group_projections<S, P, O, F>(
+        &self,
+        catalog_len: Count,
+        group: &PreparedGroup,
+        ctx: &GroupScreenContext<'_, P, O>,
+        worker_group: &mut GroupWorkerState<S>,
+        lend: &FileLend<'_, '_, F>,
+        proj_bufs: &mut GroupProjectionBuffers<'_>,
+    ) -> FieldVocabulary
+    where
+        S: Tables,
+        F: FactAccess,
+    {
+        worker_group
+            .fact_cache
+            .release_all(&mut worker_group.buffers);
+        worker_group.fact_cache = FileFactCache::new(catalog_len, ctx.lend_state.fills_complete);
+        let vocab = if group.fixed_field_words.as_slice().is_empty() {
+            FieldVocabulary::PerFile
+        } else {
+            FieldVocabulary::Fixed
+        };
+        refresh_file_fields(
+            lend,
+            vocab,
+            &mut worker_group.dictionary,
+            proj_bufs.file_field_words,
+        );
+        self.project_position_words(
+            lend,
+            ctx.source_bytes,
+            &mut worker_group.dictionary,
+            proj_bufs.position_words,
+        );
+        vocab
+    }
+
+    /// Runs the pre-fill contents pass for one group, bypassing contents exclusion on cut bindings.
+    fn run_group_contents<S, P, O, F>(
+        &self,
+        file: &ScanFile<'_, P, O>,
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
         tree: &FileTree,
@@ -346,15 +359,11 @@ where
         verdicts: &mut [Verdict],
     ) where
         S: Tables,
-        F: FactSource + ?Sized,
+        F: FactAccess,
     {
         let contents_start = self.instruments.enter(ScanPoint::ScanContents.into());
         if matches!(file.read, FileRead::Available { .. }) {
-            let empty_tables = BTreeMap::new();
-            let empty_errors = FxHashMap::default();
             let fallback = ScreenFallbackMaps {
-                empty_tables: &empty_tables,
-                empty_errors: &empty_errors,
                 partial_snapshot: &[],
             };
             let view = make_screen_view::<S, F>(
@@ -386,21 +395,24 @@ where
 
     /// Runs the post-fill witness checks pass for one group when syntax parsing was whole,
     /// wiring lazy first-use catalog fills when a language file is lent.
-    fn run_group_checks<S, F>(
+    fn run_group_checks<S, P, O, F>(
         &self,
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
-        language_name: &LanguageName,
-        empty_tree: &FileTree,
+        ctx: &GroupScreenContext<'_, P, O>,
         lend: &mut FileLend<'_, '_, F>,
-        (worker_group, verdicts): (&mut GroupWorkerState<S>, &mut [Verdict]),
-    ) -> (Count, Count)
+        worker_group: &mut GroupWorkerState<S>,
+        verdicts: &mut [Verdict],
+    ) -> ChecksCounts
     where
         S: Tables,
-        F: FactSource + ?Sized,
+        F: FactAccess,
     {
         let checks_start = self.instruments.enter(ScanPoint::ScanChecks.into());
-        let mut counts = (Count::from(0_usize), Count::from(0_usize));
+        let mut counts = ChecksCounts {
+            distinct_pairs: Count::from(0_usize),
+            literal_positions: Count::from(0_usize),
+        };
         if view_inputs.lend_state.parse == ParseRecovery::Whole {
             let partial_rels: Vec<Relation> = worker_group
                 .fact_cache
@@ -408,15 +420,11 @@ where
                 .into_iter()
                 .filter_map(|partial| partial.catalog_relation())
                 .collect();
-            let empty_tables = BTreeMap::new();
-            let empty_errors = FxHashMap::default();
             let fallback = ScreenFallbackMaps {
-                empty_tables: &empty_tables,
-                empty_errors: &empty_errors,
                 partial_snapshot: &partial_rels,
             };
             match lend {
-                FileLend::Lent { file: num_file, .. } => {
+                FileLend::Lent(num_file) => {
                     let bounds = ExtentBounds {
                         home: view_inputs.file_id,
                         elements: Count::from(usize::from(num_file.tree.element_count())),
@@ -432,7 +440,7 @@ where
                         provider: LentProvider {
                             facts: &facts_cell,
                             file_words: &file_words_cell,
-                            language: language_name,
+                            language: ctx.language_name,
                             bounds,
                             reserved: &worker_group.reserved,
                             word_cache: &word_cache_cell,
@@ -457,9 +465,10 @@ where
                     worker_group.file_word_cache = word_cache_cell.into_inner();
                 }
                 FileLend::NotLent => {
+                    let empty_tree = FileTree::default();
                     let view = make_screen_view::<S, F>(
                         view_inputs,
-                        empty_tree,
+                        &empty_tree,
                         &worker_group.fact_cache,
                         RunWordsView::Borrowed(&worker_group.dictionary),
                         None,
@@ -474,28 +483,28 @@ where
                     );
                 }
             }
-            counts = (
-                worker_group.screen_scratch.distinct_pairs(),
-                worker_group.screen_scratch.literal_positions(),
-            );
+            counts = ChecksCounts {
+                distinct_pairs: worker_group.screen_scratch.distinct_pairs(),
+                literal_positions: worker_group.screen_scratch.literal_positions(),
+            };
         }
         self.instruments.leave(checks_start, &[]);
         counts
     }
 
     /// Runs contents -> up-front fill -> checks screening for one prepared group.
-    fn screen_one_group<S, L, H, P, F>(
+    fn screen_one_group<S, L, H, P, O, F>(
         &self,
         key: GroupKey,
         entries: &[GroupRuleEntry],
-        ctx: &GroupScreenContext<'_, P>,
+        ctx: &GroupScreenContext<'_, P, O>,
         lend: &mut FileLend<'_, '_, F>,
         core: &mut ScanScratchCore<'_, S, L, H>,
         results: &mut [ScreenedRule],
     ) where
         S: Tables,
         P: ProjectTables,
-        F: FactSource + ?Sized,
+        F: FactAccess,
     {
         let catalog = &core.shared.state().catalog;
         let (Some(group), Some(worker_group)) = (
@@ -504,14 +513,16 @@ where
         ) else {
             return;
         };
-        let vocab = prepare_group_projections::<S, F>(
-            catalog,
+        let vocab = self.prepare_group_projections::<S, P, O, F>(
+            Count::from(catalog.all.len()),
             group,
+            ctx,
             worker_group,
             lend,
-            ctx.source_bytes,
-            ctx.lend_state.fills_complete,
-            (&mut core.file_field_words, &mut core.position_words),
+            &mut GroupProjectionBuffers {
+                file_field_words: &mut core.file_field_words,
+                position_words: &mut core.position_words,
+            },
         );
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
         let mut verdicts = vec![Verdict::Run; binding_nums.len()];
@@ -534,7 +545,7 @@ where
             reader_store: &core.reader_store,
             hosted: &core.host_by_number,
         };
-        self.run_group_contents::<S, P, F>(
+        self.run_group_contents::<S, P, O, F>(
             ctx.file,
             &binding_nums,
             &view_inputs,
@@ -545,7 +556,7 @@ where
 
         let fill_start = self.instruments.enter(ScanPoint::ScanFill.into());
         let lent_file = match lend {
-            FileLend::Lent { file: num_file, .. } => Some(&mut **num_file),
+            FileLend::Lent(num_file) => Some(num_file),
             FileLend::NotLent => None,
         };
         let fill_ctx = UpfrontFillContext {
@@ -562,18 +573,21 @@ where
         fill_group_upfront(&fill_ctx, lent_file, worker_group);
         self.instruments.leave(fill_start, &[]);
 
-        let (pairs, positions) = self.run_group_checks::<S, F>(
+        let counts = self.run_group_checks::<S, P, O, F>(
             &binding_nums,
             &view_inputs,
-            ctx.language_name,
-            &core.empty_tree,
+            ctx,
             lend,
-            (worker_group, &mut verdicts),
+            worker_group,
+            &mut verdicts,
         );
-        core.last_distinct_pairs =
-            Count::from(usize::from(core.last_distinct_pairs).saturating_add(usize::from(pairs)));
+        core.last_distinct_pairs = Count::from(
+            usize::from(core.last_distinct_pairs)
+                .saturating_add(usize::from(counts.distinct_pairs)),
+        );
         core.last_literal_positions = Count::from(
-            usize::from(core.last_literal_positions).saturating_add(usize::from(positions)),
+            usize::from(core.last_literal_positions)
+                .saturating_add(usize::from(counts.literal_positions)),
         );
         for (entry, verdict) in entries.iter().zip(verdicts) {
             if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
@@ -596,17 +610,13 @@ pub(super) fn with_checks_view_for_test<S, F, R>(
 ) -> R
 where
     S: Tables,
-    F: FactSource + ?Sized,
+    F: FactAccess,
 {
-    let empty_tables = BTreeMap::new();
-    let empty_errors = FxHashMap::default();
     let fallback = ScreenFallbackMaps {
-        empty_tables: &empty_tables,
-        empty_errors: &empty_errors,
         partial_snapshot: partial_rels,
     };
     match lend {
-        FileLend::Lent { file: num_file, .. } => {
+        FileLend::Lent(num_file) => {
             let bounds = ExtentBounds {
                 home: view_inputs.file_id,
                 elements: Count::from(usize::from(num_file.tree.element_count())),
@@ -661,14 +671,15 @@ where
     P: ProjectTables,
     E: ScreeningPassEnv,
 {
-    fn pass<F>(
+    fn pass<O, F>(
         &self,
-        file: &ScanFile<'_, P>,
+        file: &ScanFile<'_, P, O>,
         mut lend: FileLend<'_, '_, F>,
         scratch: &mut ScanScratch<'_, S, L, H>,
     ) -> ScreenedFile
     where
-        F: FactSource + ?Sized,
+        O: FileProject,
+        F: FactAccess,
     {
         let mut results: Vec<ScreenedRule> = file
             .rules

@@ -19,24 +19,27 @@ pub use cross_file::concepts::spread::service::SerialSpread;
 pub use cross_file::concepts::spread::types::{CrossFileJobs, JobAnswers};
 pub use cross_file::errors::CrossFileError;
 pub use cross_file::interface::CrossFile;
-pub use cross_file::service::{CrossFileEnv, CrossFileService};
+pub use cross_file::service::{CrossFileEnv, CrossFileParts, CrossFileService};
 pub use cross_file::types::{
-    BudgetCheck, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFilePartial, CrossFileRequest,
-    CrossFileRun, Handovers, PartialPlace, ProjectAuthority, ProjectInputs, ProjectReach,
-    ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
+    BudgetCheck, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFileOutcome, CrossFilePartial,
+    CrossFileRequest, CrossFileRun, Handovers, PartialPlace, ProjectAuthority, ProjectInputs,
+    ProjectReach, ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount,
+    ShardOrdinal,
 };
 pub use ryo_tree::Presence;
 pub use scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, AnswerWordsRead, NodeOrigin, RowKeeping,
+    AnswerWords, AnswerWordsRead, NodeOrigin, PublishAnswers, RowKeeping,
 };
-pub use scan::concepts::completeness::service::restrict_uncertain;
+pub use scan::concepts::completeness::service::CompletenessService;
 pub use scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 pub use scan::concepts::crossing_origins::interface::ProjectTables;
 pub use scan::concepts::crossing_origins::types::{
     CarriedBlock, CarriedInput, CarrySource, CarryTable, CrossingOutput, CutFrontier,
-    ProjectFileRead, WitnessAvailability,
+    FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
+pub use scan::concepts::fact_access::interface::FactAccess;
+pub use scan::concepts::fact_access::types::NoFactSource;
 pub use scan::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker};
 pub use scan::concepts::file_lend::types::WorkerFile;
 pub use scan::concepts::file_relations::interface::HostTables;
@@ -47,12 +50,12 @@ pub use scan::concepts::outcomes::types::{
 };
 pub use scan::concepts::screening_pass::interface::ScreeningPass;
 pub use scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
-pub use scan::concepts::screening_pass::types::{FileLend, ScreenedFile, ScreenedRule};
+pub use scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile, ScreenedRule};
 pub use scan::errors::{
     BindingRefusal, FileRefusal, PartialCause, ProjectRefusal, ProviderFault, ScanError,
 };
 pub use scan::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
-pub use scan::service::{ScanEnv, ScanService};
+pub use scan::service::{ScanEnv, ScanParts, ScanService};
 pub use scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, HostSource, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RequestPlace,
@@ -69,7 +72,7 @@ pub use screen::concepts::evaluate::interface::WitnessRun;
 pub use screen::concepts::evaluate::service::WitnessRunService;
 pub use screen::concepts::exact::types::LocationColumn;
 pub use screen::interface::{Screen, ScreenFile};
-pub use screen::service::{ScreenEnv, ScreenService};
+pub use screen::service::{ScreenEnv, ScreenParts, ScreenService};
 pub use screen::types::{
     Availability, Completeness, DomainDemand, Facts, LocatedNodes, NodeSet, Numbering, Occupancy,
     Offered, ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown,

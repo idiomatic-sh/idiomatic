@@ -9,7 +9,7 @@ use super::concepts::framing::types::ShardData;
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::service::PopulationService;
+use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
     ClosedPopulations, ProjectPopulation, ProjectPopulationSlot,
 };
@@ -25,9 +25,10 @@ use super::types::{
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
+use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::LanguagePort;
-use ryo_operators::{RuleOrdinal, Run};
+use ryo_language::{FileProject, LanguagePort, SymbolTable};
+use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
 use ryo_table::{Count, PackTables, StoreFactory, StoredRead as _, WorkerShare};
@@ -46,6 +47,10 @@ pub trait CrossFileEnv: Send + Sync {
     type Catalog: Catalog + Send + Sync;
     /// Static relation description metadata (`needs_notes`).
     type Description: Description + Send + Sync;
+    /// Static operator catalog metadata.
+    type Operators: OperatorCatalog + Send + Sync;
+    /// Language symbol table reader for decoding language symbols during project reads.
+    type Symbols: SymbolTable + Send + Sync;
     /// Operator graph evaluator.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Template line/column locator cloned per file on each shard.
@@ -60,12 +65,63 @@ pub trait CrossFileEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
+/// Collaborators injected into [`CrossFileService::new`].
+pub struct CrossFileParts<E>
+where
+    E: CrossFileEnv,
+{
+    /// Static linked-language port used for pre-file and closed project reads.
+    pub language: E::Language,
+    /// Table store factory creating one worker store per shard.
+    pub stores: E::Stores,
+    /// Static catalog metadata.
+    pub catalog: E::Catalog,
+    /// Static relation description metadata (`needs_notes`).
+    pub description: E::Description,
+    /// Static operator catalog metadata.
+    pub operators: E::Operators,
+    /// Language symbol table reader for project symbol decoding.
+    pub symbols: E::Symbols,
+    /// Operator graph evaluator.
+    pub run: E::Run,
+    /// Template line/column locator cloned per file on each shard.
+    pub locate: E::Locate,
+    /// Shard spreading policy.
+    pub spread: E::Spread,
+    /// Per-rule budget guard.
+    pub budget: E::Budget,
+    /// Late open error lookup for inventory slots missing a contribution.
+    pub missing: E::Missing,
+    /// Measuring adapter for `cross_file.*` points and outcomes.
+    pub instruments: E::Instruments,
+}
+
+impl<E> fmt::Debug for CrossFileParts<E>
+where
+    E: CrossFileEnv,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(CrossFileParts))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Environment-specialized per-file project population sub-service.
-type EnvPopulationService<E> = PopulationService<
+type EnvPopulationService<E> = ProjectPopulationService<
     <E as CrossFileEnv>::Language,
     <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Catalog,
     <E as CrossFileEnv>::Description,
+    <E as CrossFileEnv>::Symbols,
+    <E as CrossFileEnv>::Instruments,
+>;
+
+/// Environment-specialized closed project collection sub-service.
+type EnvProjectCollectService<E> = ProjectCollectService<
+    <E as CrossFileEnv>::Language,
+    <E as CrossFileEnv>::Catalog,
+    <E as CrossFileEnv>::Symbols,
+    <E as CrossFileEnv>::Missing,
     <E as CrossFileEnv>::Instruments,
 >;
 
@@ -73,6 +129,7 @@ type EnvPopulationService<E> = PopulationService<
 type EnvEvaluateService<E> = EvaluateService<
     <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Catalog,
+    <E as CrossFileEnv>::Operators,
     <E as CrossFileEnv>::Run,
     <E as CrossFileEnv>::Locate,
     <E as CrossFileEnv>::Budget,
@@ -80,7 +137,6 @@ type EnvEvaluateService<E> = EvaluateService<
 >;
 
 /// Concrete [`CrossFile`] service owning its constructed sub-services and collaborators.
-#[derive(Debug)]
 pub struct CrossFileService<E>
 where
     E: CrossFileEnv,
@@ -92,9 +148,9 @@ where
     /// Pre-scan per-file project population sub-service.
     population: EnvPopulationService<E>,
     /// Closed project population collection and caching sub-service.
-    project_collect: ProjectCollectService<E::Language, E::Catalog, E::Missing, E::Instruments>,
+    project_collect: EnvProjectCollectService<E>,
     /// Work-group planning and framing sub-service.
-    framing: FramingService<E::Catalog, E::Instruments>,
+    framing: FramingService<E::Catalog, E::Operators, E::Instruments>,
     /// Interleaved shard evaluation sub-service.
     evaluate: EnvEvaluateService<E>,
     /// Last-reader release sub-service.
@@ -103,6 +159,16 @@ where
     spread: E::Spread,
     /// Measuring adapter.
     instruments: E::Instruments,
+}
+
+impl<E> fmt::Debug for CrossFileService<E>
+where
+    E: CrossFileEnv,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(CrossFileService))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Collected closed project population slots, dependencies, and unread files across requests.
@@ -119,52 +185,45 @@ impl<E> CrossFileService<E>
 where
     E: CrossFileEnv,
 {
-    /// Receives every cross-file collaborator at composition time, ending with `instruments`.
-    // ignore: idiomatic.arch/no-lint-suppressions - Form B CrossFileEnv constructor injects 10 collaborators mandated by engine/api.txt
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Form B CrossFileEnv constructor injects 10 collaborators mandated by engine/api.txt."
-    )]
+    /// Receives every cross-file collaborator at composition time through [`CrossFileParts`].
     #[must_use = "Constructing CrossFileService has no effect unless CrossFile methods are called."]
-    pub fn new(
-        language: E::Language,
-        stores: E::Stores,
-        catalog: E::Catalog,
-        description: E::Description,
-        run: E::Run,
-        locate: E::Locate,
-        spread: E::Spread,
-        budget: E::Budget,
-        missing: E::Missing,
-        instruments: E::Instruments,
-    ) -> Self {
-        let language = Arc::new(language);
-        let stores = Arc::new(stores);
-        let catalog = Arc::new(catalog);
-        let carry = CarryService::new(instruments.clone());
-        let population = PopulationService::new(
+    pub fn new(parts: CrossFileParts<E>) -> Self {
+        let language = Arc::new(parts.language);
+        let stores = Arc::new(parts.stores);
+        let catalog = Arc::new(parts.catalog);
+        let operators = Arc::new(parts.operators);
+        let symbols = Arc::new(parts.symbols);
+        let carry = CarryService::new(parts.instruments.clone());
+        let population = ProjectPopulationService::new(
             Arc::clone(&language),
             Arc::clone(&stores),
             Arc::clone(&catalog),
-            description,
-            instruments.clone(),
+            parts.description,
+            Arc::clone(&symbols),
+            parts.instruments.clone(),
         );
         let project_collect = ProjectCollectService::new(
             language,
             Arc::clone(&catalog),
-            missing,
-            instruments.clone(),
+            symbols,
+            parts.missing,
+            parts.instruments.clone(),
         );
-        let framing = FramingService::new(Arc::clone(&catalog), instruments.clone());
+        let framing = FramingService::new(
+            Arc::clone(&catalog),
+            Arc::clone(&operators),
+            parts.instruments.clone(),
+        );
         let evaluate = EvaluateService::new(
             Arc::clone(&stores),
             catalog,
-            run,
-            locate,
-            budget,
-            instruments.clone(),
+            operators,
+            parts.run,
+            parts.locate,
+            parts.budget,
+            parts.instruments.clone(),
         );
-        let last_reader = LastReaderService::new(instruments.clone());
+        let last_reader = LastReaderService::new(parts.instruments.clone());
         Self {
             stores,
             carry,
@@ -173,21 +232,24 @@ where
             framing,
             evaluate,
             last_reader,
-            spread,
-            instruments,
+            spread: parts.spread,
+            instruments: parts.instruments,
         }
     }
 
     /// Collects or reuses closed project populations per request union of wanted project relations.
-    fn collect_request_populations(
+    fn collect_request_populations<O>(
         &self,
-        run: &CrossFileRun<'_, E::Host>,
+        run: &CrossFileRun<'_, E::Host, O>,
         coord_store: &mut <E::Stores as StoreFactory>::Store,
         joined: &JoinedHandovers<<E::Stores as StoreFactory>::Store>,
         retained: &mut ClosedPopulations<
             <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
         >,
-    ) -> CollectedRequests {
+    ) -> CollectedRequests
+    where
+        O: FileProject,
+    {
         let mut pop_slots = Vec::with_capacity(run.requests.len());
         let mut dependencies = Vec::new();
         let mut unread = Vec::new();
@@ -254,13 +316,17 @@ where
     type Store = <E::Stores as StoreFactory>::Store;
     type Host = E::Host;
     type Instruments = E::Instruments;
+    type Symbols = E::Symbols;
 
-    fn project_population(
+    fn project_population<O>(
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_>,
-    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments> {
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
+    where
+        O: FileProject,
+    {
         self.population
             .build_project_population(programs, selected, &inputs)
     }
@@ -269,12 +335,15 @@ where
         self.carry.finalize_handover(handover);
     }
 
-    fn cross_file(
+    fn cross_file<O>(
         &self,
-        run: CrossFileRun<'_, Self::Host>,
+        run: CrossFileRun<'_, Self::Host, O>,
         handed: Handovers<Self::Store>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError> {
+    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
+    where
+        O: FileProject,
+    {
         let phase_start = self.instruments.enter(CrossFilePoint::CrossFile.into());
         let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));
         let joined = match self.carry.join_handovers(handed, &mut coord_store) {

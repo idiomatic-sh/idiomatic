@@ -3,6 +3,8 @@
 use core::fmt;
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
+use ryo_language::SourcePath;
+use ryo_operators::{FileBuffers, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
 use ryo_symbols::TextId;
@@ -68,7 +70,7 @@ pub enum AnswerWord {
     Unknown,
 }
 
-/// Shared reference-counted UTF-8 spelling stored inside [`AnswerWordsInner`].
+/// Shared reference-counted UTF-8 spelling stored inside [`AnswerWordsStorage`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct StoredText(pub Arc<str>);
 
@@ -104,9 +106,9 @@ impl From<PathOrdinal> for u32 {
     }
 }
 
-/// Backing storage shared across all answers published by one worker run.
+/// Lock-protected symbol and path storage shared across all answers published by one worker run.
 #[derive(Debug, Default)]
-pub(crate) struct AnswerWordsInner {
+pub(crate) struct AnswerWordsStorage {
     /// Decoded symbol text keyed by run `TextId`.
     pub symbols: FxHashMap<TextId, StoredText>,
     /// Distinct retained file paths in assignment order.
@@ -117,38 +119,16 @@ pub(crate) struct AnswerWordsInner {
 
 /// Shared worker answer dictionary storing only texts and paths referenced by kept rows.
 #[derive(Clone, Debug, Default)]
-pub struct AnswerWords(Arc<RwLock<AnswerWordsInner>>);
-
-impl From<Arc<RwLock<AnswerWordsInner>>> for AnswerWords {
-    #[inline]
-    fn from(inner: Arc<RwLock<AnswerWordsInner>>) -> Self {
-        Self(inner)
-    }
-}
-
-impl AsRef<Arc<RwLock<AnswerWordsInner>>> for AnswerWords {
-    #[inline]
-    fn as_ref(&self) -> &Arc<RwLock<AnswerWordsInner>> {
-        &self.0
-    }
+pub struct AnswerWords {
+    /// Shared lock-protected symbol and path storage.
+    pub(super) storage: Arc<RwLock<AnswerWordsStorage>>,
 }
 
 /// Read-locked view over [`AnswerWords`].
 #[derive(Debug)]
-pub struct AnswerWordsRead<'w>(RwLockReadGuard<'w, AnswerWordsInner>);
-
-impl<'w> From<RwLockReadGuard<'w, AnswerWordsInner>> for AnswerWordsRead<'w> {
-    #[inline]
-    fn from(guard: RwLockReadGuard<'w, AnswerWordsInner>) -> Self {
-        Self(guard)
-    }
-}
-
-impl AsRef<AnswerWordsInner> for AnswerWordsRead<'_> {
-    #[inline]
-    fn as_ref(&self) -> &AnswerWordsInner {
-        &self.0
-    }
+pub struct AnswerWordsRead<'w> {
+    /// Active read lock guard over [`AnswerWordsStorage`].
+    pub(super) guard: RwLockReadGuard<'w, AnswerWordsStorage>,
 }
 
 /// Which subjects' files a publication pass admits.
@@ -189,6 +169,40 @@ pub struct AnswerEmit<'e> {
     pub admitted: AdmittedFiles<'e>,
     /// Origin of file halves for `Node` cells.
     pub origin: NodeOrigin,
+}
+
+/// Borrowed inputs passed to [`AnswerTable::publish`].
+pub struct PublishAnswers<'a, S, L>
+where
+    S: Tables,
+{
+    /// Shared cross-worker answer word dictionary.
+    pub words: &'a AnswerWords,
+    /// Worker operator buffers holding the materialized emit node.
+    pub buffers: &'a mut FileBuffers<S>,
+    /// Prepared program supplying the emit node's schema.
+    pub plan: &'a PreparedProgram,
+    /// Bound emit layout, retention policy, admitted files, and node origin.
+    pub emit: AnswerEmit<'a>,
+    /// Reserved absent-word identifier in the source dictionary.
+    pub absent: AbsentWord,
+    /// Symbol lookup decoding source text cells.
+    pub source: &'a L,
+    /// Run path table indexed by `FileId`.
+    pub paths: &'a [SourcePath<'a>],
+}
+
+impl<S, L> fmt::Debug for PublishAnswers<'_, S, L>
+where
+    S: Tables,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PublishAnswers))
+            .field(stringify!(emit), &self.emit)
+            .field(stringify!(absent), &self.absent)
+            .field(stringify!(paths), &self.paths.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Publishes materialized emit tables into store-packed `S::Answers`.

@@ -190,7 +190,7 @@ pub(crate) struct WitnessEvalState {
     /// Cached per-fact-slot status for the current file.
     pub fact_status: Vec<FactSlotStatus>,
     /// Indices of bindings surviving row-guard checks, reused across files without reallocation.
-    pub active_bindings: Vec<usize>,
+    pub active_bindings: Vec<Count>,
     /// Number of eligible Whole bindings counted in the last file's checks pass.
     pub distinct_pairs: Count,
 }

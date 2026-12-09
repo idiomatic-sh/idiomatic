@@ -5,23 +5,25 @@ use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FileProject, FileRelation, WalkRequest};
+use ryo_language::{FileRelation, Symbols, WalkRequest};
+use ryo_operators::FileBuffers;
 use ryo_relations::{
     FactForm, FileId, LanguageName, NameRef, NodeExtent, Relation, RelationName, RowScope,
     TreeReading,
 };
-use ryo_symbols::FrozenDictionary;
-use ryo_table::{CellKind, Count, Half, ReservedWords, Shape};
+use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_table::{CellKind, Count, Half, ReservedWords, Shape, Tables};
 use ryo_tree::FileTree;
-use std::collections::BTreeMap;
 
-/// Classification of the four built-in engine filesystem relations without naming enum variants.
+/// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EngineRelationKind {
     /// One-column `[File]` inventory relation (`filesystem.file`).
     File,
     /// Two-column `[File, Flag]` permission relation (`filesystem.executable`).
     Executable,
+    /// Four-column `[File, Number, Span, Symbol]` line relation (`filesystem.line`).
+    Line,
     /// Two-column `[File, Number]` line-count relation (`filesystem.line-count`).
     LineCount,
     /// Three-column `[File, Symbol, Span]` read-failure relation (`filesystem.read-failure`).
@@ -122,29 +124,57 @@ pub(crate) struct WordTranslationCache {
     pub own_words: Vec<Half>,
 }
 
+/// One relation-keyed entry stored in deterministic insertion order.
+#[derive(Debug)]
+pub(crate) struct NamedEntry<T> {
+    /// Relation name identifying the entry.
+    pub relation: RelationName,
+    /// Value bound to `relation`.
+    pub value: T,
+}
+
 /// Separate per-schema results, errors, and partials retained from reading named relations.
 #[derive(Debug)]
 pub(crate) struct NamedReadResult<T> {
-    /// Successfully populated named tables keyed by relation name string in deterministic order.
-    pub tables: BTreeMap<String, T>,
+    /// Successfully populated named tables in schema order.
+    pub tables: Vec<NamedEntry<T>>,
     /// Per-schema refusals retained independently.
-    pub errors: FxHashMap<RelationName, FileRefusal>,
+    pub errors: Vec<NamedEntry<FileRefusal>>,
     /// Per-schema partial reads retained independently.
-    pub partials: FxHashMap<RelationName, PartialRead>,
+    pub partials: Vec<NamedEntry<PartialRead>>,
 }
 
 impl<T> Default for NamedReadResult<T> {
     fn default() -> Self {
         Self {
-            tables: BTreeMap::new(),
-            errors: FxHashMap::default(),
-            partials: FxHashMap::default(),
+            tables: Vec::new(),
+            errors: Vec::new(),
+            partials: Vec::new(),
         }
     }
 }
 
+/// Mutable worker handles borrowed during [`super::service::read_named_tables`].
+pub(crate) struct NamedReadBuffers<'a, S>
+where
+    S: Tables,
+{
+    /// Per-file named relation dictionary written by the language provider.
+    pub named_words: &'a mut Dictionary,
+    /// Per-file symbol arena.
+    pub symbols: &'a mut Symbols,
+    /// Worker run dictionary receiving interned symbols.
+    pub run_words: &'a mut Dictionary,
+    /// Reserved symbol-to-run translations for this group.
+    pub reserved: &'a ReservedWords,
+    /// Worker named-word translation cache.
+    pub named_cache: &'a mut WordTranslationCache,
+    /// Group evaluator buffers.
+    pub buffers: &'a mut FileBuffers<S>,
+}
+
 /// Read-only parameters for reading language-declared named relations.
-pub(crate) struct NamedReadContext<'a> {
+pub(crate) struct NamedReadContext<'a, O> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Surviving unique named schemas in name order.
@@ -154,8 +184,7 @@ pub(crate) struct NamedReadContext<'a> {
     /// Original walk request for this file.
     pub walk: WalkRequest<'a>,
     /// Read-only project observation view.
-    // ignore: idiomatic.arch/no-dyn-trait - carries public ScanFile::observe field mandated by engine/api.txt
-    pub observe: &'a dyn FileProject,
+    pub observe: &'a O,
     /// File extent bounds for cell validation.
     pub bounds: ExtentBounds,
 }
@@ -175,9 +204,9 @@ pub(crate) struct CatalogFillMeta<'a> {
 /// Mutable dictionaries and translation cache borrowed during fill validation.
 pub(crate) struct FillWordState<'a> {
     /// Per-file source dictionary written by the provider.
-    pub file_dict: &'a ryo_symbols::Dictionary,
+    pub file_dict: &'a Dictionary,
     /// Worker run dictionary receiving interned symbols.
-    pub run_dict: &'a mut ryo_symbols::Dictionary,
+    pub run_dict: &'a mut Dictionary,
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
 }

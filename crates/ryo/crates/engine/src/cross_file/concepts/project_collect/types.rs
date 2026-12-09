@@ -4,8 +4,9 @@
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
+use ryo_language::{FileNote, ManifestFile, Refused};
 use ryo_relations::{FileId, Missing, Relation};
-use ryo_table::{CellKind, Count, Tables};
+use ryo_table::{CellKind, Tables};
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.
 pub(crate) struct DigestState(pub [u64; 2]);
@@ -99,12 +100,12 @@ pub(crate) struct ProjectRowCollector {
 }
 
 /// Inputs describing one closed project population collection or cache lookup.
-pub(crate) struct ClosedCollectRequest<'a, S>
+pub(crate) struct ClosedCollectRequest<'a, S, O>
 where
     S: Tables,
 {
     /// Project authority, root check, inventory, scope, and observer.
-    pub inputs: &'a ProjectInputs<'a>,
+    pub inputs: &'a ProjectInputs<'a, O>,
     /// Independent read outcome for each full inventory slot.
     pub inventory_files: &'a [RequestFile<'a>],
     /// Coordinator-joined handovers holding per-file notes and manifests.
@@ -113,14 +114,12 @@ where
     pub wanted: &'a [Relation],
 }
 
-/// Target file and slot mapping for draining in-visit project rows into `TableFill` sinks.
-pub(crate) struct VisitDrainTarget<'a> {
-    /// File index in the project inventory.
-    pub inventory_at: FileId,
-    /// Target file identifier in the active scan.
-    pub target_file: FileId,
-    /// Requested in-visit relations in order.
-    pub visit_rels: &'a [Relation],
-    /// Destination fill indices parallel to `visit_rels`.
-    pub visit_indices: &'a [Count],
+/// Per-file notes, manifests, and missing-file refusals assembled for a closed project read.
+pub(crate) struct InventoryInputs {
+    /// Notes in inventory order.
+    pub notes: Vec<FileNote>,
+    /// Collected manifest texts.
+    pub manifests: Vec<ManifestFile>,
+    /// Refused files from unread or absent inventory slots.
+    pub extra_refused: Vec<Refused>,
 }

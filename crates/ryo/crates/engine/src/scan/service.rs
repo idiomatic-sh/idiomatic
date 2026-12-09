@@ -4,7 +4,7 @@ use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
 use super::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker as _};
 use super::concepts::file_lend::service::{FileLendService, forward_sink};
-use super::concepts::file_lend::types::{WorkerFile, WorkerFileParts};
+use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::{FileVisitService, resolve_file_demand};
 use super::concepts::file_visit::types::{FrozenScan, ScanScratch};
@@ -19,8 +19,8 @@ use super::types::{
 };
 use crate::screen::interface::Screen;
 use instrumentation::Instruments;
-use ryo_language::{LanguageNumber, TypedReader};
-use ryo_operators::Run;
+use ryo_language::{FileProject, LanguageNumber, SymbolTable, TypedReader};
+use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
 use ryo_relations::{Catalog, Terms};
 use ryo_table::{Count, StoreFactory, Tables, WorkerShare};
@@ -62,8 +62,53 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Catalog: Catalog + Send + Sync;
     /// Static declared and unknown symbol terms.
     type Terms: Terms + Send + Sync;
+    /// Operator catalog resolving operator names for absence sensitivity and incomplete-read checks.
+    type Operators: OperatorCatalog + Send + Sync;
+    /// Language symbol table collaborator clearing per-visit symbol arenas.
+    type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
+}
+
+/// Collaborator bundle passed to [`ScanService::new`].
+pub struct ScanParts<E>
+where
+    E: ScanEnv,
+{
+    /// Two-pass file screening driver.
+    pub pass: E::ScreeningPass,
+    /// Operator graph runner.
+    pub run: E::Run,
+    /// Table store factory.
+    pub stores: E::Stores,
+    /// Program binder.
+    pub bind: E::Bind,
+    /// Shared screen preparer.
+    pub prepare_screens: E::PrepareScreens,
+    /// Line/column locator.
+    pub locate: E::Locate,
+    /// Static relation catalog metadata.
+    pub catalog: E::Catalog,
+    /// Static declared and unknown symbol terms.
+    pub terms: E::Terms,
+    /// Operator catalog metadata.
+    pub operators: E::Operators,
+    /// Language symbol table collaborator.
+    pub symbols: E::Symbols,
+    /// Typed per-language worker opener.
+    pub openers: E::Openers,
+    /// Measuring adapter.
+    pub instruments: E::Instruments,
+}
+
+impl<E> core::fmt::Debug for ScanParts<E>
+where
+    E: ScanEnv,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(ScanParts))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Constructed [`FileVisitService`] specialized for [`ScanEnv`].
@@ -79,12 +124,10 @@ type EnvFileVisitService<E> = FileVisitService<
 
 /// Constructed [`FileLendService`] specialized for [`ScanEnv`].
 type EnvFileLendService<E> = FileLendService<
-    <<E as ScanEnv>::Stores as StoreFactory>::Store,
-    <E as ScanEnv>::Locate,
-    <E as ScanEnv>::Host,
-    <E as ScanEnv>::Project,
     <E as ScanEnv>::ScreeningPass,
     <E as ScanEnv>::Run,
+    <E as ScanEnv>::Operators,
+    <E as ScanEnv>::Symbols,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -117,24 +160,23 @@ impl<E> ScanService<E>
 where
     E: ScanEnv,
 {
-    /// Receives every collaborator at composition time, ending with `instruments`.
-    // ignore: idiomatic.arch/no-lint-suppressions - Form B ScanEnv constructor injects 10 collaborators mandated by engine/api.txt
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Form B ScanEnv constructor injects 10 collaborators mandated by engine/api.txt."
-    )]
+    /// Constructs the scan service from its injected collaborator bundle.
     #[must_use = "Constructing ScanService has no effect unless Scan or ScanWorkers methods are called."]
     pub fn new(
-        pass: E::ScreeningPass,
-        run: E::Run,
-        stores: E::Stores,
-        bind: E::Bind,
-        prepare_screens: E::PrepareScreens,
-        locate: E::Locate,
-        catalog: E::Catalog,
-        terms: E::Terms,
-        openers: E::Openers,
-        instruments: E::Instruments,
+        ScanParts {
+            pass,
+            run,
+            stores,
+            bind,
+            prepare_screens,
+            locate,
+            catalog,
+            terms,
+            operators,
+            symbols,
+            openers,
+            instruments,
+        }: ScanParts<E>,
     ) -> Self {
         let visit = FileVisitService::new(
             stores,
@@ -145,7 +187,7 @@ where
             terms,
             instruments.clone(),
         );
-        let lend = FileLendService::new(pass, run, instruments.clone());
+        let lend = FileLendService::new(pass, run, operators, symbols, instruments.clone());
         Self {
             visit,
             lend,
@@ -242,15 +284,16 @@ impl<E> Scan for ScanService<E>
 where
     E: ScanEnv,
 {
-    fn scan<'s, X>(
+    fn scan<'s, X, O>(
         &'s self,
-        file: ScanFile<'_, Self::Project>,
+        file: ScanFile<'_, Self::Project, O>,
         scratch: &mut Self::Scratch<'s>,
         findings: &mut FileAnswers<Self::Store>,
         cross_file: &mut X,
     ) -> ScanResult
     where
         X: CrossFileSink<Self::Store>,
+        O: FileProject,
     {
         let scan_start = self.instruments.enter(ScanPoint::Scan.into());
         let rules_in = Count::from(file.rules.rules.len());
@@ -315,13 +358,13 @@ where
                     .and_then(Option::as_mut)
                 {
                     Some(worker) => {
-                        let wf = WorkerFile::from_parts(WorkerFileParts {
+                        let wf = WorkerFile {
                             file,
                             demand,
                             scratch: &mut pass_scratch,
                             findings,
                             sink: &mut sink_fn,
-                        });
+                        };
                         worker.scan(wf)
                     }
                     None => self.lend.evaluate_no_lend(
@@ -349,12 +392,13 @@ where
     }
 }
 
-impl<S, L, H, P> WorkerFile<'_, '_, S, L, H, P>
+impl<S, L, H, P, O> WorkerFile<'_, '_, S, L, H, P, O>
 where
     S: Tables,
     L: Locate,
     H: HostTables,
     P: ProjectTables,
+    O: FileProject,
 {
     /// Drives one claimed file through the worker's retained `TypedReader`.
     pub fn visit_with<E, R>(self, scan: &ScanService<E>, reader: &mut R) -> ScanResult

@@ -3,26 +3,24 @@
 
 use super::types::{
     BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
-    DOMAIN_EMPTY, DomainId, ExactEligibility, FactAvailability, FactColumnFilter, FactSlot,
-    GateWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex,
-    ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
-    WitnessProgramState,
+    DOMAIN_EMPTY, DomainId, ExactEligibility, ExactRowState, FactAvailability, FactColumnFilter,
+    FactSlot, GateWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity,
+    RootIndex, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::service::{
-    ExactAnalyzer, base_exact_row, build_certificate, propagate_exact_row,
-};
-use crate::screen::concepts::exact::types::{ColumnProvenance, ExactRowState};
+use crate::screen::concepts::exact::service::{ExactAnalyzer, base_exact_row, build_certificate};
+use crate::screen::concepts::exact::types::ColumnProvenance;
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
 use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    BoundSource, Compare, Function, Gate, InputNumber, LiteralText, PlanNodeId, StepTest, TreeForm,
+    BoundSource, Compare, Function, Gate, InputNumber, LiteralText, OperatorCatalog, PlanNodeId,
+    StepTest, TreeForm,
 };
 use ryo_plan::{Cut, RuleCut};
 use ryo_programs::{BoundPrograms, Programs};
@@ -39,7 +37,7 @@ impl WitnessProgram {
     /// Constructs an empty witness program containing only canonical `Any` and `Empty` slots.
     #[must_use = "Use the empty WitnessProgram when no rules are admitted."]
     pub(crate) fn empty() -> Self {
-        Self::from(WitnessProgramState {
+        Self {
             domains: vec![ScreenDomain::Any, ScreenDomain::Empty],
             needs: vec![ScreenNeed::Any, ScreenNeed::Empty],
             facts: Vec::new(),
@@ -50,12 +48,12 @@ impl WitnessProgram {
             syntax_only: vec![SyntaxOnlyFlag::SyntaxOnly, SyntaxOnlyFlag::SyntaxOnly],
             by_binding: FxHashMap::default(),
             scope_tag: Count::from(0_usize),
-        })
+        }
     }
 
     /// Orders tests by family cost, visiting exact outputs first, then roots, compacting and grouping.
     pub fn arrange_by(&mut self, price: impl Fn(WitnessFamily) -> Count) {
-        let state = self.as_mut();
+        let state = self;
         let need_costs = schedule_program(state, price);
         compact_and_optimize(state, &need_costs);
     }
@@ -64,7 +62,7 @@ impl WitnessProgram {
     pub(crate) fn collect_fact_slots(&self, domain: DomainId, slots: &mut Vec<FactSlot>) {
         let mut stack = vec![domain];
         while let Some(current) = stack.pop() {
-            match self.as_ref().domains.get(current.0) {
+            match self.domains.get(current.0) {
                 Some(ScreenDomain::Fact { slot, .. } | ScreenDomain::FactMatching { slot, .. }) => {
                     slots.push(*slot);
                 }
@@ -95,7 +93,7 @@ impl CompileState {
     #[must_use = "Pass CompileState into WitnessCompiler methods to build a WitnessProgram."]
     pub(crate) fn with_scope(scope_tag: Count) -> Self {
         let mut program = WitnessProgram::empty();
-        program.as_mut().scope_tag = scope_tag;
+        program.scope_tag = scope_tag;
         Self {
             program,
             fact_by_relation: FxHashMap::default(),
@@ -131,7 +129,7 @@ pub(crate) fn add_domain_inst(program: &mut WitnessProgram, domain: ScreenDomain
         | ScreenDomain::Parents(_)
         | ScreenDomain::Children(_) => {}
     }
-    let state = program.as_mut();
+    let state = program;
     let id = DomainId(state.domains.len());
     state.domains.push(domain);
     id
@@ -166,7 +164,7 @@ pub(crate) fn add_need_inst(program: &mut WitnessProgram, need: ScreenNeed) -> N
         | ScreenNeed::FactColumnMatches { .. }
         | ScreenNeed::InvalidPattern(_) => {}
     }
-    let state = program.as_mut();
+    let state = program;
     let id = NeedId(state.needs.len());
     state.needs.push(need);
     id
@@ -329,37 +327,43 @@ struct SplitBindingInput<'a> {
 
 /// Constructed preparation sub-service owning `PatternCompiler`, `ExactAnalyzer`, and `Description`.
 #[derive(Debug)]
-pub(crate) struct WitnessCompiler<C, Cat, Desc> {
+pub(crate) struct WitnessCompiler<C, Cat, Desc, Op> {
     /// Owned pattern compiler and shared pattern memo.
     patterns: PatternCompiler<C>,
     /// Owned catalog-backed provenance analyzer.
-    exact: ExactAnalyzer<Cat>,
+    exact: ExactAnalyzer<Cat, Op>,
     /// Owned relation description lookup.
     description: Desc,
 }
 
-impl<C, Cat, Desc> WitnessCompiler<C, Cat, Desc>
+impl<C, Cat, Desc, Op> WitnessCompiler<C, Cat, Desc, Op>
 where
     C: Compare,
     Cat: Catalog,
     Desc: Description,
+    Op: OperatorCatalog,
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
     #[must_use = "Store WitnessCompiler inside ScreenService to prepare witness programs and clauses."]
-    pub(crate) fn new(compare: C, catalog: Cat, description: Desc) -> Self {
+    pub(crate) fn new(compare: C, catalog: Cat, description: Desc, operators: Op) -> Self {
         Self {
             patterns: PatternCompiler::new(compare),
-            exact: ExactAnalyzer::new(catalog),
+            exact: ExactAnalyzer::new(catalog, operators),
             description,
         }
     }
 
     /// Reports whether `relation` is a file-scoped provider-filled relation to ask before checks.
     #[must_use = "Include eligible provider-filled relations in asked_first."]
-    pub(crate) fn is_provider_filled_for_file(&self, relation: Relation) -> bool {
-        self.exact.scope_of(relation) == RowScope::File
+    pub(crate) fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
+        if self.exact.scope_of(relation) == RowScope::File
             && self.description.class_of(relation) != Class::Engine
             && matches!(self.exact.fact_form(relation), FactForm::Filled { .. })
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
     }
 
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
@@ -416,7 +420,7 @@ where
     /// Compiles and records a pattern in `state.program`.
     fn add_pattern(&self, state: &mut CompileState, key: &PatternKey) -> PatternSlot {
         let compiled = self.patterns.compile(key);
-        let prog = state.program.as_mut();
+        let prog = &mut state.program;
         let slot = PatternSlot(prog.patterns.len());
         prog.patterns.push(compiled);
         slot
@@ -434,7 +438,7 @@ where
         }
         let offer = target.offers.get(&relation).copied();
         let entry = self.build_fact_entry(relation, offer);
-        let prog = state.program.as_mut();
+        let prog = &mut state.program;
         let slot = FactSlot(prog.facts.len());
         prog.facts.push(entry);
         let _old = state.fact_by_relation.insert(relation, slot);
@@ -494,7 +498,7 @@ where
             }
             BoundSource::Catalog { relation, .. } => {
                 let slot = self.fact_slot(state, input.target, *relation);
-                let fact = state.program.as_ref().facts.get(slot.0);
+                let fact = state.program.facts.get(slot.0);
                 if fact.is_some_and(|item| {
                     item.available == FactAvailability::Unavailable
                         && item.absent == Presence::Absent
@@ -588,7 +592,6 @@ where
         let pat_slot = self.add_pattern(state, &pattern_key);
         if state
             .program
-            .as_ref()
             .patterns
             .get(pat_slot.0)
             .map_or(PatternValidity::Refused, pattern_validity)
@@ -709,7 +712,8 @@ where
             {
                 compiled_inputs.first().and_then(|item| item.exact.clone())
             } else {
-                propagate_exact_row(input.plan, node, domain, &input_exact)
+                self.exact
+                    .propagate_exact_row(input.plan, node, domain, &input_exact)
             }
         } else {
             None
@@ -768,21 +772,21 @@ where
                     );
                 }
             }
-            let root_idx = RootIndex(state.program.as_ref().roots.len());
-            state.program.as_mut().roots.push(witness.need);
+            let root_idx = RootIndex(state.program.roots.len());
+            state.program.roots.push(witness.need);
             roots.push(root_idx);
             if let Some(domain_step) = single_domain_step(&crossing.bound) {
                 let dom_node = ryo_programs::node(bound, entry.binding, domain_step);
                 let dom_witness = self.compile_node(state, input, dom_node);
-                let dom_root = RootIndex(state.program.as_ref().roots.len());
-                state.program.as_mut().roots.push(dom_witness.need);
+                let dom_root = RootIndex(state.program.roots.len());
+                state.program.roots.push(dom_witness.need);
                 domain_roots.push(CrossingDomainRoot {
                     input: InputNumber::from(cross_idx),
                     root: dom_root,
                 });
             }
         }
-        let _old = state.program.as_mut().by_binding.insert(
+        let _old = state.program.by_binding.insert(
             entry.binding,
             BindingWitnessPlan {
                 rule: entry.rule,
@@ -816,14 +820,14 @@ where
             RuleCut::FileLocal => {
                 let emit = ryo_programs::bound_emit(bound, entry.binding);
                 let witness = self.compile_node(state, input, emit.node);
-                let root_idx = RootIndex(state.program.as_ref().roots.len());
-                state.program.as_mut().roots.push(witness.need);
+                let root_idx = RootIndex(state.program.roots.len());
+                state.program.roots.push(witness.need);
                 if let Some(exact_row) = &witness.exact
                     && let Some(cert) = build_certificate(&state.program, root_idx, exact_row)
                 {
-                    state.program.as_mut().exact.push(cert);
+                    state.program.exact.push(cert);
                 }
-                let _old = state.program.as_mut().by_binding.insert(
+                let _old = state.program.by_binding.insert(
                     entry.binding,
                     BindingWitnessPlan {
                         rule: entry.rule,
@@ -836,7 +840,7 @@ where
                 );
             }
             RuleCut::ProjectOnly => {
-                let _old = state.program.as_mut().by_binding.insert(
+                let _old = state.program.by_binding.insert(
                     entry.binding,
                     BindingWitnessPlan {
                         rule: entry.rule,
@@ -891,9 +895,9 @@ where
     #[must_use = "Store the asked_first relations on Screens for pre-checks provider filling."]
     pub(crate) fn collect_asked_first(&self, program: &WitnessProgram) -> Box<[Relation]> {
         let mut asked_first = BTreeSet::new();
-        for fact in &program.as_ref().facts {
+        for fact in &program.facts {
             if fact.available == FactAvailability::Available
-                && self.is_provider_filled_for_file(fact.relation)
+                && self.is_provider_filled_for_file(fact.relation) == Presence::Present
             {
                 let _inserted = asked_first.insert(fact.relation);
             }

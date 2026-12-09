@@ -5,11 +5,12 @@ use super::service::{
 };
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, AnswerWordsInner, NodeOrigin, RowAdmission, RowKeeping, TypedCandidate, TypedWord,
+    AnswerWords, AnswerWordsStorage, NodeOrigin, PublishAnswers, RowAdmission, RowKeeping,
+    TypedCandidate, TypedWord,
 };
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
-use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
+use crate::scan::service_test::fake_store::Store;
 use crate::screen::concepts::evaluate::types::BitWord;
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
@@ -30,7 +31,7 @@ use ryo_tree::{
     FileTree, Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, TreeWrite as _,
 };
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     let cols: Vec<ColumnName> = ryo_table::table::service::columns(&shape)
@@ -116,7 +117,7 @@ fn retain_candidates_keeps_lexicographically_first_payload() {
             kind: CellKind::Number,
         },
     ];
-    let dict = AnswerWordsInner::default();
+    let dict = AnswerWordsStorage::default();
     let rows = vec![
         TypedCandidate {
             row: RowNumber::from(0_u32),
@@ -151,7 +152,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
             kind: CellKind::Number,
         },
     ];
-    let dict = AnswerWordsInner::default();
+    let dict = AnswerWordsStorage::default();
     let rows = vec![
         TypedCandidate {
             row: RowNumber::from(0_u32),
@@ -189,7 +190,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
 
 #[test]
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -211,18 +212,12 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut writer =
         ryo_operators::run::service::write(&mut buffers, &prepared_shape, RowCount::from(3_usize));
-    writer.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(u64::from(u32::from(zebra))),
-    ]);
-    writer.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(u64::from(u32::from(apple))),
-    ]);
-    writer.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(u64::from(u32::from(absent))),
-    ]);
+    for word in [zebra, apple, absent] {
+        writer.row(&[
+            CellWord::from(0_u64),
+            CellWord::from(u64::from(u32::from(word))),
+        ]);
+    }
     let table = writer.finish();
     ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), table);
 
@@ -234,25 +229,26 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let paths = [SourcePath::from("mod/a.src")];
     let words = AnswerWords::new();
 
+    let place = AnswerPlace {
+        line: Line::from(1_u32),
+        column: LineColumn::from(1_u32),
+    };
     let all_rows = AnswerTable::<TestStore>::publish(
-        &words,
-        &mut buffers,
-        &plan,
-        AnswerEmit {
-            bound: &bound,
-            rows: RowKeeping::EveryRow,
-            admitted: AdmittedFiles::Every,
-            origin: NodeOrigin::File(FileId::from(0_u32)),
+        PublishAnswers {
+            words: &words,
+            buffers: &mut buffers,
+            plan: &plan,
+            emit: AnswerEmit {
+                bound: &bound,
+                rows: RowKeeping::EveryRow,
+                admitted: AdmittedFiles::Every,
+                origin: NodeOrigin::File(FileId::from(0_u32)),
+            },
+            absent: AbsentWord::Known(absent),
+            source: &dict,
+            paths: &paths,
         },
-        AbsentWord::Known(absent),
-        &dict,
-        &paths,
-        |_| {
-            Ok(AnswerPlace {
-                line: Line::from(1_u32),
-                column: LineColumn::from(1_u32),
-            })
-        },
+        |_| Ok(place),
     )
     .expect("every row publish");
     assert_eq!(all_rows.rows(), RowCount::from(3_usize));
@@ -261,25 +257,26 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
         NULL_WORD
     );
 
+    let dedup_place = AnswerPlace {
+        line: Line::from(2_u32),
+        column: LineColumn::from(3_u32),
+    };
     let deduped = AnswerTable::<TestStore>::publish(
-        &words,
-        &mut buffers,
-        &plan,
-        AnswerEmit {
-            bound: &bound,
-            rows: RowKeeping::OnePerKey,
-            admitted: AdmittedFiles::Listed(&[FileId::from(0_u32)]),
-            origin: NodeOrigin::File(FileId::from(0_u32)),
+        PublishAnswers {
+            words: &words,
+            buffers: &mut buffers,
+            plan: &plan,
+            emit: AnswerEmit {
+                bound: &bound,
+                rows: RowKeeping::OnePerKey,
+                admitted: AdmittedFiles::Listed(&[FileId::from(0_u32)]),
+                origin: NodeOrigin::File(FileId::from(0_u32)),
+            },
+            absent: AbsentWord::Known(absent),
+            source: &dict,
+            paths: &paths,
         },
-        AbsentWord::Known(absent),
-        &dict,
-        &paths,
-        |_| {
-            Ok(AnswerPlace {
-                line: Line::from(2_u32),
-                column: LineColumn::from(3_u32),
-            })
-        },
+        |_| Ok(dedup_place),
     )
     .expect("one per key publish");
     // NULL sorts before non-null strings ("apple", "zebra"), so the absent->NULL row wins!
@@ -298,7 +295,7 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
 
 #[test]
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
@@ -320,18 +317,20 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
     let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let words = AnswerWords::new();
     let published = AnswerTable::<TestStore>::publish(
-        &words,
-        &mut buffers,
-        &plan,
-        AnswerEmit {
-            bound: &bound,
-            rows: RowKeeping::EveryRow,
-            admitted: AdmittedFiles::Listed(&[]),
-            origin: NodeOrigin::InCell,
+        PublishAnswers {
+            words: &words,
+            buffers: &mut buffers,
+            plan: &plan,
+            emit: AnswerEmit {
+                bound: &bound,
+                rows: RowKeeping::EveryRow,
+                admitted: AdmittedFiles::Listed(&[]),
+                origin: NodeOrigin::InCell,
+            },
+            absent: AbsentWord::Missing,
+            source: &dict,
+            paths: &[],
         },
-        AbsentWord::Missing,
-        &dict,
-        &[],
         |_| {
             Ok(AnswerPlace {
                 line: Line::from(0_u32),
@@ -345,7 +344,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 
 #[test]
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut tree = FileTree::default();

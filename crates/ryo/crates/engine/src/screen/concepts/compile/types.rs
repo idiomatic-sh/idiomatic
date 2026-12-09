@@ -1,7 +1,7 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::{ExactRowState, LocationColumn};
+use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
 use crate::screen::concepts::patterns::types::CompiledPattern;
 use rustc_hash::FxHashMap;
 use ryo_operators::{InputNumber, PlanNodeId, RuleOrdinal};
@@ -302,34 +302,30 @@ pub(crate) struct BindingWitnessPlan {
     pub has_late_reads: Presence,
 }
 
-/// Private backing storage for [`WitnessProgram`].
-#[derive(Clone, Debug)]
-pub(crate) struct WitnessProgramState {
-    /// Node-level witness domains indexed by [`DomainId`].
-    pub domains: Vec<ScreenDomain>,
-    /// File-level witness needs indexed by [`NeedId`].
-    pub needs: Vec<ScreenNeed>,
-    /// Filled relation metadata indexed by [`FactSlot`].
-    pub facts: Vec<WitnessFact>,
-    /// Compiled patterns indexed by [`PatternSlot`].
-    pub patterns: Vec<CompiledPattern>,
-    /// Prepared root need for each registered target, indexed by [`RootIndex`].
-    pub roots: Vec<NeedId>,
-    /// Certified exact outputs sorted by [`RootIndex`].
-    pub exact: Vec<RootCertificate>,
-    /// Optional lazy neighbor edge per [`DomainId`].
-    pub edges: Vec<Option<WitnessEdge>>,
-    /// Whether each [`DomainId`] depends solely on syntax.
-    pub syntax_only: Vec<SyntaxOnlyFlag>,
-    /// Per-binding root plans keyed by [`BindingNumber`].
-    pub by_binding: FxHashMap<BindingNumber, BindingWitnessPlan>,
-    /// Scope tag identifying this compiled program in the worker's 4096-slot cache.
-    pub scope_tag: Count,
-}
-
 /// A compiled witness program; opaque, so its layout stays private.
 #[derive(Clone, Debug)]
-pub struct WitnessProgram(WitnessProgramState);
+pub struct WitnessProgram {
+    /// Node-level witness domains indexed by [`DomainId`].
+    pub(crate) domains: Vec<ScreenDomain>,
+    /// File-level witness needs indexed by [`NeedId`].
+    pub(crate) needs: Vec<ScreenNeed>,
+    /// Filled relation metadata indexed by [`FactSlot`].
+    pub(crate) facts: Vec<WitnessFact>,
+    /// Compiled patterns indexed by [`PatternSlot`].
+    pub(crate) patterns: Vec<CompiledPattern>,
+    /// Prepared root need for each registered target, indexed by [`RootIndex`].
+    pub(crate) roots: Vec<NeedId>,
+    /// Certified exact outputs sorted by [`RootIndex`].
+    pub(crate) exact: Vec<RootCertificate>,
+    /// Optional lazy neighbor edge per [`DomainId`].
+    pub(crate) edges: Vec<Option<WitnessEdge>>,
+    /// Whether each [`DomainId`] depends solely on syntax.
+    pub(crate) syntax_only: Vec<SyntaxOnlyFlag>,
+    /// Per-binding root plans keyed by [`BindingNumber`].
+    pub(crate) by_binding: FxHashMap<BindingNumber, BindingWitnessPlan>,
+    /// Scope tag identifying this compiled program in the worker's 4096-slot cache.
+    pub(crate) scope_tag: Count,
+}
 
 /// Combined domain and need returned by evaluating a step's `Gate`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,6 +352,19 @@ pub(crate) struct TargetOffer {
 pub(crate) struct CompileTarget {
     /// Offered availability, expansions, and absence per catalog relation.
     pub offers: FxHashMap<Relation, TargetOffer>,
+}
+
+/// Intermediate exact-row provenance for one prepared node.
+#[derive(Clone, Debug)]
+pub(crate) struct ExactRowState {
+    /// Node domain equal to this step's exact anchor positions.
+    pub nodes: DomainId,
+    /// Optional exclusion guard that must fail for this exact set to hold.
+    pub guard: NeedId,
+    /// Per-column location provenance in output column order.
+    pub columns: Box<[ExactColumn]>,
+    /// Whether any non-location column is still present in the row.
+    pub derivation: RowDerivation,
 }
 
 /// Compiled node summary combining its node domain, file need, and optional exact row.
@@ -391,22 +400,4 @@ pub(crate) struct CompileState {
     pub fact_by_relation: FxHashMap<Relation, FactSlot>,
     /// Memoized node compilation results by `PlanNodeId`.
     pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
-}
-
-impl From<WitnessProgramState> for WitnessProgram {
-    fn from(value: WitnessProgramState) -> Self {
-        Self(value)
-    }
-}
-
-impl AsRef<WitnessProgramState> for WitnessProgram {
-    fn as_ref(&self) -> &WitnessProgramState {
-        &self.0
-    }
-}
-
-impl AsMut<WitnessProgramState> for WitnessProgram {
-    fn as_mut(&mut self) -> &mut WitnessProgramState {
-        &mut self.0
-    }
 }

@@ -21,26 +21,17 @@ where
     pub answer: CrossFileAnswer<S>,
 }
 
-/// Internal backing storage for [`CrossFileJobs`].
-pub(crate) struct CrossFileJobsState<'r, S>
-where
-    S: Tables,
-{
-    /// Number of nonempty program groups in this call.
-    pub group_count: Count,
-    /// Total registered work before closed filtering (used for parallel threshold decisions).
-    pub registered_work: Count,
-    /// Interleaved shard runner closure.
-    pub runner: &'r ShardRunner<'r, S>,
-}
-
 /// Opaque cross-file job batch handed to [`super::interface::CrossFileSpread::spread`].
 pub struct CrossFileJobs<'r, S>
 where
     S: Tables,
 {
-    /// Internal job batch state.
-    inner: CrossFileJobsState<'r, S>,
+    /// Number of nonempty program groups in this call.
+    pub(crate) group_count: Count,
+    /// Total registered work before closed filtering (used for parallel threshold decisions).
+    pub(crate) registered_work: Count,
+    /// Interleaved shard runner closure.
+    pub(crate) runner: &'r ShardRunner<'r, S>,
 }
 
 impl<S> fmt::Debug for CrossFileJobs<'_, S>
@@ -49,37 +40,10 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CrossFileJobs))
-            .field(stringify!(group_count), &self.inner.group_count)
-            .field(stringify!(registered_work), &self.inner.registered_work)
+            .field(stringify!(group_count), &self.group_count)
+            .field(stringify!(registered_work), &self.registered_work)
             .finish_non_exhaustive()
     }
-}
-
-impl<'r, S> From<CrossFileJobsState<'r, S>> for CrossFileJobs<'r, S>
-where
-    S: Tables,
-{
-    fn from(inner: CrossFileJobsState<'r, S>) -> Self {
-        Self { inner }
-    }
-}
-
-impl<'r, S> AsRef<CrossFileJobsState<'r, S>> for CrossFileJobs<'r, S>
-where
-    S: Tables,
-{
-    fn as_ref(&self) -> &CrossFileJobsState<'r, S> {
-        &self.inner
-    }
-}
-
-/// Internal backing storage for [`JobAnswers`].
-pub(crate) struct JobAnswersState<S>
-where
-    S: Tables,
-{
-    /// Tagged answers in shard completion order (sorted by `order` at the coordinator).
-    pub entries: Vec<TaggedAnswer<S>>,
 }
 
 /// Opaque tagged answer accumulator returned by [`CrossFileJobs::run_shard`] and
@@ -88,8 +52,8 @@ pub struct JobAnswers<S>
 where
     S: Tables,
 {
-    /// Internal accumulator state.
-    inner: JobAnswersState<S>,
+    /// Tagged answers in shard completion order (sorted by `order` at the coordinator).
+    pub(crate) entries: Vec<TaggedAnswer<S>>,
 }
 
 impl<S> fmt::Debug for JobAnswers<S>
@@ -98,7 +62,7 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(JobAnswers))
-            .field(stringify!(entries), &self.inner.entries.len())
+            .field(stringify!(entries), &self.entries.len())
             .finish()
     }
 }
@@ -109,45 +73,7 @@ where
 {
     fn default() -> Self {
         Self {
-            inner: JobAnswersState {
-                entries: Vec::new(),
-            },
+            entries: Vec::new(),
         }
-    }
-}
-
-impl<S> From<JobAnswersState<S>> for JobAnswers<S>
-where
-    S: Tables,
-{
-    fn from(inner: JobAnswersState<S>) -> Self {
-        Self { inner }
-    }
-}
-
-impl<S> From<JobAnswers<S>> for JobAnswersState<S>
-where
-    S: Tables,
-{
-    fn from(value: JobAnswers<S>) -> Self {
-        value.inner
-    }
-}
-
-impl<S> AsRef<JobAnswersState<S>> for JobAnswers<S>
-where
-    S: Tables,
-{
-    fn as_ref(&self) -> &JobAnswersState<S> {
-        &self.inner
-    }
-}
-
-impl<S> AsMut<JobAnswersState<S>> for JobAnswers<S>
-where
-    S: Tables,
-{
-    fn as_mut(&mut self) -> &mut JobAnswersState<S> {
-        &mut self.inner
     }
 }

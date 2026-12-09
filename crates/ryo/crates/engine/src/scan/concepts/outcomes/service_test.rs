@@ -1,0 +1,55 @@
+//! Unit tests for `PartialRelation`, `PartialRead`, and `FileAnswers::clear`.
+
+use super::types::{
+    BindingPlace, FileAnswers, PartialRead, PartialRelation, RuleAnswer, RuleOutcome,
+};
+use crate::scan::errors::PartialCause;
+use crate::scan::service_test::fake_store::Store;
+use ryo_relations::{Missing, Relation, RelationName};
+use ryo_table::Count;
+
+#[test]
+fn partial_relation_and_read_accessors_distinguish_catalog_and_named() {
+    let catalog = PartialRead::catalog(
+        Relation::FilesystemLine,
+        PartialCause::from("read failed".to_owned()),
+        Missing::Any,
+    );
+    assert_eq!(catalog.catalog_relation(), Some(Relation::FilesystemLine));
+    assert_eq!(catalog.named_relation(), None);
+    assert_eq!(
+        catalog.relation,
+        PartialRelation::Catalog(Relation::FilesystemLine)
+    );
+
+    let named_name = RelationName::from("custom.fact".to_owned());
+    let named = PartialRead::named(
+        named_name.clone(),
+        PartialCause::from("provider failed".to_owned()),
+        Missing::Any,
+    );
+    assert_eq!(named.catalog_relation(), None);
+    assert_eq!(named.named_relation(), Some(&named_name));
+    assert_eq!(named.relation, PartialRelation::Named(named_name));
+}
+
+#[test]
+fn file_answers_clear_empties_rules_preserving_capacity() {
+    let mut answers = FileAnswers::<Store>::default();
+    answers.rules.push(RuleOutcome {
+        binding: BindingPlace(Count::from(0_usize)),
+        answer: RuleAnswer::Empty {
+            partial: Vec::new(),
+        },
+    });
+    answers.rules.push(RuleOutcome {
+        binding: BindingPlace(Count::from(1_usize)),
+        answer: RuleAnswer::Empty {
+            partial: Vec::new(),
+        },
+    });
+    let cap_before = answers.rules.capacity();
+    answers.clear();
+    assert!(answers.rules.is_empty());
+    assert!(answers.rules.capacity() >= cap_before);
+}

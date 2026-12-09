@@ -3,7 +3,6 @@
 use super::service::{FramingService, number_inventory};
 use super::types::WorkEntry;
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
@@ -11,6 +10,7 @@ use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, HostSource, RequestPlace, ScanBinding};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -18,7 +18,9 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath,
 };
-use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal, StepNumber};
+use ryo_operators::{
+    HostedNumber, OperatorCatalogService, PreparedProgram, RuleOrdinal, StepNumber,
+};
 use ryo_plan::{
     BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
 };
@@ -34,7 +36,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct MockHost {
     shapes: Vec<Shape>,
@@ -67,8 +69,12 @@ impl HostTables for MockHost {
 
 #[test]
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
-    let svc = FramingService::new(Arc::new(CatalogService), Off);
-    let factory = FakeStores::default();
+    let svc = FramingService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+        Off,
+    );
+    let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -218,9 +224,13 @@ fn single_rule_programs() -> Programs {
 
 #[test]
 fn plan_work_groups_empty_run_produces_zero_groups() {
-    let svc = FramingService::new(Arc::new(CatalogService), Off);
+    let svc = FramingService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+        Off,
+    );
     let joined = empty_joined();
-    let run = CrossFileRun::<EmptyHost> {
+    let run = CrossFileRun::<EmptyHost, StubObs> {
         requests: &[],
         bindings: &[],
         registered_work: Count::from(0_usize),
@@ -232,7 +242,11 @@ fn plan_work_groups_empty_run_produces_zero_groups() {
 
 #[test]
 fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
-    let svc = FramingService::new(Arc::new(CatalogService), Off);
+    let svc = FramingService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+        Off,
+    );
     let joined = empty_joined();
     let p_one = single_rule_programs();
     let p_two = single_rule_programs();
@@ -269,7 +283,7 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
         rule: RuleOrdinal::from(0_u32),
         rows: RowKeeping::EveryRow,
     }];
-    let mk_req = |programs, rules, req_id| CrossFileRequest::<EmptyHost> {
+    let mk_req = |programs, rules, req_id| CrossFileRequest::<EmptyHost, StubObs> {
         programs,
         request: RequestPlace::from(req_id),
         inputs: ProjectInputs {

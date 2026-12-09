@@ -1,21 +1,21 @@
 //! `ScreenFile` double backed by a real `FileTree` and pooled local fake tables, plus `ScreenService` factory.
 
-use crate::fake_store::{CrossingCounter, FakeStore, FakeStores, FakeTable, NoCount};
+use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::subject::{
     Availability, ClausesService, Completeness, DomainDemand, Facts, Numbering, Offered,
     ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage, RelationOffer,
-    RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenService, ScreenWord, WitnessRunService,
-    WordMatch, WordScan,
+    RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenParts, ScreenService, ScreenWord,
+    WitnessRunService, WordMatch, WordScan,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
-use ryo_operators::{CompareService, FrontierPlace};
+use ryo_operators::{CompareService, FrontierPlace, OperatorCatalogService};
 use ryo_plan::BindingNumber;
 use ryo_relations::{CatalogService, DescriptionService, Expansions, Relation};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellWord, ColumnNumber, Count, NameText, Offset, RowCount, StoreFactory as _, TableFill as _,
-    TableWrite as _, Tables as _, WorkerShare,
+    Tables as _, WorkerShare,
 };
 use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
 use std::borrow::Cow;
@@ -57,6 +57,7 @@ where
     type Compare = CompareService<Off>;
     type Catalog = CatalogService;
     type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
     type Instruments = I;
 }
 
@@ -65,15 +66,16 @@ pub(crate) fn screen_service<I>(instruments: I) -> ScreenService<RecordedScreenE
 where
     I: Instruments + Clone,
 {
-    ScreenService::new(
-        PriceService::new(instruments.clone()),
-        ClausesService::new(instruments.clone()),
-        WitnessRunService::new(instruments.clone()),
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
+    ScreenService::new(ScreenParts {
+        price: PriceService::new(instruments.clone()),
+        clauses: ClausesService::new(instruments.clone()),
+        witness_run: WitnessRunService::new(instruments.clone()),
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
         instruments,
-    )
+    })
 }
 
 /// Returns the 4 standard demo grammar kind names as `NameText`.
@@ -159,9 +161,9 @@ where
     pub words: Option<Vec<TextId>>,
     pub complete: Completeness,
     pub partial: Vec<Relation>,
-    pub store: FakeStore<C>,
-    pub empty_table: FakeTable<C>,
-    pub tables: HashMap<Relation, FakeTable<C>>,
+    pub store: Store<C>,
+    pub empty_table: TestTable<C>,
+    pub tables: HashMap<Relation, TestTable<C>>,
     pub rows_known: HashMap<Relation, RowsKnown>,
     pub dict: Dictionary,
     pub field_words: Cow<'static, [CellWord]>,
@@ -195,12 +197,15 @@ where
         words: Option<Vec<TextId>>,
         counter: C,
     ) -> Self {
-        let factory = FakeStores(counter);
+        let factory = Store::new(counter);
         let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
         let shape = crate::program_builder::catalog_shape(Relation::Function);
         let prepared = store.prepare(&shape);
         let writer = store.write(&prepared, RowCount::from(0_usize));
-        let empty_table = writer.finish();
+        let empty_table = {
+            use ryo_table::TableWrite as _;
+            writer.finish()
+        };
         Self {
             tree,
             source: source.to_vec(),
@@ -225,7 +230,10 @@ where
     }
 
     /// Populates `relation` with `rows` as a filled language table inside the local store.
-    pub(crate) fn set_fact_rows(&mut self, relation: Relation, rows: &[Vec<CellWord>]) {
+    pub(crate) fn set_fact_rows<R>(&mut self, relation: Relation, rows: &[R])
+    where
+        R: AsRef<[CellWord]>,
+    {
         let shape = crate::program_builder::catalog_shape(relation);
         let width = ryo_table::table::service::columns(&shape).len();
         let prepared = self.store.prepare(&shape);
@@ -234,9 +242,9 @@ where
             let mut col = filler.take();
             col.reserve(rows.len());
             for row in rows {
-                col.push(row[col_idx]);
+                col.push(row.as_ref()[col_idx]);
             }
-            ryo_table::TableFill::column(&mut filler, col);
+            filler.column(col);
         }
         let validated = self.store.filled(filler).expect("valid fact fill");
         let table = self.store.bound(&validated);
@@ -256,7 +264,7 @@ where
 {
     type Tree = FileTree;
     type Reader<'r>
-        = <FakeStore<C> as ryo_table::Tables>::Reader<'r>
+        = <Store<C> as ryo_table::Tables>::Reader<'r>
     where
         Self: 'r;
 

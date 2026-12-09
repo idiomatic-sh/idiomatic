@@ -1,29 +1,31 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `WorkerFile::visit_with`.
 
-#[path = "../../tests/support/fake_store/fake.rs"]
-pub(super) mod fake_store;
+#[cfg(test)]
+#[cfg(test)]
+#[path = "../../tests/support/tables/fake.rs"]
+pub(crate) mod fake_store;
 
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
-    EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileLanguage, FileLend, FileRead,
-    FileRefusal, HostTables, JobRules, ManifestRole, ProjectFileRead, ProjectNotes, ProjectTables,
-    RequestPlace, RowKeeping, Scan as _, ScanBinding, ScanEnv, ScanError, ScanFile, ScanInputs,
-    ScanLoad, ScanResult, ScanScratch, ScanService, ScanTarget, ScanWorkers as _, Screen,
-    ScreenFile, ScreenRequirements, ScreenScratch, ScreenTarget, ScreenedFile, ScreeningPass,
-    Screens, Selection, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners, WholeFileWorker,
-    WitnessAvailability, WorkerFile, WorkerState as _,
+    EnabledRules, ExecutablePermission, FactAccess, FileAnswers, FileBytes, FileLanguage, FileLend,
+    FileRead, FileRefusal, FileTablesRequest, HostTables, JobRules, ManifestRole, ProjectFileRead,
+    ProjectNotes, ProjectTables, RequestPlace, RowKeeping, Scan as _, ScanBinding, ScanEnv,
+    ScanError, ScanFile, ScanInputs, ScanLoad, ScanParts, ScanResult, ScanScratch, ScanService,
+    ScanTarget, ScanWorkers as _, Screen, ScreenFile, ScreenRequirements, ScreenScratch,
+    ScreenTarget, ScreenedFile, ScreeningPass, Screens, Selection, SelectionNumber, SyntaxGate,
+    Verdict, WholeFileOpeners, WholeFileWorker, WitnessAvailability, WorkerFile, WorkerState as _,
 };
-use fake_store::{FakeStore, FakeStores, FakeTable};
+use fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_language::{
-    Bytes, FactSource, FilePath, FileProject, FileRelation, LanguageNaming, LanguageNumber,
-    ManifestText, NoteRequest, NumberedConsumer, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RelationNeeds, RootPath, SourcePath, Symbols, TypedReader, WalkError,
+    Bytes, FilePath, FileProject, FileRelation, LanguageNaming, LanguageNumber, ManifestText,
+    NoteRequest, NumberedConsumer, ObservedEntries, ObservedEntryState, ProjectSearchScope,
+    RelationNeeds, RootPath, SourcePath, SymbolTableService, Symbols, TypedReader, WalkError,
     WalkRequest,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run,
+    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
+    PreparedProgram, Resources, RuleOrdinal, Run,
 };
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
@@ -36,8 +38,7 @@ use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = FakeStore;
-type TestTable = FakeTable;
+type TestStore = Store;
 
 const UNDECLARED: ProjectSearchScope = ProjectSearchScope::Undeclared;
 
@@ -73,18 +74,12 @@ impl ProjectTables for TestStub {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _: FileId,
-        _: SourcePath<'_>,
-        _: &dyn FileProject,
-        _: &Bytes,
-        _: FileLanguage,
-        _: &[Relation],
-        _: &mut Dictionary,
-        _: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         if self.0 {
@@ -141,14 +136,15 @@ impl Screen for TestStub {
     }
 }
 impl ScreeningPass<TestStore, LocateService<Off>, Self, Self> for TestStub {
-    fn pass<F>(
+    fn pass<O, F>(
         &self,
-        _: &ScanFile<'_, Self>,
+        _: &ScanFile<'_, Self, O>,
         _: FileLend<'_, '_, F>,
         _: &mut ScanScratch<'_, TestStore, LocateService<Off>, Self>,
     ) -> ScreenedFile
     where
-        F: FactSource + ?Sized,
+        O: FileProject,
+        F: FactAccess,
     {
         ScreenedFile::new(Vec::new())
     }
@@ -225,10 +221,13 @@ impl TypedReader for TestStub {
 }
 struct StubWorker<'s>(&'s ScanService<TestStub>);
 impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for StubWorker<'_> {
-    fn scan(
+    fn scan<O>(
         &mut self,
-        file: WorkerFile<'_, '_, TestStore, LocateService<Off>, TestStub, TestStub>,
-    ) -> ScanResult {
+        file: WorkerFile<'_, '_, TestStore, LocateService<Off>, TestStub, TestStub, O>,
+    ) -> ScanResult
+    where
+        O: FileProject,
+    {
         let mut reader = TestStub(false, 0_usize);
         file.visit_with(self.0, &mut reader)
     }
@@ -264,33 +263,37 @@ impl ScanEnv for TestStub {
     type Host = Self;
     type Project = Self;
     type Openers = Self;
-    type Stores = FakeStores;
+    type Stores = Store;
     type ScreeningPass = Self;
     type Run = Self;
     type Bind = Self;
     type PrepareScreens = Self;
     type Catalog = CatalogService;
     type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Locate = LocateService<Off>;
     type Instruments = Off;
 }
 
 fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
     let stub = TestStub::default();
-    let stores = FakeStores::default();
+    let stores = Store::default();
     let locate = LocateService::new(Off);
-    let service = ScanService::new(
-        stub,
-        stub,
+    let service = ScanService::new(ScanParts {
+        pass: stub,
+        run: stub,
         stores,
-        stub,
-        stub,
+        bind: stub,
+        prepare_screens: stub,
         locate,
-        CatalogService,
-        TermsService,
-        stub,
-        Off,
-    );
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        openers: stub,
+        instruments: Off,
+    });
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(dict);

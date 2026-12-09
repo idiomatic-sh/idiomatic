@@ -138,7 +138,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
         rule: RuleOrdinal::from(0_u32),
         rows: RowKeeping::EveryRow,
     }];
-    let reqs = [CrossFileRequest::<DemoHost> {
+    let reqs = [CrossFileRequest::<DemoHost, DemoFileProject> {
         programs: &programs,
         request: RequestPlace::from(0_u32),
         inputs: ProjectInputs {
@@ -194,7 +194,7 @@ type DemoPacked = <<crate::subject::CrossFileService<
 
 fn check_receipt_budget_and_sharding(
     port: DemoLanguagePort,
-    req: &CrossFileRequest<'_, DemoHost>,
+    req: &CrossFileRequest<'_, DemoHost, DemoFileProject>,
     bindings: &[crate::subject::ScanBinding],
     retained: &mut ClosedPopulations<DemoPacked>,
 ) {
@@ -353,7 +353,7 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
             rows: RowKeeping::EveryRow,
         },
     ];
-    let mk_req = |place| CrossFileRequest::<DemoHost> {
+    let mk_req = |place| CrossFileRequest::<DemoHost, DemoFileProject> {
         programs: &programs,
         request: RequestPlace::from(place),
         inputs: mk_inputs(ProjectRoot::Usable),

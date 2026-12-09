@@ -20,8 +20,8 @@ use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
 use ryo_language::{
-    EntryObservation, FilePath, FileProject, GivenProjectInventory, ProjectDependency,
-    ProjectSearchScope, Refused, RootPath, SourcePath, ToolMessage,
+    EntryObservation, FilePath, GivenProjectInventory, ProjectDependency, ProjectSearchScope,
+    Refused, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
@@ -151,7 +151,7 @@ impl From<CrossFileCount> for CountName {
 
 /// Closed vocabulary of cross-file budget check outcomes mapped to `instrumentation::OutcomeName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CrossFileOutcome {
+pub enum CrossFileOutcome {
     /// Rule fits within budget.
     Fits,
     /// Rule exceeds budget.
@@ -259,7 +259,7 @@ pub enum BudgetCheck {
 }
 
 /// Repository inputs needed by both per-file and closed project reads.
-pub struct ProjectInputs<'a> {
+pub struct ProjectInputs<'a, O> {
     /// Repository root path (`ProjectRequest.root`).
     pub root: &'a RootPath,
     /// Whether the project is host-supplied or disk-rooted.
@@ -273,11 +273,10 @@ pub struct ProjectInputs<'a> {
     /// Host-supplied inventory overlay and completeness.
     pub given_inventory: &'a GivenProjectInventory,
     /// Live observation bridge for candidate entry states.
-    // ignore: idiomatic.arch/no-dyn-trait - public ProjectInputs::observe field type mandated by engine/api.txt
-    pub observe: &'a dyn FileProject,
+    pub observe: &'a O,
 }
 
-impl fmt::Debug for ProjectInputs<'_> {
+impl<O> fmt::Debug for ProjectInputs<'_, O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectInputs))
             .field(stringify!(root), &self.root)
@@ -329,13 +328,13 @@ pub enum RequestFile<'r> {
 }
 
 /// One request inside a call's cross-file run.
-pub struct CrossFileRequest<'r, H> {
+pub struct CrossFileRequest<'r, H, O> {
     /// Loaded programs resolving `ClosedRule::rule` ordinals.
     pub programs: &'r Programs,
     /// Original request position in the call.
     pub request: RequestPlace,
     /// Project inputs for closed collection, inventory numbering, and skipped paths.
-    pub inputs: ProjectInputs<'r>,
+    pub inputs: ProjectInputs<'r, O>,
     /// Admitted cross-file rules executed for this request.
     pub rules: &'r [ClosedRule],
     /// Independent read outcome for each full `inputs.inventory` slot.
@@ -346,7 +345,7 @@ pub struct CrossFileRequest<'r, H> {
     pub hosted: &'r [H],
 }
 
-impl<H> fmt::Debug for CrossFileRequest<'_, H> {
+impl<H, O> fmt::Debug for CrossFileRequest<'_, H, O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CrossFileRequest))
             .field(stringify!(request), &self.request)
@@ -359,16 +358,16 @@ impl<H> fmt::Debug for CrossFileRequest<'_, H> {
 }
 
 /// Complete cross-file coordinator run over every request in a call.
-pub struct CrossFileRun<'r, H> {
+pub struct CrossFileRun<'r, H, O> {
     /// All requests participating in this call.
-    pub requests: &'r [CrossFileRequest<'r, H>],
+    pub requests: &'r [CrossFileRequest<'r, H, O>],
     /// Shared canonical binding registry indexed by `ClosedRule::binding`.
     pub bindings: &'r [ScanBinding],
     /// Total registered work before closed filtering (for cohort spread threshold checks).
     pub registered_work: Count,
 }
 
-impl<H> fmt::Debug for CrossFileRun<'_, H> {
+impl<H, O> fmt::Debug for CrossFileRun<'_, H, O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CrossFileRun))
             .field(stringify!(requests), &self.requests.len())

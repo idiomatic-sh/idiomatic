@@ -1,6 +1,6 @@
 //! Contract-only `ScanService` session runner eliminating repetitive share/open boilerplate.
 
-use crate::fake_store::FakeStore;
+use crate::fake_store::Store;
 use crate::program_builder::linked_language;
 use crate::recorder::PointLog;
 use crate::scan_builder::{
@@ -20,7 +20,7 @@ use ryo_programs::Programs;
 use ryo_relations::{FileId, Relation};
 use ryo_table::{Count, WorkerShare};
 
-type HarnessStore = FakeStore;
+type HarnessStore = Store;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 

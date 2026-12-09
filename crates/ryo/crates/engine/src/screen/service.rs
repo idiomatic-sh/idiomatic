@@ -15,12 +15,12 @@ use super::concepts::evaluate::types::BitWord;
 use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
-    Availability, LocatedNodes, NodeSet, NodeSetState, Occupancy, ScreenCount, ScreenPoint,
-    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, ScreensState, Verdict,
+    Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
+    ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_operators::{Compare, RuleOrdinal};
+use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{Catalog, Description, Relation};
@@ -44,8 +44,31 @@ pub trait ScreenEnv: Send + Sync {
     type Catalog: Catalog + Send + Sync;
     /// Classifies relation classes (such as engine vs provider relations).
     type Description: Description + Send + Sync;
+    /// Resolves operator names for exact-certificate propagation.
+    type Operators: OperatorCatalog + Send + Sync;
     /// Measuring adapter for screen points and outcomes.
     type Instruments: Instruments;
+}
+
+/// Collaborator bundle passed to [`ScreenService::new`].
+#[derive(Debug)]
+pub struct ScreenParts<E: ScreenEnv> {
+    /// Cost-ordering strategy for witness programs.
+    pub price: E::Price,
+    /// Contents-pass strategy.
+    pub clauses: E::Clauses,
+    /// Checks-pass strategy.
+    pub witness_run: E::WitnessRun,
+    /// Comparison binder for regex and grouped glob patterns.
+    pub compare: E::Compare,
+    /// Static relation catalog.
+    pub catalog: E::Catalog,
+    /// Static relation description lookup.
+    pub description: E::Description,
+    /// Operator catalog resolving operator names.
+    pub operators: E::Operators,
+    /// Measuring adapter.
+    pub instruments: E::Instruments,
 }
 
 /// Concrete [`Screen`] service holding its injected collaborators and per-instance scope counter.
@@ -57,8 +80,8 @@ pub struct ScreenService<E: ScreenEnv> {
     clauses: E::Clauses,
     /// Checks-pass strategy.
     witness_run: E::WitnessRun,
-    /// Constructed witness and requirement compiler owning `Compare`, `Catalog`, and `Description`.
-    compiler: WitnessCompiler<E::Compare, E::Catalog, E::Description>,
+    /// Constructed witness and requirement compiler owning `Compare`, `Catalog`, `Description`, and `Operators`.
+    compiler: WitnessCompiler<E::Compare, E::Catalog, E::Description, E::Operators>,
     /// Measuring adapter.
     instruments: E::Instruments,
     /// Per-instance monotonic scope counter tagging each prepared `Screens` for worker caches.
@@ -66,22 +89,25 @@ pub struct ScreenService<E: ScreenEnv> {
 }
 
 impl<E: ScreenEnv> ScreenService<E> {
-    /// Receives every collaborator at composition time in the contract's order.
+    /// Constructs the screen service from its injected collaborator bundle.
     #[must_use = "Constructing ScreenService has no effect unless Screen methods are called."]
     pub fn new(
-        price: E::Price,
-        clauses: E::Clauses,
-        witness_run: E::WitnessRun,
-        compare: E::Compare,
-        catalog: E::Catalog,
-        description: E::Description,
-        instruments: E::Instruments,
+        ScreenParts {
+            price,
+            clauses,
+            witness_run,
+            compare,
+            catalog,
+            description,
+            operators,
+            instruments,
+        }: ScreenParts<E>,
     ) -> Self {
         Self {
             price,
             clauses,
             witness_run,
-            compiler: WitnessCompiler::new(compare, catalog, description),
+            compiler: WitnessCompiler::new(compare, catalog, description, operators),
             instruments,
             next_scope: AtomicU64::new(1_u64),
         }
@@ -216,7 +242,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             }
             let _old = tree_needs.insert(item.binding, merged.into_iter().collect());
         }
-        let rows_counts = out_count(Count::from(program.as_ref().roots.len()));
+        let rows_counts = out_count(Count::from(program.roots.len()));
         self.instruments.leave(rows_start, &rows_counts);
 
         let counts = io_counts(
@@ -224,13 +250,13 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             Count::from(witness_bindings.len()),
         );
         self.instruments.leave(start, &counts);
-        Screens::from(ScreensState {
+        Screens {
             program,
             clauses: prepared_clauses.table,
             asked_first,
             tree_needs,
             requirement_programs: prepared_clauses.insertions,
-        })
+        }
     }
 
     fn contents<F>(
@@ -315,13 +341,12 @@ impl<'a> NodeSet<'a> {
     /// Constructs a `NodeSet` over a borrowed bitset word slice.
     #[must_use = "Return NodeSet inside LocatedNodes to expose proved positions."]
     pub(crate) fn from_words(words: &'a [BitWord]) -> Self {
-        Self::from(NodeSetState { words })
+        Self { words }
     }
 
     /// Yields each position once, in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = Position> + '_ {
-        self.as_ref()
-            .words
+        self.words
             .iter()
             .enumerate()
             .flat_map(|(word_idx, word)| BitWordIter {
@@ -333,7 +358,7 @@ impl<'a> NodeSet<'a> {
     /// Reports whether the set holds any position.
     #[must_use = "Inspect occupancy before preparing rows for an ExactCandidate verdict."]
     pub fn occupancy(&self) -> Occupancy {
-        if self.as_ref().words.iter().any(|word| word.0 != 0_u64) {
+        if self.words.iter().any(|word| word.0 != 0_u64) {
             Occupancy::Occupied
         } else {
             Occupancy::Empty
@@ -345,10 +370,7 @@ impl ScreenScratch {
     /// For an `Absent` rule: per carried input, whether this file has none.
     #[must_use = "Inspect the returned Presence slice to skip absent carried inputs."]
     pub fn absent(&self, binding: BindingNumber) -> &[Presence] {
-        self.as_ref()
-            .absent
-            .get(&binding)
-            .map_or(&[], Vec::as_slice)
+        self.absent.get(&binding).map_or(&[], Vec::as_slice)
     }
 
     /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
@@ -357,12 +379,8 @@ impl ScreenScratch {
         screens: &'a Screens,
         binding: BindingNumber,
     ) -> impl Iterator<Item = LocatedNodes<'a>> {
-        let masks = self
-            .as_ref()
-            .exact
-            .get(&binding)
-            .map_or(&[][..], Vec::as_slice);
-        let prog_state = screens.as_ref().program.as_ref();
+        let masks = self.exact.get(&binding).map_or(&[][..], Vec::as_slice);
+        let prog_state = &screens.program;
         let roots = prog_state
             .by_binding
             .get(&binding)
@@ -388,13 +406,13 @@ impl ScreenScratch {
     /// New positions indexed on demand in this file; reset at entry and counts only extensions.
     #[must_use = "Read the last-file literal position delta into execution counters."]
     pub fn literal_positions(&self) -> Count {
-        self.as_ref().eval.literal_positions.scanned_delta
+        self.eval.literal_positions.scanned_delta
     }
 
     /// Whole bindings reaching witness evaluation after exclusion, before testing all exact roots.
     #[must_use = "Read the last-file distinct pairs delta into execution counters."]
     pub fn distinct_pairs(&self) -> Count {
-        self.as_ref().eval.distinct_pairs
+        self.eval.distinct_pairs
     }
 }
 
@@ -402,34 +420,31 @@ impl Screens {
     /// Constructs the zero-binding result directly so any preparation implementation can return it.
     #[must_use = "Return Screens::empty() when no bindings are admitted."]
     pub fn empty() -> Self {
-        Self::from(ScreensState {
+        Self {
             program: WitnessProgram::empty(),
             clauses: ClauseTable::default(),
             asked_first: Box::new([]),
             tree_needs: FxHashMap::default(),
             requirement_programs: Count::from(0_usize),
-        })
+        }
     }
 
     /// The relations to fill in one provider call before the checks pass runs.
     #[must_use = "Fill these relations ahead of checks when scheduling provider reads."]
     pub fn asked_first(&self) -> &[Relation] {
-        &self.as_ref().asked_first
+        &self.asked_first
     }
 
     /// The screen's projection demand to union with the binding's base reads.
     #[must_use = "Union these TreeNeeds with the binding's execution tree demands."]
     pub fn tree_needs(&self, binding: BindingNumber) -> &[TreeNeed] {
-        self.as_ref()
-            .tree_needs
-            .get(&binding)
-            .map_or(&[], |list| list)
+        self.tree_needs.get(&binding).map_or(&[], |list| list)
     }
 
     /// Number of first requirement insertions performed during this preparation.
     #[must_use = "Read the requirement_programs count into owner preparation counters."]
     pub fn requirement_programs(&self) -> Count {
-        self.as_ref().requirement_programs
+        self.requirement_programs
     }
 
     /// Runs the built-in contents pass directly so external `Clauses` strategies can delegate to it.

@@ -1,23 +1,23 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 
-use crate::fake_store::{CrossingCounter, FakeStore, FakeStores, FakeTable, NoCount};
+use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::program_builder::{BuilderEnv, bind_service};
 use crate::screen_fixture::{RecordedScreenEnv, screen_service};
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
-    FileRefusal, HostTables, ProjectFileRead, ProjectTables, RequestPlace, RuleAnswer, ScanBinding,
-    ScanEnv, ScanResult, ScanService, ScreeningPassEnv, ScreeningPassService, WholeFileOpeners,
-    WholeFileWorker, WitnessAvailability, WorkerFile,
+    FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
+    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanResult, ScanService, ScreeningPassEnv,
+    ScreeningPassService, WholeFileOpeners, WholeFileWorker, WitnessAvailability, WorkerFile,
 };
 use crate::walk_fixture::DemoWalk;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
-    Relation, SourcePath, TableFill, TypedReader,
+    Relation, SourcePath, SymbolTableService, TableFill,
 };
 use ryo_operators::{
-    CompareService, FileBuffers, HostedNumber, KernelsService, RuleOrdinal, RunService,
-    StopsService,
+    CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
+    RunService, StopsService,
 };
 use ryo_plan::BindingSlice;
 use ryo_programs::BindService;
@@ -70,66 +70,43 @@ impl ProjectTables for DemoProjectTables {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _file: FileId,
-        _path: SourcePath<'_>,
-        _observe: &dyn FileProject,
-        _notes: &Bytes,
-        _language: FileLanguage,
-        _relations: &[Relation],
-        _words: &mut Dictionary,
-        _fills: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         Ok(ProjectFileRead::default())
     }
 }
 
-/// Generic worker holding an un-erased `TypedReader` opened once from `NumberedWalk`.
-struct TypedDemoWorker<'s, R, I, C>
+/// Concrete worker driving `NumberedWalk<DemoWalk, Off>::open_typed()` through `WorkerFile::visit_with`.
+pub(crate) struct DemoWorker<'s, I, C = NoCount>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
     scan: &'s ScanService<DemoScanEnv<I, C>>,
-    reader: R,
+    walk: &'s NumberedWalk<DemoWalk, Off>,
 }
 
-impl<R, I, C> WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>
-    for TypedDemoWorker<'_, R, I, C>
+impl<I, C> WholeFileWorker<Store<C>, LocateService<Off>, DemoHost, DemoProjectTables>
+    for DemoWorker<'_, I, C>
 where
-    R: TypedReader,
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
-    fn scan(
+    fn scan<O>(
         &mut self,
-        file: WorkerFile<'_, '_, FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>,
-    ) -> ScanResult {
-        file.visit_with(self.scan, &mut self.reader)
-    }
-}
-
-/// Erased worker handle returned by `DemoOpeners::open`, keeping one `TypedReader` per worker.
-pub(crate) struct DemoWorker<'s, C = NoCount>(
-    Box<dyn WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables> + 's>,
-)
-where
-    C: CrossingCounter + 'static;
-
-impl<C> WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>
-    for DemoWorker<'_, C>
-where
-    C: CrossingCounter + 'static,
-{
-    fn scan(
-        &mut self,
-        file: WorkerFile<'_, '_, FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>,
-    ) -> ScanResult {
-        self.0.scan(file)
+        file: WorkerFile<'_, '_, Store<C>, LocateService<Off>, DemoHost, DemoProjectTables, O>,
+    ) -> ScanResult
+    where
+        O: FileProject,
+    {
+        let mut reader = self.walk.open_typed();
+        file.visit_with(self.scan, &mut reader)
     }
 }
 
@@ -149,7 +126,7 @@ impl DemoOpeners {
 
 impl<I, C>
     WholeFileOpeners<
-        FakeStore<C>,
+        Store<C>,
         LocateService<Off>,
         DemoHost,
         DemoProjectTables,
@@ -159,17 +136,17 @@ where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
-    type Worker<'s> = DemoWorker<'s, C>;
+    type Worker<'s> = DemoWorker<'s, I, C>;
 
     fn open<'s>(
         &'s self,
         _language: LanguageNumber,
         scan: &'s ScanService<DemoScanEnv<I, C>>,
     ) -> Self::Worker<'s> {
-        DemoWorker(Box::new(TypedDemoWorker {
+        DemoWorker {
             scan,
-            reader: self.walk.open_typed(),
-        }))
+            walk: &self.walk,
+        }
     }
 }
 
@@ -181,6 +158,7 @@ where
     I: Instruments + Clone + 'static,
 {
     type Screen = crate::subject::ScreenService<RecordedScreenEnv<I>>;
+    type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
@@ -194,7 +172,7 @@ where
 {
     type Host = DemoHost;
     type Project = DemoProjectTables;
-    type Stores = FakeStores<C>;
+    type Stores = Store<C>;
     type Locate = LocateService<Off>;
     type Openers = DemoOpeners;
     type ScreeningPass = ScreeningPassService<DemoPassEnv<I>>;
@@ -203,36 +181,44 @@ where
     type PrepareScreens = crate::subject::ScreenService<RecordedScreenEnv<I>>;
     type Catalog = CatalogService;
     type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Instruments = I;
 }
 
 /// Builds a full real `ScanService` wired to `instruments` and `stores`.
 pub(crate) fn scan_service_with<I, C>(
     instruments: I,
-    stores: FakeStores<C>,
+    stores: Store<C>,
 ) -> ScanService<DemoScanEnv<I, C>>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
-    let pass = ScreeningPassService::new(screen_service(instruments.clone()), instruments.clone());
+    let pass = ScreeningPassService::new(
+        screen_service(instruments.clone()),
+        SymbolTableService,
+        instruments.clone(),
+    );
     let run = RunService::new(
         KernelsService::new(CompareService::new(Off), Off),
         StopsService::new(Off),
         Off,
     );
-    ScanService::new(
+    ScanService::new(ScanParts {
         pass,
         run,
         stores,
-        bind_service(instruments.clone()),
-        screen_service(instruments.clone()),
-        LocateService::new(Off),
-        CatalogService,
-        TermsService,
-        DemoOpeners::new(),
+        bind: bind_service(instruments.clone()),
+        prepare_screens: screen_service(instruments.clone()),
+        locate: LocateService::new(Off),
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        openers: DemoOpeners::new(),
         instruments,
-    )
+    })
 }
 
 /// Builds a full real `ScanService` wired to `instruments`.
@@ -240,7 +226,7 @@ pub(crate) fn scan_service<I>(instruments: I) -> ScanService<DemoScanEnv<I, NoCo
 where
     I: Instruments + Clone + 'static,
 {
-    scan_service_with(instruments, FakeStores::default())
+    scan_service_with(instruments, Store::default())
 }
 
 /// Builds an ordinary `ScanBinding` for `rule` in load 0.
@@ -260,18 +246,18 @@ pub(crate) fn make_scan_binding(rule: u32) -> ScanBinding {
     clippy::too_many_arguments,
     reason = "Test helper builds a complete ScanFile without repeating boilerplate across scan tests."
 )]
-pub(crate) fn make_scan_file<'f>(
+pub(crate) fn make_scan_file<'f, O>(
     file: FileId,
     path: SourcePath<'f>,
     language: FileLanguage,
     read: crate::subject::FileRead<'f>,
     rules: crate::subject::EnabledRules<'f>,
-    observe: &'f dyn FileProject,
+    observe: &'f O,
     projects: &'f [DemoProjectTables],
     project: crate::subject::ProjectNotes,
     executable: Result<crate::subject::ExecutablePermission, &'f crate::subject::InputReadFailure>,
     root: &'f ryo_language::RootPath,
-) -> crate::subject::ScanFile<'f, DemoProjectTables> {
+) -> crate::subject::ScanFile<'f, DemoProjectTables, O> {
     crate::subject::ScanFile {
         file,
         path,
@@ -308,16 +294,16 @@ pub(crate) struct RecordingSink {
     pub manifests: usize,
 }
 
-impl<C> CrossFileSink<FakeStore<C>> for RecordingSink
+impl<C> CrossFileSink<Store<C>> for RecordingSink
 where
     C: CrossingCounter + 'static,
 {
     fn carry<'t>(
         &mut self,
         _source: CarrySource<'_>,
-        _buffers: &mut FileBuffers<FakeStore<C>>,
+        _buffers: &mut FileBuffers<Store<C>>,
         _file: FileId,
-        tables: impl IntoIterator<Item = CarryTable<'t, FakeTable<C>>>,
+        tables: impl IntoIterator<Item = CarryTable<'t, TestTable<C>>>,
     ) -> Result<(), TableError> {
         self.carried_blocks += tables.into_iter().count();
         Ok(())

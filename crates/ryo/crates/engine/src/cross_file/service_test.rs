@@ -1,9 +1,6 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 
-mod store;
-pub(super) use store::fixtures as fake_store;
-
 use super::concepts::budget::interface::RuleBudget;
 use super::concepts::budget::service::UnboundedBudget;
 use super::concepts::carry::types::Handover;
@@ -14,7 +11,7 @@ use super::concepts::spread::service::SerialSpread;
 use super::concepts::spread::types::{CrossFileJobs, JobAnswers};
 use super::errors::CrossFileError;
 use super::interface::CrossFile as _;
-use super::service::{CrossFileEnv, CrossFileService};
+use super::service::{CrossFileEnv, CrossFileParts, CrossFileService};
 use super::types::{
     BudgetCheck, ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority,
     ProjectInputs, ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
@@ -25,19 +22,19 @@ use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::CrossFileSink as _;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
-use fake_store::{FakeStore, FakeStores};
 use instrumentation::Off;
 use ryo_language::{
     DependencyFingerprint, EntryObservation, FilePath, FileProject, GivenProjectInventory,
     LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
     ObservedEntryState, ProjectAnswer, ProjectDependency, ProjectDependencyState, ProjectEntries,
-    ProjectSearchScope, ProjectToRead, RefusedManifest, RootPath, SourcePath, Symbols, ToolMessage,
-    UnknownReasons,
+    ProjectSearchScope, ProjectToRead, RefusedManifest, RootPath, SourcePath, SymbolTableService,
+    Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::{
-    CompareService, HostedNumber, KernelsService, PlanNodeId, PreparedProgram, RuleOrdinal,
-    RunService, StepNumber, StepScope, StopsService,
+    CompareService, HostedNumber, KernelsService, OperatorCatalogService, PlanNodeId,
+    PreparedProgram, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
     BindingSlice, Cut, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
@@ -57,8 +54,8 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::Path;
 
-type TestStore = FakeStore;
-type TestStores = FakeStores;
+type TestStore = Store;
+type TestStores = Store;
 
 struct TestHost;
 impl HostTables for TestHost {
@@ -159,6 +156,8 @@ where
     type Host = TestHost;
     type Catalog = CatalogService;
     type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
     type Run = TestRunService;
     type Locate = LocateService<Off>;
     type Spread = Sp;
@@ -212,22 +211,24 @@ where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
-    CrossFileService::new(
-        TestLang,
-        FakeStores::default(),
-        CatalogService,
-        DescriptionService,
-        RunService::new(
+    CrossFileService::new(CrossFileParts {
+        language: TestLang,
+        stores: Store::default(),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: RunService::new(
             KernelsService::new(CompareService::new(Off), Off),
             StopsService::new(Off),
             Off,
         ),
-        LocateService::new(Off),
+        locate: LocateService::new(Off),
         spread,
         budget,
-        TestMissing,
-        Off,
-    )
+        missing: TestMissing,
+        instruments: Off,
+    })
 }
 
 fn make_programs(rule_count: u32) -> Programs {
@@ -350,7 +351,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         path: SourcePath::from("a.txt"),
         bytes: FileBytes::from(&b"hi"[..]),
     }];
-    let reqs = [CrossFileRequest::<TestHost> {
+    let reqs = [CrossFileRequest::<TestHost, TestObs> {
         programs: &progs,
         request: RequestPlace::from(5_u32),
         inputs: mk_inputs(ProjectRoot::Usable),

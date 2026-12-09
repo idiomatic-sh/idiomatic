@@ -20,7 +20,7 @@ crates/ryo/crates/engine/
 │   ├── screen/
 │   │   ├── constants.rs                      # screen.* PointName, CountName, OutcomeName literals
 │   │   ├── interface.rs                      # Screen, ScreenFile
-│   │   ├── service.rs                        # ScreenEnv, ScreenService, Screens inherent methods
+│   │   ├── service.rs                        # ScreenEnv, ScreenParts, ScreenService, Screens inherent methods
 │   │   ├── types.rs                          # Screens, ScreenScratch, Verdict, NodeSet, ScreenLanguage, ...
 │   │   └── concepts/                         # clauses, compact*, compile, cost, evaluate, exact, patterns*, probe*, roots*
 │   ├── scan.rs                               # per-file scanning domain root
@@ -28,17 +28,17 @@ crates/ryo/crates/engine/
 │   │   ├── constants.rs                      # execute.* PointName, CountName, OutcomeName, diagnostic literals
 │   │   ├── errors.rs                         # ScanError, FileRefusal, ProviderFault, BindingRefusal, PartialCause, ProjectRefusal
 │   │   ├── interface.rs                      # Scan, ScanWorkers, WorkerState, CrossFileSink
-│   │   ├── service.rs                        # ScanEnv, ScanService, WorkerFile::visit_with
+│   │   ├── service.rs                        # ScanEnv, ScanParts, ScanService, WorkerFile::visit_with
 │   │   ├── types.rs                          # ScanInputs, ScanFile, ScanBinding, FileRead, FileBytes, ...
-│   │   └── concepts/                         # answers, completeness, crossing_origins, evaluation*, file_inputs,
-│   │                                         # file_lend, file_relations, file_visit, outcomes, rule_dispatch*,
-│   │                                         # rule_eval*, screening_pass, upfront_fill*
+│   │   └── concepts/                         # answers, completeness, crossing_origins, evaluation*, fact_access,
+│   │                                         # file_inputs, file_lend, file_relations, file_visit, outcomes,
+│   │                                         # rule_dispatch*, rule_eval*, screening_pass, upfront_fill*
 │   ├── cross_file.rs                         # cross-file evaluation domain root
 │   └── cross_file/
 │       ├── constants.rs                      # cross_file.* PointName, CountName, OUTCOME_{FITS,EXCEEDS,READ_ERROR}, limits
 │       ├── errors.rs                         # CrossFileError
 │       ├── interface.rs                      # CrossFile
-│       ├── service.rs                        # CrossFileEnv, CrossFileService
+│       ├── service.rs                        # CrossFileEnv, CrossFileParts, CrossFileService
 │       ├── types.rs                          # CrossFileRun, CrossFileRequest, CrossFileAnswers, ProjectInputs, ...
 │       └── concepts/                         # budget, carry, evaluate, framing, joined, last_reader, missing,
 │                                             # population, project_collect, readiness, repeats, spread
@@ -47,10 +47,10 @@ crates/ryo/crates/engine/
     ├── allocations.rs                        # DHAT steady-state allocation suite (screen, scan, cross_file)
     ├── fixtures/engine/{dagster,django,ruff,vscode}/{case.toml,capture.bin}
     ├── suites/{screen,scan,cross_file}/{contract,allocations}.rs
-    └── support/                              # crate-private doubles (recorder, fakes, builders)
+    └── support/                              # crate-private doubles (tables/, recorder, fakes, builders)
 ```
 
-`*` marks `pub(crate)` internal concept modules (`screen::concepts::{compact,patterns,probe,roots}`, `scan::concepts::{evaluation,rule_dispatch,rule_eval,upfront_fill}`). All private unit tests live beside their owning modules (`*_test.rs`, plus `screen/service_test/parity/`).
+`*` marks `pub(crate)` internal concept modules (`screen::concepts::{compact,patterns,probe,roots}`, `scan::concepts::{evaluation,rule_dispatch,rule_eval,upfront_fill}`). All private unit tests live beside their owning modules (`*_test.rs`).
 
 ## 0. Beads
 
@@ -91,13 +91,13 @@ crates/ryo/crates/engine/
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| `idiomatic-instrumentation`, `idiomatic-sh-ryo-symbols`, `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-relations`, `idiomatic-sh-ryo-operators`, `idiomatic-sh-ryo-plan`, `idiomatic-sh-ryo-programs`, `idiomatic-sh-ryo-language` | Runtime: `bumpalo`, `hashbrown`, `regex`, `rustc-hash`, `smallvec`, `thiserror`. Dev-only: `dhat`, `divan`, `sha2`, `idiomatic-sh-ryo-replay`, and `idiomatic-sh-ryo-store` (dev-only pooled `Tables` sink so tests and 4-corpus replays obey `no-cell-copies` without a fake `Vec<CellWord>` store). | `workflows` (lint, query) and `edges` (SDK, CLI composition roots) | `prepare_screens`/`share`: call × compatible `(load, target)`; `open`/`close`/`receive`: worker/shard; `contents`/`checks`/`scan`: file; `project_population`/`cross_file`: call |
+| `idiomatic-instrumentation`, `idiomatic-sh-ryo-symbols`, `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-relations`, `idiomatic-sh-ryo-operators`, `idiomatic-sh-ryo-plan`, `idiomatic-sh-ryo-programs`, `idiomatic-sh-ryo-language` | Runtime: `hashbrown`, `regex`, `rustc-hash`, `thiserror`. Dev-only: `bumpalo`, `dhat`, `divan`, `idiomatic-sh-ryo-replay` (with an in-crate test-only `Tables` / `PackTables` store in `tests/support/tables/` — zero `ryo_store` dependency anywhere). | `workflows` (lint, query) and `edges` (SDK, CLI composition roots) | `prepare_screens`/`share`: call × compatible `(load, target)`; `open`/`close`/`receive`: worker/shard; `contents`/`checks`/`scan`: file; `project_population`/`cross_file`: call |
 
-Zero runtime `ryo_corpus`, zero `ryo_scheduler`, zero concrete `ryo_store`, zero concrete language crate, and zero profiling backend dependencies. The crate declares zero Cargo features and exports zero test helpers.
+Zero `ryo_corpus`, zero `ryo_scheduler`, zero `ryo_store` (runtime or dev), zero concrete language crate, and zero profiling backend dependencies. The crate declares zero Cargo features and exports zero test helpers.
 
 ## 5. Contract
 
-The complete, machine-checked public API (148 types, traits, methods, impls, constants, and flat root re-exports) lives in [api.txt](api.txt) and is verified with zero diff against `ryo_engine.json` by `checks/listing-diff.py`.
+The complete, machine-checked public API lives in [api.txt](api.txt) and is verified with zero diff against `ryo_engine.json` by `checks/listing-diff.py`.
 
 ### 5.1 Use cases (what the crate offers)
 
@@ -123,9 +123,9 @@ pub trait Screen: Send + Sync {
 /// Per-file scanning and worker lifecycle (`src/scan/interface.rs`).
 pub trait Scan: ScanWorkers + Send + Sync {
     /// Scans one file, appending outcomes in enabled-binding order and streaming cut frontiers to `cross_file`.
-    fn scan<'s, X: CrossFileSink<Self::Store>>(
+    fn scan<'s, O: FileProject, X: CrossFileSink<Self::Store>>(
         &'s self,
-        file: ScanFile<'_, Self::Project>,
+        file: ScanFile<'_, Self::Project, O>,
         scratch: &mut Self::Scratch<'s>,
         findings: &mut FileAnswers<Self::Store>,
         cross_file: &mut X,
@@ -169,28 +169,28 @@ pub trait CrossFile: Send + Sync {
     /// Measuring adapter retained by owned `ProjectPopulation` values.
     type Instruments: Instruments;
     /// Builds an owned per-file project population before scanning begins.
-    fn project_population(&self, programs: &Programs, selected: &[RuleOrdinal], inputs: ProjectInputs<'_>) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments>;
+    fn project_population<O: FileProject>(&self, programs: &Programs, selected: &[RuleOrdinal], inputs: ProjectInputs<'_, O>) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments>;
     /// Finalizes one shard's handover transfer dictionary suffix after all file borrows end.
     fn receive(&self, handover: &mut Handover<Self::Store>);
     /// Joins worker handovers deterministically, collects/reuses closed populations, spreads shards, and releases carried tables.
-    fn cross_file(&self, run: CrossFileRun<'_, Self::Host>, handed: Handovers<Self::Store>, retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
+    fn cross_file<O: FileProject>(&self, run: CrossFileRun<'_, Self::Host, O>, handed: Handovers<Self::Store>, retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
 }
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 - **Screen ports**: `ScreenFile` (in-place file read handle with static `type Tree: TreeRead` and `type Reader<'r>: TableColumns + Copy`), `Clauses` (contents pass strategy), `Price` (witness test family cost ordering via `WitnessProgram::arrange_by`), `WitnessRun` (checks pass strategy).
-- **Scan ports**: `CrossFileSink<S>` (`carry`, `frontier`, `notes`, `manifest`; implemented in-crate by `FileHandover<'h, S>`), `HostTables` (static generic host table supplier), `ProjectTables` (`reads_in_visit`, `witness`, `file_tables`; implemented in-crate by `ProjectPopulation<K, I>`), `WholeFileOpeners` / `WholeFileWorker` (static typed per-language reader dispatch via `WorkerFile::visit_with`), `ScreeningPass<S, L, H, P>` (two-pass file screening orchestrator).
+- **Scan ports**: `CrossFileSink<S>` (`carry`, `frontier`, `notes`, `manifest`; implemented in-crate by `FileHandover<'h, S>`), `HostTables` (static generic host table supplier), `ProjectTables` (`reads_in_visit`, `witness`, `file_tables(FileTablesRequest<'_, O, W>)`; implemented in-crate by `ProjectPopulation<K, I>`), `FactAccess` (blanket-implemented for every `FactSource` plus zero-sized `NoFactSource` for unclaimed files), `WholeFileOpeners` / `WholeFileWorker` (static typed per-language reader dispatch via `WorkerFile::visit_with`), `ScreeningPass<S, L, H, P>` (two-pass file screening orchestrator).
 - **Cross-file ports**: `RuleBudget` (`check(RuleOrdinal) -> Result<BudgetCheck, ToolMessage>`), `MissingContribution` (`missing_contribution(&RootPath, &FilePath) -> ToolMessage`, replacing direct corpus access), `CrossFileSpread<S>` (`spread(CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>`, replacing direct scheduler access).
-- **Completeness helper**: `restrict_uncertain<S, R>` restricts uncertain partitions of any incomplete `Programs::bases` node before running/publishing in both `scan` and `cross_file`.
+- **Completeness service**: `CompletenessService<R, Op>::restrict_uncertain` restricts uncertain partitions of any incomplete `Programs::bases` node before running/publishing in both `scan` and `cross_file`.
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
 /// Concrete screening service (`src/screen/service.rs`).
 impl<E: ScreenEnv> ScreenService<E> {
-    /// Injects price, clauses, witness_run, compare, catalog, description, and instruments.
-    pub fn new(price: E::Price, clauses: E::Clauses, witness_run: E::WitnessRun, compare: E::Compare, catalog: E::Catalog, description: E::Description, instruments: E::Instruments) -> Self;
+    /// Injects `ScreenParts<E>` (price, clauses, witness_run, compare, catalog, description, operators, instruments).
+    pub fn new(parts: ScreenParts<E>) -> Self;
 }
 /// Default screening strategies (`ClausesService`, `PriceService`, `WitnessRunService`).
 impl<I: Instruments> ClausesService<I> { pub fn new(instruments: I) -> Self; }
@@ -199,18 +199,22 @@ impl<I: Instruments> WitnessRunService<I> { pub fn new(instruments: I) -> Self; 
 
 /// Concrete per-file scanning service (`src/scan/service.rs`) and default screening pass (`src/scan/concepts/screening_pass/service.rs`).
 impl<E: ScanEnv> ScanService<E> {
-    /// Injects pass, run, stores, bind, prepare_screens, locate, catalog, terms, openers, and instruments.
-    pub fn new(pass: E::ScreeningPass, run: E::Run, stores: E::Stores, bind: E::Bind, prepare_screens: E::PrepareScreens, locate: E::Locate, catalog: E::Catalog, terms: E::Terms, openers: E::Openers, instruments: E::Instruments) -> Self;
+    /// Injects `ScanParts<E>` (pass, run, stores, bind, prepare_screens, locate, catalog, operators, symbols, terms, openers, instruments).
+    pub fn new(parts: ScanParts<E>) -> Self;
 }
 impl<E: ScreeningPassEnv> ScreeningPassService<E> {
-    /// Injects `E::Screen` and `E::Instruments`.
-    pub fn new(screen: E::Screen, instruments: E::Instruments) -> Self;
+    /// Injects `E::Screen`, `E::Symbols`, and `E::Instruments`.
+    pub fn new(screen: E::Screen, symbols: E::Symbols, instruments: E::Instruments) -> Self;
+}
+impl<R, Op> CompletenessService<R, Op> {
+    /// Injects operator runner and operator catalog.
+    pub fn new(runner: R, operators: Op) -> Self;
 }
 
 /// Concrete cross-file service (`src/cross_file/service.rs`) and default policies.
 impl<E: CrossFileEnv> CrossFileService<E> {
-    /// Injects language, stores, catalog, description, run, locate, spread, budget, missing, and instruments.
-    pub const fn new(language: E::Language, stores: E::Stores, catalog: E::Catalog, description: E::Description, run: E::Run, locate: E::Locate, spread: E::Spread, budget: E::Budget, missing: E::Missing, instruments: E::Instruments) -> Self;
+    /// Injects `CrossFileParts<E>` (language, stores, catalog, description, operators, symbols, run, locate, spread, budget, missing, instruments).
+    pub const fn new(parts: CrossFileParts<E>) -> Self;
 }
 impl<I: Instruments> UnboundedBudget<I> { pub fn new(instruments: I) -> Self; }
 impl<I: Instruments> SerialSpread<I> { pub fn new(instruments: I) -> Self; }
@@ -218,9 +222,9 @@ impl<I: Instruments> SerialSpread<I> { pub fn new(instruments: I) -> Self; }
 
 ### 5.4 Key types
 
-- **Screen**: `Screens`, `ScreenScratch`, `ScreenRequirements`, `ScreenTarget<'a>`, `ScreenLanguage<'a>`, `RelationOffer`, `Offered`, `Verdict` (`Skip | Run | Absent | ExactCandidate | DeferredEmpty`), `LocatedNodes<'a>`, `NodeSet<'a>`, `LocationColumn`, `WitnessProgram`, `WitnessFamily`, `Completeness`, `ParseRecovery`, `DomainDemand`, `Facts<R>`, `PositionWords<'a>`, `RowsKnown`, `WordScan`, `WordMatch`, `ScreenWord<'a>`, re-exported `Presence`.
-- **Scan**: `ScanInputs<'p, H>`, `ScanFile<'f, P>`, `ScanBinding`, `ScanLoad<'p>`, `ScanLanguage<'p>`, `ScanTarget<'p>`, `FileRead<'f>` (`Available { bytes, executable } | Missing(&InputReadFailure) | Unreadable(&InputReadFailure)` — replacing `ryo_corpus::FileVersion`/`CorpusError`), `FileBytes<'f>`, `ExecutablePermission`, `InputReadFailure`, `EnabledRules<'f>`, `EnabledRule`, `Selection`, `SyntaxGate`, `RowKeeping`, `ProjectNotes`, `ManifestRole`, `FrozenScan<'p, H>`, `ScanScratch<'s, S, L, H, W>`, `WorkerFile<'a, 's, S, L, H, P>`, `FileAnswers<S>`, `RuleOutcome<S>`, `RuleAnswer<S>` (`Empty | Rows | Refused | SyntaxRejected`), `AnswerTable<S>`, `AnswerWords`, `AnswerWordsRead<'w>`, `AnswerWord`, `AnswerText`, `AnswerEmit<'e>`, `AnswerPlace`, `AdmittedFiles<'e>`, `NodeOrigin`, `AbsentWord`, `IncompleteRead`, `IncompleteScope`, `PartialRead`, `PartialRelation`, `ScanResult`, `ScanCounters`, `OpenCounters`, `CutFrontier<'a>`, `CarrySource<'a>`, `CarryTable<'t, T>`, `CarriedBlock`, `CarriedInput`, `ProjectFileRead`, `WitnessAvailability`, `ScreenedFile`, `ScreenedRule`, `FileLend<'l, 'a, F>`, `ScanError`, `FileRefusal`, `ProviderFault`, `BindingRefusal`, `PartialCause`, `ProjectRefusal`.
-- **Cross-file**: `CrossFileRun<'r, H>`, `CrossFileRequest<'r, H>`, `ClosedRule`, `ProjectInputs<'a>`, `ProjectAuthority<'a>`, `ProjectRoot`, `ProjectReach`, `RequestFile<'r>` (`Read { file, path, bytes } | Unread { file, refused } | Absent { file, path }`), `Handover<S>`, `FileHandover<'h, S>`, `Handovers<S>`, `TransferVocabulary<'a>`, `ProjectPopulation<K, I>`, `ClosedPopulations<K>`, `CrossFileJobs<'r, S>`, `JobAnswers<S>`, `ShardOrdinal`, `ShardCount` (replacing `ryo_scheduler::JobNumber`/`WorkerCount`), `CrossFileAnswers<S>`, `CrossFileAnswer<S>`, `CrossFilePartial`, `PartialPlace`, `RequestDependencies`, `RequestUnread`, `BudgetCheck`, `CrossFileError`, and budget outcome constants `cross_file::constants::{OUTCOME_FITS, OUTCOME_EXCEEDS, OUTCOME_READ_ERROR}`.
+- **Screen**: `ScreenParts<E>`, `Screens`, `ScreenScratch`, `ScreenRequirements`, `ScreenTarget<'a>`, `ScreenLanguage<'a>`, `RelationOffer`, `Offered`, `Verdict` (`Skip | Run | Absent | ExactCandidate | DeferredEmpty`), `LocatedNodes<'a>`, `NodeSet<'a>`, `LocationColumn`, `WitnessProgram`, `WitnessFamily`, `Completeness`, `ParseRecovery`, `DomainDemand`, `Facts<R>`, `PositionWords<'a>`, `RowsKnown`, `WordScan`, `WordMatch`, `ScreenWord<'a>`, re-exported `Presence`.
+- **Scan**: `ScanParts<E>`, `ScanInputs<'p, H>`, `ScanFile<'f, P, O>`, `ScanBinding`, `ScanLoad<'p>`, `ScanLanguage<'p>`, `ScanTarget<'p>`, `FileRead<'f>` (`Available { bytes, executable } | Missing(&InputReadFailure) | Unreadable(&InputReadFailure)` — replacing `ryo_corpus::FileVersion`/`CorpusError`), `FileBytes<'f>`, `ExecutablePermission`, `InputReadFailure`, `EnabledRules<'f>`, `EnabledRule`, `Selection`, `SyntaxGate`, `RowKeeping`, `ProjectNotes`, `ManifestRole`, `FrozenScan<'p, H>`, `ScanScratch<'s, S, L, H, W>`, `WorkerFile<'a, 's, S, L, H, P, O>`, `FileAnswers<S>`, `RuleOutcome<S>`, `RuleAnswer<S>` (`Empty | Rows | Refused | SyntaxRejected`), `AnswerTable<S>`, `PublishAnswers<'a, S, L>`, `AnswerWords`, `AnswerWordsRead<'w>`, `AnswerWord`, `AnswerText`, `AnswerEmit<'e>`, `AnswerPlace`, `AdmittedFiles<'e>`, `NodeOrigin`, `AbsentWord`, `CompletenessService<R, Op>`, `IncompleteRead`, `IncompleteScope`, `PartialRead`, `PartialRelation`, `ScanResult`, `ScanCounters`, `OpenCounters`, `CutFrontier<'a>`, `CarrySource<'a>`, `CarryTable<'t, T>`, `CarriedBlock`, `CarriedInput`, `FileTablesRequest<'a, O, W>`, `ProjectFileRead`, `WitnessAvailability`, `FactAccess`, `NoFactSource`, `ScreenedFile`, `ScreenedRule`, `FileLend<'l, 'a, F>`, `LentWalk<'a, F>`, `ScanError`, `FileRefusal`, `ProviderFault`, `BindingRefusal`, `PartialCause`, `ProjectRefusal`.
+- **Cross-file**: `CrossFileParts<E>`, `CrossFileRun<'r, H, O>`, `CrossFileRequest<'r, H, O>`, `ClosedRule`, `ProjectInputs<'a, O>`, `ProjectAuthority<'a>`, `ProjectRoot`, `ProjectReach`, `RequestFile<'r>` (`Read { file, path, bytes } | Unread { file, refused } | Absent { file, path }`), `Handover<S>`, `FileHandover<'h, S>`, `Handovers<S>`, `TransferVocabulary<'a>`, `ProjectPopulation<K, I>`, `ClosedPopulations<K>`, `CrossFileJobs<'r, S>`, `JobAnswers<S>`, `ShardOrdinal`, `ShardCount` (replacing `ryo_scheduler::JobNumber`/`WorkerCount`), `CrossFileAnswers<S>`, `CrossFileAnswer<S>`, `CrossFileOutcome<S>`, `CrossFilePartial`, `PartialPlace`, `RequestDependencies`, `RequestUnread`, `BudgetCheck`, `CrossFileError`, and budget outcome constants `cross_file::constants::{OUTCOME_FITS, OUTCOME_EXCEEDS, OUTCOME_READ_ERROR}`.
 
 ## 6. Requirements
 
@@ -235,6 +239,7 @@ impl<I: Instruments> SerialSpread<I> { pub fn new(instruments: I) -> Self; }
 | REQ-ENGINE-07 | **B7 (deterministic `join_handovers` + bounded `ClosedPopulations`)**: `join_handovers` MUST canonicalize and merge shard handovers deterministically in file order independent of worker count/arrival order, and `ClosedPopulations` MUST bound retained entries to `CLOSED_POPULATION_LIMIT` (64), evicting oldest entries cleanly. | `contracts::cross_file::cross_file_scan_handover_worker_transfer_deterministic_order_and_points`, `cross_file::concepts::population::types_test` |
 | REQ-ENGINE-08 | **Pure DI & zero forbidden couplings**: `ScreenEnv`, `ScanEnv`, `ScreeningPassEnv`, and `CrossFileEnv` MUST inject all collaborators statically (zero `dyn` on hot paths/services, zero `ryo_corpus`, zero `ryo_scheduler`, zero concrete store/language/profile runtime deps, zero process-global caches/pools/env vars). | `Cargo.toml`, `checks/check-di.py`, `tm --root crates/ryo check crates/engine` |
 | REQ-ENGINE-09 | **Crossing & allocation discipline**: Each file's language walk and each relation fill MUST occur at most once per file; screening MUST read lent tables in place without copying columns; steady-state per-file screening and scanning allocations MUST remain constant/bounded across `N` and `4N` files; repeat memo and `ClosedPopulations` hits MUST allocate strictly fewer blocks than cold runs. | `tests/allocations.rs`, `benches/performance.rs`, crossing tests (`scan_crossings_equal_the_cells_read`, `screen_crossings_equal_the_cells_read`) |
+| REQ-ENGINE-10 | **On-demand `Relation::FilesystemLine`**: `filesystem.line` (`(file, line, text)`) MUST be populated only when a rule demands `Relation::FilesystemLine` (zero work when undemanded), handling LF, CRLF, missing trailing newline, and empty files with 1-based line numbers and stripped line endings. | `scan::concepts::file_relations::service_test`, `contracts::scan::filesystem_line_*` |
 
 ## 7. Behaviour
 
@@ -294,11 +299,12 @@ Feature: deterministic cross-file evaluation
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `ScreenService::new` | `ScreenEnv`: `Price`, `Clauses`, `WitnessRun`, `Compare`, `Catalog`, `Description`, `Instruments` | `workflows` / `edges` |
+| `ScreenService::new` | `ScreenParts<E>` (`ScreenEnv`: `Price`, `Clauses`, `WitnessRun`, `Compare`, `Catalog`, `Description`, `Operators`, `Instruments`) | `workflows` / `edges` |
 | `ClausesService::new`, `PriceService::new`, `WitnessRunService::new` | `I: Instruments` | `workflows` / `edges` |
-| `ScanService::new` | `ScanEnv`: `ScreeningPass`, `Run`, `Stores: StoreFactory`, `Bind`, `PrepareScreens: Screen`, `Locate`, `Catalog`, `Terms`, `Openers: WholeFileOpeners`, `Instruments` | `workflows` / `edges` |
-| `ScreeningPassService::new` | `ScreeningPassEnv`: `Screen`, `Instruments` | `workflows` / `edges` |
-| `CrossFileService::new` | `CrossFileEnv`: `Language: LanguagePort`, `Stores: StoreFactory`, `Catalog`, `Description`, `Run`, `Locate`, `Spread: CrossFileSpread`, `Budget: RuleBudget`, `Missing: MissingContribution`, `Instruments` | `workflows` / `edges` |
+| `ScanService::new` | `ScanParts<E>` (`ScanEnv`: `ScreeningPass`, `Run`, `Stores: StoreFactory`, `Bind`, `PrepareScreens: Screen`, `Locate`, `Catalog`, `Operators`, `Symbols`, `Terms`, `Openers: WholeFileOpeners`, `Instruments`) | `workflows` / `edges` |
+| `ScreeningPassService::new` | `ScreeningPassEnv`: `Screen`, `Symbols`, `Instruments` | `workflows` / `edges` |
+| `CompletenessService::new` | `R` (`Run<S>`), `Op` (`OperatorCatalog`) | `workflows` / `edges` / internal |
+| `CrossFileService::new` | `CrossFileParts<E>` (`CrossFileEnv`: `Language: LanguagePort`, `Stores: StoreFactory`, `Catalog`, `Description`, `Operators`, `Symbols`, `Run`, `Locate`, `Spread: CrossFileSpread`, `Budget: RuleBudget`, `Missing: MissingContribution`, `Instruments`) | `workflows` / `edges` |
 | `UnboundedBudget::new`, `SerialSpread::new` | `I: Instruments` | `workflows` / `edges` |
 
 | Never builds or reaches for itself | Handed in instead |
@@ -316,24 +322,26 @@ Points are defined as `pub(crate)` `instrumentation::PointName` literals in `src
 
 | Domain | `PointName` literal | Entry / leave site | Counts (`rows_in` / `rows_out`) | Outcomes (`OutcomeName`) |
 |---|---|---|---|---|
-| `screen` | `screen.prepare` | `ScreenService::prepare_screens` | `rows_in`: admitted rules, `rows_out`: prepared bindings | — |
-| `screen` | `screen.prepare.live` | Witness program compilation in `prepare_screens` | — | — |
-| `screen` | `screen.prepare.proof` | Witness cost ordering (`Price::arrange`) in `prepare_screens` | — | — |
-| `screen` | `screen.prepare.bind_clauses` | Content clause binding in `prepare_screens` | — | — |
-| `screen` | `screen.contents` | `ScreenService::contents` | `rows_in`: bindings, `rows_out`: non-`Skip` survivors | — |
-| `screen` | `screen.clauses` | `ClausesService::contents` | `rows_in`: bindings, `rows_out`: survivors | — |
+| `screen` | `screen.prepare_screens` | `ScreenService::prepare_screens` | `rows_in`: admitted rules, `rows_out`: prepared bindings | — |
+| `screen` | `screen.prepare.live` | Live-root discovery during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.proof` | Exact certificate finalization during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.rows_and_skips` | Demand collection (`asked_first` and `tree_needs`) during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.roots` | Witness root compilation during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.arrange` | Witness test-pricing arrangement (`Price::arrange`) during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.bind_clauses` | Content-clause requirement derivation during `prepare_screens` | — | — |
+| `screen` | `screen.prepare.bind_atoms` | Content-clause atom interning during `prepare_screens` | — | — |
+| `screen` | `screen.screen.contents` | Per-file contents pass (`ClausesService::contents`) | `rows_in`: bindings, `rows_out`: non-`Skip` survivors | — |
 | `screen` | `screen.contents.populate` | File kind/field/word projection during contents pass | — | — |
-| `screen` | `screen.checks` | `ScreenService::checks` | `rows_in`: bindings, `rows_out`: `Run` survivors | — |
-| `screen` | `screen.witness.run` | `WitnessRunService::checks` | `rows_in`: bindings, `rows_out`: survivors | `run`, `absent`, `skip`, `exact_candidate`, `deferred_empty` |
+| `screen` | `screen.screen.checks` | Per-file witness checks pass (`WitnessRunService::checks`) | `rows_in`: bindings, `rows_out`: survivors | `run`, `absent`, `skip`, `exact_candidate`, `deferred_empty` |
+| `screen` | `screen.checks.row_guards` | Row-guard evaluation during checks | — | — |
 | `screen` | `screen.checks.witness` | Witness expression evaluation during checks | — | — |
 | `screen` | `screen.checks.exact` | Exact-certificate node evaluation during checks | — | — |
-| `screen` | `screen.price` | `PriceService::arrange` | — | — |
 | `scan` | `execute.share` | `ScanWorkers::share` (`prepare_frozen_scan`) | `rows_in` / `rows_out` | — |
 | `scan` | `execute.open` | `ScanWorkers::open` | — | — |
 | `scan` | `execute.open.seeded` | Worker dictionary seeding in `open` | — | — |
 | `scan` | `execute.open.host_tables` | Referenced host table filling in `open` | — | — |
 | `scan` | `execute.open.tree` | Worker `FileTree` scratch initialization in `open` | — | — |
-| `scan` | `execute.close` | Reserved for `WorkerState::close` (currently releases `ScanScratch` in place without emitting a separate event) | — | — |
+| `scan` | `execute.close` | `WorkerState::close` worker scratch teardown | — | — |
 | `scan` | `execute.scan` | `ScanService::scan` | `rows_in`: enabled rules, `rows_out`: appended outcomes | — |
 | `scan` | `execute.scan.bind` | Compatible `(load, target)` binding in `share` | — | — |
 | `scan` | `execute.scan.demand` | Per-file selection demand resolution | — | — |
@@ -392,15 +400,15 @@ Deliberately uninstrumented hot inner loops (measured out-of-process): per-cell/
 |---|---|---|---|---|
 | 1 | Unify `screen`, `scan`, and `cross_file` into one `crates/ryo/crates/engine` crate | Single `domain-adapter@0.2.0` crate (`idiomatic-sh-ryo-engine`, lib `ryo_engine`) with three top-level domains | Accepted | Removes inter-phase boundary friction while preserving clean domain separation and the 5-ring layer order |
 | 2 | Decouple `engine` from `ryo_corpus` and `ryo_scheduler` | Replace corpus types with `FileRead`/`FileBytes`/`InputReadFailure`/`MissingContribution` and scheduler types with `ShardOrdinal`/`ShardCount`/`CrossFileSpread` | Accepted | Keeps the execution VM pure in-memory with zero I/O or thread-pool dependencies |
-| 3 | Keep `idiomatic-sh-ryo-store` dev-only | Zero runtime `store` dependency; dev-only dependency for pooled `TableFill` tests and 4-corpus replays | Accepted | Enforces `no-cell-copies` in tests and replays without fabricating a `Vec<CellWord>` fake store |
+| 3 | Zero `idiomatic-sh-ryo-store` dependency (runtime or dev) | Local test-only `Store` (`Tables` / `PackTables`) in `tests/support/tables/` registered in `tastemaker.toml` | Accepted | Removes all `ryo_store` coupling while keeping tests and 4-corpus replays compliant with `no-cell-copies` |
 | 4 | Enforce B1–B7 soundness invariants in `screen`, `scan`, and `cross_file` | `Gate::AllOf` narrowing, whole-word `GlobAny` only, input-shape typing, Option A identity-preserving exact certificates, per-group `AnswerWords`, `IncompleteRead`/`restrict_uncertain`, deterministic `join_handovers`, and 64-entry bounded `ClosedPopulations` | Made | Prevents false skips, unsound certifications, symbol collisions, non-deterministic shard merges, and unbounded cache growth |
-| 5 | Keep measuring points as `pub(crate)` `PointName` constants | Emit stable wire names (`screen.*`, `execute.*`, `cross_file.*`) through injected `Instruments`; export only `cross_file::constants::OUTCOME_*` for external `RuleBudget` adapters | Made | Keeps the public API surface minimal while preserving full telemetry compatibility |
+| 5 | Keep measuring points as `pub(crate)` `PointName` constants | Emit stable wire names (14 `screen.*`, `execute.*` including `execute.close`, and `cross_file.*`) through injected `Instruments`; export only `cross_file::constants::OUTCOME_*` for external `RuleBudget` adapters | Made | Keeps the public API surface minimal while preserving full telemetry compatibility |
+| 6 | Clean Form B `*Parts<E>` constructors, request structs, injected `SymbolTable`/`OperatorCatalog`, and on-demand `Relation::FilesystemLine` | `ScreenParts`/`ScanParts`/`CrossFileParts`, `PublishAnswers`, `FileTablesRequest`, `FactAccess`/`NoFactSource`, `CompletenessService`, generic `O: FileProject`, and on-demand `filesystem.line` | Made | Eliminates all `too_many_arguments`, concrete collaborator, and avoidable `dyn` workarounds while populating `filesystem.line` with zero overhead when undemanded |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| `execute.close` emission on `WorkerState::close` | `engine` follow-up | `ScanScratch::close` currently releases scratch directly without emitting an `execute.close` instrumentation window; add if metered runs require per-worker teardown timing. |
 | Dedicated cell-level crossing tests (`scan_crossings_equal_the_cells_read`, `screen_crossings_equal_the_cells_read`) | `engine` verification follow-up | Integration tests currently verify single-visit/single-fill/balanced-point contracts; add explicit cell-count crossing assertions when closing the whole-program gate. |
 | `CrossingOutput(pub u32)` newtype encapsulation (`check-plain.py`) | `engine` follow-up | `CrossingOutput` exposes a public `u32` tuple field; convert to opaque `From<u32>` wrapper if `check-plain.py` is enforced on `engine/api.txt`. |
 

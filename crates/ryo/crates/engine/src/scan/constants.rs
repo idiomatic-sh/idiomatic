@@ -109,18 +109,6 @@ pub(crate) const NULL_WORD: u64 = u64::MAX;
 /// Empty byte slice returned when a file cell falls outside the run's path table.
 pub(crate) const EMPTY_BYTES: &[u8] = &[];
 
-/// Catalog relation spelling for engine-synthesized `filesystem.file`.
-pub(crate) const REL_FILESYSTEM_FILE: &str = "filesystem.file";
-
-/// Catalog relation spelling for engine-synthesized `filesystem.executable`.
-pub(crate) const REL_FILESYSTEM_EXECUTABLE: &str = "filesystem.executable";
-
-/// Catalog relation spelling for engine-synthesized `filesystem.line-count`.
-pub(crate) const REL_FILESYSTEM_LINE_COUNT: &str = "filesystem.line-count";
-
-/// Catalog relation spelling for engine-synthesized `filesystem.read-failure`.
-pub(crate) const REL_FILESYSTEM_READ_FAILURE: &str = "filesystem.read-failure";
-
 /// Diagnostic when a provider returns a mismatched number of named relation answers.
 pub(crate) const WRONG_NAMED_TABLE_COUNT: &str =
     "provider returned the wrong number of named tables";

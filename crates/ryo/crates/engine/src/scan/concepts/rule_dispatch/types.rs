@@ -1,8 +1,7 @@
 //! Shared per-file rule dispatch contexts, queued frontiers, and populated project layouts.
 
-use crate::scan::concepts::crossing_origins::service::CarryBatch;
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
-use crate::scan::concepts::file_relations::types::NamedReadResult;
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput, CarryBatch};
+use crate::scan::concepts::file_relations::types::{CatalogSnapshot, NamedEntry, NamedReadResult};
 use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
 };
@@ -10,12 +9,13 @@ use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, PartialRead, ScanCounters,
 };
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanFile};
+use crate::scan::types::{BindingLayout, EnabledRule, FileBytes, RequestPlace, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
+use ryo_language::SourcePath;
 use ryo_operators::HostedNumber;
 use ryo_plan::BindingNumber;
-use ryo_relations::{LanguageName, RelationName};
+use ryo_relations::LanguageName;
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
@@ -63,8 +63,8 @@ pub(crate) struct GroupLayoutKey {
 
 /// Populated project layouts and their partial reads for one file visit, keyed per group.
 pub(crate) struct PopulatedLayouts<T> {
-    /// Filled project tables indexed by [`GroupLayoutKey`] then relation name string.
-    pub tables: BTreeMap<GroupLayoutKey, BTreeMap<String, T>>,
+    /// Filled project tables indexed by [`GroupLayoutKey`] in schema order.
+    pub tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<T>>>,
     /// Per-[`GroupLayoutKey`] partial reads.
     pub partials: FxHashMap<GroupLayoutKey, Vec<PartialRead>>,
     /// Accumulated `visit_projects` counter across all populated layouts.
@@ -89,12 +89,12 @@ where
 }
 
 /// Shared read-only per-file inputs for evaluating individual enabled rules.
-pub(crate) struct RuleLoopContext<'a, S, P>
+pub(crate) struct RuleLoopContext<'a, S, P, O>
 where
     S: Tables,
 {
     /// File request being evaluated.
-    pub file: &'a ScanFile<'a, P>,
+    pub file: &'a ScanFile<'a, P, O>,
     /// File raw bytes.
     pub source_bytes: FileBytes<'a>,
     /// Whether syntax recovery left the file incomplete.
@@ -109,10 +109,58 @@ where
     pub populated: &'a PopulatedLayouts<S::Table>,
     /// Named relation reads keyed by prepared group.
     pub group_named: &'a BTreeMap<GroupKey, NamedReadResult<S::Table>>,
-    /// Empty fallback table map.
-    pub empty_map: &'a BTreeMap<String, S::Table>,
-    /// Empty fallback error map.
-    pub empty_err_map: &'a FxHashMap<RelationName, FileRefusal>,
+}
+
+/// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
+pub(crate) struct RuleTarget<'a, S, P, O>
+where
+    S: Tables,
+{
+    /// Owning group key.
+    pub key: GroupKey,
+    /// Selected project layout.
+    pub layout: BindingLayout,
+    /// Prepared immutable group.
+    pub group: &'a PreparedGroup,
+    /// Dense binding ordinal in `group`.
+    pub binding_num: BindingNumber,
+    /// Enabled rule metadata.
+    pub enabled: &'a EnabledRule,
+    /// Screening verdict for this rule.
+    pub verdict: Verdict,
+    /// Whether this binding is a split cut rule.
+    pub is_cut: Presence,
+    /// Per-file loop context.
+    pub loop_ctx: &'a RuleLoopContext<'a, S, P, O>,
+    /// Active or empty syntax tree.
+    pub tree_ref: &'a FileTree,
+    /// Run-wide paths slice.
+    pub paths: &'a [SourcePath<'a>],
+    /// Static catalog snapshot.
+    pub catalog: &'a CatalogSnapshot,
+    /// Worker reader store handle.
+    pub reader_store: &'a S,
+    /// Worker-resident hosted tables.
+    pub host_by_number: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+}
+
+/// Mutable per-rule outputs split-borrowed from [`RuleDispatchState`].
+pub(crate) struct RuleMutable<'a, S, Loc>
+where
+    S: Tables,
+{
+    /// Mutable per-worker group state.
+    pub worker_group: &'a mut GroupWorkerState<S>,
+    /// Span-to-line/column callback backed by the worker's locator.
+    pub locate: &'a mut Loc,
+    /// Staged carry batches keyed by group.
+    pub group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
+    /// Monotonic block counter.
+    pub next_block: &'a mut CarriedBlock,
+    /// Pending frontiers vector.
+    pub queued_frontiers: &'a mut Vec<QueuedFrontier>,
+    /// Per-file counters.
+    pub counters: &'a mut ScanCounters,
 }
 
 /// Mutable per-file dispatch outputs updated across enabled rule evaluations.

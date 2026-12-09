@@ -3,7 +3,7 @@
 
 use ryo_engine as subject;
 
-#[path = "support/fake_store/fake.rs"]
+#[path = "support/tables/fake.rs"]
 mod fake_store;
 #[path = "support/programs/builder.rs"]
 mod program_builder;

@@ -4,7 +4,7 @@
 #[path = "performance/corpus/bench.rs"]
 mod corpus;
 /// Self-contained local fake `Tables` / `StoreFactory` double with column pooling.
-#[path = "../tests/support/fake_store/fake.rs"]
+#[path = "../tests/support/tables/fake.rs"]
 mod fake_store;
 /// Production program builders for the 3-rule benchmark suite.
 #[path = "performance/programs/bench.rs"]

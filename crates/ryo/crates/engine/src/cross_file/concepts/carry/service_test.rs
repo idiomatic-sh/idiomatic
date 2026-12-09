@@ -4,7 +4,6 @@ use super::interface::CarryNumbers;
 use super::service::CarryService;
 use super::types::{CarryBlock, Handover, TransferVocabulary, WorkerTransfer};
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, OwnedCutFrontier};
-use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::Handovers;
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{
@@ -12,6 +11,7 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::interface::CrossFileSink as _;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
@@ -22,7 +22,7 @@ use ryo_table::{
     StoreFactory as _, StoredRead as _, TableError, TableWrite as _, Tables as _, WorkerShare,
 };
 
-type TestStore = FakeStore;
+type TestStore = Store;
 
 struct MapNumbers {
     files: Vec<(u64, u64)>,
@@ -74,7 +74,7 @@ fn sample_shape() -> Shape {
 
 #[test]
 fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
-    let mut store: TestStore = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let prepared = store.prepare(&sample_shape());
 
     // Empty table still validates home.
@@ -139,7 +139,7 @@ fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
 
 #[test]
 fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() {
-    let mut store: TestStore = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let prepared = store.prepare(&sample_shape());
     let mut w1 = store.write(&prepared, RowCount::from(1_usize));
     w1.row(&[
@@ -278,7 +278,7 @@ fn send_worker_file(
 
 #[test]
 fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buf_a = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut buf_b = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let carry_svc = CarryService::new(Off);
@@ -383,7 +383,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 
 #[test]
 fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let carry_svc = CarryService::new(Off);
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
@@ -483,7 +483,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 
 #[test]
 fn missing_destination_absent_returns_missing_public_null() {
-    let factory = FakeStores::default();
+    let factory = Store::default();
     let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let src_absent = base_dict.reserve(TextBytes::from(&b""[..]));

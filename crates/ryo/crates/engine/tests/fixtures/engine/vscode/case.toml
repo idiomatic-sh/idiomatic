@@ -21,76 +21,94 @@ sha256 = "b4b52264ba8284eb7b0b3b2c9d4689428f0a3a46b973bcb6b844c1c653a18195"
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
-point = "screen.checks"
+point = "screen.checks.exact"
 calls = 12
-counts = { rows_in = 24, rows_out = 3 }
+counts = { rows_out = 11 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
-point = "screen.checks.exact"
+point = "screen.checks.row_guards"
 calls = 12
-counts = {}
+counts = { rows_in = 24 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
 point = "screen.checks.witness"
 calls = 12
+counts = { rows_out = 12 }
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare.arrange"
+calls = 1
 counts = {}
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
-point = "screen.clauses"
-calls = 12
-counts = { rows_in = 24, rows_out = 24 }
-outcomes = { run = 24 }
-
-[[points]]
-operation = "engine.screen.contents_and_checks"
-point = "screen.contents"
-calls = 12
-counts = { rows_in = 24, rows_out = 24 }
-
-[[points]]
-operation = "engine.screen.contents_and_checks"
-point = "screen.prepare"
+point = "screen.prepare.bind_atoms"
 calls = 1
-counts = { rows_in = 2, rows_out = 2 }
+counts = {}
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.bind_clauses"
 calls = 1
-counts = {}
+counts = { rows_in = 2 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.live"
 calls = 1
-counts = {}
+counts = { rows_in = 2 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.proof"
 calls = 1
-counts = {}
+counts = { rows_out = 1 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
-point = "screen.price"
+point = "screen.prepare.roots"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
-point = "screen.witness.run"
+point = "screen.prepare.rows_and_skips"
+calls = 1
+counts = { rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare_screens"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.screen.checks"
 calls = 12
 counts = { rows_in = 24, rows_out = 3 }
 outcomes = { exact_candidate = 11, run = 3, skip = 10 }
 
 [[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.screen.contents"
+calls = 12
+counts = { rows_in = 24, rows_out = 24 }
+outcomes = { run = 24 }
+
+[[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.carry.gather"
 calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.close"
+calls = 1
 counts = {}
 
 [[points]]

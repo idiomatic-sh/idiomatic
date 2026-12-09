@@ -4,6 +4,7 @@ pub mod answers;
 pub mod completeness;
 pub mod crossing_origins;
 pub(crate) mod evaluation;
+pub mod fact_access;
 pub mod file_inputs;
 pub mod file_lend;
 pub mod file_relations;

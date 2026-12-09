@@ -50,7 +50,7 @@ pub(crate) fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
 /// Sorts and deduplicates exact root certificates inside `program`, returning the count kept.
 #[must_use = "Use the returned certificate count for prepare.proof instrumentation."]
 pub(crate) fn finalize_exact_certificates(program: &mut WitnessProgram) -> Count {
-    let state = program.as_mut();
+    let state = program;
     state.exact.sort_unstable_by_key(|cert| cert.root);
     state.exact.dedup_by_key(|cert| cert.root);
     Count::from(state.exact.len())

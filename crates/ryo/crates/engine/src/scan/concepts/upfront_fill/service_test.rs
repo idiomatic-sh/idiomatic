@@ -1,19 +1,21 @@
 //! Unit tests for `upfront_fill::service`.
 
-use super::service::{
-    GroupRuleEntry, UpfrontFillContext, collect_upfront_relations, fill_group_upfront,
-};
+use super::service::{collect_upfront_relations, fill_group_upfront};
+use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
-use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
+use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
+use crate::scan::concepts::crossing_origins::types::{
+    FileTablesRequest, ProjectFileRead, WitnessAvailability,
+};
+use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::errors::FileRefusal;
-use crate::scan::service_test::fake_store::FakeStores;
+use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead,
     ProjectNotes, ScanFile, Selection,
@@ -21,8 +23,8 @@ use crate::scan::types::{
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    Bytes, FactSource, FilePath, FileProject, FillCompleteness, LanguageNaming, NoteRequest,
-    ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
+    FilePath, FileProject, FillCompleteness, LanguageNaming, NoteRequest, ObservedEntries,
+    ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut};
@@ -198,18 +200,12 @@ impl ProjectTables for MalformedWitnessProject {
         output.column(col);
         WitnessAvailability::Known
     }
-    fn file_tables<W>(
+    fn file_tables<O, W>(
         &self,
-        _file: FileId,
-        _path: SourcePath<'_>,
-        _observe: &dyn FileProject,
-        _notes: &Bytes,
-        _language: FileLanguage,
-        _wanted: &[Relation],
-        _words: &mut Dictionary,
-        _out: &mut [W],
+        _request: FileTablesRequest<'_, O, W>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
+        O: FileProject,
         W: TableFill,
     {
         Ok(ProjectFileRead {
@@ -276,7 +272,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         }],
     );
     let group = make_group(bound, LanguageWalkSnapshot::default());
-    let stores = FakeStores::default();
+    let stores = Store::default();
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
@@ -329,7 +325,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         source_bytes: Count::from(0_usize),
         file: &file,
     };
-    fill_group_upfront::<_, _, dyn FactSource>(&fill_ctx, None, &mut worker_group);
+    fill_group_upfront::<_, _, _, NoFactSource>(&fill_ctx, None, &mut worker_group);
     let ord = Count::from(usize::from(CatalogService.number_of(project_rel)));
     let slot = worker_group
         .fact_cache
@@ -343,4 +339,131 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     worker_group
         .fact_cache
         .release_all(&mut worker_group.buffers);
+}
+
+fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
+    GroupWorkerState {
+        buffers: ryo_operators::run::service::open(stores, WorkerShare(Count::from(1_usize))),
+        dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        fact_cache: FileFactCache::new(
+            Count::from(CatalogService.all().len()),
+            FillCompleteness::Complete,
+        ),
+        file_word_cache: WordTranslationCache::default(),
+        named_word_cache: WordTranslationCache::default(),
+        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
+        answer_words: AnswerWords::new(),
+        screen_scratch: ScreenScratch::default(),
+    }
+}
+
+fn make_single_read_group(binding_num: BindingNumber, rel: Relation) -> PreparedGroup {
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        Vec::new(),
+        vec![BindEntry {
+            rule: RuleOrdinal::from(0_u32),
+            binding: binding_num,
+            result: Ok(BoundRule {
+                emit: BoundEmit {
+                    node: PlanNodeId::from(0_u32),
+                    subject: ColumnNumber::from(0_u32),
+                    key: Box::new([]),
+                },
+                cut: RuleCut::FileLocal,
+                reads: RuleReads {
+                    filled: Box::new([FilledRead {
+                        relation: rel,
+                        demand: ryo_operators::Demand::Exists,
+                    }]),
+                    declared: Box::new([]),
+                    tree: Box::new([]),
+                    hosted: Box::new([]),
+                },
+                crossings: Box::new([]),
+            }),
+        }],
+    );
+    make_group(bound, LanguageWalkSnapshot::default())
+}
+
+#[test]
+fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let binding_num = BindingNumber(Count::from(0_usize));
+    let line_ord = Count::from(usize::from(
+        CatalogService.number_of(Relation::FilesystemLine),
+    ));
+    let stores = Store::default();
+    let observe = DummyObserve(ProjectSearchScope::Undeclared);
+    let root = RootPath::from("/repo".to_owned());
+    let projects: [MalformedWitnessProject; 0] = [];
+    let entries = [GroupRuleEntry {
+        rule_index: Count::from(0_usize),
+        binding: binding_num,
+        layout: BindingLayout::NoneNeeded,
+    }];
+    let lang = LanguageName::from("test".to_owned());
+    let sample_bytes = b"line_one\r\nline_two\nline_three";
+    let file = ScanFile {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.src"),
+        language: FileLanguage::Unclaimed,
+        read: FileRead::Available {
+            bytes: FileBytes::from(&sample_bytes[..]),
+            executable: ExecutablePermission::NotExecutable,
+        },
+        rules: EnabledRules {
+            selection: Selection::Individual,
+            rules: &[],
+        },
+        naming: LanguageNaming::Detected,
+        observe: &observe,
+        project_tables: &projects,
+        project: ProjectNotes::Unwanted,
+        executable: Ok(ExecutablePermission::NotExecutable),
+        root: &root,
+    };
+
+    let run_case = |rel: Relation, verdict: Verdict| -> (bool, u64) {
+        let group = make_single_read_group(binding_num, rel);
+        let mut wg = make_worker_group(&stores);
+        let ctx = UpfrontFillContext {
+            catalog: &snapshot,
+            group: &group,
+            entries: &entries,
+            binding_nums: &[binding_num],
+            verdicts: &[verdict],
+            fills_complete: FillCompleteness::Complete,
+            language_name: &lang,
+            source_bytes: Count::from(sample_bytes.len()),
+            file: &file,
+        };
+        fill_group_upfront::<_, _, _, NoFactSource>(&ctx, None, &mut wg);
+        let populated = wg
+            .fact_cache
+            .slot(line_ord)
+            .and_then(std::cell::OnceCell::get)
+            .is_some();
+        let interned = u64::from(ryo_symbols::Lookup::count(&wg.dictionary));
+        wg.fact_cache.release_all(&mut wg.buffers);
+        (populated, interned)
+    };
+
+    // 1) Undemanded (only FilesystemLineCount read) -> 0 work, 0 interned words.
+    assert_eq!(
+        run_case(Relation::FilesystemLineCount, Verdict::Run),
+        (false, 0_u64)
+    );
+    // 2) Demanded by skipped rule -> 0 work, 0 interned words.
+    assert_eq!(
+        run_case(Relation::FilesystemLine, Verdict::Skip),
+        (false, 0_u64)
+    );
+    // 3) Demanded by surviving rule -> populated with all 3 lines.
+    assert_eq!(
+        run_case(Relation::FilesystemLine, Verdict::Run),
+        (true, 3_u64)
+    );
 }
