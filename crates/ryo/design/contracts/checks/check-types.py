@@ -36,7 +36,7 @@ REF = re.compile(r"\b(ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)
 defined = {(m.group(1).rstrip(":"), m.group(2)) for m in []}
 tops = set()
 # Validate re-exports of the shared tool against its independently signed root API.
-neutral_listing = Path(__file__).resolve().parents[5] / "tools/instrumentation/checks/api.txt"
+neutral_listing = Path(__file__).resolve().parents[5] / "tools/perf/instrumentation/interface/checks/api.txt"
 neutral_types = {m[2] for line in neutral_listing.read_text().splitlines()
                  if (m := DEF.match(line)) and m[1] == "instrumentation::"}
 nowhere = collections.defaultdict(set)

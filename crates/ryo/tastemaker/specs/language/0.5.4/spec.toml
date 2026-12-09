@@ -9177,7 +9177,7 @@ specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["{lang}"], count = 1, params = { exposed = [], plugins = [], implements = [], item-trait = ["relations=ryo_language::FillItem"] } },
 ]
 '''
-then.only = ['idiomatic.arch/crate/cargo-package#template', 'idiomatic.arch/crate/crate-root#template', 'idiomatic.arch/crate/crate-bench#template', 'idiomatic.arch/nu-hex/domain-concepts#template', 'idiomatic.arch/nu-hex/concept-module#template', 'idiomatic.arch/nu-hex/inbound#template', 'idiomatic.ryo/language/language-rows(relation-rows)#template']
+then.only = ['idiomatic.arch/crate/cargo-package#template', 'idiomatic.arch/crate/crate-root#template', 'idiomatic.arch/crate/crate-bench#template', 'idiomatic.arch/nu-hex/domain-concepts#template', 'idiomatic.arch/part-module(concept-module)#template', 'idiomatic.arch/nu-hex/inbound#template', 'idiomatic.ryo/language/language-rows(relation-rows)#template']
 then.findings = [
   { rule = 'idiomatic.ryo/language/language-rows(relation-rows)#template', path = 'demo/tests/fixtures/relations/function/expected.rs' },
 ]

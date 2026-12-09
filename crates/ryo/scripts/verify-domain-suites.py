@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPORA_MANIFEST = ROOT / "tools" / "benchmark" / "corpora.toml"
+CORPORA_MANIFEST = ROOT.parents[1] / "tools" / "perf" / "runners" / "replay" / "corpora.toml"
 
 
 def load_standard_corpora():
@@ -249,9 +249,11 @@ def check_package(package, workspace):
     root = Path(package["manifest_path"]).parent
     name = package["name"]
     dossier = workspace / "design/contracts/domain" / name.removeprefix("idiomatic-sh-ryo-")
-    prefix = f"crates/ryo/{root.relative_to(workspace).as_posix()}/"
+    new_prefix = f"crates/ryo/{root.relative_to(workspace).as_posix()}/"
+    legacy_prefix = f"crates/ryo/crates/domain/{name}/"
     rows = inventory(dossier / "tests.tsv")
     moves = inventory(dossier / "moves.tsv")
+    prefix = new_prefix if any(r["destination_path"].startswith(new_prefix) for r in rows + moves) else legacy_prefix
     expected = expected_cases(rows, prefix, root)
     fixtures = root / "tests/fixtures"
     manifests = set(fixtures.glob("*/*/case.toml"))
@@ -367,14 +369,14 @@ def joined_packages(product):
                 if pkg["id"] in metadata["workspace_members"]}
 
     old, new = members(product), members(joined_root)
-    instrumentation = (product.parents[1] / "tools/instrumentation").resolve()
+    instrumentation = (product.parents[1] / "tools/perf/instrumentation/interface").resolve()
     for owner, package in new.items():
         if owner in old:
             raise ValueError(f"{owner} belongs to both workspaces")
         for dep in package["dependencies"]:
             check_local_dependency(owner, dep, new, instrumentation)
-    for folder in ("domain", "application", "inbound", "outbound", "edges", "languages"):
-        for path in (product / "crates" / folder).glob("*/Cargo.toml"):
+    for pattern in ("crates/kernel/*/Cargo.toml", "crates/kernel/table/interface/Cargo.toml", "crates/kernel/table/adapters/*/Cargo.toml", "crates/languages/interface/Cargo.toml", "crates/languages/adapters/*/Cargo.toml", "crates/engine/Cargo.toml", "crates/core/*/Cargo.toml", "crates/edges/*/Cargo.toml"):
+        for path in product.glob(pattern):
             if path.parent not in new:
                 raise ValueError(f"built package missing from joined Cargo workspace: {path}")
     return new.values()
@@ -387,8 +389,9 @@ def main():
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     joined = joined_packages(workspace)
-    domains = workspace / "crates/domain"
-    packages = [p for p in joined if Path(p["manifest_path"]).parent.parent == domains
+    domains = workspace / "crates/kernel"
+    packages = [p for p in joined if domains in Path(p["manifest_path"]).parent.parents
+                and "adapters" not in Path(p["manifest_path"]).parent.relative_to(domains).parts
                 and (not args.package or p["name"] == args.package)]
     if not packages:
         raise ValueError("no matching joined domain Cargo packages")

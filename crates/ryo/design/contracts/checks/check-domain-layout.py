@@ -14,7 +14,7 @@ from contract_folders import ACTIVE, domain_tree
 
 RYO = Path(__file__).resolve().parents[3]
 CONTRACTS = RYO / "design/contracts/domain"
-PACKAGES = RYO / "crates/domain"
+PACKAGES = RYO / "crates/kernel"
 PREFIX = "idiomatic-sh-ryo-"
 def actual(package: Path) -> tuple[set[str], set[str]]:
     """Git omits empty directories. Walk them as well, applying Git's ignore rules."""

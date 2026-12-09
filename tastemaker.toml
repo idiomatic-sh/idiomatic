@@ -38,7 +38,9 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "taplo.toml", description = "The TOML formatter's settings." },
 ]
 specs = [
-  { spec = "idiomatic.arch/global-instrumentation", include = ["tools/instrumentation"], description = "The standalone shared instrumentation utility and its proofs." },
+  { spec = "idiomatic.arch/global-instrumentation", include = ["tools/perf/instrumentation/interface"], description = "The standalone shared instrumentation utility and its proofs." },
+  { spec = "idiomatic.arch/replay-runner", include = ["tools/perf/runners/replay"], description = "Generic workload replay and corpus-matrix sampling harness." },
+  { spec = "idiomatic.arch/profiler-tool", include = ["tools/perf/runners/profiler"], description = "Generic profiler CLI over replay and instrumentation." },
   { spec = "idiomatic.arch/ci", include = ["ci"], description = "The release job, the workflows' test and the scripts under ci/, each placed." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, each a thin edge over one `asymptote check` call." },
 ]

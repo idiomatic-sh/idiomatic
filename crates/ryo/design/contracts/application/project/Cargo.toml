@@ -14,5 +14,5 @@ name = "worker_transfer"
 path = "tests/worker_transfer_cases.rs"
 
 [dev-dependencies]
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../../../crates/domain/idiomatic-sh-ryo-table" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../../../crates/kernel/table/interface" }
 dhat = "=0.3.3"

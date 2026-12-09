@@ -90,7 +90,7 @@ EXTERNAL = {"zerocopy": '{ version = "=0.8.63", features = ["derive"] }', "strum
             "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
             "sysinfo": '{ version = "=0.39.6", default-features = false, features = ["system"] }'}
 # Compile dispatch and capture probes against the real independent instrumentation package.
-instrumentation_package = Path(schemas.REPO) / "tools/instrumentation"
+instrumentation_package = Path(schemas.REPO) / "tools/perf/instrumentation/interface"
 EXTERNAL["instrumentation"] = '{ package = "idiomatic-instrumentation", path = ' + json.dumps(str(instrumentation_package)) + ' }'
 RELATIONS = [(module, entry[0]) for module, entry in schemas.declarations().items()]
 NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), (r"\balloc::string::String\b", "String"),

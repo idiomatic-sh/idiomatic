@@ -390,9 +390,9 @@ for fid, (c, m, owner) in FACTORY.items():
 # an edge's compositions (checks/dataflow_paths.py: the wiring the probe type-checks): entry -> factory, entry -> use case
 # The default kit is a real linked external value; it has no generated product stub.
 GraphOwner = collections.namedtuple("GraphOwner", "lib folder")
-instrumentation_owner = GraphOwner("instrumentation", "tools/instrumentation")
+instrumentation_owner = GraphOwner("instrumentation", "tools/perf/instrumentation/interface")
 SHORT[instrumentation_owner.lib] = "instrumentation"
-neutral_listing = os.path.abspath(os.path.join(ROOT, "../../../../tools/instrumentation/checks/api.txt"))
+neutral_listing = os.path.abspath(os.path.join(ROOT, "../../../../tools/perf/instrumentation/interface/checks/api.txt"))
 with open(neutral_listing) as source:
     for line, signature in enumerate(source, 1):
         if signature.strip() == "pub struct instrumentation::Off":

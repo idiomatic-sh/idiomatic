@@ -79,7 +79,7 @@ cargo-deny --config ../deny.toml check bans licenses sources
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 ''']
 timeout-seconds = 1800
-inputs = [".", "../../tools/instrumentation", "../../rustfmt.toml", "../../rust-toolchain.toml", "../../.cargo"]
+inputs = [".", "../../tools/perf", "../../rustfmt.toml", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "joined-build"
@@ -102,28 +102,28 @@ bash scripts/compare-domain-growth.sh idiomatic-sh-ryo-relations 2a207464cebad3f
 exit "$result"
 ''']
 timeout-seconds = 3600
-inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+inputs = [".", "../../tools/perf", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "domain-suites"
 group = "check"
 run = ["python3", "scripts/verify-domain-suites.py"]
 timeout-seconds = 3600
-inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+inputs = [".", "../../tools/perf", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "table-measure-capture"
 group = "check"
 run = ["python3", "design/contracts/domain/table/check_measure_trace.py"]
 timeout-seconds = 60
-inputs = ["design/contracts/domain/table/check_measure_trace.py", "crates/domain/idiomatic-sh-ryo-table/tests/fixtures", "tools/benchmark/tests/fixtures"]
+inputs = ["design/contracts/domain/table/check_measure_trace.py", "crates/kernel/table/interface/tests/fixtures", "../../tools/perf/runners/replay/tests/fixtures"]
 
 [[tools]]
 id = "tree-table-instrumentation-fit"
 group = "check"
 run = ["python3", "design/contracts/domain/table/check_tree_fit.py"]
 timeout-seconds = 900
-inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+inputs = [".", "../../tools/perf", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "test-cli"

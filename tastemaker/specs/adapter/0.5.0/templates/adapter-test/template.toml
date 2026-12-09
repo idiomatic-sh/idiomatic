@@ -1,0 +1,41 @@
+description = "Plain #[test] proof of an adapter: runs the port's shared contract check plus adapter-specific tests."
+why = "Proves adapter behavior directly with plain #[test] functions calling the port's shared contract check."
+content = '''
+//! The {{ part }} adapter of the {{ port }} port.
+{% if scaffold | default(false) %}
+use {{ core }}::outbound::{{ port }}::fixtures::contract::check;
+
+#[test]
+fn passes_contract() {
+    let _ = check;
+}
+{% endif %}
+'''
+
+[params]
+core = { type = "identifier", description = "The Rust crate that owns the port and contract." }
+port = { type = "identifier", from = "directory-name", description = "The outbound port the adapter implements." }
+part = { type = "identifier", from = "directory-name", description = "The adapter's directory name." }
+
+[[scenarios]]
+id = 'example-adapter-test'
+scenario = 'A plain #[test] adapter proof with a module doc comment passes.'
+given.file = 'src/names/adapters/memory/adapter_test.rs'
+given.params = { core = 'crate', port = 'names', part = 'memory' }
+given.files.'src/names/adapters/memory/adapter_test.rs' = '''
+//! Memory adapter proof.
+
+use crate::outbound::names::fixtures::contract::check;
+
+#[test]
+fn passes_contract() {
+    check(&super::adapter::NamesMemoryAdapter);
+}
+'''
+
+[[scenarios]]
+id = 'missing-file'
+scenario = 'A placed proof file cannot disappear.'
+given.file = 'src/names/adapters/memory/adapter_test.rs'
+given.params = { core = 'crate', port = 'names', part = 'memory' }
+then.findings = [{ rule = '#count', path = '.' }]

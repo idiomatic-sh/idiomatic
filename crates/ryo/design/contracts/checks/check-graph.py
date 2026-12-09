@@ -11,7 +11,7 @@ ORDER = {"domain": ["table", "tree", "symbols", "relations", "operators", "ryoql
 MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"domain", "outbound"},
        "application": {"domain", "outbound", "application"}, "inbound": {"domain", "outbound", "application"},
        "edges": {"domain", "outbound", "application", "inbound", "languages"}}
-manifest = Path(ROOT).resolve().parents[3] / "tools/instrumentation/Cargo.toml"
+manifest = Path(ROOT).resolve().parents[3] / "tools/perf/instrumentation/interface/Cargo.toml"
 import tomllib
 if tomllib.loads(manifest.read_text())["package"]["name"] != "idiomatic-instrumentation":
     sys.exit(f"{manifest}: shared instrumentation package identity does not match")

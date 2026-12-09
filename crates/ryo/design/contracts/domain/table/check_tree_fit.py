@@ -12,7 +12,7 @@ import tomllib
 
 CONTRACTS = Path(__file__).resolve().parents[2]
 RYO = CONTRACTS.parents[1]
-TABLE = RYO / "crates/domain/idiomatic-sh-ryo-table"
+TABLE = RYO / "crates/kernel/table/interface"
 CASE = "lazy_tree_index_reports_its_actual_table_counters"
 WORKER_CASES = (
     "worker_translates_only_the_retained_cells", "handoff_errors",

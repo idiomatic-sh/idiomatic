@@ -1,0 +1,41 @@
+description = "Plain #[test] proving the port's fake satisfies the port's contract."
+why = "Runs the port's shared contract check against its fake."
+content = '''
+//! The `{{ part }}` port's fake runs the port's contract.
+{% if scaffold | default(false) %}
+use super::super::contract::check;
+use super::{{ part | pascal }}Fake;
+
+#[test]
+fn passes_contract() {
+    check(&{{ part | pascal }}Fake);
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The port's directory name." }
+
+[[scenarios]]
+id = 'example-fake-test'
+scenario = 'A plain #[test] fake proof passes.'
+given.file = 'src/outbound/names/fixtures/fake_test.rs'
+given.params = { part = 'names' }
+given.files.'src/outbound/names/fixtures/fake_test.rs' = '''
+//! The names fake runs the contract.
+
+use super::super::contract::check;
+use super::NamesFake;
+
+#[test]
+fn passes_contract() {
+    check(&NamesFake);
+}
+'''
+
+[[scenarios]]
+id = 'missing-file'
+scenario = 'A placed proof file cannot disappear.'
+given.file = 'src/outbound/names/fixtures/fake_test.rs'
+given.params = { part = 'names' }
+then.findings = [{ rule = '#count', path = '.' }]

@@ -57,13 +57,13 @@ if __name__ == "__main__":
         "--index-dir",
         type=Path,
         default=ryo
-        / "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index",
+        / "crates/kernel/table/interface/tests/fixtures/row_lookup/django",
     )
     parser.add_argument(
         "--span-dir",
         type=Path,
         default=ryo
-        / "tools/benchmark/tests/fixtures/instruments/django-index-build",
+        / "../../tools/perf/runners/replay/tests/fixtures/instruments/django-index-build",
     )
     args = parser.parse_args()
     verify(args.index_dir, args.span_dir)

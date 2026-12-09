@@ -99,12 +99,12 @@ native_version() {
     jq -er '[.packages[] | select(.name == "divan") | .id] | unique | if length == 1 then .[0] else error("expected one native Divan version") end'
 }
 divan=$(native_version "$scratch/candidate/crates/ryo/tmp/Cargo.toml")
-collector=crates/ryo/tools/benchmark/src/collector.rs
+collector=tools/perf/runners/replay/src/collector.rs
 if [[ -n $operations ]]; then
   # The frozen binaries predate the stock worker entry point. Preserve their registered functions.
-  legacy=crates/ryo/crates/domain/$pkg/benches
+  legacy=crates/ryo/crates/kernel/$pkg/benches
   entry=$scratch/reference/$legacy/performance.rs
-  worker=crates/ryo/tools/benchmark/src/benches/worker.rs
+  worker=tools/perf/runners/replay/src/benches/worker.rs
   if ! grep -q -- '--stock-worker' "$entry"; then
     [[ ! -e $scratch/reference/$legacy/stock_worker.rs ]]
     cp "$worker" "$scratch/reference/$legacy/stock_worker.rs"
@@ -127,7 +127,7 @@ if [[ -n $operations ]]; then
   cmp "$scratch/reference/$collector" "$scratch/candidate/$collector" || { echo "Native pilot clock source differs across arms" >&2; exit 1; }
   reference=$(artifact "$scratch/reference" reference)
 else
-  archive=crates/ryo/crates/domain/$pkg/benches/archive
+  archive=crates/ryo/crates/kernel/$pkg/benches/archive
   archive_command=build
   case $pkg in
     idiomatic-sh-ryo-relations) archive_command=build-relations ;;
@@ -140,9 +140,9 @@ else
     echo "Native Divan source differs across arms" >&2; exit 1
   fi
   cp "$scratch/historical/client/Cargo.lock" "$receipt/reference.Cargo.lock"
-  sha256sum "$archive"/sources/* crates/ryo/tools/benchmark/benches/archive/{growth,main,process}.rs >"$receipt/reference-source.sha256"
+  sha256sum "$archive"/sources/* tools/perf/runners/replay/benches/archive/{growth,main,process}.rs >"$receipt/reference-source.sha256"
   if [[ $pkg == idiomatic-sh-ryo-ryoql ]]; then
-    fixtures=crates/ryo/crates/domain/$pkg/tests/fixtures/check/django
+    fixtures=crates/ryo/crates/kernel/$pkg/tests/fixtures/check/django
     diff --recursive "$fixtures" "$scratch/historical/client/django"
     find "$fixtures" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >"$receipt/reference-fixtures.sha256"
   fi

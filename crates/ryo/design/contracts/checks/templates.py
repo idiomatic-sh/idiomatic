@@ -266,7 +266,7 @@ def review_coverage(root):
         if not page.is_file() or heading not in (title for _, title in headings(page.read_text())):
             errors.append(f"{page}: missing QA anchor {heading}")
     # The standalone package must be independently usable without a Ryo checkout or Ryo evidence links.
-    utility = root.parents[3] / "tools/instrumentation/README.md"
+    utility = root.parents[3] / "tools/perf/instrumentation/interface/README.md"
     local = section(utility.read_text(), CHECKLIST) if utility.is_file() else []
     errors.extend(review_links(utility, local))
     for proof in ("checks/isolated.py", "checks/off.py"):

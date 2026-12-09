@@ -1,0 +1,162 @@
+description = "One outbound port of a core: the trait the core's use cases call, its shared contract check, fake, factory, and adapters."
+why = "A port is a localized call across a boundary named in the core's own vocabulary: one trait `<Name>Port`, a shared contract check that the fake and every adapter run through plain #[test], plain types, and one error enum."
+specs = [
+  { spec = "idiomatic.arch/adapter@0.5.0", params = { core = "crate" }, include = ["adapters/{implementation}"], count = { min = 0 }, description = "Implementations of the port." },
+]
+templates = [
+  { template = "adapters", file = "adapters.rs", count = { min = 0 }, description = "Declares the port's adapters." },
+  { template = "factory", file = "factory.rs", count = { min = 0 }, description = "Edge-only constructors for each adapter." },
+  { template = "idiomatic.arch/adapter-module@0.2.0", file = "adapters/{implementation}.rs", count = { min = 0 }, description = "Module file for one adapter." },
+  { template = "idiomatic.arch/interface@0.1.0", file = "interface.rs", params = { kind = "port", exposed = { param = "exposed" }, methods = "one" }, description = "The port's trait `<Part>Port`." },
+  { template = "fixtures", file = "fixtures.rs", description = "Declares contract and fake under #[cfg(test)]." },
+  { template = "contract", file = "fixtures/contract.rs", description = "Shared contract check run by the fake and every adapter." },
+  { template = "port-fixture", file = "fixtures/{name}.rs", count = { min = 0 }, description = "Additional port test fixture." },
+  { template = "fake-test", file = "fixtures/fake_test.rs", description = "Plain #[test] running contract::check(&Fake)." },
+  { template = "fake", file = "fixtures/fake.rs", params = { exposed = { param = "exposed" } }, description = "Test fake of the port." },
+  { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "port" }, description = "Plain port types." },
+  { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "port" }, description = "Port error enum." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Port constants." },
+  { template = "idiomatic.arch/schemas@0.1.0", file = "schemas.rs", count = { min = 0 }, params = { kind = "port" }, description = "Plugin port schemas." },
+  { template = "idiomatic.arch/schemas-test@0.1.0", file = "schemas_test.rs", count = { min = 0 }, params = { kind = "port" }, description = "Plain #[test] proofs for schemas.rs." },
+]
+rules = [
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "fixtures/*_test.rs"], description = "Proofs execute a real subject." },
+  { rule = "factory-name", include = ["factory.rs"], description = "Each factory function matches an adapter directory." },
+  { rule = "idiomatic.arch/kind-suffix@0.1.0", include = ["interface.rs"], params = { kind = "port", exposed = { param = "exposed" } }, description = "Port trait is `<Dir>Port` (or plain noun when exposed)." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declares one port trait plus handles only." },
+  { rule = "plain-port-types", include = ["types.rs"], description = "Port types are plain data." },
+  { rule = "no-round-trip", include = ["interface.rs", "types.rs"], description = "No non-plain type round-trips through the port." },
+  { rule = "config-in-factory", include = ["factory.rs", "interface.rs"], description = "Configuration goes to the factory, never port methods." },
+  { rule = "contract-methods", include = ["interface.rs", "fixtures/contract.rs"], description = "Contract calls every method of the port trait." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "No inherent impls in types.rs." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "types.rs declares at least one type." },
+  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "All fields in types.rs are public." },
+  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "Nominal types only." },
+  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs"], description = "One <Name>Error enum." },
+  { rule = "idiomatic.arch/proof-beside@0.1.0", include = ["*.rs"], description = "schemas_test.rs sits beside schemas.rs." },
+  { rule = "idiomatic.arch/schema-name@0.1.0", include = ["schemas.rs"], description = "Wire shapes are <Name>Schema / <Name>SchemaError." },
+  { rule = "idiomatic.arch/schema-visibility@0.1.0", include = ["schemas.rs"], description = "Schemas stay module-private." },
+  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No hollow files." },
+  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "Validation lives in schemas.rs." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs"], exclude = ["*_test.rs", "fixtures.rs"], description = "Only tests and fixtures read fixtures." },
+  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["composition.rs", "fixtures.rs", "*_test.rs"], description = "Only edges and tests call factories." },
+]
+
+[params]
+exposed = { type = "list<string>", description = "Ports exposed by the SDK (plain noun trait names)." }
+
+[[scenarios]]
+id = 'complete-plain-test-port'
+scenario = 'A complete port with plain #[test] contract check, fake, and memory adapter passes.'
+given.at = 'src/outbound/{port}'
+given.params = { exposed = [] }
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/outbound/names/interface.rs' = '''
+//! Names port.
+use super::types::{Asked, Greeting};
+pub trait NamesPort {
+    fn stored(&self, asked: &Asked) -> Option<Greeting>;
+}
+'''
+given.files.'src/outbound/names/types.rs' = '''
+//! Port data.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked(pub &'static str);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Greeting(pub &'static str);
+'''
+given.files.'src/outbound/names/adapters.rs' = 'pub(super) mod memory;'
+given.files.'src/outbound/names/adapters/memory.rs' = '''
+pub(crate) mod adapter;
+#[cfg(test)]
+mod adapter_test;
+'''
+given.files.'src/outbound/names/adapters/memory/adapter.rs' = '''
+//! Memory names adapter.
+use crate::outbound::names::interface::NamesPort;
+use crate::outbound::names::types::{Asked, Greeting};
+#[derive(Debug)]
+pub(crate) struct NamesMemoryAdapter;
+impl NamesPort for NamesMemoryAdapter {
+    fn stored(&self, asked: &Asked) -> Option<Greeting> {
+        (asked.0 == "Ada").then_some(Greeting("hello, Ada"))
+    }
+}
+'''
+given.files.'src/outbound/names/adapters/memory/adapter_test.rs' = '''
+//! Memory adapter proof.
+use super::adapter::NamesMemoryAdapter;
+use crate::outbound::names::fixtures::contract::check;
+#[test]
+fn passes_contract() { check(&NamesMemoryAdapter); }
+'''
+given.files.'src/outbound/names/factory.rs' = '''
+//! Factory.
+#[must_use]
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+given.files.'src/outbound/names/fixtures.rs' = '''
+pub(crate) mod contract;
+pub(crate) mod fake;
+'''
+given.files.'src/outbound/names/fixtures/contract.rs' = '''
+//! Shared port contract.
+use super::super::interface::NamesPort;
+use super::super::types::{Asked, Greeting};
+pub(crate) fn check(adapter: &impl NamesPort) {
+    assert_eq!(adapter.stored(&Asked("Ada")), Some(Greeting("hello, Ada")));
+    assert_eq!(adapter.stored(&Asked("nobody")), None);
+}
+'''
+given.files.'src/outbound/names/fixtures/fake.rs' = '''
+//! Port fake.
+use crate::outbound::names::interface::NamesPort;
+use crate::outbound::names::types::{Asked, Greeting};
+pub struct NamesFake;
+impl NamesPort for NamesFake {
+    fn stored(&self, asked: &Asked) -> Option<Greeting> {
+        (asked.0 == "Ada").then_some(Greeting("hello, Ada"))
+    }
+}
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+given.files.'src/outbound/names/fixtures/fake_test.rs' = '''
+//! Fake contract proof.
+use super::super::contract::check;
+use super::NamesFake;
+#[test]
+fn passes_contract() { check(&NamesFake); }
+'''
+
+[[scenarios]]
+id = 'rejects-config-in-port-method'
+scenario = 'A port method taking Settings is refused.'
+given.at = 'src/outbound/{port}'
+given.params = { exposed = [] }
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/outbound/names/interface.rs' = '''
+//! Names port.
+pub trait NamesPort {
+    fn stored(&self, root: PathBuf) -> Option<&'static str>;
+}
+'''
+given.files.'src/outbound/names/factory.rs' = '''
+//! Factory.
+pub fn memory(_settings: NamesSettings) {}
+'''
+then.only = ['idiomatic.arch/port/config-in-factory']
+then.findings = [{ rule = 'idiomatic.arch/port/config-in-factory', path = 'src/outbound/names/interface.rs', line = 3 }]

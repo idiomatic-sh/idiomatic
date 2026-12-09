@@ -44,9 +44,11 @@ packs, cases and references live under tools/ or languages/*/benchmarks/. Apply 
 | Static dispatch | A generic call resolved at compile time, permitting inlining. |
 | Worker scratch | The per-thread state a worker opens: its store and its dictionary layer. |
 | Lend | Pass a `&mut` borrow to a callee for one call; the callee never keeps it. |
-| `Instruments` | The one measuring trait in `tools/instrumentation`; `Off` is its no-op implementation. |
+| `Instruments` | The one measuring trait in `tools/perf/instrumentation/interface`; `Off` is its no-op implementation. |
 | Build 139 | The reference build of today's engine, commit `2a207464c`. |
-| nu-hex | Layout for application, outbound and inbound crates, version 0.4.1. |
+| nu-hex | Layout for single-use-case hexagonal cores (`core/{lint,query,validate}`), version 0.5.0: plain `#[test]`, static generic / `Env` DI, single-level `concepts/`, unbypassable `role-filenames`, localized `src/outbound/`. |
+| domain-adapter | Layout for opaque domain implementations (`kernel/table/adapters/store`), version 0.1.0: pure `domain` concept layout with opaque private-field handles and zero hex layers. |
+| interface / adapters | Universal crate-family convention (`tools/perf/instrumentation/{interface, adapters}`, `kernel/table/{interface, adapters}`, `languages/{interface, adapters}`): contract crate beside its concrete implementations. |
 
 ## 4. Context
 
@@ -142,7 +144,7 @@ pub struct ScanUseCaseImpl<E> { /* private fields */ }
 
 ### 5.4 Key types
 
-The [standalone instrumentation package](../../../../tools/instrumentation/README.md) owns the observation types in section 5.2. The consumer supplies its own measurement units.
+The [standalone instrumentation package](../../../../tools/perf/instrumentation/interface/README.md) owns the observation types in section 5.2. The consumer supplies its own measurement units.
 
 ## 6. Requirements
 
@@ -157,7 +159,7 @@ of 6.1.
 3. **Dependencies are injected at construction** (6.7). A composed service receives its long-lived collaborators;
    per-worker state is made from an injected factory; an operation takes the entity it acts on and what its caller
    lends it for one call. The composition root supplies concrete collaborators; tests inject the same interfaces.
-4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports
+4. **`kernel/`** crates are pure building blocks (`domain@0.2.8` or `domain-adapter@0.1.0`, zero hex layers); **`languages/`** pairs the plugin `interface/` with nine isolated parser `adapters/`; **`engine/`** owns pure in-memory execution (`screen`, `scan`, `cross_file`) with zero I/O; **`core/`** holds independent single-use-case `nu-hex@0.5.0` cores (`lint`, `query`, `validate`) with localized `src/outbound/` ports and **zero `core -> core` imports**; **`edges/`** (`sdk`, `cli`) composes them. Dependencies flow strictly one way: **`edges -> core -> engine -> kernel`**.
    and adapters (nu-hex), because they touch the outside.
 
 | Id | Requirement | Verified by |

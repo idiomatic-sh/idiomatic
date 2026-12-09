@@ -123,13 +123,13 @@ inputs = ["."]
 [[tools]]
 id = "instrumentation-package"
 group = "repository-check"
-run = ["python3", "tools/instrumentation/checks/isolated.py"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py"]
 timeout-seconds = 1800
-inputs = ["tools/instrumentation", "rust-toolchain.toml", ".cargo"]
+inputs = ["tools/perf/instrumentation/interface", "rust-toolchain.toml", ".cargo"]
 
 [[tools]]
 id = "instrumentation-off"
 group = "repository-check"
-run = ["python3", "tools/instrumentation/checks/off.py"]
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
 timeout-seconds = 900
-inputs = ["tools/instrumentation", "tools/install.py", "rust-toolchain.toml", ".cargo"]
+inputs = ["tools/perf/instrumentation/interface", "tools/install.py", "rust-toolchain.toml", ".cargo"]

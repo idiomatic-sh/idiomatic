@@ -75,7 +75,7 @@ def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path)
     inputs.add(repository / ".agents/skills/ryo-domain-ownership/SKILL.md")
     for tool in ("benchmark", "profiler"):
         inputs.add(repository / "crates/ryo/tools" / tool / "README.md")
-    standalone = repository / "tools/instrumentation"
+    standalone = repository / "tools/perf/instrumentation/interface"
     inputs.update(standalone / item for item in ("README.md", "checks/isolated.py", "checks/off.py",
                                                 "checks/api.txt", "checks/api-recording.txt", "tests/recording.rs"))
     for source in inputs:
@@ -112,6 +112,6 @@ def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path)
     (contracts / "domain/table/qa.md").unlink()
     result = verdict()
     assert result.returncode == 1 and "missing QA reference qa.md" in result.stdout
-    (clone / "tools/instrumentation/checks/off.py").unlink()
+    (clone / "tools/perf/instrumentation/interface/checks/off.py").unlink()
     result = verdict()
     assert result.returncode == 1 and "missing package-local proof checks/off.py" in result.stdout

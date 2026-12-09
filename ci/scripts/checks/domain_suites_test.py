@@ -103,7 +103,7 @@ def test_unit_table_receipts_belong_to_the_exact_test(tmp_path):
 
 def test_joined_graph_admits_only_the_canonical_global_instrumentation(tmp_path):
     owner = tmp_path / "crates/ryo/domain"
-    shared = tmp_path / "tools/instrumentation"
+    shared = tmp_path / "tools/perf/instrumentation/interface"
     joined = {owner}
     suites.check_local_dependency(owner, {"name": "idiomatic-instrumentation", "path": shared}, joined, shared)
     for name, path in (

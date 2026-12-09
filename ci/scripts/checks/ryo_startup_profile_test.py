@@ -24,7 +24,7 @@ fl=/checkout/crates/ryo/crates/table/service.rs
 fn=ryo_table::startup::<instrumentation::Off>
 1 {product}
 
-fl=/checkout/tools/instrumentation/src/recording.rs
+fl=/checkout/tools/perf/instrumentation/interface/src/recording.rs
 fn=<instrumentation::recording::Recorder as instrumentation::Instruments>::enter
 2 {shared}
 

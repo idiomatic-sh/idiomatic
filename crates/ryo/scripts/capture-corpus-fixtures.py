@@ -12,12 +12,12 @@ Usage examples (for operators, ryoql, plan, programs, and future domain crates):
   python3 crates/ryo/scripts/capture-corpus-fixtures.py extract-pack-rules \\
       --corpus vscode --ref-139 /path/to/2a207464ce \\
       --primary oxc.bad-match-all-arg --control eslint.no-debugger \\
-      --out crates/ryo/crates/domain/idiomatic-sh-ryo-plan/tests/fixtures/lower/vscode
+      --out crates/ryo/crates/kernel/plan/tests/fixtures/lower/vscode
   python3 crates/ryo/scripts/capture-corpus-fixtures.py manifest \\
       --corpus vscode --dir <case_dir> --workload "<description>" \\
       --expected expected.capture
   python3 crates/ryo/scripts/capture-corpus-fixtures.py verify-matrix \\
-      --subject-dir crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql/tests/fixtures/check
+      --subject-dir crates/ryo/crates/kernel/ryoql/tests/fixtures/check
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-CORPORA_MANIFEST = Path(__file__).resolve().parents[1] / "tools" / "benchmark" / "corpora.toml"
+CORPORA_MANIFEST = Path(__file__).resolve().parents[3] / "tools" / "perf" / "runners" / "replay" / "corpora.toml"
 
 
 def load_corpus_catalog() -> tuple[str, tuple[str, ...], dict[str, dict[str, object]]]:
