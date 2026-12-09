@@ -2,28 +2,24 @@
 
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
-use super::concepts::evaluation::service::evaluate_file_body;
 use super::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker as _};
-use super::concepts::file_lend::service::{forward_sink, leave_scan_window, visit_with_reader};
+use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::{WorkerFile, WorkerFileParts};
 use super::concepts::file_relations::interface::HostTables;
-use super::concepts::file_visit::schema::resolve_file_demand;
-use super::concepts::file_visit::service::{open_worker_core, prepare_frozen_scan};
+use super::concepts::file_visit::service::{FileVisitService, resolve_file_demand};
 use super::concepts::file_visit::types::{FrozenScan, ScanScratch};
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
-use super::concepts::rule_dispatch::schema::inc_rule;
-use super::concepts::rule_eval::service::EvalServices;
+use super::concepts::rule_dispatch::service::inc_rule;
 use super::concepts::screening_pass::interface::ScreeningPass;
-use super::constants::{
-    EXECUTE_OPEN, EXECUTE_RULE_EVALUATE, EXECUTE_SCAN, EXECUTE_SCAN_DEMAND, OUTCOME_REFUSED,
-};
 use super::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
-use super::types::{FileLanguage, FileRead, JobRules, ProjectNotes, ScanFile, ScanInputs};
+use super::types::{
+    FileLanguage, FileRead, JobRules, ProjectNotes, ScanFile, ScanInputs, ScanOutcome, ScanPoint,
+};
 use crate::screen::interface::Screen;
 use instrumentation::Instruments;
-use ryo_language::{FactSource, LanguageNumber, TypedReader};
+use ryo_language::{LanguageNumber, TypedReader};
 use ryo_operators::Run;
 use ryo_programs::Bind;
 use ryo_relations::{Catalog, Terms};
@@ -70,32 +66,51 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Instruments: Instruments;
 }
 
-/// Concrete [`Scan`] service holding its injected collaborators.
-#[derive(Debug)]
+/// Constructed [`FileVisitService`] specialized for [`ScanEnv`].
+type EnvFileVisitService<E> = FileVisitService<
+    <E as ScanEnv>::Stores,
+    <E as ScanEnv>::Bind,
+    <E as ScanEnv>::PrepareScreens,
+    <E as ScanEnv>::Locate,
+    <E as ScanEnv>::Catalog,
+    <E as ScanEnv>::Terms,
+    <E as ScanEnv>::Instruments,
+>;
+
+/// Constructed [`FileLendService`] specialized for [`ScanEnv`].
+type EnvFileLendService<E> = FileLendService<
+    <<E as ScanEnv>::Stores as StoreFactory>::Store,
+    <E as ScanEnv>::Locate,
+    <E as ScanEnv>::Host,
+    <E as ScanEnv>::Project,
+    <E as ScanEnv>::ScreeningPass,
+    <E as ScanEnv>::Run,
+    <E as ScanEnv>::Instruments,
+>;
+
+/// Concrete [`Scan`] service holding its constructed sub-services and openers.
 pub struct ScanService<E>
 where
     E: ScanEnv,
 {
-    /// Two-pass per-file screening pass.
-    pass: E::ScreeningPass,
-    /// Operator evaluator.
-    run: E::Run,
-    /// Worker store factory.
-    stores: E::Stores,
-    /// Program binder.
-    bind: E::Bind,
-    /// Owner-side screen preparer.
-    prepare_screens: E::PrepareScreens,
-    /// Template locator cloned for each worker.
-    locate: E::Locate,
-    /// Relation catalog metadata.
-    catalog: E::Catalog,
-    /// Declared and unknown symbol terms.
-    terms: E::Terms,
+    /// Owner-side preparation and worker-open sub-service.
+    visit: EnvFileVisitService<E>,
+    /// Per-file reader delivery and evaluation sub-service.
+    lend: EnvFileLendService<E>,
     /// Typed per-language worker opener.
     openers: E::Openers,
     /// Measuring adapter.
     instruments: E::Instruments,
+}
+
+impl<E> core::fmt::Debug for ScanService<E>
+where
+    E: ScanEnv,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(ScanService))
+            .finish_non_exhaustive()
+    }
 }
 
 impl<E> ScanService<E>
@@ -103,9 +118,10 @@ where
     E: ScanEnv,
 {
     /// Receives every collaborator at composition time, ending with `instruments`.
+    // ignore: idiomatic.arch/no-lint-suppressions - Form B ScanEnv constructor injects 10 collaborators mandated by engine/api.txt
     #[expect(
         clippy::too_many_arguments,
-        reason = "ScanService constructor receives the full injected collaborator kit from the composition root."
+        reason = "Form B ScanEnv constructor injects 10 collaborators mandated by engine/api.txt."
     )]
     #[must_use = "Constructing ScanService has no effect unless Scan or ScanWorkers methods are called."]
     pub fn new(
@@ -120,37 +136,29 @@ where
         openers: E::Openers,
         instruments: E::Instruments,
     ) -> Self {
-        Self {
-            pass,
-            run,
+        let visit = FileVisitService::new(
             stores,
             bind,
             prepare_screens,
             locate,
             catalog,
             terms,
+            instruments.clone(),
+        );
+        let lend = FileLendService::new(pass, run, instruments.clone());
+        Self {
+            visit,
+            lend,
             openers,
             instruments,
         }
     }
-
-    /// Packs borrowed evaluation collaborators without exposing `ScanService` downward.
-    fn eval_services(
-        &self,
-    ) -> EvalServices<'_, E::ScreeningPass, E::Run, E::Catalog, E::Instruments> {
-        EvalServices {
-            pass: &self.pass,
-            runner: &self.run,
-            catalog: &self.catalog,
-            instruments: &self.instruments,
-        }
-    }
 }
 
-impl<S, L, H, W> WorkerState for ScanScratch<'_, S, L, H, W>
+impl<S, L, H, W, I> WorkerState for ScanScratch<'_, S, L, H, W, I>
 where
     S: Tables,
-    L: Locate,
+    I: Instruments,
 {
     fn open_counters(&self) -> OpenCounters {
         self.counters_snapshot()
@@ -186,6 +194,7 @@ where
             E::Project,
             Self,
         >>::Worker<'s>,
+        E::Instruments,
     >
     where
         Self: 's;
@@ -194,13 +203,7 @@ where
     where
         Self::Host: 'p,
     {
-        prepare_frozen_scan(
-            inputs,
-            &self.bind,
-            &self.prepare_screens,
-            &self.catalog,
-            &self.instruments,
-        )
+        self.visit.share(inputs)
     }
 
     fn open<'s, 'p>(
@@ -212,16 +215,8 @@ where
     where
         Self::Host: 'p,
     {
-        let open_start = self.instruments.enter(EXECUTE_OPEN);
-        let core = open_worker_core(
-            shared,
-            share,
-            rules,
-            &self.stores,
-            &self.locate,
-            &self.terms,
-            &self.instruments,
-        );
+        let open_start = self.instruments.enter(ScanPoint::Open.into());
+        let core = self.visit.open_core(shared, share, rules);
         let open_counters = core.open_counters;
         let lang_count = shared.state().languages.len();
         let mut workers = Vec::with_capacity(lang_count);
@@ -239,7 +234,7 @@ where
             }
         }
         self.instruments.leave(open_start, &[]);
-        ScanScratch::from_parts(Some(core), open_counters, workers)
+        ScanScratch::from_parts(Some(core), open_counters, workers, self.instruments.clone())
     }
 }
 
@@ -257,11 +252,11 @@ where
     where
         X: CrossFileSink<Self::Store>,
     {
-        let scan_start = self.instruments.enter(EXECUTE_SCAN);
+        let scan_start = self.instruments.enter(ScanPoint::Scan.into());
         let rules_in = Count::from(file.rules.rules.len());
         let before_findings = findings.rules.len();
 
-        let demand_start = self.instruments.enter(EXECUTE_SCAN_DEMAND);
+        let demand_start = self.instruments.enter(ScanPoint::ScanDemand.into());
         let Some(core_ref) = scratch.core_mut() else {
             self.instruments.leave(demand_start, &[]);
             self.instruments.leave(scan_start, &[]);
@@ -278,7 +273,7 @@ where
             for item in &demand.initial_refusals {
                 inc_rule(&mut counters.refused);
                 self.instruments
-                    .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
+                    .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 if item.is_cut == Presence::Present
                     && let Some(enabled) = file.rules.rules.get(usize::from(item.rule_index))
                 {
@@ -295,7 +290,7 @@ where
                 });
             }
             let added = Count::from(findings.rules.len().saturating_sub(before_findings));
-            leave_scan_window(&self.instruments, scan_start, rules_in, added);
+            self.lend.leave_scan_window(scan_start, rules_in, added);
             return ScanResult {
                 counters,
                 status: Ok(()),
@@ -308,8 +303,8 @@ where
             scratch.take_core(),
             scratch.open_counters(),
             Vec::<Option<()>>::new(),
+            (),
         );
-        let services = self.eval_services();
 
         let result = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
@@ -329,33 +324,27 @@ where
                         });
                         worker.scan(wf)
                     }
-                    None => evaluate_file_body::<_, _, _, _, dyn FactSource, _, _, _, _>(
-                        services,
+                    None => self.lend.evaluate_no_lend(
                         &file,
                         &demand,
-                        None,
                         &mut pass_scratch,
                         findings,
                         &mut sink_fn,
                     ),
                 }
             }
-            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
-                evaluate_file_body::<_, _, _, _, dyn FactSource, _, _, _, _>(
-                    services,
-                    &file,
-                    &demand,
-                    None,
-                    &mut pass_scratch,
-                    findings,
-                    &mut sink_fn,
-                )
-            }
+            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => self.lend.evaluate_no_lend(
+                &file,
+                &demand,
+                &mut pass_scratch,
+                findings,
+                &mut sink_fn,
+            ),
         };
 
         scratch.restore_core(pass_scratch.take_core());
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
-        leave_scan_window(&self.instruments, scan_start, rules_in, added);
+        self.lend.leave_scan_window(scan_start, rules_in, added);
         result
     }
 }
@@ -374,6 +363,6 @@ where
         E::Stores: StoreFactory<Store = S>,
         R: TypedReader,
     {
-        visit_with_reader(self, scan.eval_services(), reader)
+        scan.lend.visit_with_reader(self, reader)
     }
 }

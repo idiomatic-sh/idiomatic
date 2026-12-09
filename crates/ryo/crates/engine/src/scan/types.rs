@@ -1,9 +1,26 @@
-//! Pure in-memory request, input, target, rule selection, and file-read types for per-file scanning.
+//! Pure in-memory request, input, target, rule selection, file-read, and closed-vocabulary
+//! instrumentation types for per-file scanning.
 
 use super::concepts::answers::types::RowKeeping;
 use super::concepts::outcomes::types::BindingPlace;
+use super::constants::{
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_EXECUTE_CARRY_GATHER, POINT_EXECUTE_CLOSE,
+    POINT_EXECUTE_OPEN, POINT_EXECUTE_OPEN_HOST_TABLES, POINT_EXECUTE_OPEN_SEEDED,
+    POINT_EXECUTE_OPEN_TREE, POINT_EXECUTE_RULE_CARRY, POINT_EXECUTE_RULE_COVERAGE,
+    POINT_EXECUTE_RULE_COVERED_EMPTY, POINT_EXECUTE_RULE_EVALUATE, POINT_EXECUTE_RULE_FRAME,
+    POINT_EXECUTE_RULE_LOCATE, POINT_EXECUTE_RULE_REACHABLE_PARTIALS, POINT_EXECUTE_SCAN,
+    POINT_EXECUTE_SCAN_BIND, POINT_EXECUTE_SCAN_CHECKS, POINT_EXECUTE_SCAN_CLEAR,
+    POINT_EXECUTE_SCAN_CONTENTS, POINT_EXECUTE_SCAN_DEMAND, POINT_EXECUTE_SCAN_EVALUATION,
+    POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_NAMED, POINT_EXECUTE_SCAN_NEXT_FILE,
+    POINT_EXECUTE_SCAN_PROJECT_TABLES, POINT_EXECUTE_SCAN_PUBLISH, POINT_EXECUTE_SCAN_READ_PARSE,
+    POINT_EXECUTE_SHARE, WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_PRODUCTIVE,
+    WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_SKIPPED,
+};
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
 use core::fmt;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use ryo_language::{
     FileProject, LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath,
 };
@@ -12,6 +29,150 @@ use ryo_plan::{BindingSlice, GivenBase};
 use ryo_programs::{LinkedLanguage, Programs};
 use ryo_relations::FileId;
 use ryo_table::Count;
+
+/// Closed vocabulary of per-file scanning measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScanPoint {
+    /// Worker opening.
+    Open,
+    /// Host table population during worker open.
+    OpenHostTables,
+    /// Seeding worker dictionaries during open.
+    OpenSeeded,
+    /// Tree scratch initialization during open.
+    OpenTree,
+    /// Owner-side shared call preparation.
+    Share,
+    /// Scanning one file.
+    Scan,
+    /// Binding programs and screens per compatible load and target.
+    ScanBind,
+    /// Computing per-file selection demand.
+    ScanDemand,
+    /// Lending and reading the file walk.
+    ScanReadParse,
+    /// Pre-fill contents screening pass.
+    ScanContents,
+    /// Up-front fact filling between screening passes.
+    ScanFill,
+    /// Post-fill witness checks screening pass.
+    ScanChecks,
+    /// Certified exact-candidate answer publication.
+    ScanPublish,
+    /// Reading language-declared named relations.
+    ScanNamed,
+    /// Outer per-file rule evaluation window.
+    ScanEvaluation,
+    /// Populating selected project layouts during the visit.
+    ScanProjectTables,
+    /// Clearing per-file symbol buffers at file boundary.
+    ScanClear,
+    /// Resetting the line locator between files.
+    ScanNextFile,
+    /// Preparing a rule's evaluation frame.
+    RuleFrame,
+    /// Collecting a rule's partial coverage.
+    RuleCoverage,
+    /// Evaluating one rule on one file.
+    RuleEvaluate,
+    /// Carrying one cut rule's crossing blocks.
+    RuleCarry,
+    /// Gathering one crossing step's rows.
+    CarryGather,
+    /// Filtering reachable partial reads on a cut rule.
+    RuleReachablePartials,
+    /// Checking whether an empty rule is covered by complete empty inputs.
+    RuleCoveredEmpty,
+    /// Locating published finding rows on lines and columns.
+    RuleLocate,
+    /// Closing one worker and releasing its state.
+    Close,
+}
+
+impl From<ScanPoint> for PointName {
+    fn from(value: ScanPoint) -> Self {
+        match value {
+            ScanPoint::Open => const { point_literal(POINT_EXECUTE_OPEN) },
+            ScanPoint::OpenHostTables => const { point_literal(POINT_EXECUTE_OPEN_HOST_TABLES) },
+            ScanPoint::OpenSeeded => const { point_literal(POINT_EXECUTE_OPEN_SEEDED) },
+            ScanPoint::OpenTree => const { point_literal(POINT_EXECUTE_OPEN_TREE) },
+            ScanPoint::Share => const { point_literal(POINT_EXECUTE_SHARE) },
+            ScanPoint::Scan => const { point_literal(POINT_EXECUTE_SCAN) },
+            ScanPoint::ScanBind => const { point_literal(POINT_EXECUTE_SCAN_BIND) },
+            ScanPoint::ScanDemand => const { point_literal(POINT_EXECUTE_SCAN_DEMAND) },
+            ScanPoint::ScanReadParse => const { point_literal(POINT_EXECUTE_SCAN_READ_PARSE) },
+            ScanPoint::ScanContents => const { point_literal(POINT_EXECUTE_SCAN_CONTENTS) },
+            ScanPoint::ScanFill => const { point_literal(POINT_EXECUTE_SCAN_FILL) },
+            ScanPoint::ScanChecks => const { point_literal(POINT_EXECUTE_SCAN_CHECKS) },
+            ScanPoint::ScanPublish => const { point_literal(POINT_EXECUTE_SCAN_PUBLISH) },
+            ScanPoint::ScanNamed => const { point_literal(POINT_EXECUTE_SCAN_NAMED) },
+            ScanPoint::ScanEvaluation => const { point_literal(POINT_EXECUTE_SCAN_EVALUATION) },
+            ScanPoint::ScanProjectTables => {
+                const { point_literal(POINT_EXECUTE_SCAN_PROJECT_TABLES) }
+            }
+            ScanPoint::ScanClear => const { point_literal(POINT_EXECUTE_SCAN_CLEAR) },
+            ScanPoint::ScanNextFile => const { point_literal(POINT_EXECUTE_SCAN_NEXT_FILE) },
+            ScanPoint::RuleFrame => const { point_literal(POINT_EXECUTE_RULE_FRAME) },
+            ScanPoint::RuleCoverage => const { point_literal(POINT_EXECUTE_RULE_COVERAGE) },
+            ScanPoint::RuleEvaluate => const { point_literal(POINT_EXECUTE_RULE_EVALUATE) },
+            ScanPoint::RuleCarry => const { point_literal(POINT_EXECUTE_RULE_CARRY) },
+            ScanPoint::CarryGather => const { point_literal(POINT_EXECUTE_CARRY_GATHER) },
+            ScanPoint::RuleReachablePartials => {
+                const { point_literal(POINT_EXECUTE_RULE_REACHABLE_PARTIALS) }
+            }
+            ScanPoint::RuleCoveredEmpty => {
+                const { point_literal(POINT_EXECUTE_RULE_COVERED_EMPTY) }
+            }
+            ScanPoint::RuleLocate => const { point_literal(POINT_EXECUTE_RULE_LOCATE) },
+            ScanPoint::Close => const { point_literal(POINT_EXECUTE_CLOSE) },
+        }
+    }
+}
+
+/// Closed vocabulary of per-file scanning measurement count names mapped to `CountName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScanCount {
+    /// Input rules or items.
+    RowsIn,
+    /// Output rules or items.
+    RowsOut,
+}
+
+impl From<ScanCount> for CountName {
+    fn from(value: ScanCount) -> Self {
+        match value {
+            ScanCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
+            ScanCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of per-file scanning rule outcome labels mapped to `OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScanOutcome {
+    /// Rule was skipped by screening or syntax gate.
+    Skipped,
+    /// Rule was certified directly from screen candidates.
+    Certified,
+    /// Rule produced finding rows or carried blocks.
+    Productive,
+    /// Rule produced zero rows after evaluation.
+    Empty,
+    /// Rule ended in refusal.
+    Refused,
+}
+
+impl From<ScanOutcome> for OutcomeName {
+    fn from(value: ScanOutcome) -> Self {
+        match value {
+            ScanOutcome::Skipped => const { outcome_literal(WIRE_OUTCOME_SKIPPED) },
+            ScanOutcome::Certified => const { outcome_literal(WIRE_OUTCOME_CERTIFIED) },
+            ScanOutcome::Productive => const { outcome_literal(WIRE_OUTCOME_PRODUCTIVE) },
+            ScanOutcome::Empty => const { outcome_literal(WIRE_OUTCOME_EMPTY) },
+            ScanOutcome::Refused => const { outcome_literal(WIRE_OUTCOME_REFUSED) },
+        }
+    }
+}
 
 /// Borrowed immutable bytes of an in-memory file provided by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -233,6 +394,7 @@ pub struct ScanFile<'f, P> {
     /// Whether the language was explicitly named or detected.
     pub naming: LanguageNaming,
     /// Read-only project observation view for this file.
+    // ignore: idiomatic.arch/no-dyn-trait - public ScanFile::observe field type mandated by engine/api.txt
     pub observe: &'f dyn FileProject,
     /// Project table providers indexed by `BindingLayout::Selected`.
     pub project_tables: &'f [P],

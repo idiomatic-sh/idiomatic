@@ -6,7 +6,6 @@ use crate::cross_file::service_test::fake_store::FakeStores;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
-use crate::scan::concepts::file_relations::schema::catalog_shape;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
@@ -27,6 +26,21 @@ use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn, StoredRead as _, WorkerShare};
 use std::path::Path;
 use std::sync::Arc;
+
+fn catalog_shape<Cat>(catalog: &Cat, relation: Relation) -> Shape
+where
+    Cat: Catalog,
+{
+    let columns = catalog
+        .columns(relation)
+        .iter()
+        .map(|&col| ShapeColumn {
+            name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
+            kind: catalog.kind(col),
+        })
+        .collect::<Vec<_>>();
+    Shape::from(columns)
+}
 
 struct EmptyLang;
 

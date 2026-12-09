@@ -1,15 +1,17 @@
-//! Unit tests for `evaluate_enabled_rule`.
+//! Unit tests for `RuleDispatchService`, `inc_rule`, and `flush_buffer_counts`.
 
-use super::service::evaluate_enabled_rule;
-use super::types::{PopulatedLayouts, RuleLoopContext};
+use super::service::{RuleDispatchService, flush_buffer_counts, inc_rule};
+use super::types::{PopulatedLayouts, QueuedFrontierKind, RuleDispatchState, RuleLoopContext};
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::types::CarriedBlock;
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_visit::service::{open_worker_core, prepare_frozen_scan};
-use crate::scan::concepts::file_visit::types::{CatalogSnapshot, FrozenScan, FrozenScanState};
-use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, ScanCounters};
-use crate::scan::concepts::rule_dispatch::types::QueuedFrontierKind;
-use crate::scan::concepts::rule_eval::service::EvalServices;
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::file_visit::service::FileVisitService;
+use crate::scan::concepts::file_visit::types::{FrozenScan, FrozenScanState};
+use crate::scan::concepts::outcomes::types::{
+    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleCount, ScanCounters,
+};
+use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::{
@@ -26,7 +28,7 @@ use ryo_language::{
 };
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run,
+    RuleOrdinal, Run, StepCount,
 };
 use ryo_plan::BindingNumber;
 use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
@@ -176,6 +178,28 @@ fn make_empty_file<'a>(
     }
 }
 
+#[test]
+fn inc_rule_increments_monotonically() {
+    let mut count = RuleCount::from(0_u64);
+    inc_rule(&mut count);
+    inc_rule(&mut count);
+    assert_eq!(count, RuleCount::from(2_u64));
+}
+
+#[test]
+fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
+    let factory = FakeStores::default();
+    let buffers = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut counters = ScanCounters {
+        step_runs: StepCount::from(5_u64),
+        nodes_made: StepCount::from(3_u64),
+        ..ScanCounters::default()
+    };
+    flush_buffer_counts(&buffers, &mut counters);
+    assert_eq!(counters.step_runs, StepCount::from(5_u64));
+    assert_eq!(counters.nodes_made, StepCount::from(3_u64));
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Regression test exercises initial refusal, missing-binding cut refusal, and missing-binding non-cut refusal in one dispatch loop."
@@ -183,20 +207,23 @@ fn make_empty_file<'a>(
 #[test]
 fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let hosts: [EmptyHost; 0] = [];
-    let empty_prepared = prepare_frozen_scan(
-        ScanInputs {
-            loads: &[],
-            bindings: &[],
-            languages: &[],
-            targets: &[],
-            paths: &[],
-            hosted: &hosts,
-        },
-        &EmptyBind,
-        &EmptyScreen,
-        &CatalogService,
-        &Off,
+    let visit = FileVisitService::new(
+        FakeStores::default(),
+        EmptyBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
     );
+    let empty_prepared = visit.share(ScanInputs {
+        loads: &[],
+        bindings: &[],
+        languages: &[],
+        targets: &[],
+        paths: &[],
+        hosted: &hosts,
+    });
     assert!(empty_prepared.state().groups.is_empty());
     let init_place = BindingPlace(Count::from(0_usize));
     let cut_place = BindingPlace(Count::from(7_usize));
@@ -211,18 +238,9 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups: BTreeMap::new(),
         cut_bindings,
-        open_counters: crate::scan::concepts::outcomes::types::OpenCounters::default(),
+        open_counters: OpenCounters::default(),
     });
-    let factory = FakeStores::default();
-    let mut core = open_worker_core(
-        &frozen,
-        WorkerShare(Count::from(1_usize)),
-        JobRules(&[]),
-        &factory,
-        &LocateService::new(Off),
-        &TermsService,
-        &Off,
-    );
+    let mut core = visit.open_core(&frozen, WorkerShare(Count::from(1_usize)), JobRules(&[]));
     let observe = DummyObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let projects: [(); 0] = [];
@@ -254,20 +272,16 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     );
     let lang = LanguageName::from(String::new());
     let populated = PopulatedLayouts {
-        tables: FxHashMap::default(),
+        tables: BTreeMap::new(),
         partials: FxHashMap::default(),
         visit_projects: Count::from(0_usize),
     };
-    let (group_named, empty_map, empty_err_map) = (
-        FxHashMap::default(),
-        FxHashMap::default(),
-        FxHashMap::default(),
-    );
+    let (group_named, empty_map, empty_err_map) =
+        (BTreeMap::new(), BTreeMap::new(), FxHashMap::default());
     let loop_ctx = RuleLoopContext::<TestStore, ()> {
         file: &file,
         source_bytes: FileBytes::from(&b""[..]),
         syntax_rejected: Presence::Absent,
-        walk_engine: None,
         language_name: &lang,
         initial_refusals: &initial_refusals,
         verdicts: &[],
@@ -276,32 +290,35 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         empty_map: &empty_map,
         empty_err_map: &empty_err_map,
     };
-    let services = EvalServices {
-        pass: &(),
-        runner: &EmptyRunner,
-        catalog: &CatalogService,
-        instruments: &Off,
-    };
-    let mut lent: Option<crate::scan::concepts::rule_eval::service::LentFile<'_, dyn FactSource>> =
-        None;
+    let dispatch = RuleDispatchService::new(EmptyRunner, Off);
+    let mut lent: Option<LentFile<'_, dyn FactSource>> = None;
     let mut batches = BTreeMap::new();
     let mut next_block = CarriedBlock::from(0_u32);
     let mut frontiers = Vec::new();
     let mut findings = FileAnswers::default();
     let mut counters = ScanCounters::default();
+    let locator = &mut core.locator;
+    let mut state = RuleDispatchState {
+        shared: core.shared,
+        groups: &mut core.groups,
+        empty_tree: &core.empty_tree,
+        reader_store: &core.reader_store,
+        host_by_number: &core.host_by_number,
+        group_batches: &mut batches,
+        next_block: &mut next_block,
+        queued_frontiers: &mut frontiers,
+        findings: &mut findings,
+        counters: &mut counters,
+    };
+    let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
     for (idx, enabled) in enabled_rules.iter().enumerate() {
-        evaluate_enabled_rule(
-            services,
+        dispatch.evaluate_enabled_rule(
             Count::from(idx),
             enabled,
             &loop_ctx,
             &mut lent,
-            &mut core,
-            &mut batches,
-            &mut next_block,
-            &mut frontiers,
-            &mut findings,
-            &mut counters,
+            &mut state,
+            &mut locate,
         );
     }
     assert_eq!(findings.rules.len(), 3_usize);

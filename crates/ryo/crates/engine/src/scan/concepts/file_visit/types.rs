@@ -3,7 +3,9 @@
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
 use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
-use crate::scan::concepts::file_relations::types::WordTranslationCache;
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
+};
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{FileLanguage, HostSource, ScanBinding, ScanLanguage, SelectionNumber};
@@ -14,10 +16,10 @@ use ryo_language::{FileRelation, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, HostedNumber, TextCarriage};
 use ryo_plan::BindingNumber;
 use ryo_programs::BoundPrograms;
-use ryo_relations::{Catalog, FactForm, NodeExtent, Relation, TreeReading};
+use ryo_relations::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{Count, ReservedWords, Tables};
-use ryo_tree::{FileTree, Locate, Presence};
+use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
 /// Key identifying one compatible `(load, target)` group prepared during `share`.
@@ -38,36 +40,11 @@ pub(crate) struct SelectionKey {
     pub selection: SelectionNumber,
 }
 
-/// Snapshot of static catalog metadata captured during `share` from the injected `Catalog`.
-#[derive(Clone, Debug)]
-pub(crate) struct CatalogSnapshot {
-    /// Every catalog relation in declaration order.
-    pub all: &'static [Relation],
-    /// Own-tree node relation (`syntax-tree`), discovered via metadata without naming variants.
-    pub syntax_tree: Option<Relation>,
-}
-
-impl CatalogSnapshot {
-    /// Captures catalog metadata once at owner preparation time.
-    #[must_use = "Store CatalogSnapshot in FrozenScanState for worker screening and fills."]
-    pub(crate) fn capture<Cat>(catalog: &Cat) -> Self
-    where
-        Cat: Catalog,
-    {
-        let all = catalog.all();
-        let mut syntax_tree = None;
-        for &rel in all {
-            let form = catalog.fact_form(rel);
-            let reading = catalog.tree_reading(rel);
-            if syntax_tree.is_none()
-                && reading == TreeReading::Nodes
-                && form == FactForm::NodeTable(NodeExtent::Own)
-            {
-                syntax_tree = Some(rel);
-            }
-        }
-        Self { all, syntax_tree }
-    }
+/// Worker-owned mutable line/column locator wrapper.
+#[derive(Debug)]
+pub(crate) struct WorkerLocator<L> {
+    /// Concrete per-worker line/column locator.
+    pub locator: L,
 }
 
 /// Immutable prepared state for one `(load, target)` group shared across all workers.
@@ -89,6 +66,8 @@ pub(crate) struct PreparedGroup {
     pub fixed_field_words: WordSlice,
     /// Per-kind text carriage flags indexed by `KindBits`.
     pub text_kinds: Box<[TextCarriage]>,
+    /// Static per-language walk metadata (expansion inclusion and absent coverage).
+    pub walk: LanguageWalkSnapshot,
     /// Mapping from canonical call [`BindingPlace`] to per-group [`BindingNumber`].
     pub place_to_binding: FxHashMap<BindingPlace, BindingNumber>,
     /// Pre-rendered binding refusals for refused places in this group.
@@ -126,14 +105,14 @@ pub(crate) struct FrozenScanState<'p, H> {
 /// Shared immutable call preparation produced by `ScanWorkers::share` and borrowed by every worker.
 pub struct FrozenScan<'p, H>(FrozenScanState<'p, H>);
 
-impl<'p, H> FrozenScan<'p, H> {
-    /// Wraps prepared shared state.
-    pub(crate) fn from_state(state: FrozenScanState<'p, H>) -> Self {
+impl<'p, H> From<FrozenScanState<'p, H>> for FrozenScan<'p, H> {
+    fn from(state: FrozenScanState<'p, H>) -> Self {
         Self(state)
     }
+}
 
-    /// Borrows the internal prepared state.
-    pub(crate) fn state(&self) -> &FrozenScanState<'p, H> {
+impl<'p, H> AsRef<FrozenScanState<'p, H>> for FrozenScan<'p, H> {
+    fn as_ref(&self) -> &FrozenScanState<'p, H> {
         &self.0
     }
 }
@@ -223,12 +202,11 @@ where
 pub(crate) struct ScanScratchCore<'s, S, L, H>
 where
     S: Tables,
-    L: Locate,
 {
     /// Shared immutable call preparation.
     pub shared: &'s FrozenScan<'s, H>,
     /// Cloned per-worker line locator.
-    pub locator: L,
+    pub locator: WorkerLocator<L>,
     /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
     pub reader_store: S,
     /// Dedicated buffers holding job-referenced host tables populated at `open`.
@@ -259,91 +237,72 @@ where
     pub open_counters: OpenCounters,
 }
 
-/// Opaque per-worker state created by `ScanWorkers::open` and released by `close`.
-pub struct ScanScratch<'s, S, L, H, W = ()>
+/// Private backing state of [`ScanScratch`].
+pub(crate) struct ScanScratchState<'s, S, L, H, W = (), I = ()>
 where
     S: Tables,
-    L: Locate,
 {
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
-    core: Option<ScanScratchCore<'s, S, L, H>>,
+    pub core: Option<ScanScratchCore<'s, S, L, H>>,
     /// Setup counters observed once after `open`.
-    open_counters: OpenCounters,
+    pub open_counters: OpenCounters,
     /// Opened per-language typed workers indexed by [`LanguageNumber`].
-    workers: Vec<Option<W>>,
+    pub workers: Vec<Option<W>>,
+    /// Measuring adapter retained to record `execute.close` on `WorkerState::close`.
+    pub instruments: I,
 }
 
-impl<S, L, H, W> fmt::Debug for ScanScratch<'_, S, L, H, W>
+/// Opaque per-worker state created by `ScanWorkers::open` and released by `close`.
+pub struct ScanScratch<'s, S, L, H, W = (), I = ()>(ScanScratchState<'s, S, L, H, W, I>)
+where
+    S: Tables;
+
+impl<'s, S, L, H, W, I> From<ScanScratchState<'s, S, L, H, W, I>> for ScanScratch<'s, S, L, H, W, I>
 where
     S: Tables,
-    L: Locate,
+{
+    fn from(state: ScanScratchState<'s, S, L, H, W, I>) -> Self {
+        Self(state)
+    }
+}
+
+impl<'s, S, L, H, W, I> From<ScanScratch<'s, S, L, H, W, I>> for ScanScratchState<'s, S, L, H, W, I>
+where
+    S: Tables,
+{
+    fn from(scratch: ScanScratch<'s, S, L, H, W, I>) -> Self {
+        scratch.0
+    }
+}
+
+impl<'s, S, L, H, W, I> AsRef<ScanScratchState<'s, S, L, H, W, I>>
+    for ScanScratch<'s, S, L, H, W, I>
+where
+    S: Tables,
+{
+    fn as_ref(&self) -> &ScanScratchState<'s, S, L, H, W, I> {
+        &self.0
+    }
+}
+
+impl<'s, S, L, H, W, I> AsMut<ScanScratchState<'s, S, L, H, W, I>>
+    for ScanScratch<'s, S, L, H, W, I>
+where
+    S: Tables,
+{
+    fn as_mut(&mut self) -> &mut ScanScratchState<'s, S, L, H, W, I> {
+        &mut self.0
+    }
+}
+
+impl<S, L, H, W, I> fmt::Debug for ScanScratch<'_, S, L, H, W, I>
+where
+    S: Tables,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanScratch))
-            .field(stringify!(open_counters), &self.open_counters)
-            .field(stringify!(workers), &self.workers.len())
+            .field(stringify!(open_counters), &self.0.open_counters)
+            .field(stringify!(workers), &self.0.workers.len())
             .finish()
-    }
-}
-
-impl<'s, S, L, H, W> ScanScratch<'s, S, L, H, W>
-where
-    S: Tables,
-    L: Locate,
-{
-    /// Constructs a new worker scratch from core state and opened language workers.
-    pub(crate) fn from_parts(
-        core: Option<ScanScratchCore<'s, S, L, H>>,
-        open_counters: OpenCounters,
-        workers: Vec<Option<W>>,
-    ) -> Self {
-        Self {
-            core,
-            open_counters,
-            workers,
-        }
-    }
-
-    /// Mutably borrows the core worker state if present.
-    pub(crate) fn core_mut(&mut self) -> Option<&mut ScanScratchCore<'s, S, L, H>> {
-        self.core.as_mut()
-    }
-
-    /// Temporarily takes ownership of the core worker state.
-    pub(crate) fn take_core(&mut self) -> Option<ScanScratchCore<'s, S, L, H>> {
-        self.core.take()
-    }
-
-    /// Restores the core worker state after a visit or pass completes.
-    pub(crate) fn restore_core(&mut self, core: Option<ScanScratchCore<'s, S, L, H>>) {
-        self.core = core;
-    }
-
-    /// Mutably borrows the opened per-language workers.
-    pub(crate) fn workers_mut(&mut self) -> &mut [Option<W>] {
-        &mut self.workers
-    }
-
-    /// Returns the worker's setup counters observed after `open`.
-    #[must_use = "Record open_counters once per worker after open."]
-    pub(crate) fn counters_snapshot(&self) -> OpenCounters {
-        self.open_counters
-    }
-
-    /// Ends the worker on its opening thread, releasing every held table back to the pool.
-    pub(crate) fn release_scratch(mut self) {
-        if let Some(mut core) = self.core.take() {
-            for group in core.groups.values_mut() {
-                group.fact_cache.release_all(&mut group.buffers);
-                ryo_operators::run::service::ended(&mut group.buffers);
-                ryo_operators::run::service::request_ended(&mut group.buffers);
-            }
-            for (_, entry) in core.host_tables {
-                if let Ok(table) = entry {
-                    ryo_operators::run::service::release(&mut core.host_buffers, table);
-                }
-            }
-        }
-        self.workers.clear();
     }
 }

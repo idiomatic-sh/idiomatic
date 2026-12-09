@@ -1,20 +1,23 @@
 //! Shared per-file fact cache, `WordSlice`, `FileInputs`, `FileResources`, and `StepRenderer`.
 
-use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
+};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use crate::screen::types::{Completeness, ParseRecovery};
 use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, FillCompleteness, SourcePath, WalkEngine};
+use ryo_language::{FactSource, FillCompleteness, SourcePath};
 use ryo_operators::{FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
-use ryo_relations::{Catalog, FileId, LanguageName, Relation, RelationName};
+use ryo_relations::{FileId, LanguageName, Relation, RelationName};
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{CellWord, Count, ReservedWords, Tables};
+use ryo_table::{CellWord, ReservedWords, Tables};
 use ryo_tree::FileTree;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 
 /// Whether a fill runs eagerly between screening passes or lazily on first use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,26 +48,7 @@ pub(crate) enum RelationCoverage {
 
 /// Owned or static slice of dictionary `CellWord` handles for static kind/field vocabularies.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WordSlice(Cow<'static, [CellWord]>);
-
-impl WordSlice {
-    /// Builds a vocabulary slice from interned dictionary `TextId`s.
-    #[must_use = "Keep the WordSlice to lend kind or field words to operators and screen."]
-    pub(crate) fn from_ids(ids: impl IntoIterator<Item = TextId>) -> Self {
-        Self(Cow::Owned(
-            ids.into_iter()
-                .map(|id| CellWord::from(u64::from(u32::from(id))))
-                .collect(),
-        ))
-    }
-
-    /// Borrows the underlying slice of vocabulary words.
-    #[inline]
-    #[must_use = "Pass the vocabulary word slice to Bind, PlanInputs, or ScreenFile."]
-    pub(crate) fn as_slice(&self) -> &[CellWord] {
-        self.0.as_ref()
-    }
-}
+pub(crate) struct WordSlice(pub Cow<'static, [CellWord]>);
 
 /// Cached outcome for one catalog relation slot within a single visited file.
 #[derive(Debug)]
@@ -93,107 +77,17 @@ where
     S: Tables,
 {
     /// One slot per catalog relation ordinal.
-    slots: Vec<OnceCell<RelationSlot<S::Table>>>,
+    pub slots: Vec<OnceCell<RelationSlot<S::Table>>>,
     /// Relations whose rows were read only in part in this file.
-    partial_relations: RefCell<Vec<Relation>>,
+    pub partial_relations: RefCell<Vec<Relation>>,
     /// Full partial-read records accumulated for this file.
-    partials: RefCell<Vec<PartialRead>>,
+    pub partials: RefCell<Vec<PartialRead>>,
     /// Relations whose lazy first-use fill suffered a hard validation or provider failure.
-    lazy_failed_relations: RefCell<Vec<Relation>>,
+    pub lazy_failed_relations: RefCell<Vec<Relation>>,
     /// Set if a lazy first-use fill failed validation or violated provider invariants.
-    lazy_state: Cell<LazyFillState>,
+    pub lazy_state: Cell<LazyFillState>,
     /// Whether this file allows lazy first-use fills (`Complete` allows lazy fills).
-    completeness: FillCompleteness,
-}
-
-impl<S> FileFactCache<S>
-where
-    S: Tables,
-{
-    /// Creates an empty cache sized to `relation_count` catalog slots.
-    #[must_use = "Keep the FileFactCache for the duration of one file visit."]
-    pub(crate) fn new(relation_count: Count, completeness: FillCompleteness) -> Self {
-        Self {
-            slots: core::iter::repeat_with(OnceCell::new)
-                .take(usize::from(relation_count))
-                .collect(),
-            partial_relations: RefCell::new(Vec::new()),
-            partials: RefCell::new(Vec::new()),
-            lazy_failed_relations: RefCell::new(Vec::new()),
-            lazy_state: Cell::new(LazyFillState::Clean),
-            completeness,
-        }
-    }
-
-    /// Borrows the slot cell for catalog ordinal `ordinal`.
-    pub(crate) fn slot(&self, ordinal: Count) -> Option<&OnceCell<RelationSlot<S::Table>>> {
-        self.slots.get(usize::from(ordinal))
-    }
-
-    /// Records a catalog partial read for this file.
-    pub(crate) fn record_partial(&self, relation: Relation, partial: PartialRead) {
-        let mut rels = self.partial_relations.borrow_mut();
-        if !rels.contains(&relation) {
-            rels.push(relation);
-        }
-        self.partials.borrow_mut().push(partial);
-    }
-
-    /// Records a hard lazy fill failure for `relation`.
-    pub(crate) fn record_lazy_failure(&self, relation: Relation) {
-        let mut failed = self.lazy_failed_relations.borrow_mut();
-        if !failed.contains(&relation) {
-            failed.push(relation);
-        }
-        self.lazy_state.set(LazyFillState::Failed);
-    }
-
-    /// Returns a snapshot of relations that suffered a hard lazy fill failure on this file.
-    #[must_use = "Scope IncompleteFill refusals to rules reading the failed lazy relations."]
-    pub(crate) fn lazy_failed_snapshot(&self) -> Vec<Relation> {
-        self.lazy_failed_relations.borrow().clone()
-    }
-
-    /// Reports whether any hard lazy fill failed on this file.
-    #[must_use = "Fail affected job slots when a lazy fill did not complete."]
-    pub(crate) fn lazy_state(&self) -> LazyFillState {
-        self.lazy_state.get()
-    }
-
-    /// Reports whether lazy first-use fills are permitted on this file.
-    #[must_use = "Check completeness before invoking FactSource::fill lazily."]
-    pub(crate) const fn fill_completeness(&self) -> FillCompleteness {
-        self.completeness
-    }
-
-    /// Returns a cloned snapshot of all recorded partial reads.
-    #[must_use = "Attach recorded partial reads to dependent rule outcomes."]
-    pub(crate) fn partials_snapshot(&self) -> Vec<PartialRead> {
-        self.partials.borrow().clone()
-    }
-
-    /// Checks whether `relation` has been recorded as partial.
-    #[must_use = "Avoid skipping or certifying on partial relations."]
-    pub(crate) fn coverage(&self, relation: Relation) -> RelationCoverage {
-        if self.partial_relations.borrow().contains(&relation) {
-            RelationCoverage::Partial
-        } else {
-            RelationCoverage::Complete
-        }
-    }
-
-    /// Releases every cached table handle back to `buffers` at file end.
-    pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
-        for cell in &mut self.slots {
-            if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
-                ryo_operators::run::service::release(buffers, table);
-            }
-        }
-        self.partial_relations.borrow_mut().clear();
-        self.partials.borrow_mut().clear();
-        self.lazy_failed_relations.borrow_mut().clear();
-        self.lazy_state.set(LazyFillState::Clean);
-    }
+    pub completeness: FillCompleteness,
 }
 
 /// Scoped interior-mutable handles to the lent language provider and file dictionary, held only
@@ -217,11 +111,10 @@ where
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFile` and `PlanInputs`.
-pub(crate) struct FileInputs<'a, 'f, S, F, Cat>
+pub(crate) struct FileInputs<'a, 'f, S, F>
 where
     S: Tables,
     F: FactSource + ?Sized,
-    Cat: Catalog,
 {
     /// Visited file identifier.
     pub file: FileId,
@@ -245,8 +138,8 @@ where
     pub text_kinds: &'a [TextCarriage],
     /// Bound programs for input classification.
     pub bound: &'a BoundPrograms,
-    /// Injected relation catalog.
-    pub catalog: &'a Cat,
+    /// Captured static relation catalog snapshot.
+    pub catalog: &'a CatalogSnapshot,
     /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
     pub reader_store: &'a S,
     /// Shared per-file catalog relation cache.
@@ -256,11 +149,11 @@ where
     /// Host tables populated at worker open, indexed by `HostedNumber`.
     pub hosted: &'a FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>,
     /// Language-declared named tables read for this file.
-    pub named_tables: &'a FxHashMap<RelationName, S::Table>,
+    pub named_tables: &'a BTreeMap<String, S::Table>,
     /// Per-schema named relation errors.
     pub named_errors: &'a FxHashMap<RelationName, FileRefusal>,
     /// Project tables populated for the active binding's layout.
-    pub project_tables: &'a FxHashMap<RelationName, S::Table>,
+    pub project_tables: &'a BTreeMap<String, S::Table>,
     /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
     pub partial_snapshot: &'a [Relation],
     /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
@@ -269,8 +162,8 @@ where
     pub lazy_buffers: Option<&'a RefCell<&'a mut FileBuffers<S>>>,
     /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
     pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
-    /// Active language walk engine for expansion and coverage queries (None for unclaimed files).
-    pub walk: Option<&'a dyn WalkEngine>,
+    /// Static per-language walk metadata (expansion inclusion and absent coverage).
+    pub walk: &'a LanguageWalkSnapshot,
 }
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and

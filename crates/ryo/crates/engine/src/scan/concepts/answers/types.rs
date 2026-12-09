@@ -3,13 +3,12 @@
 use core::fmt;
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
-use ryo_language::{SourcePath, ToolMessage};
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
-use ryo_symbols::{TextBytes, TextId};
-use ryo_table::{CellWord, Tables};
+use ryo_symbols::TextId;
+use ryo_table::{ByteSpan, RowNumber, Tables};
 use ryo_tree::{Line, LineColumn};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 /// Whether finding publication keeps every row or deduplicates per subject and key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,7 +70,7 @@ pub enum AnswerWord {
 
 /// Shared reference-counted UTF-8 spelling stored inside [`AnswerWordsInner`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct StoredText(Arc<str>);
+pub(crate) struct StoredText(pub Arc<str>);
 
 impl From<&str> for StoredText {
     #[inline]
@@ -84,14 +83,6 @@ impl core::borrow::Borrow<str> for StoredText {
     #[inline]
     fn borrow(&self) -> &str {
         self.0.as_ref()
-    }
-}
-
-impl StoredText {
-    /// Clones the text into an owned [`AnswerText`].
-    #[must_use = "Return or compare the owned AnswerText."]
-    pub(crate) fn to_answer_text(&self) -> AnswerText {
-        AnswerText::from(self.0.as_ref().to_owned())
     }
 }
 
@@ -124,121 +115,39 @@ pub(crate) struct AnswerWordsInner {
     pub path_ids: FxHashMap<StoredText, PathOrdinal>,
 }
 
-impl AnswerWordsInner {
-    /// Interns a repository path and returns its compact origin ordinal.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ToolMessage`] if the path table overflows `u32`.
-    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
-        let path_str = path.as_ref();
-        if let Some(&existing) = self.path_ids.get(path_str) {
-            return Ok(existing);
-        }
-        let raw =
-            u32::try_from(self.paths.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
-        let ordinal = PathOrdinal::from(raw);
-        let key = StoredText::from(path_str);
-        self.paths.push(key.clone());
-        let _old = self.path_ids.insert(key, ordinal);
-        Ok(ordinal)
-    }
-
-    /// Validates UTF-8 and interns a symbol spelling under its source `TextId` if not yet present.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ToolMessage`] if `bytes` is not valid UTF-8.
-    pub(crate) fn insert_symbol_bytes(
-        &mut self,
-        id: TextId,
-        bytes: TextBytes<'_>,
-    ) -> Result<(), ToolMessage> {
-        if self.symbols.contains_key(&id) {
-            return Ok(());
-        }
-        let raw: &[u8] = bytes.into();
-        let text = core::str::from_utf8(raw).map_err(|err| ToolMessage::from(err.to_string()))?;
-        let _old = self.symbols.insert(id, StoredText::from(text));
-        Ok(())
-    }
-
-    /// Borrows a previously interned symbol text by `TextId`.
-    #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
-    pub(crate) fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
-        self.symbols.get(&id)
-    }
-
-    /// Borrows a previously interned path text by [`PathOrdinal`].
-    #[must_use = "Inspect the resolved path text for row comparison or decoding."]
-    pub(crate) fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
-        match usize::try_from(u32::from(id)) {
-            Ok(idx) => self.paths.get(idx),
-            Err(_) => None,
-        }
-    }
-}
-
 /// Shared worker answer dictionary storing only texts and paths referenced by kept rows.
 #[derive(Clone, Debug, Default)]
-pub struct AnswerWords {
-    /// Lock-protected word storage shared by reference count across answers of one run.
-    inner: Arc<RwLock<AnswerWordsInner>>,
+pub struct AnswerWords(Arc<RwLock<AnswerWordsInner>>);
+
+impl From<Arc<RwLock<AnswerWordsInner>>> for AnswerWords {
+    #[inline]
+    fn from(inner: Arc<RwLock<AnswerWordsInner>>) -> Self {
+        Self(inner)
+    }
 }
 
-impl AnswerWords {
-    /// Creates an empty shared answer dictionary for one run.
-    #[must_use = "Pass AnswerWords to AnswerTable::publish and attach it to RuleAnswer::Rows."]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Acquires a read guard held across a full decoding loop rather than per cell.
-    #[must_use = "Decode answer cells through the returned read guard."]
-    pub fn read(&self) -> AnswerWordsRead<'_> {
-        let guard = self.inner.read().unwrap_or_else(PoisonError::into_inner);
-        AnswerWordsRead { guard }
-    }
-
-    /// Executes a write closure under the exclusive dictionary lock.
-    pub(crate) fn with_write<R>(&self, action: impl FnOnce(&mut AnswerWordsInner) -> R) -> R {
-        let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
-        action(&mut guard)
+impl AsRef<Arc<RwLock<AnswerWordsInner>>> for AnswerWords {
+    #[inline]
+    fn as_ref(&self) -> &Arc<RwLock<AnswerWordsInner>> {
+        &self.0
     }
 }
 
 /// Read-locked view over [`AnswerWords`].
 #[derive(Debug)]
-pub struct AnswerWordsRead<'w> {
-    /// Active read guard into the shared dictionary.
-    guard: RwLockReadGuard<'w, AnswerWordsInner>,
+pub struct AnswerWordsRead<'w>(RwLockReadGuard<'w, AnswerWordsInner>);
+
+impl<'w> From<RwLockReadGuard<'w, AnswerWordsInner>> for AnswerWordsRead<'w> {
+    #[inline]
+    fn from(guard: RwLockReadGuard<'w, AnswerWordsInner>) -> Self {
+        Self(guard)
+    }
 }
 
-impl AnswerWordsRead<'_> {
-    /// Decodes a `Symbol` cell word to its UTF-8 text.
-    #[must_use = "Inspect the decoded AnswerWord when formatting findings."]
-    pub fn text(&self, cell: CellWord) -> AnswerWord {
-        let raw = u64::from(cell);
-        match u32::try_from(raw) {
-            Ok(id) => match self.guard.symbol_text(TextId::from(id)) {
-                Some(text) => AnswerWord::Known(text.to_answer_text()),
-                None => AnswerWord::Unknown,
-            },
-            Err(_) => AnswerWord::Unknown,
-        }
-    }
-
-    /// Decodes a `File` cell word to its repository-relative path.
-    #[must_use = "Inspect the decoded AnswerWord when formatting finding paths."]
-    pub fn path(&self, cell: CellWord) -> AnswerWord {
-        let raw = u64::from(cell);
-        match u32::try_from(raw) {
-            Ok(id) => match self.guard.path_text(PathOrdinal::from(id)) {
-                Some(path) => AnswerWord::Known(path.to_answer_text()),
-                None => AnswerWord::Unknown,
-            },
-            Err(_) => AnswerWord::Unknown,
-        }
+impl AsRef<AnswerWordsInner> for AnswerWordsRead<'_> {
+    #[inline]
+    fn as_ref(&self) -> &AnswerWordsInner {
+        &self.0
     }
 }
 
@@ -290,4 +199,47 @@ where
 {
     /// Ties publication to the table backend without holding a store.
     backend: PhantomData<fn() -> S>,
+}
+
+/// Packed 64-bit typed cell value staged prior to writing into `S::Answers`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TypedWord(u64);
+
+impl From<u64> for TypedWord {
+    #[inline]
+    fn from(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+impl From<TypedWord> for u64 {
+    #[inline]
+    fn from(value: TypedWord) -> Self {
+        value.0
+    }
+}
+
+/// Typed candidate row retained in compact word form prior to final store emission.
+pub(crate) struct TypedCandidate {
+    /// Original row ordinal in the source table for location lookup.
+    pub row: RowNumber,
+    /// Typed words in schema column order.
+    pub words: Box<[TypedWord]>,
+}
+
+/// Whether one candidate row passes the admitted-file filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowAdmission {
+    /// Row passes admission and is typed.
+    Admitted,
+    /// Row is excluded by the admitted-file filter.
+    Skipped,
+}
+
+/// Batch of typed candidates and their corresponding byte spans for certified location emission.
+pub(crate) struct LocatedBatch {
+    /// Retained candidates after deduplication.
+    pub candidates: Vec<TypedCandidate>,
+    /// Original byte spans indexed by candidate row ordinal.
+    pub spans: Vec<ByteSpan>,
 }

@@ -30,14 +30,16 @@ pub trait ProjectTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
+    // ignore: idiomatic.arch/no-lint-suppressions - engine/api.txt:271 mandates the 9-argument ProjectTables::file_tables signature
     #[expect(
         clippy::too_many_arguments,
-        reason = "ProjectTables::file_tables contract requires these eight file-visit arguments."
+        reason = "ProjectTables::file_tables contract in engine/api.txt requires these eight file-visit arguments."
     )]
     fn file_tables<W>(
         &self,
         file: FileId,
         path: SourcePath<'_>,
+        // ignore: idiomatic.arch/no-dyn-trait - ProjectTables::file_tables observe parameter mandated by engine/api.txt:271
         observe: &dyn FileProject,
         notes: &Bytes,
         language: FileLanguage,

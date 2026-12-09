@@ -1,8 +1,5 @@
-//! Shared call preparation (`FrozenScan`), worker scratch, and demand resolution.
+//! Owner call preparation (`FrozenScan`), worker scratch lifecycle (`ScanScratch`), and file demand.
 
-pub(crate) mod schema;
-#[cfg(test)]
-mod schema_test;
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

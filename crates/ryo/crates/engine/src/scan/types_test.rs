@@ -8,10 +8,11 @@ use super::concepts::outcomes::types::{
 use super::errors::PartialCause;
 use super::types::{
     BindingLayout, ExecutablePermission, FileBytes, FileLanguage, FileRead, HostSource,
-    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, Selection, SelectionNumber,
-    SyntaxGate,
+    InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanOutcome, ScanPoint,
+    Selection, SelectionNumber, SyntaxGate,
 };
 use crate::scan::service_test::fake_store::FakeStore;
+use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
 use ryo_relations::{Missing, RelationName};
 use ryo_table::Count;
@@ -88,4 +89,74 @@ fn file_answers_clear_and_defaults_work() {
         executable: ExecutablePermission::Executable,
     };
     assert!(matches!(read, FileRead::Available { .. }));
+}
+
+#[test]
+fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
+    let points = [
+        (ScanPoint::Open, &b"execute.open"[..]),
+        (ScanPoint::OpenHostTables, b"execute.open.host_tables"),
+        (ScanPoint::OpenSeeded, b"execute.open.seeded"),
+        (ScanPoint::OpenTree, b"execute.open.tree"),
+        (ScanPoint::Share, b"execute.share"),
+        (ScanPoint::Scan, b"execute.scan"),
+        (ScanPoint::ScanBind, b"execute.scan.bind"),
+        (ScanPoint::ScanDemand, b"execute.scan.demand"),
+        (ScanPoint::ScanReadParse, b"execute.scan.read_parse"),
+        (ScanPoint::ScanContents, b"execute.scan.contents"),
+        (ScanPoint::ScanFill, b"execute.scan.fill"),
+        (ScanPoint::ScanChecks, b"execute.scan.checks"),
+        (ScanPoint::ScanPublish, b"execute.scan.publish"),
+        (ScanPoint::ScanNamed, b"execute.scan.named"),
+        (ScanPoint::ScanEvaluation, b"execute.scan.evaluation"),
+        (ScanPoint::ScanProjectTables, b"execute.scan.project_tables"),
+        (ScanPoint::ScanClear, b"execute.scan.clear"),
+        (ScanPoint::ScanNextFile, b"execute.scan.next_file"),
+        (ScanPoint::RuleFrame, b"execute.rule.frame"),
+        (ScanPoint::RuleCoverage, b"execute.rule.coverage"),
+        (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),
+        (ScanPoint::RuleCarry, b"execute.rule.carry"),
+        (ScanPoint::CarryGather, b"execute.carry.gather"),
+        (
+            ScanPoint::RuleReachablePartials,
+            b"execute.rule.reachable_partials",
+        ),
+        (ScanPoint::RuleCoveredEmpty, b"execute.rule.covered_empty"),
+        (ScanPoint::RuleLocate, b"execute.rule.locate"),
+        (ScanPoint::Close, b"execute.close"),
+    ];
+    for (variant, expected) in points {
+        let name: PointName = variant.into();
+        assert_eq!(<&'static str>::from(name).as_bytes(), expected);
+    }
+
+    assert_eq!(
+        <&'static str>::from(CountName::from(ScanCount::RowsIn)).as_bytes(),
+        b"rows_in"
+    );
+    assert_eq!(
+        <&'static str>::from(CountName::from(ScanCount::RowsOut)).as_bytes(),
+        b"rows_out"
+    );
+
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Skipped)).as_bytes(),
+        b"skipped"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Certified)).as_bytes(),
+        b"certified"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Productive)).as_bytes(),
+        b"productive"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Empty)).as_bytes(),
+        b"empty"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Refused)).as_bytes(),
+        b"refused"
+    );
 }

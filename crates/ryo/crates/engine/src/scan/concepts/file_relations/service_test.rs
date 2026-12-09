@@ -1,11 +1,15 @@
-//! Unit tests for `file_relations`: engine classification, extent checks, host tables, and named reads.
+//! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
+//! host tables, line counting, and named reads.
 
 use super::interface::HostTables;
-use super::schema::{check_column_extent, classify_engine_relation, count_lines};
 use super::service::{
-    NamedReadContext, fill_engine_relation, fill_job_host_tables, read_named_tables,
+    NamedReadBuffers, check_column_extent, count_lines, fill_engine_relation, fill_job_host_tables,
+    read_named_tables,
 };
-use super::types::{EngineRelationKind, ExtentBounds, WordTranslationCache};
+use super::types::{
+    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadContext,
+    WordTranslationCache,
+};
 use crate::scan::errors::{FileRefusal, ProviderFault};
 use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
@@ -16,9 +20,7 @@ use ryo_language::{
     RenderRequest, SourcePath, Symbols, SyntaxCompleteness, WalkError, WalkRequest,
 };
 use ryo_operators::HostedNumber;
-use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FileId, LanguageName, Relation, RelationName,
-};
+use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
@@ -122,10 +124,41 @@ impl FactSource for MockFacts {
 }
 
 #[test]
+fn line_counting_handles_empty_trailing_newline_and_final_line() {
+    assert_eq!(count_lines(FileBytes::from(&b""[..])), Count::from(0_usize));
+    assert_eq!(
+        count_lines(FileBytes::from(&b"a\n"[..])),
+        Count::from(1_usize)
+    );
+    assert_eq!(
+        count_lines(FileBytes::from(&b"a\nb"[..])),
+        Count::from(2_usize)
+    );
+}
+
+#[test]
+fn catalog_snapshot_discovers_all_four_engine_relations_and_shapes() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let mut kinds = Vec::new();
+    for &rel in CatalogService.all() {
+        if let Some(kind) = snapshot.engine_kind(rel) {
+            let shape = snapshot.shape(rel).expect("captured shape");
+            assert_ne!(ryo_table::table::service::columns(shape), []);
+            kinds.push(kind);
+        }
+    }
+    assert!(kinds.contains(&EngineRelationKind::File));
+    assert!(kinds.contains(&EngineRelationKind::Executable));
+    assert!(kinds.contains(&EngineRelationKind::LineCount));
+    assert!(kinds.contains(&EngineRelationKind::ReadFailure));
+}
+
+#[test]
 fn engine_relations_classify_and_fill_without_naming_variants() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
     let mut found = Vec::new();
     for &rel in CatalogService.all() {
-        if let Some(kind) = classify_engine_relation(&CatalogService, &DescriptionService, rel) {
+        if let Some(kind) = snapshot.engine_kind(rel) {
             found.push((rel, kind));
         }
     }
@@ -148,12 +181,14 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
 
     for (rel, kind) in found {
         let missing_res = fill_engine_relation(
-            &CatalogService,
-            kind,
-            rel,
-            FileId::from(3_u32),
-            FileRead::Missing(&missing_err),
-            Err(&missing_err),
+            &snapshot,
+            EngineFillRequest {
+                kind,
+                relation: rel,
+                file_id: FileId::from(3_u32),
+                read: FileRead::Missing(&missing_err),
+                executable: Err(&missing_err),
+            },
             &mut buffers,
             &mut dict,
         );
@@ -171,15 +206,17 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             }
         }
         let present_res = fill_engine_relation(
-            &CatalogService,
-            kind,
-            rel,
-            FileId::from(3_u32),
-            FileRead::Available {
-                bytes: FileBytes::from(&b"one\ntwo"[..]),
-                executable: ExecutablePermission::Executable,
+            &snapshot,
+            EngineFillRequest {
+                kind,
+                relation: rel,
+                file_id: FileId::from(3_u32),
+                read: FileRead::Available {
+                    bytes: FileBytes::from(&b"one\ntwo"[..]),
+                    executable: ExecutablePermission::Executable,
+                },
+                executable: Ok(ExecutablePermission::Executable),
             },
-            Ok(ExecutablePermission::Executable),
             &mut buffers,
             &mut dict,
         );
@@ -348,16 +385,15 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         },
     };
     let mut mismatch = MockFacts { wrong_count: true };
-    let bad_len = read_named_tables(
-        &mut mismatch,
-        &ctx,
-        &mut named_dict,
-        &mut symbols,
-        &mut dict,
-        &reserved,
-        &mut cache,
-        &mut buffers,
-    );
+    let mut state = NamedReadBuffers {
+        named_words: &mut named_dict,
+        symbols: &mut symbols,
+        run_words: &mut dict,
+        reserved: &reserved,
+        named_cache: &mut cache,
+        buffers: &mut buffers,
+    };
+    let bad_len = read_named_tables(&mut mismatch, &ctx, &mut state);
     assert!(
         bad_len
             .errors
@@ -365,16 +401,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     );
 
     let mut wrong_file = MockFacts { wrong_count: false };
-    let faulted = read_named_tables(
-        &mut wrong_file,
-        &ctx,
-        &mut named_dict,
-        &mut symbols,
-        &mut dict,
-        &reserved,
-        &mut cache,
-        &mut buffers,
-    );
+    let faulted = read_named_tables(&mut wrong_file, &ctx, &mut state);
     assert!(matches!(
         faulted
             .errors

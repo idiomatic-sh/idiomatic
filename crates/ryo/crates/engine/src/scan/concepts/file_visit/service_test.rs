@@ -1,21 +1,22 @@
-//! Unit tests for `prepare_frozen_scan`, `open_worker_core`, and `resolve_file_demand`.
+//! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
 
-use super::schema::resolve_file_demand;
-use super::service::{open_worker_core, prepare_frozen_scan};
-use super::types::{GroupKey, ScanScratch};
+use super::service::{FileVisitService, compute_file_demand, resolve_file_demand};
+use super::types::{FrozenScan, FrozenScanState, GroupKey, ScanScratch};
 use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
-use crate::scan::service_test::fake_store::FakeStores;
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, JobRules, RequestPlace, ScanBinding,
     ScanInputs, ScanLoad, ScanTarget, Selection, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
-use instrumentation::Off;
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use rustc_hash::FxHashSet;
 use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
@@ -24,6 +25,7 @@ use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
 use ryo_table::{CellWord, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 struct NoopHost;
 impl HostTables for NoopHost {
@@ -106,8 +108,70 @@ impl Screen for EmptyScreen {
     }
 }
 
+#[derive(Clone, Default)]
+struct RecordingInstruments {
+    entered: Arc<Mutex<Vec<String>>>,
+    left: Arc<Mutex<Vec<String>>>,
+}
+
+impl Instruments for RecordingInstruments {
+    type Start = String;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let name = <&'static str>::from(point).to_owned();
+        if let Ok(mut guard) = self.entered.lock() {
+            guard.push(name.clone());
+        }
+        name
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if let Ok(mut guard) = self.left.lock() {
+            guard.push(start);
+        }
+    }
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
 #[test]
-fn prepare_open_and_common_vs_individual_demand_memoization() {
+fn compute_file_demand_records_out_of_range_binding_as_unbound() {
+    type TestStore = FakeStore;
+    let frozen = FrozenScan::<()>::from_state(FrozenScanState {
+        bindings: &[],
+        languages: &[],
+        paths: &[],
+        hosted: &[],
+        catalog: CatalogSnapshot::capture(&CatalogService),
+        groups: BTreeMap::new(),
+        cut_bindings: FxHashSet::default(),
+        open_counters: OpenCounters::default(),
+    });
+    let enabled = [EnabledRule {
+        binding: BindingPlace(Count::from(4_usize)),
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::OnePerKey,
+        request: RequestPlace::from(0_u32),
+    }];
+    let demand = compute_file_demand::<TestStore, ()>(
+        &frozen,
+        &BTreeMap::new(),
+        FileLanguage::Unclaimed,
+        EnabledRules {
+            selection: Selection::Individual,
+            rules: &enabled,
+        },
+    );
+    assert_eq!(demand.has_plan, Presence::Absent);
+    assert_eq!(demand.initial_refusals.len(), 1_usize);
+    assert!(matches!(
+        demand.initial_refusals[0].refusal,
+        FileRefusal::Unbound(_)
+    ));
+}
+
+#[test]
+fn prepare_open_common_vs_individual_demand_and_close_point() {
     let mut seed_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = seed_dict.reserve(TextBytes::from(&b""[..]));
     let programs = ryo_programs::programs(
@@ -144,17 +208,21 @@ fn prepare_open_and_common_vs_individual_demand_memoization() {
         hosted: &hosts,
     };
 
-    let frozen = prepare_frozen_scan(inputs, &RefusingBind, &EmptyScreen, &CatalogService, &Off);
-    let stores = FakeStores::default();
-    let locate = LocateService::new(Off);
-    let mut core = open_worker_core(
+    let recorder = RecordingInstruments::default();
+    let visit = FileVisitService::new(
+        FakeStores::default(),
+        RefusingBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        recorder.clone(),
+    );
+    let frozen = visit.share(inputs);
+    let mut core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
         JobRules(&target_places),
-        &stores,
-        &locate,
-        &TermsService,
-        &Off,
     );
 
     let enabled = [EnabledRule {
@@ -185,13 +253,29 @@ fn prepare_open_and_common_vs_individual_demand_memoization() {
     assert_eq!(core.common_demands.len(), 1_usize);
 
     let counters = core.open_counters;
-    let scratch: ScanScratch<'_, _, _, _, ()> =
-        ScanScratch::from_parts(Some(core), counters, Vec::new());
+    let scratch: ScanScratch<'_, _, _, _, (), RecordingInstruments> =
+        ScanScratch::from_parts(Some(core), counters, Vec::new(), recorder.clone());
     assert_eq!(
         scratch.open_counters().requirement_bindings,
         Count::from(0_usize)
     );
     scratch.close();
+
+    let entered = recorder.entered.lock().expect("entered lock");
+    let left = recorder.left.lock().expect("left lock");
+    assert_eq!(
+        entered
+            .iter()
+            .filter(|point| point.as_str() == "execute.close")
+            .count(),
+        1_usize
+    );
+    assert_eq!(
+        left.iter()
+            .filter(|point| point.as_str() == "execute.close")
+            .count(),
+        1_usize
+    );
 }
 
 #[expect(
@@ -269,17 +353,20 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         hosted: &hosts,
     };
 
-    let frozen = prepare_frozen_scan(inputs, &RefusingBind, &EmptyScreen, &CatalogService, &Off);
-    let stores = FakeStores::default();
-    let locate = LocateService::new(Off);
-    let core = open_worker_core(
+    let visit = FileVisitService::new(
+        FakeStores::default(),
+        RefusingBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    );
+    let frozen = visit.share(inputs);
+    let core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
-        &stores,
-        &locate,
-        &TermsService,
-        &Off,
     );
 
     let key_a = GroupKey {
@@ -315,7 +402,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     );
 
     let counters = core.open_counters;
-    let scratch: ScanScratch<'_, _, _, _, ()> =
-        ScanScratch::from_parts(Some(core), counters, Vec::new());
+    let scratch: ScanScratch<'_, _, _, _, (), Off> =
+        ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
     scratch.close();
 }

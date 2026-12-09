@@ -42,6 +42,7 @@ fn worker_file_parts_round_trip_and_debug() {
         None,
         OpenCounters::default(),
         Vec::new(),
+        (),
     );
     let mut findings = FileAnswers::<TestStore>::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());

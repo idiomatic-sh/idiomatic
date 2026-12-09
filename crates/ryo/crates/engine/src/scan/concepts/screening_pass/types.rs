@@ -1,9 +1,20 @@
-//! Public `ScreenedFile`, `ScreenedRule`, and `FileLend` types for the per-file screening pass.
+//! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
 
+use crate::scan::concepts::file_inputs::types::LentProvider;
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::screen::types::Verdict;
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::FileBytes;
+use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
-use ryo_language::{FactSource, NumberedFile, Symbols};
+use rustc_hash::FxHashMap;
+use ryo_language::{FactSource, FillCompleteness, NumberedFile, SourcePath, Symbols};
+use ryo_operators::{FileBuffers, HostedNumber};
+use ryo_relations::FileId;
+use ryo_symbols::TextId;
+use ryo_table::{CellWord, Tables};
+use std::cell::RefCell;
 
 /// Screening verdict assigned to one enabled binding of a visited file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,22 +27,17 @@ pub struct ScreenedRule {
 
 /// Ordered screening verdicts produced for every enabled binding of one file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ScreenedFile {
-    /// Verdicts in enabled-binding order.
-    rules: Vec<ScreenedRule>,
+pub struct ScreenedFile(Vec<ScreenedRule>);
+
+impl From<Vec<ScreenedRule>> for ScreenedFile {
+    fn from(rules: Vec<ScreenedRule>) -> Self {
+        Self(rules)
+    }
 }
 
-impl ScreenedFile {
-    /// Wraps the ordered verdicts returned by a [`super::interface::ScreeningPass`].
-    #[must_use = "Return ScreenedFile from ScreeningPass::pass."]
-    pub fn new(rules: Vec<ScreenedRule>) -> Self {
-        Self { rules }
-    }
-
-    /// Borrows the ordered per-binding verdicts for the scan driver.
-    #[must_use = "Inspect screened verdicts to skip, certify, or evaluate each binding."]
-    pub(crate) fn rules(&self) -> &[ScreenedRule] {
-        &self.rules
+impl AsRef<[ScreenedRule]> for ScreenedFile {
+    fn as_ref(&self) -> &[ScreenedRule] {
+        &self.0
     }
 }
 
@@ -64,4 +70,65 @@ where
             Self::NotLent => f.write_str(stringify!(NotLent)),
         }
     }
+}
+
+/// Whether the active language uses static fixed field words or per-file field words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldVocabulary {
+    /// Field codes are fixed across every file of the language.
+    Fixed,
+    /// Field codes vary per file and must be interned per visit.
+    PerFile,
+}
+
+/// Extracted parse recovery, projection completeness, and fill completeness of a [`FileLend`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LendState {
+    /// Syntax parse recovery classification.
+    pub parse: ParseRecovery,
+    /// Projection completeness flags for contents screening.
+    pub completeness: Completeness,
+    /// Whether every fill of this file is guaranteed complete.
+    pub fills_complete: FillCompleteness,
+}
+
+/// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.
+pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
+where
+    S: Tables,
+    F: FactSource + ?Sized,
+{
+    /// Lent language provider for first-use catalog fills.
+    pub provider: LentProvider<'a, 'f, F>,
+    /// Mutable group buffers handle for first-use catalog fills.
+    pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
+}
+
+/// Static per-group projection inputs shared between `contents` and `checks` passes.
+pub(crate) struct GroupViewInputs<'a, S>
+where
+    S: Tables,
+{
+    /// Visited file ID.
+    pub file_id: FileId,
+    /// Visited repository path.
+    pub path: SourcePath<'a>,
+    /// File source bytes.
+    pub source: FileBytes<'a>,
+    /// Extracted lend completeness state.
+    pub lend_state: LendState,
+    /// Optional projected per-position words.
+    pub position_words: Option<&'a [TextId]>,
+    /// Prepared group.
+    pub group: &'a PreparedGroup,
+    /// Captured static catalog snapshot.
+    pub catalog: &'a CatalogSnapshot,
+    /// Active field words slice.
+    pub field_words: &'a [CellWord],
+    /// Whether field words are fixed or per-file.
+    pub vocab: FieldVocabulary,
+    /// Lightweight store handle.
+    pub reader_store: &'a S,
+    /// Host tables by number.
+    pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
 }

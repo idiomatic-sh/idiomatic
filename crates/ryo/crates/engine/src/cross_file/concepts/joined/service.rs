@@ -470,8 +470,18 @@ where
     where
         S: Tables,
     {
-        let shape =
-            crate::scan::concepts::file_relations::schema::catalog_shape(&*self.catalog, relation);
+        let shape = {
+            let columns = self
+                .catalog
+                .columns(relation)
+                .iter()
+                .map(|&col| ShapeColumn {
+                    name: ColumnName::from(<&str>::from(self.catalog.column_name(col)).to_owned()),
+                    kind: self.catalog.kind(col),
+                })
+                .collect::<Vec<_>>();
+            Shape::from(columns)
+        };
         let prepared = ryo_operators::run::service::prepare(buffers, &shape);
         let row_count = usize::from(packed.rows());
         let width = usize::from(packed.width());

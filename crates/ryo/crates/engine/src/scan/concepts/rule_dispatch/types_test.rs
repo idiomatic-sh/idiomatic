@@ -15,6 +15,7 @@ use ryo_language::{
 use ryo_relations::{FileId, LanguageName};
 use ryo_table::Count;
 use ryo_tree::Presence;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 type TestStore = FakeStore;
@@ -59,18 +60,17 @@ fn rule_loop_context_and_queued_frontier_construct() {
     let lang = LanguageName::from(String::new());
     let empty_refusals = FxHashMap::default();
     let populated = PopulatedLayouts {
-        tables: FxHashMap::default(),
+        tables: BTreeMap::new(),
         partials: FxHashMap::default(),
         visit_projects: Count::from(0_usize),
     };
-    let group_named = FxHashMap::default();
-    let empty_map = FxHashMap::default();
+    let group_named = BTreeMap::new();
+    let empty_map = BTreeMap::new();
     let empty_err_map = FxHashMap::default();
     let ctx = RuleLoopContext::<TestStore, ()> {
         file: &file,
         source_bytes: FileBytes::from(&b""[..]),
         syntax_rejected: Presence::Absent,
-        walk_engine: None,
         language_name: &lang,
         initial_refusals: &empty_refusals,
         verdicts: &[],

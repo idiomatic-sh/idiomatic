@@ -21,7 +21,6 @@ use crate::cross_file::types::{
     CrossFileCount, CrossFilePoint, PartialPlace, ProjectAuthority, ProjectInputs, ProjectRoot,
     RequestFile,
 };
-use crate::scan::concepts::file_relations::schema::catalog_shape;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -36,8 +35,8 @@ use ryo_relations::{
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, PackedColumn, RowCount, RowNumber, StoredRead,
-    TableError, TableFill, TableWrite as _, Tables,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackedColumn, RowCount, RowNumber, Shape,
+    ShapeColumn, StoredRead, TableError, TableFill, TableWrite as _, Tables,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -477,6 +476,20 @@ where
         Self { catalog }
     }
 
+    /// Builds the table [`Shape`] of a catalog relation from the injected catalog.
+    fn catalog_shape(&self, relation: Relation) -> Shape {
+        let columns = self
+            .catalog
+            .columns(relation)
+            .iter()
+            .map(|&col| ShapeColumn {
+                name: ColumnName::from(<&str>::from(self.catalog.column_name(col)).to_owned()),
+                kind: self.catalog.kind(col),
+            })
+            .collect::<Vec<_>>();
+        Shape::from(columns)
+    }
+
     /// Opens an empty writer for `relation` in `store` using the injected catalog metadata.
     pub(crate) fn open_relation_writer<S>(
         &self,
@@ -486,7 +499,7 @@ where
     where
         S: Tables,
     {
-        let shape = catalog_shape(&*self.catalog, relation);
+        let shape = self.catalog_shape(relation);
         let prepared = store.prepare(&shape);
         let writer = store.write(&prepared, RowCount::from(0_usize));
         RelationWriter {

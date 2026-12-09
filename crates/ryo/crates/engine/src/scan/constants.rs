@@ -1,113 +1,125 @@
-//! Measuring points, count/outcome labels, and diagnostic text constants for per-file scanning.
+//! Wire-name byte-slice constants for per-file scanning measuring points, counts, outcomes,
+//! engine filesystem relation spellings, and diagnostic text constants.
 
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+/// Wire name for worker opening.
+pub(crate) const POINT_EXECUTE_OPEN: &[u8] = b"execute.open";
 
-/// Measuring point for worker opening.
-pub(crate) const EXECUTE_OPEN: PointName = point_literal(b"execute.open");
+/// Wire name for host table population during worker open.
+pub(crate) const POINT_EXECUTE_OPEN_HOST_TABLES: &[u8] = b"execute.open.host_tables";
 
-/// Measuring point for host table population during worker open.
-pub(crate) const EXECUTE_OPEN_HOST_TABLES: PointName = point_literal(b"execute.open.host_tables");
+/// Wire name for seeding worker dictionaries during open.
+pub(crate) const POINT_EXECUTE_OPEN_SEEDED: &[u8] = b"execute.open.seeded";
 
-/// Measuring point for seeding worker dictionaries during open.
-pub(crate) const EXECUTE_OPEN_SEEDED: PointName = point_literal(b"execute.open.seeded");
+/// Wire name for tree scratch initialization during open.
+pub(crate) const POINT_EXECUTE_OPEN_TREE: &[u8] = b"execute.open.tree";
 
-/// Measuring point for tree scratch initialization during open.
-pub(crate) const EXECUTE_OPEN_TREE: PointName = point_literal(b"execute.open.tree");
+/// Wire name for owner-side shared call preparation.
+pub(crate) const POINT_EXECUTE_SHARE: &[u8] = b"execute.share";
 
-/// Measuring point for owner-side shared call preparation.
-pub(crate) const EXECUTE_SHARE: PointName = point_literal(b"execute.share");
+/// Wire name for scanning one file.
+pub(crate) const POINT_EXECUTE_SCAN: &[u8] = b"execute.scan";
 
-/// Measuring point for scanning one file.
-pub(crate) const EXECUTE_SCAN: PointName = point_literal(b"execute.scan");
+/// Wire name for binding programs and screens per compatible load and target.
+pub(crate) const POINT_EXECUTE_SCAN_BIND: &[u8] = b"execute.scan.bind";
 
-/// Measuring point for binding programs and screens per compatible load and target.
-pub(crate) const EXECUTE_SCAN_BIND: PointName = point_literal(b"execute.scan.bind");
+/// Wire name for computing per-file selection demand.
+pub(crate) const POINT_EXECUTE_SCAN_DEMAND: &[u8] = b"execute.scan.demand";
 
-/// Measuring point for computing per-file selection demand.
-pub(crate) const EXECUTE_SCAN_DEMAND: PointName = point_literal(b"execute.scan.demand");
+/// Wire name for lending and reading the file walk.
+pub(crate) const POINT_EXECUTE_SCAN_READ_PARSE: &[u8] = b"execute.scan.read_parse";
 
-/// Measuring point for lending and reading the file walk.
-pub(crate) const EXECUTE_SCAN_READ_PARSE: PointName = point_literal(b"execute.scan.read_parse");
+/// Wire name for the pre-fill contents screening pass.
+pub(crate) const POINT_EXECUTE_SCAN_CONTENTS: &[u8] = b"execute.scan.contents";
 
-/// Measuring point for the pre-fill contents screening pass.
-pub(crate) const EXECUTE_SCAN_CONTENTS: PointName = point_literal(b"execute.scan.contents");
+/// Wire name for up-front fact filling between screening passes.
+pub(crate) const POINT_EXECUTE_SCAN_FILL: &[u8] = b"execute.scan.fill";
 
-/// Measuring point for up-front fact filling between screening passes.
-pub(crate) const EXECUTE_SCAN_FILL: PointName = point_literal(b"execute.scan.fill");
+/// Wire name for the post-fill witness checks screening pass.
+pub(crate) const POINT_EXECUTE_SCAN_CHECKS: &[u8] = b"execute.scan.checks";
 
-/// Measuring point for the post-fill witness checks screening pass.
-pub(crate) const EXECUTE_SCAN_CHECKS: PointName = point_literal(b"execute.scan.checks");
+/// Wire name for certified exact-candidate answer publication.
+pub(crate) const POINT_EXECUTE_SCAN_PUBLISH: &[u8] = b"execute.scan.publish";
 
-/// Measuring point for certified exact-candidate answer publication.
-pub(crate) const EXECUTE_SCAN_PUBLISH: PointName = point_literal(b"execute.scan.publish");
+/// Wire name for reading language-declared named relations.
+pub(crate) const POINT_EXECUTE_SCAN_NAMED: &[u8] = b"execute.scan.named";
 
-/// Measuring point for reading language-declared named relations.
-pub(crate) const EXECUTE_SCAN_NAMED: PointName = point_literal(b"execute.scan.named");
+/// Wire name for the outer per-file rule evaluation window.
+pub(crate) const POINT_EXECUTE_SCAN_EVALUATION: &[u8] = b"execute.scan.evaluation";
 
-/// Measuring point for the outer per-file rule evaluation window.
-pub(crate) const EXECUTE_SCAN_EVALUATION: PointName = point_literal(b"execute.scan.evaluation");
+/// Wire name for populating selected project layouts during the visit.
+pub(crate) const POINT_EXECUTE_SCAN_PROJECT_TABLES: &[u8] = b"execute.scan.project_tables";
 
-/// Measuring point for populating selected project layouts during the visit.
-pub(crate) const EXECUTE_SCAN_PROJECT_TABLES: PointName =
-    point_literal(b"execute.scan.project_tables");
+/// Wire name for clearing per-file symbol buffers at file boundary.
+pub(crate) const POINT_EXECUTE_SCAN_CLEAR: &[u8] = b"execute.scan.clear";
 
-/// Measuring point for clearing per-file symbol buffers at file boundary.
-pub(crate) const EXECUTE_SCAN_CLEAR: PointName = point_literal(b"execute.scan.clear");
+/// Wire name for resetting the line locator between files.
+pub(crate) const POINT_EXECUTE_SCAN_NEXT_FILE: &[u8] = b"execute.scan.next_file";
 
-/// Measuring point for resetting the line locator between files.
-pub(crate) const EXECUTE_SCAN_NEXT_FILE: PointName = point_literal(b"execute.scan.next_file");
+/// Wire name for preparing a rule's evaluation frame.
+pub(crate) const POINT_EXECUTE_RULE_FRAME: &[u8] = b"execute.rule.frame";
 
-/// Measuring point for preparing a rule's evaluation frame.
-pub(crate) const EXECUTE_RULE_FRAME: PointName = point_literal(b"execute.rule.frame");
+/// Wire name for collecting a rule's partial coverage.
+pub(crate) const POINT_EXECUTE_RULE_COVERAGE: &[u8] = b"execute.rule.coverage";
 
-/// Measuring point for collecting a rule's partial coverage.
-pub(crate) const EXECUTE_RULE_COVERAGE: PointName = point_literal(b"execute.rule.coverage");
+/// Wire name for evaluating one rule on one file.
+pub(crate) const POINT_EXECUTE_RULE_EVALUATE: &[u8] = b"execute.rule.evaluate";
 
-/// Measuring point for evaluating one rule on one file.
-pub(crate) const EXECUTE_RULE_EVALUATE: PointName = point_literal(b"execute.rule.evaluate");
+/// Wire name for carrying one cut rule's crossing blocks.
+pub(crate) const POINT_EXECUTE_RULE_CARRY: &[u8] = b"execute.rule.carry";
 
-/// Measuring point for carrying one cut rule's crossing blocks.
-pub(crate) const EXECUTE_RULE_CARRY: PointName = point_literal(b"execute.rule.carry");
+/// Wire name for gathering one crossing step's rows.
+pub(crate) const POINT_EXECUTE_CARRY_GATHER: &[u8] = b"execute.carry.gather";
 
-/// Measuring point for gathering one crossing step's rows.
-pub(crate) const EXECUTE_CARRY_GATHER: PointName = point_literal(b"execute.carry.gather");
+/// Wire name for filtering reachable partial reads on a cut rule.
+pub(crate) const POINT_EXECUTE_RULE_REACHABLE_PARTIALS: &[u8] = b"execute.rule.reachable_partials";
 
-/// Measuring point for filtering reachable partial reads on a cut rule.
-pub(crate) const EXECUTE_RULE_REACHABLE_PARTIALS: PointName =
-    point_literal(b"execute.rule.reachable_partials");
+/// Wire name for checking whether an empty rule is covered by complete empty inputs.
+pub(crate) const POINT_EXECUTE_RULE_COVERED_EMPTY: &[u8] = b"execute.rule.covered_empty";
 
-/// Measuring point for checking whether an empty rule is covered by complete empty inputs.
-pub(crate) const EXECUTE_RULE_COVERED_EMPTY: PointName =
-    point_literal(b"execute.rule.covered_empty");
+/// Wire name for locating published finding rows on lines and columns.
+pub(crate) const POINT_EXECUTE_RULE_LOCATE: &[u8] = b"execute.rule.locate";
 
-/// Measuring point for locating published finding rows on lines and columns.
-pub(crate) const EXECUTE_RULE_LOCATE: PointName = point_literal(b"execute.rule.locate");
+/// Wire name for worker closing and scratch release.
+pub(crate) const POINT_EXECUTE_CLOSE: &[u8] = b"execute.close";
 
-/// Measurement count name for input items.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
+/// Wire name for input measurement count.
+pub(crate) const COUNT_ROWS_IN: &[u8] = b"rows_in";
 
-/// Measurement count name for output items.
-pub(crate) const ROWS_OUT: CountName = count_literal(b"rows_out");
+/// Wire name for output measurement count.
+pub(crate) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
 
-/// Outcome label for skipped rules.
-pub(crate) const OUTCOME_SKIPPED: OutcomeName = outcome_literal(b"skipped");
+/// Wire name for skipped rules outcome.
+pub(crate) const WIRE_OUTCOME_SKIPPED: &[u8] = b"skipped";
 
-/// Outcome label for certified rules.
-pub(crate) const OUTCOME_CERTIFIED: OutcomeName = outcome_literal(b"certified");
+/// Wire name for certified rules outcome.
+pub(crate) const WIRE_OUTCOME_CERTIFIED: &[u8] = b"certified";
 
-/// Outcome label for productive rules.
-pub(crate) const OUTCOME_PRODUCTIVE: OutcomeName = outcome_literal(b"productive");
+/// Wire name for productive rules outcome.
+pub(crate) const WIRE_OUTCOME_PRODUCTIVE: &[u8] = b"productive";
 
-/// Outcome label for empty rules.
-pub(crate) const OUTCOME_EMPTY: OutcomeName = outcome_literal(b"empty");
+/// Wire name for empty rules outcome.
+pub(crate) const WIRE_OUTCOME_EMPTY: &[u8] = b"empty";
 
-/// Outcome label for refused rules.
-pub(crate) const OUTCOME_REFUSED: OutcomeName = outcome_literal(b"refused");
+/// Wire name for refused rules outcome.
+pub(crate) const WIRE_OUTCOME_REFUSED: &[u8] = b"refused";
 
 /// Sentinel cell word representing a null cell across all table encodings.
 pub(crate) const NULL_WORD: u64 = u64::MAX;
+
+/// Empty byte slice returned when a file cell falls outside the run's path table.
+pub(crate) const EMPTY_BYTES: &[u8] = &[];
+
+/// Catalog relation spelling for engine-synthesized `filesystem.file`.
+pub(crate) const REL_FILESYSTEM_FILE: &str = "filesystem.file";
+
+/// Catalog relation spelling for engine-synthesized `filesystem.executable`.
+pub(crate) const REL_FILESYSTEM_EXECUTABLE: &str = "filesystem.executable";
+
+/// Catalog relation spelling for engine-synthesized `filesystem.line-count`.
+pub(crate) const REL_FILESYSTEM_LINE_COUNT: &str = "filesystem.line-count";
+
+/// Catalog relation spelling for engine-synthesized `filesystem.read-failure`.
+pub(crate) const REL_FILESYSTEM_READ_FAILURE: &str = "filesystem.read-failure";
 
 /// Diagnostic when a provider returns a mismatched number of named relation answers.
 pub(crate) const WRONG_NAMED_TABLE_COUNT: &str =

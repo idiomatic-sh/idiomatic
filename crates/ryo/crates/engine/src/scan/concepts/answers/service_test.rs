@@ -1,14 +1,15 @@
-//! Unit tests for `AnswerTable::publish` and certified location publication.
+//! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
 
-use super::service::{CertifiedLocationContext, publish_locations};
+use super::service::{
+    CertifiedLocationContext, publish_locations, retain_candidates, subject_admitted,
+};
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, NodeOrigin, RowKeeping,
+    AnswerWords, AnswerWordsInner, NodeOrigin, RowAdmission, RowKeeping, TypedCandidate, TypedWord,
 };
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
-use crate::scan::types::FileBytes;
 use crate::screen::concepts::evaluate::types::BitWord;
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
@@ -22,10 +23,12 @@ use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableWrite as _, WorkerShare,
+    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
+    ShapeColumn, StoredRead as _, TableWrite as _, WorkerShare,
 };
-use ryo_tree::{FileTree, Line, LineColumn, LocateService, TreeWrite as _};
+use ryo_tree::{
+    FileTree, Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, TreeWrite as _,
+};
 
 type TestStore = FakeStore;
 
@@ -54,6 +57,134 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     let prepare = PrepareService::new(kernels, Off);
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     prepare.prepare(&logical, &[], &mut dict).expect("prepare")
+}
+
+fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan) -> AnswerPlace {
+    let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+    if end <= raw.len()
+        && let Place::At { line, column } = locator.place_of(PlaceBytes::from(raw), span.start)
+    {
+        return AnswerPlace { line, column };
+    }
+    AnswerPlace {
+        line: Line::from(0_u32),
+        column: LineColumn::from(0_u32),
+    }
+}
+
+#[test]
+fn subject_admission_filters_files_and_admits_primitives() {
+    let listed = [FileId::from(2_u32)];
+    assert_eq!(
+        subject_admitted(
+            AdmittedFiles::Listed(&listed),
+            CellKind::File,
+            CellWord::from(NULL_WORD),
+            NodeOrigin::InCell,
+        ),
+        RowAdmission::Skipped
+    );
+    assert_eq!(
+        subject_admitted(
+            AdmittedFiles::Listed(&listed),
+            CellKind::File,
+            CellWord::from(2_u64),
+            NodeOrigin::InCell,
+        ),
+        RowAdmission::Admitted
+    );
+    assert_eq!(
+        subject_admitted(
+            AdmittedFiles::Listed(&[]),
+            CellKind::Number,
+            CellWord::from(99_u64),
+            NodeOrigin::InCell,
+        ),
+        RowAdmission::Admitted
+    );
+}
+
+#[test]
+fn retain_candidates_keeps_lexicographically_first_payload() {
+    let cols = [
+        ShapeColumn {
+            name: ColumnName::from("subj".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("val".to_owned()),
+            kind: CellKind::Number,
+        },
+    ];
+    let dict = AnswerWordsInner::default();
+    let rows = vec![
+        TypedCandidate {
+            row: RowNumber::from(0_u32),
+            words: Box::new([TypedWord::from(1_u64), TypedWord::from(20_u64)]),
+        },
+        TypedCandidate {
+            row: RowNumber::from(1_u32),
+            words: Box::new([TypedWord::from(1_u64), TypedWord::from(5_u64)]),
+        },
+    ];
+    let kept = retain_candidates(
+        rows,
+        RowKeeping::OnePerKey,
+        ColumnNumber::from(0_u32),
+        &[],
+        &cols,
+        &dict,
+    );
+    assert_eq!(kept.len(), 1_usize);
+    assert_eq!(u64::from(kept[0].words[1]), 5_u64);
+}
+
+#[test]
+fn retain_candidates_one_per_key_preserves_source_order() {
+    let cols = [
+        ShapeColumn {
+            name: ColumnName::from("subj".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("val".to_owned()),
+            kind: CellKind::Number,
+        },
+    ];
+    let dict = AnswerWordsInner::default();
+    let rows = vec![
+        TypedCandidate {
+            row: RowNumber::from(0_u32),
+            words: Box::new([TypedWord::from(10_u64), TypedWord::from(50_u64)]),
+        },
+        TypedCandidate {
+            row: RowNumber::from(1_u32),
+            words: Box::new([TypedWord::from(2_u64), TypedWord::from(99_u64)]),
+        },
+        TypedCandidate {
+            row: RowNumber::from(2_u32),
+            words: Box::new([TypedWord::from(10_u64), TypedWord::from(12_u64)]),
+        },
+    ];
+    let kept = retain_candidates(
+        rows,
+        RowKeeping::OnePerKey,
+        ColumnNumber::from(0_u32),
+        &[],
+        &cols,
+        &dict,
+    );
+    let [first, second] = kept.as_slice() else {
+        panic!("expected 2 retained candidates, got {}", kept.len());
+    };
+    assert_eq!(
+        first.words.as_ref(),
+        &[TypedWord::from(10_u64), TypedWord::from(12_u64)]
+    );
+    assert_eq!(
+        second.words.as_ref(),
+        &[TypedWord::from(2_u64), TypedWord::from(99_u64)]
+    );
 }
 
 #[test]
@@ -245,12 +376,16 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
         file: FileId::from(0_u32),
         paths: &paths,
         tree: &tree,
-        source_bytes: FileBytes::from(&b"abc"[..]),
     };
-    let answers = publish_locations(&words, &mut buffers, &ctx, &mut locator).expect("certified");
+    let answers = publish_locations(&words, &mut buffers, &ctx, |span| {
+        locate_test_span(&mut locator, b"abc", span)
+    })
+    .expect("certified");
     assert_eq!(answers.rows(), RowCount::from(1_usize));
 
     let bad_ctx = CertifiedLocationContext { paths: &[], ..ctx };
-    let err = publish_locations(&words, &mut buffers, &bad_ctx, &mut locator);
+    let err = publish_locations(&words, &mut buffers, &bad_ctx, |span| {
+        locate_test_span(&mut locator, b"abc", span)
+    });
     assert!(matches!(err, Err(FileRefusal::Answer(_))));
 }

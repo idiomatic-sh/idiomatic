@@ -1,49 +1,372 @@
-//! Per-file evaluation driver executed inside a language lend or on the no-lend host path.
+//! Constructed [`EvaluationService`] driving per-file screening, project layout population,
+//! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 
-use super::schema::{
-    apply_scoped_lazy_failures, flush_carried_frontiers, populate_project_layouts,
-    release_named_tables, release_populated_tables, resolve_active_language,
-};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, SinkEvent};
-use crate::scan::concepts::file_inputs::types::LazyFillState;
-use crate::scan::concepts::file_relations::service::{NamedReadContext, read_named_tables};
-use crate::scan::concepts::file_relations::types::{ExtentBounds, NamedReadResult};
-use crate::scan::concepts::file_visit::types::{
-    FileDemand, GroupKey, ScanScratch, ScanScratchCore,
+use crate::scan::concepts::crossing_origins::service::{BatchPopulation, CarryBatch};
+use crate::scan::concepts::crossing_origins::types::{
+    CarriedBlock, CarrySource, CutFrontier, SinkEvent,
 };
-use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
-use crate::scan::concepts::rule_dispatch::schema::flush_buffer_counts;
-use crate::scan::concepts::rule_dispatch::service::evaluate_enabled_rule;
-use crate::scan::concepts::rule_dispatch::types::RuleLoopContext;
-use crate::scan::concepts::rule_eval::service::{EvalServices, LentFile};
+use crate::scan::concepts::file_inputs::types::LazyFillState;
+use crate::scan::concepts::file_lend::types::SinkCallback;
+use crate::scan::concepts::file_relations::service::{NamedReadBuffers, read_named_tables};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, ExtentBounds, NamedReadContext, NamedReadResult,
+};
+use crate::scan::concepts::file_visit::types::{
+    FileDemand, FrozenScan, GroupKey, ScanScratch, ScanScratchCore,
+};
+use crate::scan::concepts::outcomes::types::{
+    FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
+};
+use crate::scan::concepts::rule_dispatch::service::{RuleDispatchService, flush_buffer_counts};
+use crate::scan::concepts::rule_dispatch::types::{
+    GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
+    RuleLoopContext,
+};
+use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
-use crate::scan::constants::{
-    EXECUTE_SCAN_EVALUATION, EXECUTE_SCAN_NAMED, EXECUTE_SCAN_NEXT_FILE,
-    EXECUTE_SCAN_PROJECT_TABLES,
-};
 use crate::scan::errors::{FileRefusal, ScanError};
-use crate::scan::types::{FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes, ScanFile};
+use crate::scan::types::{
+    BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
+    ScanFile, ScanPoint,
+};
 use crate::screen::types::Verdict;
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
     ByteSlice, Bytes, FactSource, FieldRequest, ManifestText, NoteRequest, SyntaxCompleteness,
     WalkRequest,
 };
-use ryo_operators::Run;
-use ryo_relations::{Catalog, LanguageName, Relation};
-use ryo_table::{Count, TableError, Tables};
+use ryo_operators::{FileBuffers, Run};
+use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
+use ryo_table::{Count, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
 use std::collections::BTreeMap;
+
+/// Resolves the producing language name for `language` from the frozen scan state.
+fn resolve_active_language_name<S, L, H>(
+    language: FileLanguage,
+    core: &ScanScratchCore<'_, S, L, H>,
+) -> LanguageName
+where
+    S: Tables,
+{
+    match language {
+        FileLanguage::Claimed(lang_num) => core
+            .shared
+            .state()
+            .languages
+            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            .map_or_else(
+                || LanguageName::from(String::new()),
+                |lang| lang.connection.name().clone(),
+            ),
+        FileLanguage::Unclaimed => LanguageName::from(String::new()),
+    }
+}
+
+/// Releases already-populated project tables back to their owning group buffers.
+fn release_populated_tables<S, L, H>(
+    tables: BTreeMap<GroupLayoutKey, BTreeMap<String, S::Table>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (table_key, rel_map) in tables {
+        if let Some(worker_group) = core.groups.get_mut(&table_key.group) {
+            for (_, table) in rel_map {
+                ryo_operators::run::service::release(&mut worker_group.buffers, table);
+            }
+        }
+    }
+}
+
+/// Releases named relation tables back to their owning group buffers.
+fn release_named_tables<S, L, H>(
+    group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (key, named_res) in group_named {
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            for (_, table) in named_res.tables {
+                ryo_operators::run::service::release(&mut worker_group.buffers, table);
+            }
+        }
+    }
+}
+
+/// Validates and binds all filled project tables for one layout, releasing partial results on error.
+fn finish_layout_fillers<S>(
+    catalog: &CatalogSnapshot,
+    wanted: Vec<Relation>,
+    fillers: Vec<S::Filler>,
+    buffers: &mut FileBuffers<S>,
+) -> Result<BTreeMap<String, S::Table>, FileRefusal>
+where
+    S: Tables,
+{
+    let mut tables_map: BTreeMap<String, S::Table> = BTreeMap::new();
+    for (rel, filler) in wanted.into_iter().zip(fillers) {
+        let rel_str = catalog.name(rel).to_owned();
+        match ryo_operators::run::service::filled(buffers, filler) {
+            Ok(validated) => {
+                let table = ryo_operators::run::service::bound(buffers, &validated);
+                let _old_rel = tables_map.insert(rel_str, table);
+            }
+            Err(error) => {
+                for (_, table) in tables_map {
+                    ryo_operators::run::service::release(buffers, table);
+                }
+                return Err(FileRefusal::Fill {
+                    relation: RelationName::from(rel_str),
+                    error,
+                });
+            }
+        }
+    }
+    Ok(tables_map)
+}
+
+/// Populates each live `(group, layout)` pair once per file visit, propagating any `TableError`.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal`] when a layout read or table validation fails (which aborts the file).
+pub(crate) fn populate_project_layouts<S, L, H, P>(
+    file: &ScanFile<'_, P>,
+    verdicts: &[Verdict],
+    initial_refusals: &FxHashMap<Count, FileRefusal>,
+    notes: &Bytes,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) -> Result<PopulatedLayouts<S::Table>, FileRefusal>
+where
+    S: Tables,
+    P: ProjectTables,
+{
+    let mut tables: BTreeMap<GroupLayoutKey, BTreeMap<String, S::Table>> = BTreeMap::new();
+    let mut partials: FxHashMap<GroupLayoutKey, Vec<PartialRead>> = FxHashMap::default();
+    let mut visit_projects = 0_usize;
+
+    for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
+        if initial_refusals.contains_key(&Count::from(rule_idx)) {
+            continue;
+        }
+        if verdicts.get(rule_idx).copied() == Some(Verdict::Skip) {
+            continue;
+        }
+        let shared = core.shared.state();
+        let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let BindingLayout::Selected(layout_idx) = spec.layout else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language: file.language,
+        };
+        let table_key = GroupLayoutKey {
+            group: key,
+            layout: layout_idx,
+        };
+        if tables.contains_key(&table_key) {
+            continue;
+        }
+        let Some(project_tables) = file.project_tables.get(usize::from(layout_idx)) else {
+            continue;
+        };
+        let Some(worker_group) = core.groups.get_mut(&key) else {
+            continue;
+        };
+        let catalog = &shared.catalog;
+        let wanted: Vec<Relation> = catalog
+            .all
+            .iter()
+            .copied()
+            .filter(|&rel| catalog.scope_of(rel) == RowScope::Project)
+            .collect();
+        let mut fillers = Vec::with_capacity(wanted.len());
+        for &rel in &wanted {
+            let Some(shape) = catalog.shape(rel) else {
+                continue;
+            };
+            let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, shape);
+            fillers.push(ryo_operators::run::service::write_filled(
+                &mut worker_group.buffers,
+                &prepared,
+            ));
+        }
+        let read_res = match project_tables.file_tables(
+            file.file,
+            file.path,
+            file.observe,
+            notes,
+            file.language,
+            &wanted,
+            &mut worker_group.dictionary,
+            &mut fillers,
+        ) {
+            Ok(res) => res,
+            Err(err) => {
+                release_populated_tables(tables, core);
+                return Err(err);
+            }
+        };
+        visit_projects = visit_projects.saturating_add(usize::from(read_res.visit_projects));
+        let _old_partial = partials.insert(table_key, read_res.partial);
+        let tables_map =
+            match finish_layout_fillers(catalog, wanted, fillers, &mut worker_group.buffers) {
+                Ok(map) => map,
+                Err(err) => {
+                    release_populated_tables(tables, core);
+                    return Err(err);
+                }
+            };
+        let _old_tables = tables.insert(table_key, tables_map);
+    }
+
+    Ok(PopulatedLayouts {
+        tables,
+        partials,
+        visit_projects: Count::from(visit_projects),
+    })
+}
+
+/// Streams all staged carried blocks in one `SinkEvent::Carry` per active group, isolating any
+/// group carry failure to only that group's frontiers while continuing subsequent groups.
+pub(crate) fn flush_carried_frontiers<S, L, H>(
+    file_id: FileId,
+    language: FileLanguage,
+    group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
+    queued_frontiers: &[QueuedFrontier],
+    core: &mut ScanScratchCore<'_, S, L, H>,
+    sink: SinkCallback<'_, S>,
+) where
+    S: Tables,
+{
+    let mut carry_refusals: FxHashMap<GroupKey, FileRefusal> = FxHashMap::default();
+    for (key, batch) in group_batches {
+        if batch.population() == BatchPopulation::Empty {
+            continue;
+        }
+        if let (Some(group), Some(worker_group)) = (
+            core.shared.state().groups.get(key),
+            core.groups.get_mut(key),
+        ) {
+            let tables = batch.as_carry_tables();
+            let source = CarrySource {
+                paths: core.shared.state().paths,
+                symbols: &worker_group.dictionary,
+                reserved: &group.reserved_ids,
+                absent: group.absent,
+                language,
+            };
+            if let Err(table_err) = sink(SinkEvent::Carry {
+                source,
+                buffers: &mut worker_group.buffers,
+                file: file_id,
+                tables: &tables,
+            }) {
+                let _old = carry_refusals.insert(*key, FileRefusal::Table(table_err));
+            }
+        }
+    }
+    for queued in queued_frontiers {
+        let group_refusal = queued.group.and_then(|key| carry_refusals.get(&key));
+        let part = if let Some(refusal) = group_refusal {
+            CutFrontier::Refused(refusal)
+        } else {
+            match &queued.kind {
+                QueuedFrontierKind::Rows { inputs, partial } => {
+                    CutFrontier::Rows { inputs, partial }
+                }
+                QueuedFrontierKind::Empty { partial } => CutFrontier::Empty { partial },
+                QueuedFrontierKind::SyntaxRejected => CutFrontier::SyntaxRejected,
+                QueuedFrontierKind::Refused(refusal) => CutFrontier::Refused(refusal),
+            }
+        };
+        let _res = sink(SinkEvent::Frontier {
+            file: file_id,
+            binding: queued.binding,
+            request: queued.request,
+            part,
+        });
+    }
+}
+
+/// Applies `FileRefusal::IncompleteFill` ONLY to non-certified, non-`SyntaxRejected`,
+/// non-`Refused` rules whose group suffered a hard lazy fill failure on a relation the rule reads.
+pub(crate) fn apply_scoped_lazy_failures<S, H>(
+    failed_by_group: &FxHashMap<GroupKey, Vec<Relation>>,
+    file_language: FileLanguage,
+    rules: &[EnabledRule],
+    certified_rules: &FxHashSet<Count>,
+    shared: &FrozenScan<'_, H>,
+    findings: &mut FileAnswers<S>,
+    first_finding_idx: Count,
+) where
+    S: Tables,
+{
+    if failed_by_group.is_empty() {
+        return;
+    }
+    for (rule_idx, (enabled, outcome)) in rules
+        .iter()
+        .zip(
+            findings
+                .rules
+                .iter_mut()
+                .skip(usize::from(first_finding_idx)),
+        )
+        .enumerate()
+    {
+        if certified_rules.contains(&Count::from(rule_idx))
+            || matches!(
+                outcome.answer,
+                RuleAnswer::SyntaxRejected | RuleAnswer::Refused(_)
+            )
+        {
+            continue;
+        }
+        let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language: file_language,
+        };
+        let Some(failed_rels) = failed_by_group.get(&key) else {
+            continue;
+        };
+        let Some(group) = shared.state().groups.get(&key) else {
+            continue;
+        };
+        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+            continue;
+        };
+        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
+            continue;
+        };
+        if reads
+            .filled
+            .iter()
+            .any(|filled| failed_rels.contains(&filled.relation))
+        {
+            outcome.answer = RuleAnswer::Refused(FileRefusal::IncompleteFill);
+        }
+    }
+}
 
 /// Forwards requested per-file project notes and manifest text through `sink`.
 fn emit_requested_notes<S, P, F>(
     file: &ScanFile<'_, P>,
     source_bytes: FileBytes<'_>,
     lent: Option<&LentFile<'_, F>>,
-    sink: &mut dyn FnMut(SinkEvent<'_, '_, S>) -> Result<(), TableError>,
+    sink: SinkCallback<'_, S>,
 ) where
     S: Tables,
     F: FactSource + ?Sized,
@@ -82,13 +405,12 @@ fn read_group_named_tables<S, L, H, P, F>(
     language_name: &LanguageName,
     lent: &mut Option<LentFile<'_, F>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
-) -> FxHashMap<GroupKey, NamedReadResult<S::Table>>
+) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
 where
     S: Tables,
-    L: Locate,
     F: FactSource + ?Sized,
 {
-    let mut group_named: FxHashMap<GroupKey, NamedReadResult<S::Table>> = FxHashMap::default();
+    let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
     let Some(lent_file) = lent else {
         return group_named;
     };
@@ -123,16 +445,15 @@ where
     };
     for (&key, worker_group) in &mut core.groups {
         if key.language == file.language {
-            let res = read_named_tables(
-                lent_file.file.facts,
-                &named_ctx,
-                lent_file.file.named_words,
-                lent_file.symbols,
-                &mut worker_group.dictionary,
-                &worker_group.reserved,
-                &mut worker_group.named_word_cache,
-                &mut worker_group.buffers,
-            );
+            let mut buffers = NamedReadBuffers {
+                named_words: lent_file.file.named_words,
+                symbols: lent_file.symbols,
+                run_words: &mut worker_group.dictionary,
+                reserved: &worker_group.reserved,
+                named_cache: &mut worker_group.named_word_cache,
+                buffers: &mut worker_group.buffers,
+            };
+            let res = read_named_tables(lent_file.file.facts, &named_ctx, &mut buffers);
             let _old = group_named.insert(key, res);
         }
     }
@@ -147,7 +468,6 @@ fn reset_group_file_state<S, L, H>(
 ) -> FxHashMap<GroupKey, Vec<Relation>>
 where
     S: Tables,
-    L: Locate,
 {
     let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
     for (&key, worker_group) in &mut core.groups {
@@ -168,196 +488,269 @@ where
     failed_by_group
 }
 
-/// Runs the post-screening evaluation phase over all enabled bindings of the open file.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Evaluation phase receives services, file, demand, verdicts, lend, core, findings, sink, and counters."
-)]
-fn run_evaluation_phase<Pass, Runner, Cat, Inst, F, S, L, H, P>(
-    services: EvalServices<'_, Pass, Runner, Cat, Inst>,
-    file: &ScanFile<'_, P>,
-    demand: &FileDemand,
-    source_bytes: FileBytes<'_>,
-    verdicts: &[Verdict],
-    lent: &mut Option<LentFile<'_, F>>,
-    core: &mut ScanScratchCore<'_, S, L, H>,
-    findings: &mut FileAnswers<S>,
-    sink: &mut dyn FnMut(SinkEvent<'_, '_, S>) -> Result<(), TableError>,
-    counters: &mut ScanCounters,
-) -> Result<(), ScanError>
-where
-    S: Tables,
-    L: Locate,
-    P: ProjectTables,
-    Runner: Run<S>,
-    Cat: Catalog,
-    Inst: Instruments,
-    F: FactSource + ?Sized,
-{
-    let syntax_rejected = if lent
-        .as_ref()
-        .is_some_and(|lf| lf.file.completeness.syntax == SyntaxCompleteness::Incomplete)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    let active_lang = resolve_active_language(file.language, core);
-    let initial_refusal_map: FxHashMap<Count, FileRefusal> = demand
-        .initial_refusals
-        .iter()
-        .map(|item| (item.rule_index, item.refusal.clone()))
-        .collect();
-    let proj_start = services.instruments.enter(EXECUTE_SCAN_PROJECT_TABLES);
-    let default_notes = Bytes::default();
-    let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.file.notes);
-    let populated = match populate_project_layouts(
-        services.catalog,
-        file,
-        verdicts,
-        &initial_refusal_map,
-        notes_ref,
-        core,
-    ) {
-        Ok(res) => res,
-        Err(refusal) => {
-            services.instruments.leave(proj_start, &[]);
-            let _failed = reset_group_file_state(core, counters);
-            return Err(ScanError::ProjectTables(refusal));
-        }
-    };
-    counters.visit_projects = populated.visit_projects;
-    services.instruments.leave(proj_start, &[]);
-    let next_start = services.instruments.enter(EXECUTE_SCAN_NEXT_FILE);
-    core.locator.next_file();
-    services.instruments.leave(next_start, &[]);
-    let named_start = services.instruments.enter(EXECUTE_SCAN_NAMED);
-    let group_named =
-        read_group_named_tables(file, demand, source_bytes, &active_lang.name, lent, core);
-    services.instruments.leave(named_start, &[]);
-    let (empty_map, empty_err_map) = (FxHashMap::default(), FxHashMap::default());
-    let (mut group_batches, mut queued_frontiers, mut certified_rules) =
-        (BTreeMap::new(), Vec::new(), FxHashSet::default());
-    let (mut next_block, first_finding_idx) =
-        (CarriedBlock::from(0_u32), Count::from(findings.rules.len()));
-    let loop_ctx = RuleLoopContext {
-        file,
-        source_bytes,
-        syntax_rejected,
-        walk_engine: active_lang.walk,
-        language_name: &active_lang.name,
-        initial_refusals: &initial_refusal_map,
-        verdicts,
-        populated: &populated,
-        group_named: &group_named,
-        empty_map: &empty_map,
-        empty_err_map: &empty_err_map,
-    };
-    for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
-        let before_certified = counters.certified;
-        evaluate_enabled_rule(
-            services,
-            Count::from(rule_idx),
-            enabled,
-            &loop_ctx,
-            lent,
-            core,
-            &mut group_batches,
-            &mut next_block,
-            &mut queued_frontiers,
-            findings,
-            counters,
-        );
-        if counters.certified != before_certified {
-            let _inserted = certified_rules.insert(Count::from(rule_idx));
-        }
-    }
-    flush_carried_frontiers(
-        file.file,
-        file.language,
-        &group_batches,
-        &queued_frontiers,
-        core,
-        sink,
-    );
-    release_populated_tables(populated.tables, core);
-    release_named_tables(group_named, core);
-    let failed_by_group = reset_group_file_state(core, counters);
-    apply_scoped_lazy_failures(
-        &failed_by_group,
-        file.language,
-        file.rules.rules,
-        &certified_rules,
-        core.shared,
-        findings,
-        first_finding_idx,
-    );
-    Ok(())
+/// Immutable per-file inputs bundled for [`EvaluationService::run_evaluation_phase`].
+struct EvalFileView<'a, P> {
+    /// File request being evaluated.
+    file: &'a ScanFile<'a, P>,
+    /// Pre-resolved file demand.
+    demand: &'a FileDemand,
+    /// Raw source bytes (or empty when unreadable/missing).
+    source_bytes: FileBytes<'a>,
+    /// Screening verdicts in enabled-rule order.
+    verdicts: &'a [Verdict],
 }
 
-/// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-pub(crate) fn evaluate_file_body<Pass, Runner, Cat, Inst, F, S, L, H, P>(
-    services: EvalServices<'_, Pass, Runner, Cat, Inst>,
-    file: &ScanFile<'_, P>,
-    demand: &FileDemand,
-    mut lent: Option<LentFile<'_, F>>,
-    scratch: &mut ScanScratch<'_, S, L, H>,
-    findings: &mut FileAnswers<S>,
-    sink: &mut dyn FnMut(SinkEvent<'_, '_, S>) -> Result<(), TableError>,
-) -> ScanResult
+/// Zero-sized invariant marker tying `(S, L, H, P)` collaborator bounds to [`EvaluationService`].
+type EvalTypeMarker<S, L, H, P> = PhantomData<fn() -> (S, L, H, P)>;
+
+/// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
+pub(crate) struct EvaluationService<S, L, H, P, Pass, Runner, I> {
+    /// Two-pass per-file screening collaborator.
+    pass: Pass,
+    /// Per-rule dispatch child service.
+    dispatch: RuleDispatchService<S, Runner, I>,
+    /// Measuring adapter.
+    instruments: I,
+    /// Marker tying collaborator bounds to the service `impl` block.
+    _types: EvalTypeMarker<S, L, H, P>,
+}
+
+impl<S, L, H, P, Pass, Runner, I> core::fmt::Debug
+    for EvaluationService<S, L, H, P, Pass, Runner, I>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(EvaluationService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S, L, H, P, Pass, Runner, I> EvaluationService<S, L, H, P, Pass, Runner, I>
 where
     S: Tables,
     L: Locate,
     P: ProjectTables,
     Pass: ScreeningPass<S, L, H, P>,
     Runner: Run<S>,
-    Cat: Catalog,
-    Inst: Instruments,
-    F: FactSource + ?Sized,
+    I: Instruments,
 {
-    let mut counters = ScanCounters::default();
-    if lent.is_some() {
-        counters.files_lent = Count::from(1_usize);
+    /// Constructs an [`EvaluationService`] owning `pass`, `runner`, and `instruments`.
+    #[must_use = "Store EvaluationService inside FileLendService."]
+    pub(crate) fn new(pass: Pass, runner: Runner, instruments: I) -> Self {
+        let dispatch = RuleDispatchService::new(runner, instruments.clone());
+        Self {
+            pass,
+            dispatch,
+            instruments,
+            _types: PhantomData,
+        }
     }
-    let source_bytes = match file.read {
-        FileRead::Available { bytes, .. } => bytes,
-        FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
-    };
-    emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
 
-    let screened = {
-        let file_lend = match &mut lent {
-            Some(lent_file) => FileLend::Lent {
-                file: &mut lent_file.file,
-                symbols: lent_file.symbols,
-            },
-            None => FileLend::NotLent,
+    /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
+    pub(crate) fn evaluate_file_body<F>(
+        &self,
+        file: &ScanFile<'_, P>,
+        demand: &FileDemand,
+        mut lent: Option<LentFile<'_, F>>,
+        scratch: &mut ScanScratch<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        sink: SinkCallback<'_, S>,
+    ) -> ScanResult
+    where
+        F: FactSource + ?Sized,
+    {
+        let mut counters = ScanCounters::default();
+        if lent.is_some() {
+            counters.files_lent = Count::from(1_usize);
+        }
+        let source_bytes = match file.read {
+            FileRead::Available { bytes, .. } => bytes,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
         };
-        services.pass.pass(file, file_lend, scratch)
-    };
-    let Some(core) = scratch.core_mut() else {
-        return ScanResult {
+        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
+
+        let screened = {
+            let file_lend = match &mut lent {
+                Some(lent_file) => FileLend::Lent {
+                    file: &mut lent_file.file,
+                    symbols: lent_file.symbols,
+                },
+                None => FileLend::NotLent,
+            };
+            self.pass.pass(file, file_lend, scratch)
+        };
+        let Some(core) = scratch.core_mut() else {
+            return ScanResult {
+                counters,
+                status: Ok(()),
+            };
+        };
+        counters.distinct_pairs = core.last_distinct_pairs;
+        counters.literal_positions = core.last_literal_positions;
+
+        let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
+        let verdicts: Vec<Verdict> = screened.rules().iter().map(|rule| rule.verdict).collect();
+        let view = EvalFileView {
+            file,
+            demand,
+            source_bytes,
+            verdicts: &verdicts,
+        };
+        let status =
+            self.run_evaluation_phase(&view, &mut lent, core, findings, sink, &mut counters);
+        self.instruments.leave(eval_start, &[]);
+        ScanResult { counters, status }
+    }
+
+    /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
+    fn run_evaluation_phase<F>(
+        &self,
+        view: &EvalFileView<'_, P>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        sink: SinkCallback<'_, S>,
+        counters: &mut ScanCounters,
+    ) -> Result<(), ScanError>
+    where
+        F: FactSource + ?Sized,
+    {
+        let syntax_rejected = if lent
+            .as_ref()
+            .is_some_and(|lf| lf.file.completeness.syntax == SyntaxCompleteness::Incomplete)
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let language_name = resolve_active_language_name(view.file.language, core);
+        let initial_refusal_map: FxHashMap<Count, FileRefusal> = view
+            .demand
+            .initial_refusals
+            .iter()
+            .map(|item| (item.rule_index, item.refusal.clone()))
+            .collect();
+        let proj_start = self.instruments.enter(ScanPoint::ScanProjectTables.into());
+        let default_notes = Bytes::default();
+        let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.file.notes);
+        let populated = match populate_project_layouts(
+            view.file,
+            view.verdicts,
+            &initial_refusal_map,
+            notes_ref,
+            core,
+        ) {
+            Ok(res) => res,
+            Err(refusal) => {
+                self.instruments.leave(proj_start, &[]);
+                let _failed = reset_group_file_state(core, counters);
+                return Err(ScanError::ProjectTables(refusal));
+            }
+        };
+        counters.visit_projects = populated.visit_projects;
+        self.instruments.leave(proj_start, &[]);
+
+        let next_start = self.instruments.enter(ScanPoint::ScanNextFile.into());
+        core.locator.next_file();
+        self.instruments.leave(next_start, &[]);
+
+        let named_start = self.instruments.enter(ScanPoint::ScanNamed.into());
+        let group_named = read_group_named_tables(
+            view.file,
+            view.demand,
+            view.source_bytes,
+            &language_name,
+            lent,
+            core,
+        );
+        self.instruments.leave(named_start, &[]);
+
+        let (empty_map, empty_err_map) = (BTreeMap::new(), FxHashMap::default());
+        let first_finding_idx = Count::from(findings.rules.len());
+        let loop_ctx = RuleLoopContext {
+            file: view.file,
+            source_bytes: view.source_bytes,
+            syntax_rejected,
+            language_name: &language_name,
+            initial_refusals: &initial_refusal_map,
+            verdicts: view.verdicts,
+            populated: &populated,
+            group_named: &group_named,
+            empty_map: &empty_map,
+            empty_err_map: &empty_err_map,
+        };
+        let (group_batches, queued_frontiers, certified_rules) =
+            self.dispatch_enabled_rules(&loop_ctx, lent, core, findings, counters);
+        flush_carried_frontiers(
+            view.file.file,
+            view.file.language,
+            &group_batches,
+            &queued_frontiers,
+            core,
+            sink,
+        );
+        release_populated_tables(populated.tables, core);
+        release_named_tables(group_named, core);
+        let failed_by_group = reset_group_file_state(core, counters);
+        apply_scoped_lazy_failures(
+            &failed_by_group,
+            view.file.language,
+            view.file.rules.rules,
+            &certified_rules,
+            core.shared,
+            findings,
+            first_finding_idx,
+        );
+        Ok(())
+    }
+
+    /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
+    /// and the set of screen-certified rule ordinals.
+    fn dispatch_enabled_rules<F>(
+        &self,
+        loop_ctx: &RuleLoopContext<'_, S, P>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        counters: &mut ScanCounters,
+    ) -> (
+        BTreeMap<GroupKey, CarryBatch<S>>,
+        Vec<QueuedFrontier>,
+        FxHashSet<Count>,
+    )
+    where
+        F: FactSource + ?Sized,
+    {
+        let (mut group_batches, mut queued_frontiers, mut certified_rules) =
+            (BTreeMap::new(), Vec::new(), FxHashSet::default());
+        let mut next_block = CarriedBlock::from(0_u32);
+        let locator = &mut core.locator;
+        let mut state = RuleDispatchState {
+            shared: core.shared,
+            groups: &mut core.groups,
+            empty_tree: &core.empty_tree,
+            reader_store: &core.reader_store,
+            host_by_number: &core.host_by_number,
+            group_batches: &mut group_batches,
+            next_block: &mut next_block,
+            queued_frontiers: &mut queued_frontiers,
+            findings,
             counters,
-            status: Ok(()),
         };
-    };
-    counters.distinct_pairs = core.last_distinct_pairs;
-    counters.literal_positions = core.last_literal_positions;
-
-    let eval_start = services.instruments.enter(EXECUTE_SCAN_EVALUATION);
-    let verdicts: Vec<Verdict> = screened.rules().iter().map(|rule| rule.verdict).collect();
-    let status = run_evaluation_phase(
-        services,
-        file,
-        demand,
-        source_bytes,
-        &verdicts,
-        &mut lent,
-        core,
-        findings,
-        sink,
-        &mut counters,
-    );
-    services.instruments.leave(eval_start, &[]);
-    ScanResult { counters, status }
+        let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
+        for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+            let before_certified = state.counters.certified;
+            self.dispatch.evaluate_enabled_rule(
+                Count::from(rule_idx),
+                enabled,
+                loop_ctx,
+                lent,
+                &mut state,
+                &mut locate,
+            );
+            if state.counters.certified != before_certified {
+                let _inserted = certified_rules.insert(Count::from(rule_idx));
+            }
+        }
+        (group_batches, queued_frontiers, certified_rules)
+    }
 }

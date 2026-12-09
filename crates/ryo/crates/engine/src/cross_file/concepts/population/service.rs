@@ -25,7 +25,6 @@ use crate::cross_file::types::{
 };
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
-use crate::scan::concepts::file_relations::schema::catalog_shape;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::FileLanguage;
 use core::fmt;
@@ -43,8 +42,8 @@ use ryo_relations::{
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{
-    CellKind, ColumnNumber, Count, PackTables, RowCount, RowNumber, StoreFactory, StoredRead,
-    TableFill, TableWrite as _, Tables, WorkerShare,
+    CellKind, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape, ShapeColumn,
+    StoreFactory, StoredRead, TableFill, TableWrite as _, Tables, WorkerShare,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -477,6 +476,20 @@ where
         })
     }
 
+    /// Builds the table [`Shape`] of a catalog relation from the injected catalog.
+    fn catalog_shape(&self, relation: Relation) -> Shape {
+        let columns = self
+            .catalog
+            .columns(relation)
+            .iter()
+            .map(|&col| ShapeColumn {
+                name: ColumnName::from(<&str>::from(self.catalog.column_name(col)).to_owned()),
+                kind: self.catalog.kind(col),
+            })
+            .collect::<Vec<_>>();
+        Shape::from(columns)
+    }
+
     /// Slices a single precollected table by its unique `File` column into per-path packed blocks.
     fn slice_table_by_file<S>(
         &self,
@@ -513,7 +526,7 @@ where
                 by_file.entry(path.clone()).or_default().push(rn);
             }
         }
-        let shape = catalog_shape(&*self.catalog, rel);
+        let shape = self.catalog_shape(rel);
         let prepared = store.prepare(&shape);
         let all_cols: Vec<ColumnNumber> = (0_usize..kinds.len())
             .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)))

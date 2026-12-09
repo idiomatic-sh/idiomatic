@@ -1,27 +1,41 @@
-//! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`) and `FileResources` (`Resources` + `RenderRows`).
+//! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`, native tree extent regression,
+//! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
 
-use super::types::{FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView};
-use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
+use super::service::{CatalogFillRequest, fill_catalog_relation};
+use super::types::{
+    FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState, LentProvider, RunWordsView,
+};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
+};
+use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
+use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
-    FillExtent, NamedRequest, RenderOutcome, RenderRequest, SourcePath, SyntaxCompleteness,
-    WalkError,
+    FillExtent, FillerSentence, NamedRequest, PartialRows, RenderOutcome, RenderRequest,
+    SourcePath, SyntaxCompleteness, WalkError,
 };
 use ryo_operators::{
-    FieldWords, PlanInputs, PreparedProgram, RenderContext, RenderRows as _, Resources as _,
+    CompareService, FactRows, FieldWords, KernelsService, LogicalNode, NativeExtent, NodeTable,
+    OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, Prepare as _,
+    PrepareService, PreparedProgram, RelationInput, RenderContext, RenderRows as _, Resources as _,
+    Run as _, RunService, StepScope, StopsService, TextCarriage, TreeForm, TreeInput,
 };
 use ryo_programs::InputSource;
-use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation};
+use ryo_relations::{
+    AbsenceCause, Catalog as _, CatalogService, FileId, LanguageName, Missing, Relation,
+};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellWord, Count, RowCount, StoreFactory as _, StoredRead as _, TableFill, WorkerShare,
+    CellKind, CellWord, ColumnNumber, Count, Position, RowCount, StoreFactory as _,
+    StoredRead as _, TableFill, Tables as _, WorkerShare,
 };
-use ryo_tree::FileTree;
+use ryo_tree::{FileTree, TreeWrite as _};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -48,15 +62,15 @@ impl FactSource for CountingFacts {
         for kind in CatalogService.kinds(relation) {
             let mut col = out.take();
             let val = match kind {
-                ryo_table::CellKind::Symbol => {
+                CellKind::Symbol => {
                     let id = words.intern(TextBytes::from(&b"sym"[..]));
                     CellWord::from(u64::from(u32::from(id)))
                 }
-                ryo_table::CellKind::File
-                | ryo_table::CellKind::Node
-                | ryo_table::CellKind::Span
-                | ryo_table::CellKind::Number
-                | ryo_table::CellKind::Flag => CellWord::from(0_u64),
+                CellKind::File
+                | CellKind::Node
+                | CellKind::Span
+                | CellKind::Number
+                | CellKind::Flag => CellWord::from(0_u64),
             };
             col.push(val);
             out.column(col);
@@ -84,6 +98,67 @@ impl FactSource for CountingFacts {
     }
 }
 
+struct ModeFacts {
+    mode: u8,
+}
+
+impl FactSource for ModeFacts {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn fill(
+        &mut self,
+        relation: Relation,
+        _demand: &Demand,
+        _words: &mut Dictionary,
+        out: &mut dyn TableFill,
+    ) -> FactAnswer {
+        match self.mode {
+            0 => FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
+            1 => FactAnswer::Refused(AbsenceCause::NotYetRead),
+            2 => {
+                for _ in CatalogService.kinds(relation) {
+                    let empty = out.take();
+                    out.column(empty);
+                }
+                FactAnswer::Partial(PartialRows {
+                    cause: FillerSentence::from("partial".to_owned()),
+                    missing: Missing::Any,
+                })
+            }
+            _ => {
+                let mut col = out.take();
+                col.push(CellWord::from(1_u64));
+                out.column(col);
+                let extra = out.take();
+                out.column(extra);
+                FactAnswer::Answered(FillExtent::Whole)
+            }
+        }
+    }
+    fn fills_are_complete(&mut self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn named(
+        &mut self,
+        _request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn render(
+        &mut self,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+}
+
 #[test]
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let factory = FakeStores::default();
@@ -97,10 +172,12 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         rendered_text: b"rendered",
     };
 
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let walk = LanguageWalkSnapshot::default();
     let rel = *CatalogService
         .all()
         .iter()
-        .find(|&&rel| CatalogService.kinds(rel) == [ryo_table::CellKind::File])
+        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
         .expect("single-file-column relation");
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
@@ -121,9 +198,9 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = FileTree::default();
     let hosted = FxHashMap::default();
-    let named = FxHashMap::default();
+    let named = BTreeMap::new();
     let named_err = FxHashMap::default();
-    let project = FxHashMap::default();
+    let project = BTreeMap::new();
 
     let inputs = FileInputs {
         file: FileId::from(0_u32),
@@ -141,7 +218,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         field_words: FieldWords::Fixed(&[]),
         text_kinds: &[],
         bound: &bound,
-        catalog: &CatalogService,
+        catalog: &snapshot,
         reader_store: &reader_store,
         cache: &cache,
         provider: Some(LentProvider {
@@ -164,7 +241,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         run_words_view: RunWordsView::Lazy(&run_words_cell),
         lazy_buffers: Some(&buffers_cell),
         refusal_out: None,
-        walk: None,
+        walk: &walk,
     };
 
     assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
@@ -175,7 +252,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     assert_eq!(inputs.rows_known(rel), RowsKnown::Rows);
     assert!(matches!(
         PlanInputs::facts(&inputs, 0_u32.into()),
-        ryo_operators::FactRows::Lent(_)
+        FactRows::Lent(_)
     ));
     assert_eq!(facts_cell.borrow().fills, 1_usize);
 }
@@ -228,4 +305,324 @@ fn file_resources_renders_and_translates_by_spelling() {
         resources.symbols().text(run_id),
         TextBytes::from(&b"fmt(x)"[..])
     );
+}
+
+#[test]
+fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let paths = [SourcePath::from("src/main.txt")];
+    let mut resources = FileResources::<dyn FactSource> {
+        symbols: &mut dict,
+        paths: &paths,
+        absent: TextId::from(0_u32),
+        source: FileBytes::from(&b"hello"[..]),
+        facts: None,
+        file_words: None,
+    };
+    assert_eq!(
+        <&[u8]>::from(resources.path(CellWord::from(0_u64))),
+        b"src/main.txt"
+    );
+    assert_eq!(<&[u8]>::from(resources.path(CellWord::from(99_u64))), b"");
+    let _capture = resources
+        .capture_path(CellWord::from(0_u64))
+        .expect("capture path");
+    assert!(matches!(
+        resources.capture_path(CellWord::from(99_u64)),
+        Err(OperatorFault::UnboundCaptureFile)
+    ));
+    let ctx = RenderContext::from("expr".to_owned());
+    let req = RenderRequest {
+        node: Position::from(0_u32),
+        context: &ctx,
+    };
+    let mut renderer = resources.renderer();
+    let res = renderer.render(core::iter::once(req), |_| Ok(()));
+    assert!(matches!(res, Err(OperatorFault::RenderRefused { .. })));
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Single test exercises all four FactAnswer modes (Refused, Partial, NotYetRead, malformed Fill) over one fixture."
+)]
+#[test]
+fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
+    let factory = FakeStores::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut run_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut file_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let walk = LanguageWalkSnapshot::default();
+    let rel = *CatalogService
+        .all()
+        .iter()
+        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
+        .expect("single-file-column relation");
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Filled(rel)],
+        Vec::new(),
+    );
+    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let lang = LanguageName::from("test-lang".to_owned());
+    let tree = FileTree::default();
+    let hosted = FxHashMap::default();
+    let named = BTreeMap::new();
+    let named_err = FxHashMap::default();
+    let project = BTreeMap::new();
+
+    for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
+        let mut facts = ModeFacts { mode };
+        let mut cache = FileFactCache::new(
+            Count::from(CatalogService.all().len()),
+            FillCompleteness::Complete,
+        );
+        let facts_cell = RefCell::new(&mut facts);
+        let file_words_cell = RefCell::new(&mut file_words);
+        let word_cache_cell = RefCell::new(WordTranslationCache::default());
+        let provider = LentProvider {
+            facts: &facts_cell,
+            file_words: &file_words_cell,
+            language: &lang,
+            bounds: ExtentBounds {
+                home: FileId::from(0_u32),
+                elements: Count::from(1_usize),
+                bytes: Count::from(0_usize),
+            },
+            reserved: &reserved,
+            word_cache: &word_cache_cell,
+        };
+        let fill_req = CatalogFillRequest {
+            catalog: &snapshot,
+            relation: rel,
+            demand: &Demand::Exists,
+            provider: &provider,
+            cache: &cache,
+            timing: FillTiming::Lazy,
+        };
+        let outcome = fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
+        let refusal_cell = RefCell::new(None);
+        let inputs = FileInputs::<_, ModeFacts> {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("a.src"),
+            source: FileBytes::from(&b""[..]),
+            tree: &tree,
+            parse: ParseRecovery::Whole,
+            completeness: Completeness {
+                kinds: ProjectionCoverage::Complete,
+                fields: ProjectionCoverage::Complete,
+                words: ProjectionCoverage::Complete,
+            },
+            position_words: None,
+            kind_words: &[],
+            field_words: FieldWords::Fixed(&[]),
+            text_kinds: &[],
+            bound: &bound,
+            catalog: &snapshot,
+            reader_store: &reader_store,
+            cache: &cache,
+            provider: None,
+            hosted: &hosted,
+            named_tables: &named,
+            named_errors: &named_err,
+            project_tables: &project,
+            partial_snapshot: &[],
+            run_words_view: RunWordsView::Borrowed(&run_words),
+            lazy_buffers: None,
+            refusal_out: Some(&refusal_cell),
+            walk: &walk,
+        };
+        match mode {
+            0 => {
+                assert!(outcome.is_ok());
+                assert_eq!(cache.lazy_state(), LazyFillState::Clean);
+                assert_eq!(inputs.rows_known(rel), RowsKnown::NoRows);
+                match PlanInputs::facts(&inputs, 0_u32.into()) {
+                    FactRows::Lent(tbl) => {
+                        assert_eq!(reader_store.read(&tbl).rows(), RowCount::from(0_usize));
+                    }
+                    FactRows::Refused(err) => panic!("expected empty table, got {err:?}"),
+                }
+            }
+            1 | 2 => {
+                assert!(outcome.is_ok());
+                assert_eq!(cache.lazy_state(), LazyFillState::Clean);
+                assert_eq!(cache.partials_snapshot().len(), 1_usize);
+                assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
+                assert!(matches!(
+                    PlanInputs::facts(&inputs, 0_u32.into()),
+                    FactRows::Lent(_)
+                ));
+            }
+            _ => {
+                assert!(matches!(outcome, Err(FileRefusal::Fill { .. })));
+                assert_eq!(cache.lazy_state(), LazyFillState::Failed);
+                assert_eq!(cache.lazy_failed_snapshot(), vec![rel]);
+                assert!(matches!(
+                    PlanInputs::facts(&inputs, 0_u32.into()),
+                    FactRows::Refused(_)
+                ));
+                assert!(matches!(
+                    refusal_cell.into_inner(),
+                    Some(FileRefusal::Fill { .. })
+                ));
+            }
+        }
+        cache.release_all(&mut buffers);
+    }
+}
+
+fn prepare_supply_tree_plan(
+    snapshot: &CatalogSnapshot,
+    dict: &mut Dictionary,
+) -> (ryo_programs::BoundPrograms, ryo_operators::PlanNodeId) {
+    let st_shape = snapshot
+        .shape(Relation::SyntaxTree)
+        .expect("syntax-tree shape")
+        .clone();
+    let col_ordinals: Vec<ColumnNumber> = (0_usize
+        ..ryo_table::table::service::columns(&st_shape).len())
+        .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
+        .collect();
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    let src = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SyntaxTree,
+        slot: CatalogService.number_of(Relation::SyntaxTree),
+        form: TreeForm::Elements,
+        columns: &col_ordinals,
+    });
+    ryo_operators::prepare::service::input(&mut logical, src, st_shape);
+    let call = OperatorCall::Base(RelationInput::from(0_u32));
+    let inputs_list = [src];
+    let base_node = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs_list),
+            scope: StepScope::PerFile,
+        },
+    );
+    let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let prepare = PrepareService::new(kernels, Off);
+    let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
+    // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
+    let bound = ryo_programs::bound_programs(
+        plan,
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Absent],
+        Vec::new(),
+    );
+    (bound, base_node)
+}
+
+#[test]
+fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
+    let factory = FakeStores::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
+    let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
+    let kind_words = [
+        CellWord::from(u64::from(u32::from(root_kind))),
+        CellWord::from(u64::from(u32::from(tok_kind))),
+    ];
+    let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
+
+    let mut tree = FileTree::default();
+    {
+        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
+        sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+        sink.leave_node(3_u32.into());
+        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+    }
+
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let walk = LanguageWalkSnapshot::default();
+    let (bound, base_node) = prepare_supply_tree_plan(&snapshot, &mut dict);
+    let cache = FileFactCache::new(
+        Count::from(CatalogService.all().len()),
+        FillCompleteness::Complete,
+    );
+    let hosted = FxHashMap::default();
+    let named = BTreeMap::new();
+    let named_err = FxHashMap::default();
+    let project = BTreeMap::new();
+    let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+
+    let mut file_inputs = FileInputs::<_, dyn FactSource> {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("src/tree.src"),
+        source: FileBytes::from(&b"foo"[..]),
+        tree: &tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: None,
+        kind_words: &kind_words,
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &text_kinds,
+        bound: &bound,
+        catalog: &snapshot,
+        reader_store: &reader_store,
+        cache: &cache,
+        provider: None,
+        hosted: &hosted,
+        named_tables: &named,
+        named_errors: &named_err,
+        project_tables: &project,
+        partial_snapshot: &[],
+        run_words_view: RunWordsView::Borrowed(&view_dict),
+        lazy_buffers: None,
+        refusal_out: None,
+        walk: &walk,
+    };
+    assert!(matches!(
+        file_inputs.native_extent(0_u32.into()),
+        NativeExtent::Own
+    ));
+
+    let paths = [SourcePath::from("src/tree.src")];
+    let mut resources = FileResources::<dyn FactSource> {
+        symbols: &mut dict,
+        paths: &paths,
+        absent,
+        source: FileBytes::from(&b"foo"[..]),
+        facts: None,
+        file_words: None,
+    };
+    let runner = RunService::new(
+        KernelsService::new(CompareService::new(Off), Off),
+        StopsService::new(Off),
+        Off,
+    );
+    runner
+        .run(
+            ryo_programs::bound_plan(&bound),
+            base_node,
+            &mut buffers,
+            &mut file_inputs,
+            &mut resources,
+        )
+        .expect("non-certified SyntaxTree rule must read native tree without MissingInput");
+
+    match ryo_operators::run::service::table(&buffers, base_node) {
+        NodeTable::Materialized(tbl) => {
+            let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+            assert_eq!(reader.rows(), RowCount::from(2_usize));
+        }
+        other @ (NodeTable::Absent | NodeTable::Empty) => {
+            panic!("expected materialized SyntaxTree rows, got {other:?}")
+        }
+    }
 }

@@ -1,6 +1,6 @@
-//! Unit tests for `visit_with_reader` and `effective_notes`.
+//! Unit tests for `FileLendService::visit_with_reader` and `effective_notes`.
 
-use super::service::{effective_notes, visit_with_reader};
+use super::service::{FileLendService, effective_notes};
 use super::types::{WorkerFile, WorkerFileParts};
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
@@ -8,10 +8,9 @@ use crate::scan::concepts::crossing_origins::types::{
     ProjectFileRead, SinkEvent, WitnessAvailability,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_visit::service::{open_worker_core, prepare_frozen_scan};
+use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
-use crate::scan::concepts::rule_eval::service::EvalServices;
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
@@ -304,32 +303,30 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     }];
     let hosts: [EmptyHost; 0] = [];
     let paths = [SourcePath::from("a.src")];
-    let shared = prepare_frozen_scan(
-        ScanInputs {
-            loads: &loads,
-            bindings: &bindings,
-            languages: &[],
-            targets: &targets,
-            paths: &paths,
-            hosted: &hosts,
-        },
-        &StubBind,
-        &StubScreen,
-        &CatalogService,
-        &Off,
+    let visit = FileVisitService::new(
+        FakeStores::default(),
+        StubBind,
+        StubScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
     );
-    let stores = FakeStores::default();
-    let core = open_worker_core(
+    let shared = visit.share(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &paths,
+        hosted: &hosts,
+    });
+    let core = visit.open_core(
         &shared,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
-        &stores,
-        &LocateService::new(Off),
-        &TermsService,
-        &Off,
     );
     let open_counters = core.open_counters;
-    let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new());
+    let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ());
 
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
@@ -346,12 +343,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     assert_eq!(effective_notes(&file, &bindings), NoteRequest::Wanted);
 
     let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, Off);
-    let services = EvalServices {
-        pass: &pass,
-        runner: &StubRunner,
-        catalog: &CatalogService,
-        instruments: &Off,
-    };
+    let lend_svc = FileLendService::new(pass, StubRunner, Off);
     let mut findings = FileAnswers::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
 
@@ -363,7 +355,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         sink: &mut sink,
     });
     let mut silent = FailingReader { walk_err: None };
-    let silent_res = visit_with_reader(wf_none, services, &mut silent);
+    let silent_res = lend_svc.visit_with_reader(wf_none, &mut silent);
     assert!(matches!(silent_res.status, Err(ScanError::NotDelivered)));
 
     let wf_err = WorkerFile::from_parts(WorkerFileParts {
@@ -376,7 +368,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     let mut broken = FailingReader {
         walk_err: Some(WalkError::Unsupported),
     };
-    let broken_res = visit_with_reader(wf_err, services, &mut broken);
+    let broken_res = lend_svc.visit_with_reader(wf_err, &mut broken);
     assert!(matches!(
         broken_res.status,
         Err(ScanError::Walk(WalkError::Unsupported))

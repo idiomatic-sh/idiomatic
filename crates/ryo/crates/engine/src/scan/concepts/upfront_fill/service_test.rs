@@ -1,12 +1,16 @@
 //! Unit tests for `upfront_fill::service`.
 
-use super::service::{GroupRuleEntry, collect_upfront_relations, fill_group_upfront};
+use super::service::{
+    GroupRuleEntry, UpfrontFillContext, collect_upfront_relations, fill_group_upfront,
+};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
-use crate::scan::concepts::file_relations::types::WordTranslationCache;
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
+};
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::FakeStores;
@@ -17,25 +21,22 @@ use crate::scan::types::{
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    Bytes, Coverage, FactSource, FilePath, FileProject, FileRelation, FillCompleteness,
-    LanguageNaming, NoteRequest, NumberedReader, ObservedEntries, ObservedEntryState,
-    OptionalCapability, ParseConfigurationIdentity, ProjectSearchScope, ProjectUse, Recognition,
-    RootPath, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkEngine, WalkVocabulary,
+    Bytes, FactSource, FilePath, FileProject, FillCompleteness, LanguageNaming, NoteRequest,
+    ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
 };
-use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, TextCarriage};
+use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    FactForm, FileId, LanguageName, Provenance, Relation, RowScope,
+    Catalog as _, CatalogService, Description as _, DescriptionService, FactForm, FileId,
+    LanguageName, Provenance, Relation, RowScope,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellWord, ColumnNumber, Count, TableFill, WorkerShare};
-use ryo_tree::KindBits;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-fn make_group(bound: ryo_programs::BoundPrograms) -> PreparedGroup {
+fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) -> PreparedGroup {
     PreparedGroup {
         bound,
         screens: Screens::empty(),
@@ -45,6 +46,7 @@ fn make_group(bound: ryo_programs::BoundPrograms) -> PreparedGroup {
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),
+        walk,
         place_to_binding: FxHashMap::default(),
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
@@ -56,6 +58,7 @@ fn make_group(bound: ryo_programs::BoundPrograms) -> PreparedGroup {
 
 #[test]
 fn collect_upfront_relations_skips_excluded_bindings_and_builds_entry() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
     let entry = GroupRuleEntry {
         rule_index: Count::from(0_usize),
         binding: BindingNumber(Count::from(0_usize)),
@@ -69,75 +72,20 @@ fn collect_upfront_relations_skips_excluded_bindings_and_builds_entry() {
         Vec::new(),
         Vec::new(),
     );
-    let group = make_group(bound);
+    let group = make_group(bound, LanguageWalkSnapshot::default());
     let rels = collect_upfront_relations(
+        &snapshot,
         &group,
         &[BindingNumber(Count::from(0_usize))],
         &[Verdict::Skip],
         FillCompleteness::Complete,
-        None,
     );
     assert_eq!(rels, []);
 }
 
-struct StubWalk {
-    absent: Relation,
-}
-
-impl WalkEngine for StubWalk {
-    fn capabilities(&self) -> Vec<OptionalCapability> {
-        Vec::new()
-    }
-    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("stub")
-    }
-    fn coverage(&self, relation: Relation) -> Coverage {
-        if relation == self.absent {
-            Coverage::Absent(AbsenceCause::NoSuchConstruct)
-        } else {
-            Coverage::Answers
-        }
-    }
-    fn includes_expansions(&self, _relation: Relation) -> Expansions {
-        Expansions::Excluded
-    }
-    fn kind_count(&self) -> Count {
-        Count::from(0_usize)
-    }
-    fn named_declarations(&self) -> &'static [FileRelation] {
-        &[]
-    }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        panic!("open not called in collect_upfront_relations")
-    }
-    fn projections(&self) -> &'static [Relation] {
-        &[]
-    }
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
-        Recognition::Declines
-    }
-    fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
-    }
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
-    fn spells(&self, _kind: KindBits) -> TextCarriage {
-        TextCarriage::Omitted
-    }
-    fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
-    }
-    fn uses_project(&self) -> ProjectUse {
-        ProjectUse::Ignores
-    }
-    fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
-    }
-}
-
 #[test]
 fn collect_upfront_relations_keeps_covered_filled_lazy_when_complete() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
     let all = CatalogService.all();
     let node_rel = *all
         .iter()
@@ -195,15 +143,16 @@ fn collect_upfront_relations_keeps_covered_filled_lazy_when_complete() {
             }),
         }],
     );
-    let group = make_group(bound);
-    let walk = StubWalk { absent: absent_rel };
+    let mut walk = LanguageWalkSnapshot::default();
+    let _inserted = walk.absent_coverage.insert(absent_rel);
+    let group = make_group(bound, walk);
 
     let complete = collect_upfront_relations(
+        &snapshot,
         &group,
         &[binding_num],
         &[Verdict::Run],
         FillCompleteness::Complete,
-        Some(&walk),
     );
     assert!(complete.contains(&node_rel), "node tables filled up front");
     assert!(complete.contains(&absent_rel), "absent rel filled up front");
@@ -213,11 +162,11 @@ fn collect_upfront_relations_keeps_covered_filled_lazy_when_complete() {
     );
 
     let incomplete = collect_upfront_relations(
+        &snapshot,
         &group,
         &[binding_num],
         &[Verdict::Run],
         FillCompleteness::Incomplete,
-        Some(&walk),
     );
     assert!(incomplete.contains(&node_rel));
     assert!(incomplete.contains(&absent_rel));
@@ -289,6 +238,7 @@ impl FileProject for DummyObserve {
 )]
 #[test]
 fn fill_project_witness_propagates_table_error_into_slot_refusal() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
     let project_rel = *CatalogService
         .all()
         .iter()
@@ -325,7 +275,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
             }),
         }],
     );
-    let group = make_group(bound);
+    let group = make_group(bound, LanguageWalkSnapshot::default());
     let stores = FakeStores::default();
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
@@ -368,19 +318,18 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         root: &root,
     };
     let lang = LanguageName::from("test".to_owned());
-    fill_group_upfront::<_, _, dyn FactSource>(
-        &group,
-        &entries,
-        &[binding_num],
-        &[Verdict::Run],
-        FillCompleteness::Incomplete,
-        None,
-        &lang,
-        Count::from(0_usize),
-        &file,
-        None,
-        &mut worker_group,
-    );
+    let fill_ctx = UpfrontFillContext {
+        catalog: &snapshot,
+        group: &group,
+        entries: &entries,
+        binding_nums: &[binding_num],
+        verdicts: &[Verdict::Run],
+        fills_complete: FillCompleteness::Incomplete,
+        language_name: &lang,
+        source_bytes: Count::from(0_usize),
+        file: &file,
+    };
+    fill_group_upfront::<_, _, dyn FactSource>(&fill_ctx, None, &mut worker_group);
     let ord = Count::from(usize::from(CatalogService.number_of(project_rel)));
     let slot = worker_group
         .fact_cache
