@@ -16,10 +16,10 @@ use ryo_language::connection::concepts::language_port::types::{
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     RowWriter, TermsService,
@@ -180,16 +180,16 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         OperatorCatalogService::new(AllocOff),
         AllocOff,
     );
-    let lower_svc = LowerService::<AllocLowerEnv>::new(
-        CompareService::new(AllocOff),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(AllocOff),
-        PassesService::new(AllocOff),
-        PartitionService::new(AllocOff),
-        AllocOff,
-    );
+    let lower_svc = LowerService::<AllocLowerEnv>::new(LowerParts {
+        compare: CompareService::new(AllocOff),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(AllocOff),
+        passes: PassesService::new(AllocOff),
+        partition: PartitionService::new(AllocOff),
+        instruments: AllocOff,
+    });
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, AllocOff),
         judge_adapter(lower_svc, AllocOff),

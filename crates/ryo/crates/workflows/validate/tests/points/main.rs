@@ -23,7 +23,7 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
+use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     RowWriter, TermsService,
@@ -267,16 +267,16 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         OperatorCatalogService::new(InnerOff),
         InnerOff,
     );
-    let lower_svc = LowerService::<PointLowerEnv>::new(
-        CompareService::new(InnerOff),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(InnerOff),
-        PassesService::new(InnerOff),
-        PartitionService::new(InnerOff),
-        InnerOff,
-    );
+    let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
+        compare: CompareService::new(InnerOff),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(InnerOff),
+        passes: PassesService::new(InnerOff),
+        partition: PartitionService::new(InnerOff),
+        instruments: InnerOff,
+    });
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(lower_svc, kit.clone()),

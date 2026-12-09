@@ -6,10 +6,10 @@ use ryo_language::{
     ProjectAnswer, ProjectEntries, ProjectToRead, Symbols, UnknownReasons,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     RowWriter, TermsService,
@@ -120,16 +120,16 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
 
 /// Build an uninstrumented production [`LowerService`].
 pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
-    LowerService::new(
-        CompareService::new(Off),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(Off),
-        PassesService::new(Off),
-        PartitionService::new(Off),
-        Off,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
 }
 
 /// Language port carrying one corpus's syntax kind vocabulary.

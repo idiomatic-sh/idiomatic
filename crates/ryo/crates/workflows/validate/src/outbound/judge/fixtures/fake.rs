@@ -13,7 +13,7 @@ use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
+use ryo_plan::{JudgedQuery, Lower as _, LowerParts, LowerService, PlanError};
 use ryo_relations::{CatalogService, DescriptionService, KindVocabularies, TermsService};
 use ryo_ryoql::{Check as _, CheckedQuery, QueryRequest, QueryView, RyoQlQuery};
 use std::collections::VecDeque;
@@ -35,16 +35,16 @@ impl LowerEnv for ContractLowerEnv {
 
 /// Builds a real plan lowering service for contract proofs.
 pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
-    LowerService::new(
-        CompareService::new(NoopInstruments),
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        OperatorCatalogService::new(NoopInstruments),
-        PassesService::new(NoopInstruments),
-        PartitionService::new(NoopInstruments),
-        NoopInstruments,
-    )
+    LowerService::new(LowerParts {
+        compare: CompareService::new(NoopInstruments),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(NoopInstruments),
+        passes: PassesService::new(NoopInstruments),
+        partition: PartitionService::new(NoopInstruments),
+        instruments: NoopInstruments,
+    })
 }
 
 /// Builds a checked query referencing `kind = "function_item"` for judge contract proofs.
