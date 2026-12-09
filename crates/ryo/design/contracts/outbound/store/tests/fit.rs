@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use instrumentation::Instruments;
 use instrumentation::{OutcomeName, PointName, MeasurementCount};
-use ryo_store::domain::column_pool::{interface::ColumnPool, types::PoolColumns};
+use ryo_store::column_pool::{interface::ColumnPool, types::PoolColumns};
 use ryo_store::{ColumnPoolService, PackedTable, PreparedShape, Store, Stores, WorkerTable};
 use ryo_table::{
     PackTables, PackedColumn, CellKind, CellWord, ColumnNumber, Count, StoredRead,
@@ -343,7 +343,7 @@ fn recorded(shape: &Shape, row: &[CellWord]) {
     let mut writer = store.write(&prepared, RowCount::from(1));
     writer.row(row);
     store.release(writer.finish());
-    let point: instrumentation::PointName = ryo_store::domain::tables::types::StorePoint::PoolTake.into();
+    let point: instrumentation::PointName = ryo_store::tables::types::StorePoint::PoolTake.into();
     assert_eq!(point, TAKE);
     assert!(row.len() > 1);
     assert_eq!(kit.calls.lock().unwrap().get(&point), Some(&(1, 1)));

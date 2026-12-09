@@ -1,0 +1,162 @@
+//! Unit tests for `ColumnPoolService` size-class pooling, caps, worker shares, and retained tables.
+
+use super::interface::ColumnPool as _;
+use super::service::{ColumnPoolService, clear_thread_pool, current_limit, current_pooled_cells};
+use super::types::{CellBudget, PoolColumns};
+use crate::tables::concepts::stores::types::Stores;
+use crate::tables::constants::{POOL_CELLS, POOL_COLUMN_CAP};
+use crate::tables::types_test::test_shape;
+use instrumentation::Off;
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoreFactory as _,
+    StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
+};
+
+#[test]
+fn succeeds_buffer_within_cap_keeps_room_and_oversized_drops() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+    let _guard = pool.share(WorkerShare(Count::from(1)));
+
+    // a_buffer_within_the_cap_keeps_its_room_emptied
+    let mut cols = pool.list(Count::from(1));
+    let mut col = Vec::with_capacity(64);
+    col.push(CellWord::from(11_u64));
+    let ptr = col.as_ptr();
+    cols.as_mut_vec().push(col);
+    pool.give(cols);
+    assert_eq!(current_pooled_cells(), CellBudget(64));
+
+    let mut taken = pool.list(Count::from(1));
+    pool.take(RowCount::from(64), Count::from(1), &mut taken);
+    let reused = taken.into_vec().pop().expect("one column taken");
+    assert_eq!(reused.len(), 0);
+    assert_eq!(reused.as_ptr(), ptr);
+    assert!(reused.capacity() >= 64);
+
+    // a_list_past_the_cap_drops_its_room
+    let oversized = Vec::<CellWord>::with_capacity(POOL_COLUMN_CAP + 1);
+    let mut big_cols = pool.list(Count::from(1));
+    big_cols.as_mut_vec().push(oversized);
+    pool.give(big_cols);
+    assert_eq!(current_pooled_cells(), CellBudget(0));
+}
+
+#[test]
+fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+    let stores = Stores::new(pool.clone(), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    // a_dropped_table_is_kept_emptied_for_the_next_node
+    let mut first = store.write(&prepared, RowCount::from(32));
+    first.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
+    let table = first.finish();
+    store.release(table);
+    assert!(current_pooled_cells().0 >= 64);
+
+    let mut second = store.write(&prepared, RowCount::from(32));
+    second.row(&[CellWord::from(9_u64), CellWord::from(10_u64)]);
+    let table2 = second.finish();
+    let reader = store.read(&table2);
+    assert_eq!(reader.rows(), RowCount::from(1));
+    assert_eq!(
+        reader.cell(RowNumber::from(0), ColumnNumber::from(1)),
+        CellWord::from(10_u64)
+    );
+    store.release(table2);
+
+    // a_table_of_too_many_cells_is_dropped_not_pooled
+    clear_thread_pool();
+    let mut huge = pool.list(Count::from(1));
+    huge.as_mut_vec()
+        .push(Vec::with_capacity(POOL_COLUMN_CAP + 16));
+    pool.give(huge);
+    assert_eq!(current_pooled_cells(), CellBudget(0));
+
+    // a_table_of_too_many_kinds_is_dropped_not_pooled (outer list cap > 64)
+    let mut wide_list: Vec<Vec<CellWord>> = Vec::with_capacity(128);
+    wide_list.push(Vec::with_capacity(8));
+    pool.give(PoolColumns::from_vec(wide_list));
+    assert_eq!(current_pooled_cells(), CellBudget(8));
+
+    // the_pool_keeps_no_more_tables_than_its_cap
+    clear_thread_pool();
+    let _share = pool.share(WorkerShare(Count::from(16)));
+    let limit = current_limit().0;
+    let mut batch = Vec::new();
+    let mut pushed = 0_usize;
+    while pushed < limit + 4096 {
+        batch.push(Vec::with_capacity(1024));
+        pushed += 1024;
+    }
+    pool.give(PoolColumns::from_vec(batch));
+    assert!(current_pooled_cells().0 <= limit);
+}
+
+#[test]
+fn keeps_indexes_rejects_zero_room_and_excess_columns() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+    let _guard = pool.share(WorkerShare(Count::from(8)));
+    let limit = current_limit().0;
+
+    // a_buffer_of_no_room_is_not_pooled
+    pool.give(PoolColumns::from_vec(vec![Vec::new()]));
+    assert_eq!(current_pooled_cells(), CellBudget(0));
+
+    // a_buffer_past_its_room_is_not_pooled
+    pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(
+        POOL_COLUMN_CAP + 1,
+    )]));
+    assert_eq!(current_pooled_cells(), CellBudget(0));
+
+    // a_pool_keeps_no_more_than_its_most
+    let mut cols = Vec::new();
+    let chunk = 4096_usize;
+    let total_chunks = (limit / chunk) + 4;
+    for _ in 0..total_chunks {
+        cols.push(Vec::with_capacity(chunk));
+    }
+    pool.give(PoolColumns::from_vec(cols));
+    assert!(current_pooled_cells().0 <= limit);
+    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 8));
+}
+
+#[test]
+fn a_retained_table_takes_no_pooled_column() {
+    clear_thread_pool();
+    let pool = ColumnPoolService::new(Off);
+    let stores = Stores::new(pool.clone(), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[("v", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    // Prewarm the pool with one column of capacity 32.
+    pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(32)]));
+    let before = current_pooled_cells();
+    assert_eq!(before, CellBudget(32));
+
+    // Retained write leaves the pool completely untouched.
+    let mut retained = store.write_retained(&prepared, RowCount::from(32));
+    retained.row(&[CellWord::from(77_u64)]);
+    let retained_table = retained.finish();
+    assert_eq!(current_pooled_cells(), before);
+    assert_eq!(
+        store
+            .read(&retained_table)
+            .cell(RowNumber::from(0), ColumnNumber::from(0)),
+        CellWord::from(77_u64)
+    );
+
+    // Pooled write of the same shape consumes the prewarmed pooled column.
+    let mut pooled = store.write(&prepared, RowCount::from(32));
+    pooled.row(&[CellWord::from(88_u64)]);
+    let pooled_table = pooled.finish();
+    assert_eq!(current_pooled_cells(), CellBudget(0));
+    store.release(pooled_table);
+    store.release(retained_table);
+}

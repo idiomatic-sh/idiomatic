@@ -1,0 +1,162 @@
+//! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
+
+use super::types::{HomeFile, PackedTable, SchemaHash, SchemaInterner};
+use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::packed_words::types::Words;
+use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
+use core::hash::{Hash as _, Hasher as _};
+use rustc_hash::FxHasher;
+use ryo_table::table::service::columns;
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
+    StoredRead, WordRenumbering,
+};
+use std::sync::Arc;
+
+/// Computes a content hash of a `Shape`'s ordered column names and kinds.
+#[must_use = "discarding the schema hash loses the interning bucket key"]
+pub(crate) fn shape_hash(shape: &Shape) -> SchemaHash {
+    let mut hasher = FxHasher::default();
+    for column in columns(shape) {
+        column.name.as_ref().hash(&mut hasher);
+        column.kind.hash(&mut hasher);
+    }
+    SchemaHash(hasher.finish())
+}
+
+/// Interns `shape` by content (never by pointer identity), returning a shared canonical clone.
+pub(crate) fn intern_shape(interner: &mut SchemaInterner, shape: &Shape) -> Shape {
+    let hash = shape_hash(shape);
+    let bucket = interner.buckets.entry(hash).or_default();
+    if let Some(existing) = bucket.iter().find(|candidate| *candidate == shape) {
+        return existing.clone();
+    }
+    let canonical = shape.clone();
+    bucket.push(canonical.clone());
+    canonical
+}
+
+/// Remaps a packed block once at the coordinator (build 139's `CarriedBlock::receive`).
+/// Untouched columns (`Span`, `Number`, `Flag`) retain their exact `Arc<Words>` backing identity.
+#[must_use = "discarding the renumbered block drops the coordinator mapping"]
+pub(crate) fn renumber(
+    packed: &PackedTable,
+    files: FileRenumbering<'_>,
+    words: WordRenumbering<'_>,
+    interner: &mut SchemaInterner,
+) -> PackedTable {
+    let shape = intern_shape(interner, packed.shape());
+    let row_count = packed.row_count();
+    let row_len = usize::from(row_count);
+    let home = if row_len == 0 {
+        HomeFile(0)
+    } else {
+        let index = usize::try_from(packed.home().0).unwrap_or(usize::MAX);
+        HomeFile(files.0.get(index).copied().map_or(0, u32::from))
+    };
+    if row_len == 0 {
+        return PackedTable::from_parts(
+            shape,
+            RowCount::from(0),
+            home,
+            Arc::clone(packed.columns()),
+        );
+    }
+    let declared = columns(&shape);
+    let mut next_columns = Vec::with_capacity(packed.columns().len());
+    for (col_words, col_decl) in packed.columns().iter().zip(declared.iter()) {
+        if !matches!(
+            col_decl.kind,
+            CellKind::File | CellKind::Node | CellKind::Symbol
+        ) {
+            next_columns.push(Arc::clone(col_words));
+            continue;
+        }
+        let remapped = match col_words.as_ref() {
+            Words::Constant(value) => {
+                Words::Constant(remap_word(col_decl.kind, *value, files, words))
+            }
+            Words::Sequence(_)
+            | Words::Byte(_, _)
+            | Words::Short(_, _)
+            | Words::Int(_, _)
+            | Words::Full(_) => {
+                let mut dst = Vec::with_capacity(row_len);
+                for row in 0..row_len {
+                    let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
+                    let raw = words_service::at(col_words, ord);
+                    dst.push(remap_word(col_decl.kind, raw, files, words));
+                }
+                words_service::pack_owned(dst)
+            }
+        };
+        next_columns.push(Arc::new(remapped));
+    }
+    PackedTable::from_parts(shape, row_count, home, Arc::from(next_columns))
+}
+
+/// Remaps one File, Node (file half only), or Symbol word while preserving `NULL`.
+#[inline]
+fn remap_word(
+    kind: CellKind,
+    word: CellWord,
+    files: FileRenumbering<'_>,
+    words: WordRenumbering<'_>,
+) -> CellWord {
+    let raw = u64::from(word);
+    if raw == NULL {
+        return NULL_WORD;
+    }
+    match kind {
+        CellKind::File => {
+            let index = usize::try_from(raw).unwrap_or(usize::MAX);
+            files
+                .0
+                .get(index)
+                .copied()
+                .map_or(NULL_WORD, |half| CellWord::from(u64::from(u32::from(half))))
+        }
+        CellKind::Node => {
+            let file_half = usize::try_from(raw >> NODE_FILE_SHIFT).unwrap_or(usize::MAX);
+            let mapped = files
+                .0
+                .get(file_half)
+                .copied()
+                .map_or(0, |half| u64::from(u32::from(half)));
+            CellWord::from((mapped << NODE_FILE_SHIFT) | (raw & NODE_LOW_MASK))
+        }
+        CellKind::Symbol => {
+            let index = usize::try_from(raw).unwrap_or(usize::MAX);
+            words
+                .0
+                .get(index)
+                .copied()
+                .map_or(NULL_WORD, |half| CellWord::from(u64::from(u32::from(half))))
+        }
+        CellKind::Span | CellKind::Number | CellKind::Flag => word,
+    }
+}
+
+impl StoredRead for PackedTable {
+    fn width(&self) -> Count {
+        Count::from(columns(self.shape()).len())
+    }
+
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        columns(self.shape())
+            .get(index)
+            .map_or(CellKind::Number, |decl| decl.kind)
+    }
+
+    fn rows(&self) -> RowCount {
+        self.row_count()
+    }
+
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        let col_index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        self.columns()
+            .get(col_index)
+            .map_or(NULL_WORD, |words| words_service::at(words, row))
+    }
+}

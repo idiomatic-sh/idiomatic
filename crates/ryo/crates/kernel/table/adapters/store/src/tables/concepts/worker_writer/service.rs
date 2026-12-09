@@ -1,0 +1,356 @@
+//! `TableWrite`, `TableFill` and validated-fill construction for `WorkerWriter` and `WorkerFiller`.
+
+use super::types::{FillerParts, ValidatedFill, WorkerFiller, WorkerWriter};
+use crate::column_pool::interface::ColumnPool;
+use crate::column_pool::types::PoolColumns;
+use crate::tables::concepts::kept_indexes::service::new_kept;
+use crate::tables::concepts::prepared_shape::service::take_spare;
+use crate::tables::concepts::prepared_shape::types::PreparedShape;
+use crate::tables::concepts::worker_column::service::new_cache;
+use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::service::from_owned;
+use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTable};
+use crate::tables::constants::{OK, REFUSED, ROWS_IN, ROWS_OUT};
+use crate::tables::types::StorePoint;
+use instrumentation::{Instruments, MeasurementCount};
+use ryo_table::table::service::columns;
+use ryo_table::{
+    CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, StoredRead, TableColumns,
+    TableError, TableFill, TableWrite,
+};
+use std::cell::OnceCell;
+use std::rc::Rc;
+
+/// Opens a pooled `WorkerWriter` for the full width of `prepared`.
+#[must_use = "discarding the writer drops its acquired columns"]
+pub(crate) fn open_pooled<P, I>(
+    prepared: &PreparedShape,
+    room: RowCount,
+    pool: &P,
+    instruments: &I,
+    worker_room: &Rc<WorkerRoom>,
+) -> WorkerWriter<P, I>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let width = Count::from(columns(prepared.shape()).len());
+    let mut cols = pool.list(width);
+    if usize::from(width) > 0 {
+        pool.take(room, width, &mut cols);
+    }
+    WorkerWriter::from_parts(
+        prepared.shape().clone(),
+        cols.into_vec(),
+        pool.clone(),
+        instruments.clone(),
+        Rc::clone(worker_room),
+    )
+}
+
+/// Opens a pooled `WorkerWriter` acquiring only `source.width()` columns so computed tails adopt cleanly.
+#[must_use = "discarding the writer drops its acquired prefix columns"]
+pub(crate) fn open_prefix<P, I>(
+    prepared: &PreparedShape,
+    source: &impl StoredRead,
+    pool: &P,
+    instruments: &I,
+    worker_room: &Rc<WorkerRoom>,
+) -> WorkerWriter<P, I>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let total_width = Count::from(columns(prepared.shape()).len());
+    let prefix_width = source.width();
+    let mut cols = pool.list(total_width);
+    if usize::from(prefix_width) > 0 {
+        pool.take(source.rows(), prefix_width, &mut cols);
+    }
+    WorkerWriter::from_parts(
+        prepared.shape().clone(),
+        cols.into_vec(),
+        pool.clone(),
+        instruments.clone(),
+        Rc::clone(worker_room),
+    )
+}
+
+/// Opens a retained `WorkerWriter` allocating exact `room` capacity without touching the column pool.
+#[must_use = "discarding the writer drops its retained buffers"]
+pub(crate) fn open_retained<P, I>(
+    prepared: &PreparedShape,
+    room: RowCount,
+    pool: &P,
+    instruments: &I,
+    worker_room: &Rc<WorkerRoom>,
+) -> WorkerWriter<P, I>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let width = columns(prepared.shape()).len();
+    let rows = usize::from(room);
+    let cols = core::iter::repeat_with(|| Vec::with_capacity(rows))
+        .take(width)
+        .collect();
+    WorkerWriter::from_parts(
+        prepared.shape().clone(),
+        cols,
+        pool.clone(),
+        instruments.clone(),
+        Rc::clone(worker_room),
+    )
+}
+
+/// Opens a `WorkerFiller` over `prepared`'s per-shape fill spare.
+#[must_use = "discarding the filler drops its spare columns"]
+pub(crate) fn open_filler<P, I>(prepared: &PreparedShape, instruments: &I) -> WorkerFiller<P, I>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let mut available = take_spare(prepared);
+    available.reverse();
+    let width = Count::from(columns(prepared.shape()).len());
+    WorkerFiller::from_parts(
+        prepared.shape().clone(),
+        Rc::clone(prepared.spare()),
+        available,
+        width,
+        instruments.clone(),
+    )
+}
+
+/// Validates a submitted `WorkerFiller`, returning `ValidatedFill` or dropping malformed columns.
+///
+/// # Errors
+///
+/// Returns `TableError::WrongColumnCount` if the first column has rows and the column count
+/// disagrees with `shape`, or `TableError::UnequalColumnLengths` if any column length differs.
+pub(crate) fn validate_fill<P, I>(
+    fill: WorkerFiller<P, I>,
+    pool: &P,
+    instruments: &I,
+    room: &Rc<WorkerRoom>,
+) -> Result<ValidatedFill<P, I>, TableError>
+where
+    P: ColumnPool,
+    I: Instruments,
+{
+    let start = instruments.enter(StorePoint::TablesFilled.into());
+    let FillerParts {
+        shape,
+        spare,
+        mut submitted,
+    } = fill.into_parts();
+    let expected_width = columns(&shape).len();
+    let submitted_width = submitted.len();
+    let rows = submitted.first().map_or(0, Vec::len);
+
+    if rows > 0 && submitted_width != expected_width {
+        instruments.outcome(StorePoint::TablesFilled.into(), REFUSED);
+        leave_rows(instruments, start, RowCount::from(rows), RowCount::from(0));
+        return Err(TableError::WrongColumnCount {
+            filled: Count::from(submitted_width),
+            shape: Count::from(expected_width),
+        });
+    }
+
+    if submitted.iter().any(|column| column.len() != rows) {
+        instruments.outcome(StorePoint::TablesFilled.into(), REFUSED);
+        leave_rows(instruments, start, RowCount::from(rows), RowCount::from(0));
+        return Err(TableError::UnequalColumnLengths);
+    }
+
+    if submitted.len() < expected_width {
+        submitted.resize_with(expected_width, Vec::new);
+    }
+
+    let row_count = RowCount::from(rows);
+    let width = Count::from(expected_width);
+    instruments.outcome(StorePoint::TablesFilled.into(), OK);
+    leave_rows(instruments, start, row_count, row_count);
+
+    Ok(ValidatedFill::from_parts(
+        Rc::new(FilledInner {
+            shape,
+            rows: row_count,
+            columns: submitted,
+            word_map: OnceCell::new(),
+            cache: new_cache(width),
+            indexes: new_kept(width, Rc::clone(room)),
+            spare,
+        }),
+        pool.clone(),
+        instruments.clone(),
+        Rc::clone(room),
+    ))
+}
+
+impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
+    type Table = WorkerTable<P, I>;
+
+    fn row(&mut self, cells: &[CellWord]) {
+        let width = columns(self.shape()).len();
+        if self.columns_mut().len() < width {
+            self.columns_mut().resize_with(width, Vec::new);
+        }
+        for (dst, &cell) in self.columns_mut().iter_mut().zip(cells.iter()) {
+            dst.push(cell);
+        }
+        self.set_filled_columns(Count::from(width));
+        self.set_rows(RowCount::from(usize::from(self.rows()).saturating_add(1)));
+    }
+
+    fn column(&mut self, cells: Vec<CellWord>) {
+        let len = RowCount::from(cells.len());
+        let start = self.instruments().enter(StorePoint::WriterColumn.into());
+        let filled = usize::from(self.filled_columns());
+        if filled == 0 {
+            self.set_rows(len);
+        }
+        if let Some(slot) = self.columns_mut().get_mut(filled) {
+            *slot = cells;
+        } else {
+            self.columns_mut().push(cells);
+        }
+        self.set_filled_columns(Count::from(filled.saturating_add(1)));
+        leave_rows(self.instruments(), start, len, len);
+    }
+
+    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
+        let start = self.instruments().enter(StorePoint::WriterGather.into());
+        if self.columns_mut().len() < columns.len() {
+            self.columns_mut().resize_with(columns.len(), Vec::new);
+        }
+        for (dst, &src_col) in self.columns_mut().iter_mut().zip(columns.iter()) {
+            let cursor = from.column(src_col);
+            dst.reserve(rows.len());
+            for &row in rows {
+                dst.push(cursor.at(row));
+            }
+        }
+        let next_filled = usize::from(self.filled_columns()).max(columns.len());
+        self.set_filled_columns(Count::from(next_filled));
+        let added = RowCount::from(rows.len());
+        self.set_rows(RowCount::from(
+            usize::from(self.rows()).saturating_add(rows.len()),
+        ));
+        leave_rows(self.instruments(), start, added, added);
+    }
+
+    fn append(&mut self, from: &impl TableColumns) {
+        let source_rows = from.rows();
+        let row_len = usize::from(source_rows);
+        let source_width = usize::from(from.width());
+        let start = self.instruments().enter(StorePoint::WriterAppend.into());
+        if self.columns_mut().len() < source_width {
+            self.columns_mut().resize_with(source_width, Vec::new);
+        }
+        for col_idx in 0..source_width {
+            if let Ok(ordinal) = u32::try_from(col_idx)
+                && let Some(dst) = self.columns_mut().get_mut(col_idx)
+            {
+                let cursor = from.column(ColumnNumber::from(ordinal));
+                dst.reserve(row_len);
+                for row_idx in 0..row_len {
+                    if let Ok(row_ord) = u32::try_from(row_idx) {
+                        dst.push(cursor.at(RowNumber::from(row_ord)));
+                    }
+                }
+            }
+        }
+        let next_filled = usize::from(self.filled_columns()).max(source_width);
+        self.set_filled_columns(Count::from(next_filled));
+        self.set_rows(RowCount::from(
+            usize::from(self.rows()).saturating_add(row_len),
+        ));
+        leave_rows(self.instruments(), start, source_rows, source_rows);
+    }
+
+    fn finish(mut self) -> WorkerTable<P, I> {
+        let rows = self.rows();
+        let start = self.instruments().enter(StorePoint::WriterFinish.into());
+        let width = columns(self.shape()).len();
+        if self.columns_mut().len() < width {
+            self.columns_mut().resize_with(width, Vec::new);
+        }
+        self.mark_finished();
+        let shape = self.shape().clone();
+        let cols = core::mem::take(self.columns_mut());
+        let pool = self.pool().clone();
+        let instruments = self.instruments().clone();
+        let room = Rc::clone(self.room());
+        let table = from_owned(shape, rows, cols, pool, instruments.clone(), room);
+        leave_rows(&instruments, start, rows, rows);
+        table
+    }
+}
+
+impl<P: ColumnPool, I: Instruments> TableFill for WorkerWriter<P, I> {
+    fn take(&mut self) -> Vec<CellWord> {
+        let start = self.instruments().enter(StorePoint::FillTake.into());
+        let mut single = PoolColumns::with_capacity(Count::from(1));
+        self.pool().take(self.rows(), Count::from(1), &mut single);
+        let buffer = single.into_vec().pop().unwrap_or_default();
+        self.instruments().leave(start, &[]);
+        buffer
+    }
+
+    fn column(&mut self, cells: Vec<CellWord>) {
+        let start = self.instruments().enter(StorePoint::FillColumn.into());
+        let len = RowCount::from(cells.len());
+        let filled = usize::from(self.filled_columns());
+        if filled == 0 {
+            self.set_rows(len);
+        }
+        if let Some(slot) = self.columns_mut().get_mut(filled) {
+            *slot = cells;
+        } else {
+            self.columns_mut().push(cells);
+        }
+        self.set_filled_columns(Count::from(filled.saturating_add(1)));
+        self.instruments().leave(start, &[]);
+    }
+}
+
+impl<P: ColumnPool, I: Instruments> TableFill for WorkerFiller<P, I> {
+    fn take(&mut self) -> Vec<CellWord> {
+        let start = self.instruments().enter(StorePoint::FillTake.into());
+        let buffer = self.pop_available();
+        self.instruments().leave(start, &[]);
+        buffer
+    }
+
+    fn column(&mut self, cells: Vec<CellWord>) {
+        let start = self.instruments().enter(StorePoint::FillColumn.into());
+        self.push_submitted(cells);
+        self.instruments().leave(start, &[]);
+    }
+}
+
+/// Emits standard `rows_in` / `rows_out` counts when leaving a writer or fill point.
+#[inline]
+fn leave_rows<I>(instruments: &I, start: I::Start, rows_in: RowCount, rows_out: RowCount)
+where
+    I: Instruments,
+{
+    instruments.leave(
+        start,
+        &[
+            MeasurementCount {
+                name: ROWS_IN,
+                value: u64::try_from(usize::from(rows_in))
+                    .unwrap_or(u64::MAX)
+                    .into(),
+            },
+            MeasurementCount {
+                name: ROWS_OUT,
+                value: u64::try_from(usize::from(rows_out))
+                    .unwrap_or(u64::MAX)
+                    .into(),
+            },
+        ],
+    );
+}

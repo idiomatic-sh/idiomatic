@@ -24,7 +24,7 @@ _LINT_PARTS = [
     "ryo_execute::domain::screening_pass::service::ScreeningPassService::new",
     "ryo_cross_file::domain::spread::service::SpreadService::new",
     # the store's injected column pool (N52) and tree's `LocateService<I>::new(I)` (N49)
-    "ryo_store::domain::column_pool::service::ColumnPoolService::new",
+    "ryo_store::column_pool::service::ColumnPoolService::new",
     "ryo_tree::locate::service::LocateService::new",
     # the SDK takes `LanguageRegistrations` from its caller: `ryo_python::linked` is the command line's alone
     "ryo_language::outbound::language::factory::linked",

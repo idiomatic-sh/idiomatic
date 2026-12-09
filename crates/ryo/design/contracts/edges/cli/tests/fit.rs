@@ -23,7 +23,7 @@ type CliRun<I> = ryo_operators::run::service::RunService<
 >;
 /// The store factory: one `Stores`, cloned to the scan and the population, moved into the cross-file use case.
 type CliStores<I> =
-    ryo_store::Stores<ryo_store::domain::column_pool::service::ColumnPoolService<I>, I>;
+    ryo_store::Stores<ryo_store::column_pool::service::ColumnPoolService<I>, I>;
 /// The screen use case the screening pass holds.
 type CliScreen<I> = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<
     ryo_screen::domain::clauses::service::ClausesService<I>,
@@ -389,7 +389,7 @@ fn rows_ports<I: Instruments>(
             kit.clone(),
         );
         let stores = CliStores::new(
-            ryo_store::domain::column_pool::service::ColumnPoolService::new(kit.clone()),
+            ryo_store::column_pool::service::ColumnPoolService::new(kit.clone()),
             kit.clone(),
         );
         let syntax = ryo_ryoql::syntax::service::SyntaxService::<CliSyntax<I>>::new(kit.clone());

@@ -830,6 +830,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-store"
+version = "0.2.0"
+dependencies = [
+ "dhat",
+ "divan",
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-table",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-symbols"
 version = "0.2.0"
 dependencies = [

@@ -1071,6 +1071,15 @@ native-suite-modules = [
   { file = "crates/kernel/table/interface/tests/suites/allocations.rs", arguments = '"table_handoff/allocations_suite.rs"' },
   { file = "crates/kernel/table/interface/tests/suites/allocations.rs", arguments = '"table_projection/allocations_suite.rs"' },
   { file = "crates/kernel/table/interface/tests/contracts.rs", arguments = '"support/row_lookup/builder.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/contracts.rs", arguments = '"crossings/contracts_suite.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/contracts.rs", arguments = '"pool/contracts_suite.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/contracts.rs", arguments = '"points/contracts_suite.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/contracts.rs", arguments = '"translation/contracts_suite.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/allocations.rs", arguments = '"support/shape/builder.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/allocations.rs", arguments = '"population/allocations_suite.rs"' },
+  { file = "crates/kernel/table/adapters/store/tests/suites/allocations.rs", arguments = '"worker/allocations_suite.rs"' },
 ]
 internal-crates = []
 immutable-path-files = ["crates/kernel/operators/src/run/concepts/resources/service.rs", "crates/kernel/operators/src/run/concepts/resources/types.rs"]
@@ -1092,6 +1101,8 @@ test-contracts = [
   { path = "ryo_tree::FileTree" },
   { path = "ryo_table::table::service::run_word" },
   { path = "ryo_table::table::service::columns" },
+  { path = "ryo_table::table::service::reserved_words" },
+  { path = "ryo_table::table::service::word_map" },
   { path = "ryo_table::WorkerShare" },
   { path = "ryo_table::Half" },
   { path = "ryo_table::WordRenumbering" },
@@ -1254,6 +1265,8 @@ allowed-paths = [
   "crates/kernel/relations/src/row_writer/constants.rs",
   # Definitions of externally observed tree point names and fallback diagnostic code.
   "crates/kernel/tree/src/locate/constants.rs",
+  # Store instrumentation point, count, and outcome wire names.
+  "crates/kernel/table/adapters/store/src/tables/constants.rs",
   "crates/kernel/operators/src/compare/constants.rs",
   "crates/kernel/operators/src/cases.rs",
   "crates/kernel/operators/src/operator_catalog/constants.rs",

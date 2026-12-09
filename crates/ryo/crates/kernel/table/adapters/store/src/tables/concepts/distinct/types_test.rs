@@ -1,0 +1,20 @@
+//! Unit tests for `DistinctKeys` cursor state and cloning.
+
+use super::types::{DistinctKeys, DistinctKeysStorage};
+use ryo_table::{CellWord, Count};
+
+#[test]
+fn distinct_keys_clone_keeps_independent_cursor() {
+    let mut keys = DistinctKeys::from_storage(DistinctKeysStorage::Sequence {
+        base: CellWord::from(10_u64),
+        len: Count::from(3),
+    });
+    assert_eq!(keys.cursor(), Count::from(0));
+    keys.advance();
+    let cloned = keys.clone();
+    assert_eq!(cloned.cursor(), Count::from(1));
+    assert!(matches!(
+        cloned.storage(),
+        DistinctKeysStorage::Sequence { .. }
+    ));
+}

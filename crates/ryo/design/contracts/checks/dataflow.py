@@ -320,7 +320,7 @@ for tp, (c, d) in TRAIT_DEF.items():
             if r and r[1].path in NODES: edge(tp, r[1].path, "extends")
 
 # An implementation can quantify a caller's store as well as the collaborators held by its receiver.
-pool = "ryo_store::domain::column_pool::interface::ColumnPool"
+pool = "ryo_store::column_pool::interface::ColumnPool"
 for c, im, t, a in IMPLS:
     bounds = sw.split_top(im.gen[1:-1] if im.gen else "") + sw.split_top(im.where or "")
     for bound in bounds:
@@ -423,7 +423,7 @@ pool_calls = {
     ("WorkerTable", "drop"): ("give",),
     ("WorkerWriter", "drop"): ("give",),
 }
-pool_types = "ryo_store::domain::column_pool::types::PoolColumns"
+pool_types = "ryo_store::column_pool::types::PoolColumns"
 pool_arguments = {"share": ["ryo_table::WorkerShare"], "list": ["ryo_table::Count"],
                   "take": ["ryo_table::RowCount", "ryo_table::Count", "&mut " + pool_types], "give": [pool_types]}
 for (owner, method), calls in pool_calls.items():
