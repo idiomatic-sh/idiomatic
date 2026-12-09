@@ -1,7 +1,9 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::cross_file::concepts::repeats::types::{CarriedMemoTable, ProjectMemoTable};
+use crate::cross_file::concepts::repeats::types::{
+    CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
+};
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::types::FileBytes;
 use rustc_hash::FxHashMap;
@@ -62,6 +64,8 @@ where
     pub carried_for_memo: &'a [CarriedMemoTable<S::Table>],
     /// Project tables in `RelationInput` order.
     pub project_for_memo: &'a [ProjectMemoTable<S::Table>],
+    /// Bound host tables in `HostedNumber` order.
+    pub hosted_for_memo: &'a [HostedMemoTable<S::Table>],
     /// Worker path slice indexed by joined file ordinal.
     pub paths: &'a [FilePath],
     /// Read file bytes keyed by joined `FileId`.

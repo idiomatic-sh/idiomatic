@@ -1,18 +1,21 @@
 //! Per-file evaluation driver executed inside a language lend or on the no-lend host path.
 
-use super::schema::{flush_carried_frontiers, populate_project_layouts};
+use super::schema::{
+    apply_scoped_lazy_failures, flush_carried_frontiers, populate_project_layouts,
+    release_named_tables, release_populated_tables, resolve_active_language,
+};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::service::CarryBatch;
-use crate::scan::concepts::crossing_origins::types::SinkEvent;
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, SinkEvent};
 use crate::scan::concepts::file_inputs::types::LazyFillState;
 use crate::scan::concepts::file_relations::service::{NamedReadContext, read_named_tables};
 use crate::scan::concepts::file_relations::types::{ExtentBounds, NamedReadResult};
 use crate::scan::concepts::file_visit::types::{
     FileDemand, GroupKey, ScanScratch, ScanScratchCore,
 };
-use crate::scan::concepts::outcomes::types::{FileAnswers, RuleAnswer, ScanCounters, ScanResult};
+use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
+use crate::scan::concepts::rule_dispatch::schema::flush_buffer_counts;
 use crate::scan::concepts::rule_dispatch::service::evaluate_enabled_rule;
-use crate::scan::concepts::rule_dispatch::types::{QueuedFrontier, RuleLoopContext};
+use crate::scan::concepts::rule_dispatch::types::RuleLoopContext;
 use crate::scan::concepts::rule_eval::service::{EvalServices, LentFile};
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
@@ -24,13 +27,13 @@ use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes, ScanFile};
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
     ByteSlice, Bytes, FactSource, FieldRequest, ManifestText, NoteRequest, SyntaxCompleteness,
     WalkRequest,
 };
-use ryo_operators::{Run, StepCount};
-use ryo_relations::{Catalog, LanguageName, RelationName};
+use ryo_operators::Run;
+use ryo_relations::{Catalog, LanguageName, Relation};
 use ryo_table::{Count, TableError, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
 use std::collections::BTreeMap;
@@ -136,26 +139,25 @@ where
     group_named
 }
 
-/// Releases all per-file tables, aggregates step/node counters, and marks lazy fill failures.
-fn finalize_group_buffers<S, L, H>(
+/// Releases all per-file tables, resets word translation caches and operator buffers, and
+/// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
+fn reset_group_file_state<S, L, H>(
     core: &mut ScanScratchCore<'_, S, L, H>,
-    findings: &mut FileAnswers<S>,
-    first_finding_idx: Count,
     counters: &mut ScanCounters,
-) where
+) -> FxHashMap<GroupKey, Vec<Relation>>
+where
     S: Tables,
     L: Locate,
 {
-    let mut any_lazy_failed = false;
-    let mut total_step_runs = 0_u64;
-    let mut total_nodes_made = 0_u64;
-    for worker_group in core.groups.values_mut() {
+    let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
+    for (&key, worker_group) in &mut core.groups {
         if worker_group.fact_cache.lazy_state() == LazyFillState::Failed {
-            any_lazy_failed = true;
+            let failed = worker_group.fact_cache.lazy_failed_snapshot();
+            if !failed.is_empty() {
+                let _old = failed_by_group.insert(key, failed);
+            }
         }
-        let run_counts = ryo_operators::run::service::counts(&worker_group.buffers);
-        total_step_runs = total_step_runs.saturating_add(u64::from(run_counts.step_runs));
-        total_nodes_made = total_nodes_made.saturating_add(u64::from(run_counts.nodes_made));
+        flush_buffer_counts(&worker_group.buffers, counters);
         worker_group
             .fact_cache
             .release_all(&mut worker_group.buffers);
@@ -163,17 +165,7 @@ fn finalize_group_buffers<S, L, H>(
         worker_group.named_word_cache.clear_file();
         ryo_operators::run::service::ended(&mut worker_group.buffers);
     }
-    if any_lazy_failed {
-        for outcome in findings
-            .rules
-            .iter_mut()
-            .skip(usize::from(first_finding_idx))
-        {
-            outcome.answer = RuleAnswer::Refused(FileRefusal::IncompleteFill);
-        }
-    }
-    counters.step_runs = StepCount::from(total_step_runs);
-    counters.nodes_made = StepCount::from(total_nodes_made);
+    failed_by_group
 }
 
 /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
@@ -202,34 +194,23 @@ where
     Inst: Instruments,
     F: FactSource + ?Sized,
 {
-    let syntax_rejected = match lent {
-        Some(lent_file) if lent_file.file.completeness.syntax == SyntaxCompleteness::Incomplete => {
-            Presence::Present
-        }
-        Some(_) | None => Presence::Absent,
+    let syntax_rejected = if lent
+        .as_ref()
+        .is_some_and(|lf| lf.file.completeness.syntax == SyntaxCompleteness::Incomplete)
+    {
+        Presence::Present
+    } else {
+        Presence::Absent
     };
-    let (walk_engine, language_name) = match file.language {
-        FileLanguage::Claimed(lang_num) => {
-            let idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-            match core.shared.state().languages.get(idx) {
-                Some(lang) => (Some(lang.connection.walk()), lang.connection.name().clone()),
-                None => (None, LanguageName::from(String::new())),
-            }
-        }
-        FileLanguage::Unclaimed => (None, LanguageName::from(String::new())),
-    };
-
-    let mut initial_refusal_map: FxHashMap<Count, FileRefusal> = FxHashMap::default();
-    for item in &demand.initial_refusals {
-        let _old = initial_refusal_map.insert(item.rule_index, item.refusal.clone());
-    }
-
+    let active_lang = resolve_active_language(file.language, core);
+    let initial_refusal_map: FxHashMap<Count, FileRefusal> = demand
+        .initial_refusals
+        .iter()
+        .map(|item| (item.rule_index, item.refusal.clone()))
+        .collect();
     let proj_start = services.instruments.enter(EXECUTE_SCAN_PROJECT_TABLES);
     let default_notes = Bytes::default();
-    let notes_ref = match lent {
-        Some(lent_file) => lent_file.file.notes,
-        None => &default_notes,
-    };
+    let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.file.notes);
     let populated = match populate_project_layouts(
         services.catalog,
         file,
@@ -241,32 +222,30 @@ where
         Ok(res) => res,
         Err(refusal) => {
             services.instruments.leave(proj_start, &[]);
+            let _failed = reset_group_file_state(core, counters);
             return Err(ScanError::ProjectTables(refusal));
         }
     };
     counters.visit_projects = populated.visit_projects;
     services.instruments.leave(proj_start, &[]);
-
     let next_start = services.instruments.enter(EXECUTE_SCAN_NEXT_FILE);
     core.locator.next_file();
     services.instruments.leave(next_start, &[]);
-
     let named_start = services.instruments.enter(EXECUTE_SCAN_NAMED);
     let group_named =
-        read_group_named_tables(file, demand, source_bytes, &language_name, lent, core);
+        read_group_named_tables(file, demand, source_bytes, &active_lang.name, lent, core);
     services.instruments.leave(named_start, &[]);
-
-    let empty_map: FxHashMap<RelationName, S::Table> = FxHashMap::default();
-    let empty_err_map: FxHashMap<RelationName, FileRefusal> = FxHashMap::default();
-    let mut group_batches: BTreeMap<GroupKey, CarryBatch<S>> = BTreeMap::new();
-    let mut queued_frontiers: Vec<QueuedFrontier> = Vec::new();
-    let first_finding_idx = Count::from(findings.rules.len());
+    let (empty_map, empty_err_map) = (FxHashMap::default(), FxHashMap::default());
+    let (mut group_batches, mut queued_frontiers, mut certified_rules) =
+        (BTreeMap::new(), Vec::new(), FxHashSet::default());
+    let (mut next_block, first_finding_idx) =
+        (CarriedBlock::from(0_u32), Count::from(findings.rules.len()));
     let loop_ctx = RuleLoopContext {
         file,
         source_bytes,
         syntax_rejected,
-        walk_engine,
-        language_name: &language_name,
+        walk_engine: active_lang.walk,
+        language_name: &active_lang.name,
         initial_refusals: &initial_refusal_map,
         verdicts,
         populated: &populated,
@@ -274,8 +253,8 @@ where
         empty_map: &empty_map,
         empty_err_map: &empty_err_map,
     };
-
     for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
+        let before_certified = counters.certified;
         evaluate_enabled_rule(
             services,
             Count::from(rule_idx),
@@ -284,12 +263,15 @@ where
             lent,
             core,
             &mut group_batches,
+            &mut next_block,
             &mut queued_frontiers,
             findings,
             counters,
         );
+        if counters.certified != before_certified {
+            let _inserted = certified_rules.insert(Count::from(rule_idx));
+        }
     }
-
     flush_carried_frontiers(
         file.file,
         file.language,
@@ -298,7 +280,18 @@ where
         core,
         sink,
     );
-    finalize_group_buffers(core, findings, first_finding_idx, counters);
+    release_populated_tables(populated.tables, core);
+    release_named_tables(group_named, core);
+    let failed_by_group = reset_group_file_state(core, counters);
+    apply_scoped_lazy_failures(
+        &failed_by_group,
+        file.language,
+        file.rules.rules,
+        &certified_rules,
+        core.shared,
+        findings,
+        first_finding_idx,
+    );
     Ok(())
 }
 

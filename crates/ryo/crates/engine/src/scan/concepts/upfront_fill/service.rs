@@ -8,6 +8,7 @@ use crate::scan::concepts::file_relations::schema::{catalog_shape, classify_engi
 use crate::scan::concepts::file_relations::service::fill_engine_relation;
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
@@ -15,7 +16,8 @@ use ryo_language::{Coverage, FactSource, FillCompleteness, NumberedFile, WalkEng
 use ryo_operators::Demand;
 use ryo_plan::BindingNumber;
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FactForm, LanguageName, Relation, RowScope,
+    Catalog as _, CatalogService, DescriptionService, FactForm, LanguageName, Relation,
+    RelationName, RowScope,
 };
 use ryo_table::{Count, Tables};
 use ryo_tree::TreeRead as _;
@@ -43,7 +45,9 @@ pub(crate) fn collect_upfront_relations(
 ) -> Vec<Relation> {
     let mut upfront = Vec::new();
     let mut seen: FxHashSet<Relation> = FxHashSet::default();
-    if fills_complete == FillCompleteness::Complete {
+    if fills_complete == FillCompleteness::Complete
+        && verdicts.iter().any(|&verdict| verdict != Verdict::Skip)
+    {
         for &rel in group.screens.asked_first() {
             if seen.insert(rel) {
                 upfront.push(rel);
@@ -54,23 +58,18 @@ pub(crate) fn collect_upfront_relations(
         if verdict == Verdict::Skip {
             continue;
         }
-        let Ok(reads) = ryo_programs::bind::service::reads(&group.bound, binding_num) else {
+        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
             continue;
         };
         for filled in &reads.filled {
-            if matches!(
-                CatalogService.fact_form(filled.relation),
-                FactForm::NodeTable(_)
-            ) {
-                continue;
-            }
-            if let Some(engine) = walk_engine
-                && matches!(engine.coverage(filled.relation), Coverage::Absent(_))
-            {
-                continue;
-            }
-            if seen.insert(filled.relation) {
-                upfront.push(filled.relation);
+            let rel = filled.relation;
+            let eager = fills_complete != FillCompleteness::Complete
+                || matches!(CatalogService.fact_form(rel), FactForm::NodeTable(_))
+                || walk_engine
+                    .is_some_and(|engine| matches!(engine.coverage(rel), Coverage::Absent(_)))
+                || classify_engine_relation(&CatalogService, &DescriptionService, rel).is_some();
+            if eager && seen.insert(rel) {
+                upfront.push(rel);
             }
         }
     }
@@ -87,11 +86,19 @@ fn fill_project_witness<S, P>(
     S: Tables,
     P: ProjectTables,
 {
-    let layout_ref = entries.iter().find_map(|entry| match entry.layout {
-        BindingLayout::Selected(idx) => file.project_tables.get(usize::from(idx)),
-        BindingLayout::NoneNeeded => None,
-    });
-    let Some(project_tables) = layout_ref else {
+    let mut selected_idx: Option<Count> = None;
+    for entry in entries {
+        if let BindingLayout::Selected(idx) = entry.layout {
+            match selected_idx {
+                None => selected_idx = Some(idx),
+                Some(prev) if prev == idx => {}
+                Some(_) => return,
+            }
+        }
+    }
+    let Some(project_tables) =
+        selected_idx.and_then(|idx| file.project_tables.get(usize::from(idx)))
+    else {
         return;
     };
     let shape = catalog_shape(&CatalogService, rel);
@@ -108,14 +115,19 @@ fn fill_project_witness<S, P>(
     if availability != WitnessAvailability::Known {
         return;
     }
-    let Ok(validated) = ryo_operators::run::service::filled(&mut worker_group.buffers, filler)
-    else {
-        return;
-    };
-    let table = ryo_operators::run::service::bound(&worker_group.buffers, &validated);
     let ord = Count::from(usize::from(CatalogService.number_of(rel)));
+    let slot_value = match ryo_operators::run::service::filled(&mut worker_group.buffers, filler) {
+        Ok(validated) => {
+            let table = ryo_operators::run::service::bound(&worker_group.buffers, &validated);
+            RelationSlot::Table(table)
+        }
+        Err(error) => {
+            let relation = RelationName::from(<&str>::from(CatalogService.name(rel)).to_owned());
+            RelationSlot::Refused(FileRefusal::Fill { relation, error })
+        }
+    };
     if let Some(cell) = worker_group.fact_cache.slot(ord) {
-        let _set = cell.set(RelationSlot::Table(table));
+        let _set = cell.set(slot_value);
     }
 }
 

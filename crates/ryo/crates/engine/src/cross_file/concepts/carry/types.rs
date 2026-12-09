@@ -1,6 +1,8 @@
 //! Worker handover, file handover intake, and transfer vocabulary types.
 
-use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier};
+use crate::cross_file::concepts::joined::types::{
+    LanguageNotes, OwnedCutFrontier, checked_file_id,
+};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::CarriedBlock;
 use crate::scan::concepts::outcomes::types::BindingPlace;
@@ -22,6 +24,15 @@ pub(crate) enum FinalizeState {
     /// Still accepting file intakes.
     Open,
     /// Suffix frozen by `receive` (or lazily at `cross_file`).
+    Finalized,
+}
+
+/// Whether a [`FileHandover`] was opened while its owning [`Handover`] was still open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntakeState {
+    /// Owner was open when `Handover::file` was called; sink writes are accepted.
+    Open,
+    /// Owner was already finalized; sink writes are refused and nothing commits on drop.
     Finalized,
 }
 
@@ -62,8 +73,6 @@ where
 {
     /// File identifier passed to `CrossFileSink`.
     pub file: FileId,
-    /// Repository-relative path of the visited file (when `carry` observed it).
-    pub home_path: Option<FilePath>,
     /// Packed carried blocks published for this file in publication order.
     pub blocks: Vec<CarriedEntry<S::Packed>>,
     /// Cut frontiers emitted for this file.
@@ -72,14 +81,6 @@ where
     pub notes: Option<LanguageNotes>,
     /// Manifest text if `manifest` was called.
     pub manifest: Option<ManifestText>,
-    /// Start index in `Handover::paths` when this file's intake opened.
-    pub paths_start: Count,
-    /// Exclusive end index in `Handover::paths` after this file ran.
-    pub paths_end: Count,
-    /// Start word slot in `Handover::words` when this file's intake opened.
-    pub words_start: WordSlot,
-    /// Exclusive end word slot in `Handover::words` after this file ran.
-    pub words_end: WordSlot,
 }
 
 /// Internal state of one worker's held hand-overs, wrapped by [`Handover`].
@@ -170,22 +171,25 @@ where
     }
 
     /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
+    ///
+    /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
+    /// refuses `carry` calls and commits nothing on drop.
     #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
     pub fn file(&mut self) -> FileHandover<'_, S> {
-        let paths_start = Count::from(self.inner.paths.len());
-        let words_start = WordSlot(u64::from(self.inner.words.count()));
+        let intake = match self.inner.finalized {
+            FinalizeState::Open => IntakeState::Open,
+            FinalizeState::Finalized => IntakeState::Finalized,
+        };
         FileHandover {
             inner: FileHandoverState {
                 handover: self,
+                intake,
                 file: None,
-                home_path: None,
                 blocks: Vec::new(),
                 block_positions: FxHashMap::default(),
                 frontiers: Vec::new(),
                 notes: None,
                 manifest: None,
-                paths_start,
-                words_start,
             },
         }
     }
@@ -214,9 +218,7 @@ where
         if let Some(&existing) = self.inner.path_ids.get(&owned) {
             return Ok(existing);
         }
-        let ordinal = u32::try_from(self.inner.paths.len())
-            .map_err(|_err| ryo_table::TableError::TooManyRows)?;
-        let id = FileId::from(ordinal);
+        let id = checked_file_id(Count::from(self.inner.paths.len()))?;
         self.inner.paths.push(owned.clone());
         let _prev = self.inner.path_ids.insert(owned, id);
         Ok(id)
@@ -236,10 +238,10 @@ where
 {
     /// Owning worker handover.
     pub handover: &'h mut Handover<S>,
+    /// Whether the owning handover was open when this intake was created.
+    pub intake: IntakeState,
     /// File identifier recorded by the first sink call on this file.
     pub file: Option<FileId>,
-    /// Path of the visited file when observed during `carry`.
-    pub home_path: Option<FilePath>,
     /// Packed blocks published during `carry`, in publication order.
     pub blocks: Vec<CarriedEntry<S::Packed>>,
     /// Map from `CarriedBlock` to position in `blocks` to replace or reuse cleanly.
@@ -250,10 +252,6 @@ where
     pub notes: Option<LanguageNotes>,
     /// Manifest text recorded for this file.
     pub manifest: Option<ManifestText>,
-    /// Start index in `handover.paths` when this intake opened.
-    pub paths_start: Count,
-    /// Start word slot in `handover.words` when this intake opened.
-    pub words_start: WordSlot,
 }
 
 /// The intake for one file passed to `Scan::scan` as its `CrossFileSink`; silent when untouched.
@@ -294,6 +292,9 @@ where
 {
     fn drop(&mut self) {
         let state = &mut self.inner;
+        if state.intake == IntakeState::Finalized {
+            return;
+        }
         let has_data = !state.blocks.is_empty()
             || !state.frontiers.is_empty()
             || state.notes.is_some()
@@ -305,19 +306,12 @@ where
             return;
         };
         let owner = state.handover.state_mut();
-        let paths_end = Count::from(owner.paths.len());
-        let words_end = WordSlot(u64::from(owner.words.count()));
         owner.records.push(FileHandoverRecord {
             file,
-            home_path: state.home_path.take(),
             blocks: std::mem::take(&mut state.blocks),
             frontiers: std::mem::take(&mut state.frontiers),
             notes: state.notes.take(),
             manifest: state.manifest.take(),
-            paths_start: state.paths_start,
-            paths_end,
-            words_start: state.words_start,
-            words_end,
         });
     }
 }

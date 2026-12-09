@@ -3,7 +3,7 @@
 use super::service::{ReaderItem, count_readers, release_after_reader, release_all};
 use super::types::RepeatEligibility;
 use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+    BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::outcomes::types::BindingPlace;
@@ -18,6 +18,7 @@ use ryo_table::{
     CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
     ShapeColumn, StoreFactory as _, TableWrite as _, Tables as _, WorkerShare,
 };
+use std::sync::RwLock;
 
 type TestStore = Store<ColumnPoolService<Off>, Off>;
 
@@ -43,8 +44,8 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: FxHashMap::default(),
-        frontiers: FxHashMap::default(),
+        blocks: RwLock::new(FxHashMap::default()),
+        frontiers: RwLock::new(FxHashMap::default()),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     };
@@ -64,9 +65,9 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         file: f1,
         block: blk1,
     };
-    let _prev_b0 = joined.blocks.insert(key0, dummy_packed());
-    let _prev_b1 = joined.blocks.insert(key1, dummy_packed());
-    let _prev_f0 = joined.frontiers.insert(
+    joined.insert_block(key0, dummy_packed());
+    joined.insert_block(key1, dummy_packed());
+    joined.insert_frontier(
         FrontierSlotKey {
             file: f0,
             binding: b0,
@@ -77,7 +78,7 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
             partial: Box::new([]),
         },
     );
-    let _prev_f1 = joined.frontiers.insert(
+    joined.insert_frontier(
         FrontierSlotKey {
             file: f1,
             binding: b0,
@@ -88,7 +89,7 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
             partial: Box::new([]),
         },
     );
-    let _prev_f2 = joined.frontiers.insert(
+    joined.insert_frontier(
         FrontierSlotKey {
             file: f0,
             binding: b0,
@@ -121,7 +122,7 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         },
     ];
 
-    let mut tracker = count_readers(&items, &joined, &Off);
+    let tracker = count_readers(&items, &joined, &Off);
     assert_eq!(tracker.live_block_count(), Count::from(2_usize));
     assert_eq!(
         tracker.may_repeat(tracker.scopes[0]),
@@ -129,17 +130,19 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
     );
 
     // After first reader finishes: f1/blk1 released immediately, f0/blk0 stays alive for second reader!
-    release_after_reader(&mut tracker, Count::from(0_usize), &mut joined, &Off);
-    assert!(joined.blocks.contains_key(&key0));
-    assert!(!joined.blocks.contains_key(&key1));
+    release_after_reader(&tracker, Count::from(0_usize), &joined, &Off);
+    // Repeated release for the same reader is idempotent and does not double-decrement key0.
+    release_after_reader(&tracker, Count::from(0_usize), &joined, &Off);
+    assert_eq!(joined.contains_block(key0), BlockPresence::Present);
+    assert_eq!(joined.contains_block(key1), BlockPresence::Absent);
     assert_eq!(tracker.live_block_count(), Count::from(1_usize));
 
     // After second reader finishes: f0/blk0 released immediately!
-    release_after_reader(&mut tracker, Count::from(1_usize), &mut joined, &Off);
-    assert!(joined.blocks.is_empty());
-    assert!(joined.frontiers.is_empty());
+    release_after_reader(&tracker, Count::from(1_usize), &joined, &Off);
+    assert_eq!(joined.live_block_count(), Count::from(0_usize));
+    assert_eq!(joined.live_frontier_count(), Count::from(0_usize));
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 
     // Releasing all when empty is a clean no-op.
-    release_all(&mut tracker, &mut joined, &Off);
+    release_all(&tracker, &joined, &Off);
 }

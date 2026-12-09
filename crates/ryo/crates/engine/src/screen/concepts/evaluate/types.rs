@@ -1,9 +1,6 @@
 //! Per-worker witness evaluation state, bitsets, 4096-slot tagged cache, and lazy indexes.
 
-use super::constants::{
-    BITS_PER_WORD, LITERAL_LIST_END, PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_MASK,
-    TAG_CACHE_SLOTS, UNSUPPORTED_SCOPE,
-};
+use super::constants::{BITS_PER_WORD, LITERAL_LIST_END, UNSUPPORTED_SCOPE};
 use crate::screen::concepts::compile::types::FactSlot;
 use rustc_hash::FxHashMap;
 use ryo_symbols::TextId;
@@ -32,7 +29,6 @@ impl WitnessBitMask {
             word.0 |= 1_u64 << (raw % BITS_PER_WORD);
         }
     }
-
     /// Tests whether `position` is set in the bitset.
     #[must_use = "Inspect containment to test membership in a witness node set."]
     pub(crate) fn contains_position(&self, position: Position) -> BitHit {
@@ -43,7 +39,6 @@ impl WitnessBitMask {
             .is_some_and(|word| (word.0 & (1_u64 << (raw % BITS_PER_WORD))) != 0_u64);
         if hit { BitHit::Present } else { BitHit::Absent }
     }
-
     /// Reports whether any position is set in the bitset.
     #[must_use = "Check occupancy to decide whether a witness domain is empty."]
     pub(crate) fn has_any(&self) -> BitHit {
@@ -53,29 +48,30 @@ impl WitnessBitMask {
             BitHit::Absent
         }
     }
-
     /// Computes the intersection of two bitsets.
     #[must_use = "Use the intersected WitnessBitMask as the result of Domain::Both."]
     pub(crate) fn intersect(&self, other: &Self) -> Self {
-        let words = self
-            .words
-            .iter()
-            .zip(&other.words)
-            .map(|(lhs, rhs)| BitWord(lhs.0 & rhs.0))
-            .collect();
-        Self { words }
+        Self {
+            words: self
+                .words
+                .iter()
+                .zip(&other.words)
+                .map(|(lhs, rhs)| BitWord(lhs.0 & rhs.0))
+                .collect(),
+        }
     }
-
     /// Computes the union of two bitsets.
     #[must_use = "Use the unioned WitnessBitMask as the result of Domain::Either."]
     pub(crate) fn unite(&self, other: &Self) -> Self {
         let len = self.words.len().max(other.words.len());
-        let mut words = Vec::with_capacity(len);
-        for idx in 0_usize..len {
-            let lhs = self.words.get(idx).copied().unwrap_or_default();
-            let rhs = other.words.get(idx).copied().unwrap_or_default();
-            words.push(BitWord(lhs.0 | rhs.0));
-        }
+        let words = (0_usize..len)
+            .map(|idx| {
+                BitWord(
+                    self.words.get(idx).copied().unwrap_or_default().0
+                        | other.words.get(idx).copied().unwrap_or_default().0,
+                )
+            })
+            .collect();
         Self { words }
     }
 }
@@ -132,52 +128,6 @@ impl Default for TaggedSlot {
 pub(crate) struct TagSlotTable {
     /// Lazily allocated 4096-entry direct-mapped cache.
     pub slots: Vec<TaggedSlot>,
-}
-
-impl TagSlotTable {
-    /// Looks up or computes the pattern verdict for `(scope, predicate, subject)`.
-    #[must_use = "Inspect the SlotVerdict to decide whether the word matched."]
-    pub(crate) fn probe(
-        &mut self,
-        scope: Count,
-        predicate: Count,
-        subject: TextId,
-        compute: impl FnOnce() -> SlotVerdict,
-    ) -> SlotVerdict {
-        let (Ok(scope_u32), Ok(pred_u32)) = (
-            u32::try_from(usize::from(scope)),
-            u32::try_from(usize::from(predicate)),
-        ) else {
-            return compute();
-        };
-        if scope_u32 == UNSUPPORTED_SCOPE {
-            return compute();
-        }
-        if self.slots.is_empty() {
-            self.slots.resize(TAG_CACHE_SLOTS, TaggedSlot::default());
-        }
-        let subject_usize = usize::try_from(u32::from(subject)).unwrap_or(0_usize);
-        let slot_idx = (usize::from(predicate).wrapping_mul(PREDICATE_HASH_MUL)
-            ^ usize::from(scope).wrapping_mul(SCOPE_HASH_MUL)
-            ^ subject_usize)
-            & TAG_CACHE_MASK;
-        let Some(entry) = self.slots.get_mut(slot_idx) else {
-            return compute();
-        };
-        let scope_tag = ScopeTag(scope_u32);
-        let pred_tag = PredicateTag(pred_u32);
-        if entry.scope == scope_tag && entry.predicate == pred_tag && entry.subject == subject {
-            return entry.outcome;
-        }
-        let computed = compute();
-        *entry = TaggedSlot {
-            scope: scope_tag,
-            predicate: pred_tag,
-            subject,
-            outcome: computed,
-        };
-        computed
-    }
 }
 
 /// Key indexing a lazily built value-to-node-position map for one file's filled relation column.
@@ -329,6 +279,27 @@ pub(crate) enum NeedMemoAnswer {
     /// Proved unsatisfiable in this file.
     Empty,
 }
+/// Precision of a materialized witness node set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DomainPrecision {
+    /// Exact node set eligible to back an `ExactCandidate` certificate.
+    Exact,
+    /// Conservative superset (e.g. intersected with an `Unconstrained` / `Unknown` domain).
+    Approximate,
+}
+
+impl DomainPrecision {
+    /// Combines two precisions; the result is `Exact` only when both operands are `Exact`.
+    #[must_use = "Propagate the combined DomainPrecision to guard exact certification."]
+    pub(crate) const fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Exact, Self::Exact) => Self::Exact,
+            (Self::Exact | Self::Approximate, Self::Approximate)
+            | (Self::Approximate, Self::Exact) => Self::Approximate,
+        }
+    }
+}
+
 /// Memoized evaluation status of one `ScreenDomain` for the current file.
 #[derive(Clone, Debug, Default)]
 pub(crate) enum DomainMemoAnswer {
@@ -337,8 +308,31 @@ pub(crate) enum DomainMemoAnswer {
     Pending,
     /// Unconstrained or unknown.
     Unconstrained,
-    /// Materialized bitset of candidate positions.
-    Nodes(WitnessBitMask),
+    /// Materialized bitset of candidate positions with exactness metadata.
+    Nodes {
+        /// Candidate tree positions.
+        mask: WitnessBitMask,
+        /// Whether `mask` is exact or only a conservative superset.
+        precision: DomainPrecision,
+    },
+}
+impl DomainMemoAnswer {
+    /// Wraps an exact materialized node bitset.
+    #[must_use = "Return an exact DomainMemoAnswer from a fully constrained domain."]
+    pub(crate) const fn exact(mask: WitnessBitMask) -> Self {
+        Self::Nodes {
+            mask,
+            precision: DomainPrecision::Exact,
+        }
+    }
+    /// Wraps an approximate superset node bitset that must not certify exact outputs.
+    #[must_use = "Return an approximate DomainMemoAnswer when an operand was unconstrained."]
+    pub(crate) const fn approx(mask: WitnessBitMask) -> Self {
+        Self::Nodes {
+            mask,
+            precision: DomainPrecision::Approximate,
+        }
+    }
 }
 /// Per-file cached fact probe outcome preventing duplicate `facts` requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -72,3 +72,51 @@ fn retain_candidates_keeps_lexicographically_first_payload() {
     assert_eq!(kept.len(), 1_usize);
     assert_eq!(u64::from(kept[0].words[1]), 5_u64);
 }
+
+#[test]
+fn retain_candidates_one_per_key_preserves_source_order() {
+    let cols = [
+        ShapeColumn {
+            name: ColumnName::from("subj".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("val".to_owned()),
+            kind: CellKind::Number,
+        },
+    ];
+    let dict = AnswerWordsInner::default();
+    let rows = vec![
+        TypedCandidate {
+            row: RowNumber::from(0_u32),
+            words: Box::new([TypedWord::from(10_u64), TypedWord::from(50_u64)]),
+        },
+        TypedCandidate {
+            row: RowNumber::from(1_u32),
+            words: Box::new([TypedWord::from(2_u64), TypedWord::from(99_u64)]),
+        },
+        TypedCandidate {
+            row: RowNumber::from(2_u32),
+            words: Box::new([TypedWord::from(10_u64), TypedWord::from(12_u64)]),
+        },
+    ];
+    let kept = retain_candidates(
+        rows,
+        RowKeeping::OnePerKey,
+        ColumnNumber::from(0_u32),
+        &[],
+        &cols,
+        &dict,
+    );
+    let [first, second] = kept.as_slice() else {
+        panic!("expected 2 retained candidates, got {}", kept.len());
+    };
+    assert_eq!(
+        first.words.as_ref(),
+        &[TypedWord::from(10_u64), TypedWord::from(12_u64)]
+    );
+    assert_eq!(
+        second.words.as_ref(),
+        &[TypedWord::from(2_u64), TypedWord::from(99_u64)]
+    );
+}

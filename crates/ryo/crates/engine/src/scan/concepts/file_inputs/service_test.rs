@@ -1,6 +1,6 @@
 //! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`) and `FileResources` (`Resources` + `RenderRows`).
 
-use super::types::{FileFactCache, FileInputs, FileResources, LentProvider};
+use super::types::{FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView};
 use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile;
@@ -92,7 +92,6 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let run_words_view = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut file_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut facts = CountingFacts {
         fills: 0_usize,
@@ -104,7 +103,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         .iter()
         .find(|&&rel| CatalogService.kinds(rel) == [ryo_table::CellKind::File])
         .expect("single-file-column relation");
-    let bound = ryo_programs::bind::service::bound_programs(
+    let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         vec![InputSource::Filled(rel)],
@@ -163,9 +162,9 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         named_errors: &named_err,
         project_tables: &project,
         partial_snapshot: &[],
-        run_words_view: &run_words_view,
+        run_words_view: RunWordsView::Lazy(&run_words_cell),
         lazy_buffers: Some(&buffers_cell),
-        lazy_run_words: Some(&run_words_cell),
+        refusal_out: None,
         walk: None,
     };
 

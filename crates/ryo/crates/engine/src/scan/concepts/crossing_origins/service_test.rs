@@ -62,7 +62,7 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
             crossings: Box::new([BoundCrossing { keys: Box::new([]) }]),
         }),
     };
-    let bound = ryo_programs::bind::service::bound_programs(
+    let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
         step_nodes,
         Vec::new(),
@@ -114,6 +114,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
 
     let cols = [ColumnNumber::from(0_u32)];
     let mut batch = CarryBatch::<TestStore>::default();
+    let mut next_block = CarriedBlock::from(0_u32);
     assert_eq!(batch.population(), BatchPopulation::Empty);
     let first = batch.stage(
         Some(CrossingOutput(0_u32)),
@@ -121,6 +122,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         table.clone(),
         rows,
         &cols,
+        &mut next_block,
     );
     let second = batch.stage(
         Some(CrossingOutput(0_u32)),
@@ -128,6 +130,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         table.clone(),
         rows,
         &cols,
+        &mut next_block,
     );
     let restricted = batch.stage(
         Some(CrossingOutput(0_u32)),
@@ -135,6 +138,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         table.clone(),
         rows,
         &cols,
+        &mut next_block,
     );
     let empty = batch.stage(
         None,
@@ -142,6 +146,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         table,
         RowCount::from(0_usize),
         &cols,
+        &mut next_block,
     );
 
     assert_eq!(first, CarriedInput::Block(CarriedBlock::from(0_u32)));
@@ -149,4 +154,26 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     assert_eq!(restricted, CarriedInput::Block(CarriedBlock::from(1_u32)));
     assert_eq!(empty, CarriedInput::Empty);
     assert_eq!(batch.as_carry_tables().len(), 2_usize);
+
+    // A second group sharing the file-wide monotonic block counter receives non-colliding block 2.
+    let mut second_group_batch = CarryBatch::<TestStore>::default();
+    let table2 = {
+        let mut second_writer =
+            ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+        second_writer.row(&[CellWord::from(9_u64)]);
+        second_writer.finish()
+    };
+    let group2_block = second_group_batch.stage(
+        None,
+        CarryRestriction::Restricted,
+        table2,
+        RowCount::from(1_usize),
+        &cols,
+        &mut next_block,
+    );
+    assert_eq!(
+        group2_block,
+        CarriedInput::Block(CarriedBlock::from(2_u32)),
+        "carry block numbers must never collide across groups in the same file"
+    );
 }

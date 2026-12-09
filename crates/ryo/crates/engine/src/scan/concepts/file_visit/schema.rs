@@ -1,7 +1,7 @@
 //! Per-selection file demand computation and worker-local common-selection memoization.
 
 use super::types::{
-    FileDemand, FrozenScan, GroupKey, InitialRefusal, ScanScratchCore, SelectionKey,
+    FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, ScanScratchCore, SelectionKey,
 };
 use crate::scan::concepts::answers::types::AnswerText;
 use crate::scan::constants::{
@@ -11,7 +11,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{EnabledRules, FileLanguage, HostSource, Selection};
 use rustc_hash::FxHashSet;
 use ryo_language::FileRelation;
-use ryo_plan::RuleCut;
+use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::TreeNeed;
 use ryo_relations::Relation;
 use ryo_table::{Count, Tables};
@@ -20,19 +20,18 @@ use std::collections::BTreeMap;
 
 /// Accumulates one runnable binding's relation, named, and tree demands into `demand`.
 fn accumulate_binding_demand(
-    group: &super::types::PreparedGroup,
-    binding_num: ryo_plan::BindingNumber,
+    group: &PreparedGroup,
+    binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
     seen_relations: &mut FxHashSet<Relation>,
     named_by_name: &mut BTreeMap<AnswerText, &'static FileRelation>,
     demand: &mut FileDemand,
-) {
-    let Ok(reads) = ryo_programs::bind::service::reads(&group.bound, binding_num) else {
-        return;
-    };
+) -> Result<(), BindingRefusal> {
+    let reads = ryo_programs::reads(&group.bound, binding_num)
+        .map_err(|err| BindingRefusal::from(err.to_string()))?;
     demand.has_plan = Presence::Present;
     if matches!(
-        ryo_programs::bind::service::cut(&group.bound, binding_num),
+        ryo_programs::bound_cut(&group.bound, binding_num),
         RuleCut::Split(_)
     ) {
         demand.has_cut = Presence::Present;
@@ -63,6 +62,61 @@ fn accumulate_binding_demand(
             TreeNeed::Render => demand.needs_native = Presence::Present,
         }
     }
+    Ok(())
+}
+
+/// Resolved prepared group and dense binding ordinal for demand accumulation.
+struct ResolvedBinding<'s> {
+    /// Owning prepared group.
+    group: &'s PreparedGroup,
+    /// Dense per-group binding ordinal.
+    binding: BindingNumber,
+}
+
+/// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
+fn resolve_binding_for_demand<'s, S, H>(
+    shared: &'s FrozenScan<'s, H>,
+    host_tables: &BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    language: FileLanguage,
+    binding: crate::scan::concepts::outcomes::types::BindingPlace,
+) -> Result<ResolvedBinding<'s>, FileRefusal>
+where
+    S: Tables,
+{
+    let binding_spec = shared
+        .state()
+        .bindings
+        .get(usize::from(binding.0))
+        .ok_or_else(|| {
+            FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_OUT_OF_RANGE.to_owned()))
+        })?;
+    if let Some(refusal) = binding_spec
+        .hosted
+        .iter()
+        .find_map(|src| match host_tables.get(src) {
+            Some(Err(err)) => Some(err.clone()),
+            Some(Ok(_)) | None => None,
+        })
+    {
+        return Err(refusal);
+    }
+    let group_key = GroupKey {
+        load: binding_spec.load,
+        language,
+    };
+    let group = shared.state().groups.get(&group_key).ok_or_else(|| {
+        FileRefusal::Unbound(BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))
+    })?;
+    if let Some(refusal) = group.refusals.get(&binding) {
+        return Err(FileRefusal::Unbound(refusal.clone()));
+    }
+    let &binding_num = group.place_to_binding.get(&binding).ok_or_else(|| {
+        FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_MISSING.to_owned()))
+    })?;
+    Ok(ResolvedBinding {
+        group,
+        binding: binding_num,
+    })
 }
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
@@ -80,81 +134,41 @@ where
     let mut seen_relations: FxHashSet<Relation> = FxHashSet::default();
     let mut named_by_name: BTreeMap<AnswerText, &'static FileRelation> = BTreeMap::new();
     let lang_decls: &'static [FileRelation] = match language {
-        FileLanguage::Claimed(lang_num) => {
-            let idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-            match shared.state().languages.get(idx) {
-                Some(lang) => lang.connection.walk().named_declarations(),
-                None => &[],
-            }
-        }
+        FileLanguage::Claimed(lang_num) => shared
+            .state()
+            .languages
+            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            .map_or(&[], |lang| lang.connection.walk().named_declarations()),
         FileLanguage::Unclaimed => &[],
     };
 
     for (rule_idx, enabled) in rules.rules.iter().enumerate() {
-        let rule_count = Count::from(rule_idx);
-        let Some(binding_spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
-            demand.initial_refusals.push(InitialRefusal {
-                rule_index: rule_count,
-                binding: enabled.binding,
-                refusal: FileRefusal::Unbound(BindingRefusal::from(
-                    MSG_BINDING_OUT_OF_RANGE.to_owned(),
-                )),
-            });
-            continue;
+        let is_cut = if shared.state().cut_bindings.contains(&enabled.binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
         };
-        let host_err = binding_spec
-            .hosted
-            .iter()
-            .find_map(|src| match host_tables.get(src) {
-                Some(Err(err)) => Some(err.clone()),
-                Some(Ok(_)) | None => None,
-            });
-        if let Some(refusal) = host_err {
+        let resolved =
+            resolve_binding_for_demand::<S, H>(shared, host_tables, language, enabled.binding)
+                .and_then(|found| {
+                    accumulate_binding_demand(
+                        found.group,
+                        found.binding,
+                        lang_decls,
+                        &mut seen_relations,
+                        &mut named_by_name,
+                        &mut demand,
+                    )
+                    .map_err(FileRefusal::Unbound)
+                });
+        if let Err(refusal) = resolved {
             demand.initial_refusals.push(InitialRefusal {
-                rule_index: rule_count,
+                rule_index: Count::from(rule_idx),
                 binding: enabled.binding,
+                is_cut,
                 refusal,
             });
-            continue;
         }
-        let group_key = GroupKey {
-            load: binding_spec.load,
-            language,
-        };
-        let Some(group) = shared.state().groups.get(&group_key) else {
-            demand.initial_refusals.push(InitialRefusal {
-                rule_index: rule_count,
-                binding: enabled.binding,
-                refusal: FileRefusal::Unbound(BindingRefusal::from(
-                    MSG_TARGET_NOT_PREPARED.to_owned(),
-                )),
-            });
-            continue;
-        };
-        if let Some(refusal) = group.refusals.get(&enabled.binding) {
-            demand.initial_refusals.push(InitialRefusal {
-                rule_index: rule_count,
-                binding: enabled.binding,
-                refusal: FileRefusal::Unbound(refusal.clone()),
-            });
-            continue;
-        }
-        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
-            demand.initial_refusals.push(InitialRefusal {
-                rule_index: rule_count,
-                binding: enabled.binding,
-                refusal: FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_MISSING.to_owned())),
-            });
-            continue;
-        };
-        accumulate_binding_demand(
-            group,
-            binding_num,
-            lang_decls,
-            &mut seen_relations,
-            &mut named_by_name,
-            &mut demand,
-        );
     }
     if demand.needs_words == Presence::Present
         && let Some(syntax_tree) = shared.state().catalog.syntax_tree

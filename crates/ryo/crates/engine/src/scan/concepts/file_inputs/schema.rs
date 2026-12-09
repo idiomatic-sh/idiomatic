@@ -3,6 +3,7 @@
 use super::service::fill_catalog_relation;
 use super::types::{FileInputs, FileResources, FillTiming, RelationSlot, StepRenderer};
 use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
+use crate::scan::errors::FileRefusal;
 use ryo_language::{FactSource, FillCompleteness};
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
@@ -21,6 +22,20 @@ use std::sync::Arc;
 /// Empty byte slice used when a file cell falls outside `paths`.
 const EMPTY_BYTES: &[u8] = &[];
 
+/// Stashes the first typed [`FileRefusal`] in `out` and wraps its text as `OperatorFault::Fill`.
+fn record_refusal(
+    out: Option<&std::cell::RefCell<Option<FileRefusal>>>,
+    refusal: &FileRefusal,
+) -> OperatorFault {
+    if let Some(slot) = out {
+        let mut guard = slot.borrow_mut();
+        if guard.is_none() {
+            *guard = Some(refusal.clone());
+        }
+    }
+    OperatorFault::Fill(FillMessage::from(refusal.to_string()))
+}
+
 impl<S, F, Cat> PlanInputs<S> for FileInputs<'_, '_, S, F, Cat>
 where
     S: Tables,
@@ -30,24 +45,22 @@ where
     type Tree = FileTree;
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
-        match ryo_programs::bind::service::input(self.bound, relation) {
+        match ryo_programs::input(self.bound, relation) {
             InputSource::Filled(rel) => {
                 let ordinal = Count::from(usize::from(self.catalog.number_of(rel)));
                 match self.cache.slot(ordinal).and_then(std::cell::OnceCell::get) {
-                    Some(RelationSlot::Table(table)) => FactRows::Lent(table.clone()),
+                    Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) => {
+                        FactRows::Lent(table.clone())
+                    }
                     Some(RelationSlot::Refused(err)) => {
-                        FactRows::Refused(OperatorFault::Fill(FillMessage::from(err.to_string())))
+                        FactRows::Refused(record_refusal(self.refusal_out, err))
                     }
-                    Some(RelationSlot::Absent) | None => {
-                        FactRows::Refused(OperatorFault::MissingInput)
-                    }
+                    None => FactRows::Refused(OperatorFault::MissingInput),
                 }
             }
             InputSource::Named(name) => {
                 if let Some(err) = self.named_errors.get(&name) {
-                    return FactRows::Refused(OperatorFault::Fill(FillMessage::from(
-                        err.to_string(),
-                    )));
+                    return FactRows::Refused(record_refusal(self.refusal_out, err));
                 }
                 match self.named_tables.get(&name) {
                     Some(table) => FactRows::Lent(table.clone()),
@@ -60,9 +73,7 @@ where
             },
             InputSource::Hosted(number) => match self.hosted.get(&number) {
                 Some(Ok(table)) => FactRows::Lent(table.clone()),
-                Some(Err(err)) => {
-                    FactRows::Refused(OperatorFault::Fill(FillMessage::from(err.to_string())))
-                }
+                Some(Err(err)) => FactRows::Refused(record_refusal(self.refusal_out, err)),
                 None => FactRows::Refused(OperatorFault::MissingInput),
             },
             InputSource::Absent => FactRows::Refused(OperatorFault::MissingInput),
@@ -76,8 +87,7 @@ where
         buffers: &mut FileBuffers<S>,
         symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
-        let InputSource::Filled(rel) = ryo_programs::bind::service::input(self.bound, relation)
-        else {
+        let InputSource::Filled(rel) = ryo_programs::input(self.bound, relation) else {
             return Ok(());
         };
         let ordinal = Count::from(usize::from(self.catalog.number_of(rel)));
@@ -107,7 +117,7 @@ where
             symbols,
             timing,
         )
-        .map_err(|err| OperatorFault::Fill(FillMessage::from(err.to_string())))
+        .map_err(|err| record_refusal(self.refusal_out, &err))
     }
 
     fn frontier(&self, _place: FrontierPlace) -> HeldRows<S::Table> {
@@ -153,8 +163,7 @@ where
     }
 
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
-        let InputSource::Filled(rel) = ryo_programs::bind::service::input(self.bound, relation)
-        else {
+        let InputSource::Filled(rel) = ryo_programs::input(self.bound, relation) else {
             return NativeExtent::Filled;
         };
         let ordinal = Count::from(usize::from(self.catalog.number_of(rel)));

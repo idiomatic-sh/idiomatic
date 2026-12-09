@@ -9,14 +9,17 @@ use super::types::{
     NEED_EMPTY, NeedId, PatternSlot, Polarity, ScreenDomain, ScreenNeed, TargetOffer,
     WitnessProgram,
 };
-use crate::screen::concepts::exact::service::{ExactRowState, base_exact_row, propagate_exact_row};
+use crate::screen::concepts::exact::service::{
+    ColumnProvenance, ExactRowState, base_exact_row, input_column_kind, propagate_exact_row,
+    trace_column_provenance,
+};
 use crate::screen::concepts::patterns::service::{compile_pattern, pattern_validity};
 use crate::screen::concepts::patterns::types::{PatternKey, PatternMemo, PatternValidity};
 use rustc_hash::FxHashMap;
 use ryo_operators::{BoundSource, Compare, PlanNodeId, PreparedProgram, StepTest, TreeForm};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description, Expansions, Relation, TreeCoverage, TreeReading};
-use ryo_table::{CellKind, ColumnNumber};
+use ryo_table::CellKind;
 use ryo_tree::Presence;
 
 /// Target relation-offer summary passed into the witness compiler.
@@ -111,7 +114,7 @@ where
                     .target
                     .offers
                     .get(relation)
-                    .map_or(Expansions::Excluded, |item| item.expands);
+                    .map_or(Expansions::Included, |item| item.expands);
                 let own_tree =
                     self.catalog.covers_own_tree_for(*relation, expands) == TreeCoverage::OwnTree;
                 let domain = match (self.catalog.tree_reading(*relation), form) {
@@ -181,28 +184,50 @@ where
     /// Applies one static `StepTest` from `StepSummary` onto `(domain, need)`.
     fn apply_step_test(
         &mut self,
+        node: PlanNodeId,
         test: &StepTest,
+        source: &BoundSource,
         input_witness: &NodeWitness,
-        col_kind: Option<CellKind>,
-        domain: &mut DomainId,
-        need: &mut NeedId,
+        gate: &mut GateWitness,
         exact_valid: &mut PatternValidity,
     ) {
-        let symbols = ryo_programs::load::service::symbols(self.loaded);
+        let col_kind = input_column_kind(self.plan, source, test.column, self.catalog);
+        let provenance = trace_column_provenance(
+            self.plan,
+            node,
+            test.input,
+            test.column,
+            &self.target.offers,
+            self.catalog,
+        );
+        let symbols = ryo_programs::symbols(self.loaded);
         if col_kind != Some(CellKind::File)
-            && input_witness.fact_slot.is_none()
+            && provenance == ColumnProvenance::SourceText
             && let Some(literal) = exact_literal_glob(test, symbols)
         {
             let text_dom = self.add_domain(ScreenDomain::Text(literal));
-            *domain = self.add_domain(ScreenDomain::Both {
-                left: *domain,
+            gate.domain = self.add_domain(ScreenDomain::Both {
+                left: gate.domain,
                 right: text_dom,
             });
             return;
         }
         let Some(pattern_key) = build_pattern_key(test, symbols) else {
+            *exact_valid = PatternValidity::Refused;
             return;
         };
+        let can_attach = col_kind == Some(CellKind::File)
+            || provenance == ColumnProvenance::SourceText
+            || matches!(
+                provenance,
+                ColumnProvenance::FactColumn { relation, .. }
+                    if input_witness.fact_slot.is_some()
+                        && self.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
+            );
+        if !can_attach {
+            *exact_valid = PatternValidity::Refused;
+            return;
+        }
         let pat_slot = self.add_pattern(&pattern_key);
         if self
             .program
@@ -214,72 +239,84 @@ where
         {
             *exact_valid = PatternValidity::Refused;
             let invalid = self.add_need(ScreenNeed::InvalidPattern(pat_slot));
-            *need = self.add_need(ScreenNeed::Both {
-                left: *need,
+            gate.need = self.add_need(ScreenNeed::Both {
+                left: gate.need,
                 right: invalid,
             });
             return;
         }
-        self.apply_bound_pattern(pat_slot, test.column, input_witness, col_kind, domain, need);
-    }
-
-    /// Attaches a valid bound pattern slot to `(domain, need)` according to column provenance.
-    fn apply_bound_pattern(
-        &mut self,
-        pat_slot: PatternSlot,
-        column: ColumnNumber,
-        input_witness: &NodeWitness,
-        col_kind: Option<CellKind>,
-        domain: &mut DomainId,
-        need: &mut NeedId,
-    ) {
         if col_kind == Some(CellKind::File) {
+            *exact_valid = PatternValidity::Refused;
             let path_need = self.add_need(ScreenNeed::PathMatches {
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             });
-            *need = self.add_need(ScreenNeed::Both {
-                left: *need,
+            gate.need = self.add_need(ScreenNeed::Both {
+                left: gate.need,
                 right: path_need,
             });
-        } else if let Some(fact_slot) = input_witness.fact_slot {
+        } else {
+            self.attach_pattern(
+                pat_slot,
+                provenance,
+                input_witness.fact_slot,
+                gate,
+                exact_valid,
+            );
+        }
+    }
+
+    /// Attaches a compiled non-path pattern onto `(domain, need)` according to column provenance.
+    fn attach_pattern(
+        &mut self,
+        pat_slot: PatternSlot,
+        provenance: ColumnProvenance,
+        fact_slot: Option<FactSlot>,
+        gate: &mut GateWitness,
+        exact_valid: &mut PatternValidity,
+    ) {
+        if let ColumnProvenance::FactColumn { column, .. } = provenance
+            && let Some(slot) = fact_slot
+        {
             let m_need = self.add_need(ScreenNeed::FactColumnMatches {
-                slot: fact_slot,
+                slot,
                 column,
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             });
-            *need = self.add_need(ScreenNeed::Both {
-                left: *need,
+            gate.need = self.add_need(ScreenNeed::Both {
+                left: gate.need,
                 right: m_need,
             });
             let m_dom = self.add_domain(ScreenDomain::FactMatching {
-                slot: fact_slot,
+                slot,
                 column,
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             });
-            *domain = self.add_domain(ScreenDomain::Both {
-                left: *domain,
+            gate.domain = self.add_domain(ScreenDomain::Both {
+                left: gate.domain,
                 right: m_dom,
             });
-        } else {
+        } else if provenance == ColumnProvenance::SourceText {
             let m_dom = self.add_domain(ScreenDomain::TextMatching {
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             });
-            *domain = self.add_domain(ScreenDomain::Both {
-                left: *domain,
+            gate.domain = self.add_domain(ScreenDomain::Both {
+                left: gate.domain,
                 right: m_dom,
             });
             let m_need = self.add_need(ScreenNeed::SyntaxMatches {
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             });
-            *need = self.add_need(ScreenNeed::Both {
-                left: *need,
+            gate.need = self.add_need(ScreenNeed::Both {
+                left: gate.need,
                 right: m_need,
             });
+        } else {
+            *exact_valid = PatternValidity::Refused;
         }
     }
 
@@ -302,26 +339,19 @@ where
                 need: item.need,
             })
             .collect();
-        let GateWitness {
-            mut domain,
-            mut need,
-        } = combine_gate_witnesses(&mut self.program, &summary.gate, &input_gates);
+        let mut gate = combine_gate_witnesses(&mut self.program, &summary.gate, &input_gates);
         let mut exact_valid = PatternValidity::Valid;
-        let shape_cols = ryo_table::table::service::columns(shape);
         for test in &summary.tests {
-            if let Some(input_w) = compiled_inputs.get(usize::from(test.input)) {
-                let col_kind = usize::try_from(u32::from(test.column))
-                    .map_or(None, |idx| shape_cols.get(idx).map(|col| col.kind));
-                self.apply_step_test(
-                    test,
-                    input_w,
-                    col_kind,
-                    &mut domain,
-                    &mut need,
-                    &mut exact_valid,
-                );
+            if let (Some(src), Some(input_w)) = (
+                sources.get(usize::from(test.input)),
+                compiled_inputs.get(usize::from(test.input)),
+            ) {
+                self.apply_step_test(node, test, src, input_w, &mut gate, &mut exact_valid);
+            } else {
+                exact_valid = PatternValidity::Refused;
             }
         }
+        let GateWitness { domain, mut need } = gate;
         if domain != DOMAIN_ANY {
             let some_dom = self.add_need(ScreenNeed::Some(domain));
             need = self.add_need(ScreenNeed::Both {
@@ -340,6 +370,7 @@ where
             .collect();
         let exact = if exact_valid == PatternValidity::Valid {
             if sources.len() == 1_usize
+                && summary.tests.is_empty()
                 && sources
                     .first()
                     .is_some_and(|src| !matches!(src, BoundSource::Node(_)))

@@ -22,6 +22,7 @@ use ryo_relations::{CatalogService, FileId, RelationName};
 use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
+use std::sync::RwLock;
 
 type TestStore = Store<ColumnPoolService<Off>, Off>;
 
@@ -41,7 +42,7 @@ fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
             coverage: Vec::new(),
         }),
     };
-    ryo_programs::load::service::programs(
+    ryo_programs::programs(
         FrozenDictionary::default(),
         TextId::from(0_u32),
         Vec::new(),
@@ -54,8 +55,8 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
         words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: FxHashMap::default(),
-        frontiers: FxHashMap::default(),
+        blocks: RwLock::new(FxHashMap::default()),
+        frontiers: RwLock::new(FxHashMap::default()),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     }
@@ -105,7 +106,7 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     }
 
     // 2. All listed files syntax-rejected -> Withheld with sorted skipped + diagnostics.
-    let _prev = joined.frontiers.insert(
+    joined.insert_frontier(
         FrontierSlotKey {
             file: FileId::from(0_u32),
             binding: BindingPlace(Count::from(0_usize)),

@@ -9,7 +9,7 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::service::{open_worker_core, prepare_frozen_scan};
-use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
 use crate::scan::concepts::rule_eval::service::EvalServices;
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
@@ -145,7 +145,7 @@ impl Bind for StubBind {
                 }),
             })
             .collect();
-        ryo_programs::bind::service::bound_programs(
+        ryo_programs::bound_programs(
             PreparedProgram::default(),
             ryo_plan::lower::service::step_nodes(BTreeMap::new()),
             Vec::new(),
@@ -246,7 +246,7 @@ impl TypedReader for FailingReader {
 fn empty_programs() -> Programs {
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
-    ryo_programs::load::service::programs(
+    ryo_programs::programs(
         ryo_symbols::intern::service::freeze(dict),
         absent,
         Vec::new(),
@@ -357,6 +357,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
 
     let wf_none = WorkerFile::from_parts(WorkerFileParts {
         file,
+        demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,
@@ -367,6 +368,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
 
     let wf_err = WorkerFile::from_parts(WorkerFileParts {
         file,
+        demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,

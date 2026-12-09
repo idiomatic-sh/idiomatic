@@ -1,7 +1,9 @@
 //! Helper structures and view construction for [`super::service::ScreeningPassService`].
 
 use super::types::FileLend;
-use crate::scan::concepts::file_inputs::types::{FileFactCache, FileInputs, WordSlice};
+use crate::scan::concepts::file_inputs::types::{
+    FileFactCache, FileInputs, LentProvider, RunWordsView, WordSlice,
+};
 use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
 use crate::scan::concepts::upfront_fill::service::GroupRuleEntry;
 use crate::scan::errors::FileRefusal;
@@ -12,11 +14,12 @@ use ryo_language::{
     ByteSlice, FactSource, FillCompleteness, SymbolTable as _, SymbolTableService, SymbolText,
     SyntaxCompleteness, WalkEngine,
 };
-use ryo_operators::{FieldWords, HostedNumber};
+use ryo_operators::{FieldWords, FileBuffers, HostedNumber};
 use ryo_relations::{CatalogService, FileId, NO_SYMBOL, Relation, RelationName};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{Count, Tables};
 use ryo_tree::FileTree;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// Whether the active language uses static fixed field words or per-file field words.
@@ -139,83 +142,144 @@ pub(crate) fn refresh_file_fields<F>(
     }
 }
 
-/// Read-only context for building a `FileInputs` screen view without duplicating 20 fields.
-pub(crate) struct ScreenViewContext<'a, S>
-where
-    S: Tables,
-{
-    /// Visited file ID.
-    pub file_id: FileId,
-    /// Visited repository path.
-    pub path: ryo_language::SourcePath<'a>,
-    /// File source bytes.
-    pub source: FileBytes<'a>,
-    /// Syntax tree.
-    pub tree: &'a FileTree,
-    /// Parse recovery status.
-    pub parse: ParseRecovery,
-    /// Projection completeness.
-    pub completeness: Completeness,
-    /// Optional projected per-position words.
-    pub position_words: Option<&'a [TextId]>,
-    /// Prepared group.
-    pub group: &'a PreparedGroup,
-    /// Active field words slice.
-    pub field_words: &'a [ryo_table::CellWord],
-    /// Whether field words are fixed or per-file.
-    pub vocab: FieldVocabulary,
-    /// Lightweight store handle.
-    pub reader_store: &'a S,
-    /// Per-file relation cache.
-    pub cache: &'a FileFactCache<S>,
-    /// Host tables by number.
-    pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
-    /// Borrowed run dictionary.
-    pub run_words: &'a Dictionary,
-    /// Active walk engine.
-    pub walk: Option<&'a dyn WalkEngine>,
-}
-
-/// Builds a `FileInputs` view over `ctx` and `partial_snapshot` for `Screen::contents`/`checks`.
-#[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-pub(crate) fn make_screen_view<'a, S, F>(
-    ctx: &'a ScreenViewContext<'a, S>,
-    empty_named: &'a FxHashMap<RelationName, S::Table>,
-    empty_err: &'a FxHashMap<RelationName, FileRefusal>,
-    partial_snapshot: &'a [Relation],
-) -> FileInputs<'a, 'a, S, F, CatalogService>
+/// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.
+pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
 where
     S: Tables,
     F: FactSource + ?Sized,
 {
+    /// Lent language provider for first-use catalog fills.
+    pub provider: LentProvider<'a, 'f, F>,
+    /// Mutable group buffers handle for first-use catalog fills.
+    pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
+}
+
+/// Builds a `FileInputs` view over `inputs` and `partial_snapshot` for `Screen::contents`/`checks`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Screen view construction bridges group inputs, tree, cache, run words, optional lazy handles, and partials."
+)]
+#[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
+pub(crate) fn make_screen_view<'a, 'f, S, F>(
+    inputs: &'a GroupViewInputs<'a, S>,
+    tree: &'a FileTree,
+    cache: &'a FileFactCache<S>,
+    run_words: RunWordsView<'a>,
+    lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
+    empty_named: &'a FxHashMap<RelationName, S::Table>,
+    empty_err: &'a FxHashMap<RelationName, FileRefusal>,
+    partial_snapshot: &'a [Relation],
+) -> FileInputs<'a, 'f, S, F, CatalogService>
+where
+    S: Tables,
+    F: FactSource + ?Sized,
+{
+    let (provider, lazy_buffers) = match lazy {
+        Some(handles) => (Some(handles.provider), Some(handles.buffers)),
+        None => (None, None),
+    };
     FileInputs {
-        file: ctx.file_id,
-        path: ctx.path,
-        source: ctx.source,
-        tree: ctx.tree,
-        parse: ctx.parse,
-        completeness: ctx.completeness,
-        position_words: ctx.position_words,
-        kind_words: ctx.group.kind_words.as_slice(),
-        field_words: match ctx.vocab {
-            FieldVocabulary::Fixed => FieldWords::Fixed(ctx.field_words),
-            FieldVocabulary::PerFile => FieldWords::File(ctx.field_words),
+        file: inputs.file_id,
+        path: inputs.path,
+        source: inputs.source,
+        tree,
+        parse: inputs.lend_state.parse,
+        completeness: inputs.lend_state.completeness,
+        position_words: inputs.position_words,
+        kind_words: inputs.group.kind_words.as_slice(),
+        field_words: match inputs.vocab {
+            FieldVocabulary::Fixed => FieldWords::Fixed(inputs.field_words),
+            FieldVocabulary::PerFile => FieldWords::File(inputs.field_words),
         },
-        text_kinds: &ctx.group.text_kinds,
-        bound: &ctx.group.bound,
+        text_kinds: &inputs.group.text_kinds,
+        bound: &inputs.group.bound,
         catalog: &CatalogService,
-        reader_store: ctx.reader_store,
-        cache: ctx.cache,
-        provider: None,
-        hosted: ctx.hosted,
+        reader_store: inputs.reader_store,
+        cache,
+        provider,
+        hosted: inputs.hosted,
         named_tables: empty_named,
         named_errors: empty_err,
         project_tables: empty_named,
         partial_snapshot,
-        run_words_view: ctx.run_words,
-        lazy_buffers: None,
-        lazy_run_words: None,
-        walk: ctx.walk,
+        run_words_view: run_words,
+        lazy_buffers,
+        refusal_out: None,
+        walk: inputs.walk,
+    }
+}
+
+/// Builds a checks-phase `FileInputs` view (wiring lazy first-use fills when lent) and invokes `visit`.
+pub(crate) fn with_checks_view<S, F, R>(
+    view_inputs: &GroupViewInputs<'_, S>,
+    language_name: &ryo_relations::LanguageName,
+    empty_tree: &FileTree,
+    lend: &mut FileLend<'_, '_, F>,
+    worker_group: &mut crate::scan::concepts::file_visit::types::GroupWorkerState<S>,
+    partial_rels: &[Relation],
+    visit: impl FnOnce(
+        &FileInputs<'_, '_, S, F, CatalogService>,
+        &mut crate::screen::types::ScreenScratch,
+    ) -> R,
+) -> R
+where
+    S: Tables,
+    F: FactSource + ?Sized,
+{
+    let empty_named = FxHashMap::default();
+    let empty_err = FxHashMap::default();
+    match lend {
+        FileLend::Lent { file: num_file, .. } => {
+            let bounds = crate::scan::concepts::file_relations::types::ExtentBounds {
+                home: view_inputs.file_id,
+                elements: Count::from(usize::from(ryo_tree::TreeRead::element_count(
+                    num_file.tree,
+                ))),
+                bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
+            };
+            let facts_cell = RefCell::new(&mut *num_file.facts);
+            let file_words_cell = RefCell::new(&mut *num_file.fact_words);
+            let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
+            let buffers_cell = RefCell::new(&mut worker_group.buffers);
+            let run_words_cell = RefCell::new(&mut worker_group.dictionary);
+            let lazy = LazyScreenHandles {
+                provider: LentProvider {
+                    facts: &facts_cell,
+                    file_words: &file_words_cell,
+                    language: language_name,
+                    bounds,
+                    reserved: &worker_group.reserved,
+                    word_cache: &word_cache_cell,
+                },
+                buffers: &buffers_cell,
+            };
+            let view = make_screen_view::<S, F>(
+                view_inputs,
+                num_file.tree,
+                &worker_group.fact_cache,
+                RunWordsView::Lazy(&run_words_cell),
+                Some(lazy),
+                &empty_named,
+                &empty_err,
+                partial_rels,
+            );
+            let out = visit(&view, &mut worker_group.screen_scratch);
+            worker_group.file_word_cache = word_cache_cell.into_inner();
+            out
+        }
+        FileLend::NotLent => {
+            let view = make_screen_view::<S, F>(
+                view_inputs,
+                empty_tree,
+                &worker_group.fact_cache,
+                RunWordsView::Borrowed(&worker_group.dictionary),
+                None,
+                &empty_named,
+                &empty_err,
+                partial_rels,
+            );
+            visit(&view, &mut worker_group.screen_scratch)
+        }
     }
 }
 
@@ -292,39 +356,4 @@ where
     pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
     /// Active walk engine.
     pub walk: Option<&'a dyn WalkEngine>,
-}
-
-impl<'a, S> GroupViewInputs<'a, S>
-where
-    S: Tables,
-{
-    /// Combines these immutable inputs with the live tree, cache, and dictionary into a view context.
-    #[must_use = "Pass the constructed ScreenViewContext into Screen::contents or Screen::checks."]
-    pub(crate) fn context<'b>(
-        &'b self,
-        tree: &'b FileTree,
-        cache: &'b FileFactCache<S>,
-        run_words: &'b Dictionary,
-    ) -> ScreenViewContext<'b, S>
-    where
-        'a: 'b,
-    {
-        ScreenViewContext {
-            file_id: self.file_id,
-            path: self.path,
-            source: self.source,
-            tree,
-            parse: self.lend_state.parse,
-            completeness: self.lend_state.completeness,
-            position_words: self.position_words,
-            group: self.group,
-            field_words: self.field_words,
-            vocab: self.vocab,
-            reader_store: self.reader_store,
-            cache,
-            hosted: self.hosted,
-            run_words,
-            walk: self.walk,
-        }
-    }
 }

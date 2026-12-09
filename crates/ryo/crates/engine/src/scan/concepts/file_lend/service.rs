@@ -5,7 +5,6 @@ use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::SinkEvent;
 use crate::scan::concepts::evaluation::service::evaluate_file_body;
 use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::file_visit::schema::resolve_file_demand;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
 use crate::scan::concepts::rule_eval::service::{EvalServices, LentFile};
@@ -196,7 +195,7 @@ where
             status: Ok(()),
         };
     };
-    let demand = resolve_file_demand(core, parts.file.language, parts.file.rules);
+    let demand = parts.demand;
     let source_bytes: &[u8] = match parts.file.read {
         FileRead::Available { bytes, .. } => bytes.into(),
         FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
@@ -260,8 +259,12 @@ where
         };
     }
     if delivered != 1_usize {
+        let counters = match eval_result {
+            Some(res) => res.counters,
+            None => ScanCounters::default(),
+        };
         return ScanResult {
-            counters: ScanCounters::default(),
+            counters,
             status: Err(ScanError::NotDelivered),
         };
     }

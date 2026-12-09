@@ -2,14 +2,16 @@
 
 use super::types::{AnswerText, AnswerWord, AnswerWords};
 use ryo_language::SourcePath;
-use ryo_symbols::TextId;
+use ryo_symbols::{TextBytes, TextId};
 use ryo_table::CellWord;
 
 #[test]
 fn answer_words_interns_and_reads_symbols_and_paths() {
     let words = AnswerWords::new();
     let origin = words.with_write(|inner| {
-        inner.insert_symbol(TextId::from(7_u32), &AnswerText::from("alpha".to_owned()));
+        inner
+            .insert_symbol_bytes(TextId::from(7_u32), TextBytes::from(&b"alpha"[..]))
+            .expect("intern symbol");
         let first = inner
             .intern_path(SourcePath::from("src/a.txt"))
             .expect("intern first path");

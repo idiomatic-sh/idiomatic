@@ -6,7 +6,7 @@ use ryo_language::FillCompleteness;
 use ryo_relations::{Catalog as _, CatalogService};
 use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::TextId;
-use ryo_table::{CellWord, Count, WorkerShare};
+use ryo_table::{CellWord, Count, RowCount, Shape, TableWrite as _, WorkerShare};
 
 #[test]
 fn word_slice_and_fact_cache_lifecycle() {
@@ -26,11 +26,15 @@ fn word_slice_and_fact_cache_lifecycle() {
     );
     assert_eq!(cache.fill_completeness(), FillCompleteness::Complete);
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);
+    let prepared = ryo_operators::run::service::prepare(&mut buffers, &Shape::from(Vec::new()));
+    let empty =
+        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(0_usize))
+            .finish();
     let _set = cache
         .slot(Count::from(0_usize))
         .expect("slot 0")
-        .set(RelationSlot::Absent);
-    cache.mark_lazy_failed();
+        .set(RelationSlot::Absent(empty));
+    cache.record_lazy_failure(CatalogService.all()[0]);
     assert_eq!(cache.lazy_state(), LazyFillState::Failed);
     cache.release_all(&mut buffers);
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);

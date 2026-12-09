@@ -2,7 +2,7 @@
 
 use super::types::{ReaderTracker, ReaderUsage, WorkScope};
 use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+    BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::constants::{
     CROSS_FILE_LAST_READER_COUNT, CROSS_FILE_LAST_READER_RELEASE, ROWS_OUT,
@@ -15,6 +15,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::FileId;
 use ryo_table::{Count, Tables};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Input work descriptor consumed by [`count_readers`].
 pub(crate) struct ReaderItem<'a> {
@@ -54,6 +55,30 @@ where
     *entry = Count::from(usize::from(*entry).saturating_add(1_usize));
 }
 
+/// Whether incrementing a reader counter created a new entry or bumped an existing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CounterInsertion {
+    /// First reader observed for this key.
+    New,
+    /// Additional reader observed for an existing key.
+    Existing,
+}
+
+/// Increments an atomic reader counter in `map` by one, reporting whether `key` was newly added.
+fn bump_atomic<K>(map: &mut FxHashMap<K, AtomicUsize>, key: K) -> CounterInsertion
+where
+    K: Eq + std::hash::Hash,
+{
+    if let Some(counter) = map.get_mut(&key) {
+        let next = (*counter.get_mut()).saturating_add(1_usize);
+        *counter.get_mut() = next;
+        CounterInsertion::Existing
+    } else {
+        let _prev = map.insert(key, AtomicUsize::new(1_usize));
+        CounterInsertion::New
+    }
+}
+
 /// Records frontier slot and carried block references for one file of a work item.
 fn record_file_frontier<S>(
     file: FileId,
@@ -69,12 +94,12 @@ fn record_file_frontier<S>(
         binding: item.binding,
         request: item.request,
     };
-    let Some(frontier) = joined.frontiers.get(&slot_key) else {
+    let Some(frontier) = joined.get_frontier(&slot_key) else {
         return;
     };
     usage.frontiers.push(slot_key);
-    bump_count(&mut tracker.frontier_refs, slot_key);
-    let OwnedCutFrontier::Rows { inputs, .. } = frontier else {
+    let _is_new_frontier = bump_atomic(&mut tracker.frontier_refs, slot_key);
+    let OwnedCutFrontier::Rows { inputs, .. } = frontier.as_ref() else {
         return;
     };
     for &carried in inputs {
@@ -85,9 +110,12 @@ fn record_file_frontier<S>(
             file,
             block: block_id,
         };
-        if joined.blocks.contains_key(&block_key) {
+        if joined.contains_block(block_key) == BlockPresence::Present {
             usage.blocks.push(block_key);
-            bump_count(&mut tracker.block_refs, block_key);
+            if bump_atomic(&mut tracker.block_refs, block_key) == CounterInsertion::New {
+                let next = (*tracker.live_blocks.get_mut()).saturating_add(1_usize);
+                *tracker.live_blocks.get_mut() = next;
+            }
         }
     }
 }
@@ -139,47 +167,46 @@ where
     tracker
 }
 
-/// Decrements reader counts for `work_index` and releases every frontier and carried block whose
-/// count reaches zero.
+/// Atomically decrements reader counts for `work_index` and immediately releases every frontier
+/// and carried block whose count reaches zero. Safe to invoke concurrently across shards.
 pub(crate) fn release_after_reader<S, I>(
-    tracker: &mut ReaderTracker,
+    tracker: &ReaderTracker,
     work_index: Count,
-    joined: &mut JoinedHandovers<S>,
+    joined: &JoinedHandovers<S>,
     instruments: &I,
 ) where
     S: Tables,
     I: Instruments,
 {
+    let Some(usage) = tracker.usage.get(usize::from(work_index)) else {
+        return;
+    };
+    if usage.released.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let start = instruments.enter(CROSS_FILE_LAST_READER_RELEASE);
-    if let Some(usage) = tracker.usage.get_mut(usize::from(work_index)) {
-        for slot_key in usage.frontiers.drain(..) {
-            if let Some(count) = tracker.frontier_refs.get_mut(&slot_key) {
-                let remaining = usize::from(*count).saturating_sub(1_usize);
-                *count = Count::from(remaining);
-                if remaining == 0_usize {
-                    let _removed = tracker.frontier_refs.remove(&slot_key);
-                    joined.release_frontier(slot_key);
-                }
-            }
+    for &slot_key in &usage.frontiers {
+        if let Some(counter) = tracker.frontier_refs.get(&slot_key)
+            && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+        {
+            joined.release_frontier(slot_key);
         }
-        for block_key in usage.blocks.drain(..) {
-            if let Some(count) = tracker.block_refs.get_mut(&block_key) {
-                let remaining = usize::from(*count).saturating_sub(1_usize);
-                *count = Count::from(remaining);
-                if remaining == 0_usize {
-                    let _removed = tracker.block_refs.remove(&block_key);
-                    joined.release_block(block_key);
-                }
-            }
+    }
+    for &block_key in &usage.blocks {
+        if let Some(counter) = tracker.block_refs.get(&block_key)
+            && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+        {
+            let _prev = tracker.live_blocks.fetch_sub(1_usize, Ordering::AcqRel);
+            joined.release_block(block_key);
         }
     }
     instruments.leave(start, &[]);
 }
 
-/// Releases every remaining frontier and carried block once parallel shards finish.
+/// Final cleanup releasing any unvisited work entries and orphan tables once shards finish.
 pub(crate) fn release_all<S, I>(
-    tracker: &mut ReaderTracker,
-    joined: &mut JoinedHandovers<S>,
+    tracker: &ReaderTracker,
+    joined: &JoinedHandovers<S>,
     instruments: &I,
 ) where
     S: Tables,
@@ -188,4 +215,5 @@ pub(crate) fn release_all<S, I>(
     for work_index in 0_usize..tracker.usage.len() {
         release_after_reader(tracker, Count::from(work_index), joined, instruments);
     }
+    joined.clear_unvisited();
 }

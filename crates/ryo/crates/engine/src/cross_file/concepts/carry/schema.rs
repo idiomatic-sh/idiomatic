@@ -2,17 +2,17 @@
 
 use super::interface::CarryNumbers;
 use super::types::Handover;
-use crate::cross_file::concepts::joined::types::{JoinedHandovers, WorkerOrdinal};
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::CarrySource;
 use crate::scan::types::FileLanguage;
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, SourcePath};
+use ryo_language::SourcePath;
 use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Half, PackTables, PackedColumn,
-    RowNumber, StoredRead as _, TableColumns as _, TableError, Tables,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Half, PackTables, PackedColumn, RowNumber,
+    StoredRead as _, TableColumns as _, TableError, Tables,
 };
 
 /// One source table offered to [`WorkerTransfer::carry`].
@@ -25,13 +25,12 @@ pub(crate) struct CarryBlock<'t, B, T> {
     pub retained: &'t [ColumnNumber],
 }
 
-/// Whether one worker-local word or path slot has been mapped into the joined dictionary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MapMark {
-    /// Not yet mapped by any boundary slice.
-    Pending,
-    /// Already mapped into coordinator numbering.
-    Mapped,
+/// Per-worker canonical file and word renumbering tables produced during handover join.
+pub(crate) struct CanonicalMaps {
+    /// Worker-local file ID -> joined canonical file ID per worker.
+    pub file_maps: Vec<Vec<Half>>,
+    /// Worker-local word ID -> joined canonical word ID per worker.
+    pub word_maps: Vec<Vec<Half>>,
 }
 
 /// The packing capability and numbering for this source and destination.
@@ -161,22 +160,46 @@ where
     S: Tables,
 {
     /// Binds one source mapper for a single `CrossFileSink::carry` call, pre-seeding reserved
-    /// reason translations for the source language by declaration position.
-    pub(crate) fn new(source: CarrySource<'a>, handover: &'a mut Handover<S>) -> Self {
+    /// reason translations for the source language by declaration position and refusing length
+    /// mismatches instead of silently truncating.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
+    /// reserved vocabulary for `source.language` differ in length.
+    pub(crate) fn new(
+        source: CarrySource<'a>,
+        handover: &'a mut Handover<S>,
+    ) -> Result<Self, TableError> {
         let mut words = FxHashMap::default();
-        if let FileLanguage::Claimed(lang) = source.language
-            && let Some(dst_reasons) = handover.state().reserved_reasons.get(&lang)
-        {
-            for (&src_id, &dst_id) in source.reserved.iter().zip(dst_reasons.iter()) {
+        let dst_reasons: &[TextId] = match source.language {
+            FileLanguage::Claimed(lang) => handover
+                .state()
+                .reserved_reasons
+                .get(&lang)
+                .map_or(&[][..], Vec::as_slice),
+            FileLanguage::Unclaimed => &[],
+        };
+        if source.reserved.len() != dst_reasons.len() {
+            let offending = source
+                .reserved
+                .get(dst_reasons.len())
+                .map_or(CellWord::from(u64::MAX), |&id| {
+                    CellWord::from(u64::from(u32::from(id)))
+                });
+            return Err(TableError::UnboundWord { word: offending });
+        }
+        for (idx, &src_id) in source.reserved.iter().enumerate() {
+            if let Some(&dst_id) = dst_reasons.get(idx) {
                 let _prev = words.insert(src_id, CellWord::from(u64::from(u32::from(dst_id))));
             }
         }
-        Self {
+        Ok(Self {
             source,
             handover,
             files: FxHashMap::default(),
             words,
-        }
+        })
     }
 }
 
@@ -227,24 +250,6 @@ where
     }
 }
 
-/// Deterministic sort key for one file record across all worker handovers.
-pub(crate) struct BoundarySlice {
-    /// Lexical file path when known, or empty path for fallback tie-breaking.
-    pub path: FilePath,
-    /// Original file identifier.
-    pub file: FileId,
-    /// Worker shard index in `Handovers`.
-    pub worker: WorkerOrdinal,
-    /// Range start of worker-local path ordinals introduced by this file.
-    pub path_start: Count,
-    /// Exclusive end of worker-local path ordinals.
-    pub path_end: Count,
-    /// Range start of worker-local suffix word ordinals introduced by this file.
-    pub word_start: Count,
-    /// Exclusive end of worker-local suffix word ordinals.
-    pub word_end: Count,
-}
-
 /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
 pub(crate) fn seed_joined_words<S>(handed: &[Handover<S>]) -> Dictionary
 where
@@ -266,110 +271,70 @@ where
     }
 }
 
-/// Maps worker-local words and paths in deterministic file-sorted order.
-pub(crate) fn map_ordered_slices<S>(
-    handed: &[Handover<S>],
-    slices: &[BoundarySlice],
-    joined: &mut JoinedHandovers<S>,
-    word_maps: &mut [Vec<Half>],
-    file_maps: &mut [Vec<Half>],
-    mapped_words: &mut [Vec<MapMark>],
-    mapped_paths: &mut [Vec<MapMark>],
-) where
-    S: Tables,
-{
-    for slice in slices {
-        let worker_idx = slice.worker.0;
-        let Some(handover) = handed.get(worker_idx).map(Handover::state) else {
-            continue;
-        };
-        let prefix_usize = usize::try_from(handover.prefix_count.0).unwrap_or(0_usize);
-        for local_word in usize::from(slice.word_start)..usize::from(slice.word_end) {
-            if let Some(word_bytes) = handover.finalized_suffix.get(local_word)
-                && let Some(mark) = mapped_words
-                    .get_mut(worker_idx)
-                    .and_then(|flags| flags.get_mut(local_word))
-                && *mark == MapMark::Pending
-            {
-                let dst = joined
-                    .words
-                    .intern(TextBytes::from(<&[u8]>::from(word_bytes.as_slice())));
-                if let Some(entry) = word_maps
-                    .get_mut(worker_idx)
-                    .and_then(|map| map.get_mut(prefix_usize + local_word))
-                {
-                    *entry = Half::from(u32::from(dst));
-                }
-                *mark = MapMark::Mapped;
-            }
-        }
-        for local_path in usize::from(slice.path_start)..usize::from(slice.path_end) {
-            if let Some(path) = handover.paths.get(local_path)
-                && let Some(mark) = mapped_paths
-                    .get_mut(worker_idx)
-                    .and_then(|flags| flags.get_mut(local_path))
-                && *mark == MapMark::Pending
-            {
-                let dst = joined.intern_path(SourcePath::from(path.as_ref()));
-                if let Some(entry) = file_maps
-                    .get_mut(worker_idx)
-                    .and_then(|map| map.get_mut(local_path))
-                {
-                    *entry = Half::from(u32::from(dst));
-                }
-                *mark = MapMark::Mapped;
-            }
-        }
-    }
-}
-
-/// Maps any remaining suffix words or paths that were not attached to a boundary slice.
-pub(crate) fn map_remaining_entries<S>(
+/// Canonicalizes all suffix words and paths across every worker handover in deterministic sorted
+/// order, producing worker-order-independent joined numbering and per-worker renumbering maps.
+///
+/// # Errors
+///
+/// Returns [`TableError::TooManyRows`] if the combined distinct path count exceeds `u32::MAX`.
+pub(crate) fn canonicalize_handovers<S>(
     handed: &[Handover<S>],
     joined: &mut JoinedHandovers<S>,
-    word_maps: &mut [Vec<Half>],
-    file_maps: &mut [Vec<Half>],
-    mapped_words: &[Vec<MapMark>],
-    mapped_paths: &[Vec<MapMark>],
-) where
+) -> Result<CanonicalMaps, TableError>
+where
     S: Tables,
 {
-    for (worker_idx, handover) in handed.iter().enumerate() {
+    let mut distinct_words: Vec<&[u8]> = Vec::new();
+    let mut distinct_paths: Vec<&str> = Vec::new();
+    for handover in handed {
         let state = handover.state();
-        let prefix_usize = usize::try_from(state.prefix_count.0).unwrap_or(0_usize);
-        for (local_word, word_bytes) in state.finalized_suffix.iter().enumerate() {
-            let mark = mapped_words
-                .get(worker_idx)
-                .and_then(|flags| flags.get(local_word))
-                .copied()
-                .unwrap_or(MapMark::Pending);
-            if mark == MapMark::Pending {
-                let dst = joined
-                    .words
-                    .intern(TextBytes::from(<&[u8]>::from(word_bytes.as_slice())));
-                if let Some(entry) = word_maps
-                    .get_mut(worker_idx)
-                    .and_then(|map| map.get_mut(prefix_usize + local_word))
-                {
-                    *entry = Half::from(u32::from(dst));
-                }
-            }
+        for word_bytes in &state.finalized_suffix {
+            distinct_words.push(<&[u8]>::from(word_bytes.as_slice()));
         }
-        for (local_path, path) in state.paths.iter().enumerate() {
-            let mark = mapped_paths
-                .get(worker_idx)
-                .and_then(|flags| flags.get(local_path))
-                .copied()
-                .unwrap_or(MapMark::Pending);
-            if mark == MapMark::Pending {
-                let dst = joined.intern_path(SourcePath::from(path.as_ref()));
-                if let Some(entry) = file_maps
-                    .get_mut(worker_idx)
-                    .and_then(|map| map.get_mut(local_path))
-                {
-                    *entry = Half::from(u32::from(dst));
-                }
-            }
+        for path in &state.paths {
+            distinct_paths.push(path.as_ref());
         }
     }
+    distinct_words.sort_unstable();
+    distinct_words.dedup();
+    distinct_paths.sort_unstable();
+    distinct_paths.dedup();
+
+    for word_bytes in distinct_words {
+        let _id = joined.words.intern(TextBytes::from(word_bytes));
+    }
+    for path in distinct_paths {
+        let _id = joined.intern_path(SourcePath::from(path))?;
+    }
+
+    let mut file_maps = Vec::with_capacity(handed.len());
+    let mut word_maps = Vec::with_capacity(handed.len());
+    for handover in handed {
+        let state = handover.state();
+        let prefix = state.prefix_count.0;
+        let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
+        let mut wmap = Vec::with_capacity(prefix_usize + state.finalized_suffix.len());
+        for slot in 0_u64..prefix {
+            let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
+            wmap.push(Half::from(raw));
+        }
+        for word_bytes in &state.finalized_suffix {
+            let dst = joined
+                .words
+                .intern(TextBytes::from(<&[u8]>::from(word_bytes.as_slice())));
+            wmap.push(Half::from(u32::from(dst)));
+        }
+        word_maps.push(wmap);
+
+        let mut fmap = Vec::with_capacity(state.paths.len());
+        for path in &state.paths {
+            let dst = joined.intern_path(SourcePath::from(path.as_ref()))?;
+            fmap.push(Half::from(u32::from(dst)));
+        }
+        file_maps.push(fmap);
+    }
+    Ok(CanonicalMaps {
+        file_maps,
+        word_maps,
+    })
 }

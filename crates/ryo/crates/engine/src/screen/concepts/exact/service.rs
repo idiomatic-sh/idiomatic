@@ -3,12 +3,151 @@
 use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactEligibility, FactSlot, NEED_EMPTY, NeedId, RootCertificate,
-    RootIndex, WitnessProgram,
+    RootIndex, TargetOffer, WitnessProgram,
 };
+use instrumentation::Off;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Gate, PlanNodeId, PreparedProgram, RowFailure, TreeForm,
+    BoundSource, ColumnOrigin, Gate, InputNumber, OperatorCatalog as _, OperatorCatalogService,
+    OperatorName, PlanNodeId, PreparedProgram, RowFailure, TreeForm,
 };
-use ryo_table::{CellKind, Shape};
+use ryo_relations::{Catalog, Expansions, Relation, TreeCoverage};
+use ryo_table::{CellKind, ColumnNumber, Shape};
+
+/// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
+const TREE_TEXT_COLUMN: u32 = 2_u32;
+
+/// Provenance of a tested input column traced backwards through `ColumnOrigin`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColumnProvenance {
+    /// Unmodified own-tree source text (`TreeForm::Elements`, physical column 2).
+    SourceText,
+    /// Unmodified filled catalog relation column.
+    FactColumn {
+        /// Catalog relation supplying the column.
+        relation: Relation,
+        /// Physical column ordinal in that catalog relation.
+        column: ColumnNumber,
+    },
+    /// Derived (`ColumnOrigin::Made`) or non-text/other column.
+    Other,
+}
+
+/// Maps a projected tree column ordinal to its physical native column ordinal.
+#[must_use = "Use the physical column ordinal to check native tree column identity."]
+pub(crate) fn physical_column(
+    columns: &[ColumnNumber],
+    column: ColumnNumber,
+) -> Option<ColumnNumber> {
+    if columns.is_empty() {
+        return Some(column);
+    }
+    let idx = usize::try_from(u32::from(column)).ok()?;
+    columns.get(idx).copied()
+}
+
+/// Reads the cell kind of `column` from `source`'s input shape rather than the consumer's output shape.
+#[must_use = "Use the input column's CellKind to classify path versus text tests."]
+pub(crate) fn input_column_kind<Cat>(
+    plan: &PreparedProgram,
+    source: &BoundSource,
+    column: ColumnNumber,
+    catalog: &Cat,
+) -> Option<CellKind>
+where
+    Cat: Catalog,
+{
+    let idx = usize::try_from(u32::from(column)).ok()?;
+    match source {
+        BoundSource::Node(upstream) => {
+            let cols = ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+                plan, *upstream,
+            ));
+            cols.get(idx).map(|col| col.kind)
+        }
+        BoundSource::Catalog { relation, .. } => catalog.kinds(*relation).get(idx).copied(),
+        BoundSource::Tree {
+            relation, columns, ..
+        } => {
+            let phys = physical_column(columns, column)?;
+            let phys_idx = usize::try_from(u32::from(phys)).ok()?;
+            catalog.kinds(*relation).get(phys_idx).copied()
+        }
+        BoundSource::Other => None,
+    }
+}
+
+/// Traces `(input, column)` of `node` through `ColumnOrigin` to prove source-text or fact origin.
+#[must_use = "Inspect ColumnProvenance before attaching text or fact witnesses."]
+pub(crate) fn trace_column_provenance<Cat>(
+    plan: &PreparedProgram,
+    mut node: PlanNodeId,
+    mut input: InputNumber,
+    mut column: ColumnNumber,
+    offers: &FxHashMap<Relation, TargetOffer>,
+    catalog: &Cat,
+) -> ColumnProvenance
+where
+    Cat: Catalog,
+{
+    let mut visited = FxHashSet::default();
+    while visited.insert((node, input, column)) {
+        let sources = ryo_operators::prepare::service::sources(plan, node);
+        match sources.get(usize::from(input)) {
+            Some(BoundSource::Tree {
+                relation,
+                form: TreeForm::Elements,
+                columns,
+                ..
+            }) => {
+                let expands = offers
+                    .get(relation)
+                    .map_or(Expansions::Included, |item| item.expands);
+                let own_tree =
+                    catalog.covers_own_tree_for(*relation, expands) == TreeCoverage::OwnTree;
+                if own_tree
+                    && physical_column(columns, column)
+                        == Some(ColumnNumber::from(TREE_TEXT_COLUMN))
+                {
+                    return ColumnProvenance::SourceText;
+                }
+                return ColumnProvenance::Other;
+            }
+            Some(BoundSource::Catalog { relation, .. }) => {
+                return ColumnProvenance::FactColumn {
+                    relation: *relation,
+                    column,
+                };
+            }
+            Some(BoundSource::Node(upstream)) => {
+                let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
+                let Ok(col_idx) = usize::try_from(u32::from(column)) else {
+                    return ColumnProvenance::Other;
+                };
+                match up_summary.columns.get(col_idx) {
+                    Some(ColumnOrigin::Input {
+                        input: up_in,
+                        column: up_col,
+                    }) => {
+                        node = *upstream;
+                        input = *up_in;
+                        column = *up_col;
+                    }
+                    Some(ColumnOrigin::Made) | None => return ColumnProvenance::Other,
+                }
+            }
+            Some(
+                BoundSource::Tree {
+                    form: TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks,
+                    ..
+                }
+                | BoundSource::Other,
+            )
+            | None => return ColumnProvenance::Other,
+        }
+    }
+    ColumnProvenance::Other
+}
 
 /// Intermediate exact-row provenance for one prepared node.
 #[derive(Clone, Debug)]
@@ -110,7 +249,47 @@ pub(crate) fn base_exact_row(
     }
 }
 
-/// Propagates exact row provenance across one prepared step using `StepSummary`.
+/// Returns true only for single-input identity-preserving steps allowed to propagate exact rows.
+fn is_identity_preserving_step(plan: &PreparedProgram, node: PlanNodeId) -> bool {
+    let call = ryo_operators::prepare::service::call(plan, node);
+    match OperatorCatalogService::new(Off).name(call) {
+        OperatorName::Project | OperatorName::Order | OperatorName::Extend => true,
+        OperatorName::Antijoin
+        | OperatorName::AsOf
+        | OperatorName::Axis
+        | OperatorName::Base
+        | OperatorName::Capture
+        | OperatorName::Closure
+        | OperatorName::Cycles
+        | OperatorName::Difference
+        | OperatorName::FitsRendered
+        | OperatorName::Follow
+        | OperatorName::GroupCount
+        | OperatorName::GroupDigest
+        | OperatorName::GroupMax
+        | OperatorName::GroupMin
+        | OperatorName::GroupOrdinal
+        | OperatorName::Intersection
+        | OperatorName::Join
+        | OperatorName::OrderedDfs
+        | OperatorName::OrderedMatch
+        | OperatorName::Prefixes
+        | OperatorName::Rank
+        | OperatorName::RenderSyntax
+        | OperatorName::Replace
+        | OperatorName::Rows
+        | OperatorName::Select
+        | OperatorName::SourceMatches
+        | OperatorName::SpanBetween
+        | OperatorName::SpanBounds
+        | OperatorName::SubtreeClass
+        | OperatorName::Union
+        | OperatorName::Words
+        | OperatorName::Worklist => false,
+    }
+}
+
+/// Propagates exact row provenance across one identity-preserving prepared step.
 #[must_use = "Store the propagated exact row when the step preserves exact node identity."]
 pub(crate) fn propagate_exact_row(
     plan: &PreparedProgram,
@@ -118,8 +297,14 @@ pub(crate) fn propagate_exact_row(
     node_domain: DomainId,
     input_rows: &[Option<ExactRowState>],
 ) -> Option<ExactRowState> {
+    if !is_identity_preserving_step(plan, node)
+        || input_rows.len() != 1_usize
+        || ryo_operators::prepare::service::sources(plan, node).len() != 1_usize
+    {
+        return None;
+    }
     let summary = ryo_operators::prepare::service::summary(plan, node);
-    if !matches!(summary.fails, RowFailure::Never) {
+    if !matches!(summary.fails, RowFailure::Never) || !summary.tests.is_empty() {
         return None;
     }
     let single_input = match &summary.gate {
@@ -131,16 +316,12 @@ pub(crate) fn propagate_exact_row(
         ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
     let mut cols = Vec::with_capacity(shape_cols.len());
     let mut derivation = RowDerivation::Pure;
-    for (col_idx, shape_col) in shape_cols.iter().enumerate() {
+    for col_idx in 0_usize..shape_cols.len() {
         let origin = summary.columns.get(col_idx)?;
         let exact_col = match *origin {
             ColumnOrigin::Input { input, column } if input == single_input => {
-                usize::try_from(u32::from(column))
-                    .map_or(None, |idx| parent_row.columns.get(idx).copied())
-                    .unwrap_or(ExactColumn {
-                        depth: TreeDepth(0_u8),
-                        field: field_from_kind(shape_col.kind),
-                    })
+                let idx = usize::try_from(u32::from(column)).ok()?;
+                *parent_row.columns.get(idx)?
             }
             ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
                 depth: TreeDepth(0_u8),

@@ -9,7 +9,7 @@ use ryo_language::{
 };
 use ryo_operators::{HostedNumber, RuleOrdinal};
 use ryo_plan::{BindingSlice, GivenBase};
-use ryo_programs::{Programs, load::types::LinkedLanguage};
+use ryo_programs::{LinkedLanguage, Programs};
 use ryo_relations::FileId;
 use ryo_table::Count;
 

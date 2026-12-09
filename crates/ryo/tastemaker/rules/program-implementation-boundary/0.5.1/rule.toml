@@ -2,8 +2,8 @@ description = "Consumers use the public program contract across the load and bin
 why = "Consumers use the public program contract across the load and bind implementation boundary."
 query = '''
 let paths = select source as file, span from "source-dependency" where glob_any(target, "**/idiomatic-sh-ryo-programs/src/{load,bind}/service.rs") and not glob_any(source, "**/idiomatic-sh-ryo-programs/**");
-let refs = select file, span from "reference" where glob_any(target, "ryo_programs::{load,bind}::service::{*Service,*Env}") and not glob_any(file, "**/idiomatic-sh-ryo-programs/**");
-let imports = select file, span from "static-import" where glob_any(target, "ryo_programs::{load,bind}::service::{*Service,*Env}") and not glob_any(file, "**/idiomatic-sh-ryo-programs/**");
+let refs = select file, span from "reference" where glob_any(target, "ryo_programs::{load,bind}::service::*") and not glob_any(file, "**/idiomatic-sh-ryo-programs/**");
+let imports = select file, span from "static-import" where glob_any(target, "ryo_programs::{load,bind}::service::*") and not glob_any(file, "**/idiomatic-sh-ryo-programs/**");
 let names = union(left=refs, right=imports);
 let found = union(left=paths, right=names);
 emit found subject "file" key("span");

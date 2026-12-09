@@ -13,7 +13,7 @@ use ryo_language::{
     UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_programs::load::service::programs;
+use ryo_programs::programs;
 use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, Relation, RowWriter,
 };

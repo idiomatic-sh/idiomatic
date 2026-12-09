@@ -1,8 +1,8 @@
 //! Candidate cell typing, subject admission, lexicographic deduplication, and answer packing.
 
 use super::types::{
-    AbsentWord, AdmittedFiles, AnswerPlace, AnswerText, AnswerWordsInner, NodeOrigin, PathOrdinal,
-    RowKeeping,
+    AbsentWord, AdmittedFiles, AnswerPlace, AnswerWordsInner, NodeOrigin, PathOrdinal, RowKeeping,
+    StoredText,
 };
 use crate::scan::constants::{NODE_NO_SOURCE_ORIGIN, NULL_WORD};
 use crate::scan::errors::FileRefusal;
@@ -53,21 +53,21 @@ pub(crate) enum RowAdmission {
 }
 
 /// Comparable decoded cell value used for `OnePerKey` key matching and lexicographic tie-breaking.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum ComparableCell {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ComparableCell<'a> {
     /// Null sentinel sorts before every non-null value.
     Null,
     /// Node ordered by resolved path spelling then local position.
     Node {
         /// Resolved file path spelling.
-        path: AnswerText,
+        path: Option<&'a StoredText>,
         /// Node position in the file tree.
         pos: Position,
     },
     /// Symbol ordered by UTF-8 spelling.
-    Symbol(AnswerText),
+    Symbol(Option<&'a StoredText>),
     /// File ordered by path spelling.
-    File(AnswerText),
+    File(Option<&'a StoredText>),
     /// Span ordered by start offset then end offset.
     Span {
         /// Start byte offset.
@@ -82,7 +82,7 @@ enum ComparableCell {
 }
 
 /// Decodes one typed word into a comparable value under the active answer dictionary.
-fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWordsInner) -> ComparableCell {
+fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWordsInner) -> ComparableCell<'_> {
     let raw = u64::from(word);
     if raw == NULL_WORD {
         return ComparableCell::Null;
@@ -90,30 +90,12 @@ fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWordsInner) -> 
     let low = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
     let high = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
     match kind {
-        CellKind::Node => {
-            let path = match dict.path_text(PathOrdinal::from(high)) {
-                Some(text) => text.to_answer_text(),
-                None => AnswerText::from(String::new()),
-            };
-            ComparableCell::Node {
-                path,
-                pos: Position::from(low),
-            }
-        }
-        CellKind::Symbol => {
-            let text = match dict.symbol_text(TextId::from(low)) {
-                Some(spelling) => spelling.to_answer_text(),
-                None => AnswerText::from(String::new()),
-            };
-            ComparableCell::Symbol(text)
-        }
-        CellKind::File => {
-            let path = match dict.path_text(PathOrdinal::from(low)) {
-                Some(text) => text.to_answer_text(),
-                None => AnswerText::from(String::new()),
-            };
-            ComparableCell::File(path)
-        }
+        CellKind::Node => ComparableCell::Node {
+            path: dict.path_text(PathOrdinal::from(high)),
+            pos: Position::from(low),
+        },
+        CellKind::Symbol => ComparableCell::Symbol(dict.symbol_text(TextId::from(low))),
+        CellKind::File => ComparableCell::File(dict.path_text(PathOrdinal::from(low))),
         CellKind::Span => ComparableCell::Span {
             start: Offset::from(high),
             end: Offset::from(low),
@@ -241,10 +223,8 @@ where
             if absent == AbsentWord::Known(sym_id) {
                 return Ok(TypedWord::from(NULL_WORD));
             }
-            let bytes: &[u8] = source.text(sym_id).into();
-            let text = core::str::from_utf8(bytes)
-                .map_err(|err| FileRefusal::Answer(ToolMessage::from(err.to_string())))?;
-            dict.insert_symbol(sym_id, &AnswerText::from(text.to_owned()));
+            dict.insert_symbol_bytes(sym_id, source.text(sym_id))
+                .map_err(FileRefusal::Answer)?;
             Ok(TypedWord::from(u64::from(u32::from(sym_id))))
         }
         CellKind::Number | CellKind::Span | CellKind::Flag => Ok(TypedWord::from(raw)),
@@ -264,7 +244,8 @@ pub(crate) fn retain_candidates(
     if rows == RowKeeping::EveryRow {
         return candidates;
     }
-    let mut best: BTreeMap<Vec<ComparableCell>, TypedCandidate> = BTreeMap::new();
+    let mut index_by_key: BTreeMap<Vec<ComparableCell<'_>>, usize> = BTreeMap::new();
+    let mut kept: Vec<TypedCandidate> = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let mut identity = Vec::with_capacity(1_usize + keys.len());
         let subj_idx = usize::try_from(u32::from(subject)).unwrap_or(usize::MAX);
@@ -277,20 +258,24 @@ pub(crate) fn retain_candidates(
                 identity.push(comparable_cell(col.kind, raw, dict));
             }
         }
-        match best.entry(identity) {
+        match index_by_key.entry(identity) {
             std::collections::btree_map::Entry::Vacant(slot) => {
-                let _inserted = slot.insert(candidate);
+                let pos = kept.len();
+                let _inserted = slot.insert(pos);
+                kept.push(candidate);
             }
-            std::collections::btree_map::Entry::Occupied(mut slot) => {
-                if compare_typed_rows(&candidate.words, &slot.get().words, columns, dict)
-                    == Ordering::Less
+            std::collections::btree_map::Entry::Occupied(slot) => {
+                let pos = *slot.get();
+                if let Some(existing) = kept.get_mut(pos)
+                    && compare_typed_rows(&candidate.words, &existing.words, columns, dict)
+                        == Ordering::Less
                 {
-                    let _old = slot.insert(candidate);
+                    *existing = candidate;
                 }
             }
         }
     }
-    best.into_values().collect()
+    kept
 }
 
 /// Writes retained typed candidates into a store-backed `AnswerWriter`.

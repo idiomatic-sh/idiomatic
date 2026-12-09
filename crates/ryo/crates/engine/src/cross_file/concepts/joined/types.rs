@@ -9,12 +9,9 @@ use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::{AdmittedSubjects, FrontierPlace, HostedNumber, InputNumber, RelationInput};
 use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{CellWord, Tables};
+use ryo_table::{CellWord, Count, TableError, Tables};
 use ryo_tree::FileTree;
-
-/// A worker shard ordinal inside `Handovers`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct WorkerOrdinal(pub usize);
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Total count of renumbered packed blocks produced during handover join.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,6 +67,26 @@ pub(crate) struct FrontierSlotKey {
     pub request: RequestPlace,
 }
 
+/// Whether a packed carried block is currently retained in [`JoinedHandovers`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockPresence {
+    /// Block is still retained and readable.
+    Present,
+    /// Block was already released or never inserted.
+    Absent,
+}
+
+/// Validates that a file count/index fits within `u32` and converts it to a [`FileId`].
+///
+/// # Errors
+///
+/// Returns [`TableError::TooManyRows`] when `ordinal > u32::MAX`.
+pub(crate) fn checked_file_id(ordinal: Count) -> Result<FileId, TableError> {
+    u32::try_from(usize::from(ordinal))
+        .map(FileId::from)
+        .map_err(|_err| TableError::TooManyRows)
+}
+
 /// Coordinator-joined handovers in deterministic file order with renumbered packed blocks.
 pub(crate) struct JoinedHandovers<S>
 where
@@ -81,10 +98,10 @@ where
     pub paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
     pub path_ids: FxHashMap<FilePath, FileId>,
-    /// Renumbered packed blocks keyed by [`BlockKey`].
-    pub blocks: FxHashMap<BlockKey, S::Packed>,
-    /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`.
-    pub frontiers: FxHashMap<FrontierSlotKey, OwnedCutFrontier>,
+    /// Renumbered packed blocks keyed by [`BlockKey`], released concurrently once last reader completes.
+    pub blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
+    /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, released concurrently once last reader completes.
+    pub frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
     /// Per-file project notes keyed by `FileId`.
     pub notes: FxHashMap<FileId, LanguageNotes>,
     /// Per-file manifest text keyed by `FileId`.
@@ -96,25 +113,111 @@ where
     S: Tables,
 {
     /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
-    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> FileId {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableError::TooManyRows`] when the distinct path count exceeds `u32::MAX`.
+    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
         let owned = FilePath::from(path.as_ref().to_owned());
         if let Some(&existing) = self.path_ids.get(&owned) {
-            return existing;
+            return Ok(existing);
         }
-        let id = FileId::from(u32::try_from(self.paths.len()).unwrap_or(u32::MAX));
+        let id = checked_file_id(Count::from(self.paths.len()))?;
         self.paths.push(owned.clone());
         let _prev = self.path_ids.insert(owned, id);
-        id
+        Ok(id)
     }
 
-    /// Releases one frontier slot when its last reader finishes.
-    pub(crate) fn release_frontier(&mut self, key: FrontierSlotKey) {
-        let _removed = self.frontiers.remove(&key);
+    /// Inserts one packed carried block before shard execution begins.
+    pub(crate) fn insert_block(&mut self, key: BlockKey, packed: S::Packed) {
+        let guard = self
+            .blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _prev = guard.insert(key, Arc::new(packed));
     }
 
-    /// Releases one packed carried block when its last reader finishes.
-    pub(crate) fn release_block(&mut self, key: BlockKey) {
-        let _removed = self.blocks.remove(&key);
+    /// Inserts one cut frontier before shard execution begins.
+    pub(crate) fn insert_frontier(&mut self, key: FrontierSlotKey, frontier: OwnedCutFrontier) {
+        let guard = self
+            .frontiers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _prev = guard.insert(key, Arc::new(frontier));
+    }
+
+    /// Clones the shared handle to one packed carried block without holding the lock across work.
+    pub(crate) fn get_block(&self, key: BlockKey) -> Option<Arc<S::Packed>> {
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map(Arc::clone)
+    }
+
+    /// Reports whether `key` is currently retained in `blocks`.
+    pub(crate) fn contains_block(&self, key: BlockKey) -> BlockPresence {
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        if guard.contains_key(&key) {
+            BlockPresence::Present
+        } else {
+            BlockPresence::Absent
+        }
+    }
+
+    /// Clones the shared handle to one cut frontier without holding the lock across work.
+    pub(crate) fn get_frontier(&self, key: &FrontierSlotKey) -> Option<Arc<OwnedCutFrontier>> {
+        let guard = self
+            .frontiers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(key).map(Arc::clone)
+    }
+
+    /// Releases one frontier slot immediately when its last reader finishes.
+    pub(crate) fn release_frontier(&self, key: FrontierSlotKey) {
+        let mut guard = self
+            .frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _removed = guard.remove(&key);
+    }
+
+    /// Releases one packed carried block immediately when its last reader finishes.
+    pub(crate) fn release_block(&self, key: BlockKey) {
+        let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
+        let _removed = guard.remove(&key);
+    }
+
+    /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
+    pub(crate) fn clear_unvisited(&self) {
+        self.frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.blocks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Returns the number of currently retained packed blocks.
+    #[cfg(test)]
+    pub(crate) fn live_block_count(&self) -> Count {
+        Count::from(
+            self.blocks
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
+    }
+
+    /// Returns the number of currently retained frontier slots.
+    #[cfg(test)]
+    pub(crate) fn live_frontier_count(&self) -> Count {
+        Count::from(
+            self.frontiers
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
     }
 }
 

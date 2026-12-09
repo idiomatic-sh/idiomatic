@@ -136,7 +136,7 @@ impl Bind for StubBind {
                 }),
             })
             .collect();
-        ryo_programs::bind::service::bound_programs(
+        ryo_programs::bound_programs(
             PreparedProgram::default(),
             ryo_plan::lower::service::step_nodes(BTreeMap::new()),
             Vec::new(),
@@ -201,7 +201,7 @@ impl ScreeningPassEnv for TestPassEnv {
 fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read() {
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let programs = ryo_programs::load::service::programs(
+    let programs = ryo_programs::programs(
         ryo_symbols::intern::service::freeze(dict),
         absent,
         Vec::new(),

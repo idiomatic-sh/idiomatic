@@ -73,8 +73,16 @@ pub(crate) enum RelationSlot<T> {
     Table(T),
     /// Relation was refused or failed validation.
     Refused(FileRefusal),
-    /// Relation is statically absent for this language.
-    Absent,
+    /// Relation was refused by the language and materialized as an empty 0-row table.
+    Absent(T),
+}
+
+/// Borrowed or interior-mutable view of the group's run dictionary for `ScreenFile`.
+pub(crate) enum RunWordsView<'a> {
+    /// Immutable borrow when lazy fills are disabled (contents pass / no-lend).
+    Borrowed(&'a Dictionary),
+    /// Interior-mutable borrow shared with lazy fills triggered during `ScreenFile::facts`.
+    Lazy(&'a RefCell<&'a mut Dictionary>),
 }
 
 /// Per-file relation cache shared across `ScreenFile` and `PlanInputs` so each relation is filled
@@ -90,7 +98,9 @@ where
     partial_relations: RefCell<Vec<Relation>>,
     /// Full partial-read records accumulated for this file.
     partials: RefCell<Vec<PartialRead>>,
-    /// Set if a lazy first-use fill returned partial, `NotYetRead`, or malformed output.
+    /// Relations whose lazy first-use fill suffered a hard validation or provider failure.
+    lazy_failed_relations: RefCell<Vec<Relation>>,
+    /// Set if a lazy first-use fill failed validation or violated provider invariants.
     lazy_state: Cell<LazyFillState>,
     /// Whether this file allows lazy first-use fills (`Complete` allows lazy fills).
     completeness: FillCompleteness,
@@ -109,6 +119,7 @@ where
                 .collect(),
             partial_relations: RefCell::new(Vec::new()),
             partials: RefCell::new(Vec::new()),
+            lazy_failed_relations: RefCell::new(Vec::new()),
             lazy_state: Cell::new(LazyFillState::Clean),
             completeness,
         }
@@ -128,12 +139,22 @@ where
         self.partials.borrow_mut().push(partial);
     }
 
-    /// Marks that a lazy fill did not produce a complete valid answer.
-    pub(crate) fn mark_lazy_failed(&self) {
+    /// Records a hard lazy fill failure for `relation`.
+    pub(crate) fn record_lazy_failure(&self, relation: Relation) {
+        let mut failed = self.lazy_failed_relations.borrow_mut();
+        if !failed.contains(&relation) {
+            failed.push(relation);
+        }
         self.lazy_state.set(LazyFillState::Failed);
     }
 
-    /// Reports whether any lazy fill failed on this file.
+    /// Returns a snapshot of relations that suffered a hard lazy fill failure on this file.
+    #[must_use = "Scope IncompleteFill refusals to rules reading the failed lazy relations."]
+    pub(crate) fn lazy_failed_snapshot(&self) -> Vec<Relation> {
+        self.lazy_failed_relations.borrow().clone()
+    }
+
+    /// Reports whether any hard lazy fill failed on this file.
     #[must_use = "Fail affected job slots when a lazy fill did not complete."]
     pub(crate) fn lazy_state(&self) -> LazyFillState {
         self.lazy_state.get()
@@ -164,12 +185,13 @@ where
     /// Releases every cached table handle back to `buffers` at file end.
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         for cell in &mut self.slots {
-            if let Some(RelationSlot::Table(table)) = cell.take() {
+            if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
                 ryo_operators::run::service::release(buffers, table);
             }
         }
         self.partial_relations.borrow_mut().clear();
         self.partials.borrow_mut().clear();
+        self.lazy_failed_relations.borrow_mut().clear();
         self.lazy_state.set(LazyFillState::Clean);
     }
 }
@@ -241,12 +263,12 @@ where
     pub project_tables: &'a FxHashMap<RelationName, S::Table>,
     /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
     pub partial_snapshot: &'a [Relation],
-    /// Borrowed run dictionary snapshot for `ScreenFile::find` and `ScreenFile::test_text`.
-    pub run_words_view: &'a Dictionary,
+    /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
+    pub run_words_view: RunWordsView<'a>,
     /// Scoped mutable handles for lazy fills triggered inside `ScreenFile::facts`.
     pub lazy_buffers: Option<&'a RefCell<&'a mut FileBuffers<S>>>,
-    /// Scoped mutable run dictionary handle for lazy fills triggered inside `ScreenFile::facts`.
-    pub lazy_run_words: Option<&'a RefCell<&'a mut Dictionary>>,
+    /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
+    pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Active language walk engine for expansion and coverage queries (None for unclaimed files).
     pub walk: Option<&'a dyn WalkEngine>,
 }

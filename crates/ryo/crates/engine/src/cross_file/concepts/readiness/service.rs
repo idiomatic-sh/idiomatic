@@ -114,10 +114,10 @@ where
             binding,
             request,
         };
-        let Some(frontier) = joined.frontiers.get(&key) else {
+        let Some(frontier) = joined.get_frontier(&key) else {
             continue;
         };
-        match frontier {
+        match frontier.as_ref() {
             OwnedCutFrontier::Rows {
                 partial: file_parts,
                 ..
@@ -284,7 +284,7 @@ where
         }
     }
 
-    let bases = ryo_programs::load::service::bases(programs, rule);
+    let bases = ryo_programs::bases(programs, rule);
     let mut incomplete = Vec::new();
     for item in incomplete_names {
         for base in bases {

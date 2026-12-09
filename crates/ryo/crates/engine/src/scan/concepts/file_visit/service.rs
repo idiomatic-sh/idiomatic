@@ -20,10 +20,10 @@ use crate::scan::types::{FileLanguage, HostSource, JobRules, ScanInputs};
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FillCompleteness;
 use ryo_operators::{RuleOrdinal, TextCarriage};
-use ryo_plan::{BindingNumber, WorkerRule};
+use ryo_plan::{BindingNumber, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest};
 use ryo_relations::{Catalog, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
@@ -53,18 +53,13 @@ fn prepare_target_vocab<'p>(
     languages: &'p [crate::scan::types::ScanLanguage<'p>],
     dict: &mut ryo_symbols::Dictionary,
 ) -> TargetLanguageVocab<'p> {
-    let FileLanguage::Claimed(lang_num) = language else {
-        return TargetLanguageVocab {
-            bind_lang: BindLanguage::Unclaimed,
-            screen_target: ScreenTarget::Unclaimed,
-            reserved_ids: Vec::new(),
-            kind_words: WordSlice::default(),
-            fixed_field_words: WordSlice::default(),
-            text_kinds: Vec::new(),
-        };
+    let lang = match language {
+        FileLanguage::Claimed(lang_num) => {
+            languages.get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+        }
+        FileLanguage::Unclaimed => None,
     };
-    let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-    let Some(lang) = languages.get(lang_idx) else {
+    let Some(lang) = lang else {
         return TargetLanguageVocab {
             bind_lang: BindLanguage::Unclaimed,
             screen_target: ScreenTarget::Unclaimed,
@@ -124,9 +119,8 @@ where
 {
     let bind_start = instruments.enter(EXECUTE_SCAN_BIND);
     let load = inputs.loads.get(usize::from(key.load))?;
-    let mut dict =
-        ryo_symbols::intern::service::seeded(ryo_programs::load::service::symbols(load.programs));
-    let absent_id = ryo_programs::load::service::absent_word(load.programs);
+    let mut dict = ryo_symbols::intern::service::seeded(ryo_programs::symbols(load.programs));
+    let absent_id = ryo_programs::absent_word(load.programs);
     let absent = AbsentWord::Known(absent_id);
     let vocab = prepare_target_vocab(key.language, inputs.languages, &mut dict);
 
@@ -170,13 +164,20 @@ where
     );
 
     let mut refusals = FxHashMap::default();
+    let mut cut_places = FxHashSet::default();
     let mut crossings = CrossingRegistry::default();
     let mut requirement_bindings = 0_usize;
     for &place in places {
         if let Some(&binding_num) = place_to_binding.get(&place) {
-            match ryo_programs::bind::service::reads(&bound, binding_num) {
+            match ryo_programs::reads(&bound, binding_num) {
                 Ok(_) => {
                     requirement_bindings += 1_usize;
+                    if matches!(
+                        ryo_programs::bound_cut(&bound, binding_num),
+                        RuleCut::Split(_)
+                    ) {
+                        let _inserted = cut_places.insert(place);
+                    }
                     crossings.register_binding(&bound, binding_num);
                 }
                 Err(rule_refusal) => {
@@ -200,6 +201,7 @@ where
         text_kinds: vocab.text_kinds.into_boxed_slice(),
         place_to_binding,
         refusals,
+        cut_places,
         crossings,
         requirement_bindings: Count::from(requirement_bindings),
         requirement_programs,
@@ -223,6 +225,7 @@ where
     let share_start = instruments.enter(EXECUTE_SHARE);
     let snapshot = CatalogSnapshot::capture(catalog);
     let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
+    let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
     let mut total_bindings = 0_usize;
     let mut total_programs = 0_usize;
 
@@ -242,6 +245,7 @@ where
             if let Some(group) = prepare_group(key, &places, &inputs, bind, screen, instruments) {
                 total_bindings += usize::from(group.requirement_bindings);
                 total_programs += usize::from(group.requirement_programs);
+                cut_bindings.extend(group.cut_places.iter().copied());
                 let _old = groups.insert(key, group);
             }
         }
@@ -255,6 +259,7 @@ where
         hosted: inputs.hosted,
         catalog: snapshot,
         groups,
+        cut_bindings,
         open_counters: OpenCounters {
             requirement_bindings: Count::from(total_bindings),
             requirement_programs: Count::from(total_programs),
@@ -323,7 +328,6 @@ where
 {
     let seed_start = instruments.enter(EXECUTE_OPEN_SEEDED);
     let mut groups: BTreeMap<GroupKey, GroupWorkerState<S>> = BTreeMap::new();
-    let shared_answer_words = AnswerWords::new();
     let rel_count = Count::from(shared.state().catalog.all.len());
     for (&key, group) in &shared.state().groups {
         let buffers = ryo_operators::run::service::open(stores, share);
@@ -338,7 +342,7 @@ where
                 file_word_cache: WordTranslationCache::default(),
                 named_word_cache: WordTranslationCache::default(),
                 reserved,
-                answer_words: shared_answer_words.clone(),
+                answer_words: AnswerWords::new(),
                 screen_scratch: ScreenScratch::default(),
             },
         );

@@ -1,11 +1,33 @@
 //! Tests for bitset position iteration and direct byte pattern matching.
 
-use super::service::{for_each_position, match_bytes_direct};
-use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
-use crate::screen::concepts::evaluate::types::{BitHit, WitnessBitMask};
-use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern};
-use ryo_symbols::TextBytes;
-use ryo_table::Position;
+use super::service::{
+    eval_fact_column_need, eval_fact_domain, for_each_position, match_word_cached,
+};
+use crate::screen::concepts::compile::types::{
+    ExactEligibility, FactAvailability, FactColumnFilter, FactSlot, PatternSlot, Polarity,
+    ScreenDomain, WitnessFact, WitnessProgram,
+};
+use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::evaluate::types::{
+    DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+};
+use crate::screen::concepts::patterns::service::match_bytes_direct;
+use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
+use crate::screen::interface::ScreenFile;
+use crate::screen::types::{
+    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
+    ScreenWord, WordMatch, WordScan,
+};
+use ryo_language::{ByteSlice, SourcePath};
+use ryo_operators::FrontierPlace;
+use ryo_plan::BindingNumber;
+use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_symbols::{TextBytes, TextId, TextLookup};
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, ColumnRead, Count, Position, RowCount, RowNumber, StoredRead,
+    TableColumns,
+};
+use ryo_tree::{FileTree, Presence};
 
 #[test]
 fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
@@ -31,7 +53,202 @@ fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
             TextBytes::from(b"demo".as_slice()),
             Polarity::Positive,
         ),
-        BitHit::Present,
-        "refused pattern must conservatively admit bytes"
+        PatternMatch::Unknown,
+        "refused pattern must explicitly report Unknown"
+    );
+}
+
+#[derive(Clone, Copy)]
+struct HugeKeyReader<'a> {
+    keys: &'a [u64],
+    vals: &'a [u64],
+}
+#[derive(Clone, Copy)]
+struct SliceCol<'a>(&'a [u64]);
+impl ColumnRead for SliceCol<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
+        let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+        CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
+    }
+}
+impl StoredRead for HugeKeyReader<'_> {
+    fn width(&self) -> Count {
+        Count::from(2_usize)
+    }
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        if u32::from(column) == 0_u32 {
+            CellKind::Node
+        } else {
+            CellKind::Symbol
+        }
+    }
+    fn rows(&self) -> RowCount {
+        RowCount::from(self.keys.len())
+    }
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        self.column(column).at(row)
+    }
+}
+impl TableColumns for HugeKeyReader<'_> {
+    type Cursor<'c>
+        = SliceCol<'c>
+    where
+        Self: 'c;
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
+        if u32::from(column) == 0_u32 {
+            SliceCol(self.keys)
+        } else {
+            SliceCol(self.vals)
+        }
+    }
+}
+
+struct HugeKeyFile {
+    tree: FileTree,
+    keys: Vec<u64>,
+    vals: Vec<u64>,
+}
+impl ScreenFile for HugeKeyFile {
+    type Tree = FileTree;
+    type Reader<'r> = HugeKeyReader<'r>;
+    fn tree(&self) -> &Self::Tree {
+        &self.tree
+    }
+    fn source(&self) -> ByteSlice<'_> {
+        ByteSlice::from(b"".as_slice())
+    }
+    fn path(&self) -> SourcePath<'_> {
+        SourcePath::from("src/huge.ext")
+    }
+    fn parse(&self) -> ParseRecovery {
+        ParseRecovery::Whole
+    }
+    fn words(&self) -> PositionWords<'_> {
+        PositionWords::NotProjected
+    }
+    fn complete(&self) -> Completeness {
+        Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        }
+    }
+    fn read_in_part(&self) -> &[Relation] {
+        &[]
+    }
+    fn rows_known(&self, _relation: Relation) -> RowsKnown {
+        RowsKnown::Unknown
+    }
+    fn facts(&self, _relation: Relation) -> Facts<Self::Reader<'_>> {
+        Facts::Rows(HugeKeyReader {
+            keys: &self.keys,
+            vals: &self.vals,
+        })
+    }
+    fn any_word(
+        &self,
+        _relation: Relation,
+        _column: ColumnNumber,
+        _test: impl FnMut(ScreenWord<'_>) -> WordMatch,
+    ) -> WordScan {
+        WordScan::Unknown
+    }
+    fn test_text(
+        &self,
+        _word: TextId,
+        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
+    ) -> WordMatch {
+        test(TextBytes::from(b"demo".as_slice()))
+    }
+    fn field_words(&self) -> &[CellWord] {
+        &[]
+    }
+    fn find(&self, _spelling: TextBytes<'_>) -> TextLookup {
+        TextLookup::Missing
+    }
+    fn projection_domain(&self, _binding: BindingNumber, _place: FrontierPlace) -> DomainDemand {
+        DomainDemand::Unneeded
+    }
+}
+
+#[test]
+fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hold() {
+    let mut program = WitnessProgram::empty();
+    let rel = CatalogService
+        .all()
+        .first()
+        .copied()
+        .expect("catalog relation");
+    program.as_mut().facts.push(WitnessFact {
+        relation: rel,
+        family: WitnessFamily::Fact,
+        key_column: Some(ColumnNumber::from(0_u32)),
+        available: FactAvailability::Available,
+        absent: Presence::Present,
+        exact: ExactEligibility::Eligible,
+    });
+    program.as_mut().patterns.push(CompiledPattern {
+        outcome: CompiledOutcome::Refused,
+    });
+    let file = HugeKeyFile {
+        tree: FileTree::default(),
+        keys: vec![u64::from(u32::MAX - 1_u32)],
+        vals: vec![7_u64],
+    };
+    let mut eval = WitnessEvalState::default();
+    eval.reset_file(
+        Count::from(2_usize),
+        Count::from(2_usize),
+        Count::from(1_usize),
+    );
+
+    // Huge key near u32::MAX must NOT allocate a 512 MB bitmask; must return Unconstrained.
+    let unfiltered = eval_fact_domain(
+        &program,
+        &ScreenDomain::Fact {
+            slot: FactSlot(0_usize),
+            filter: None,
+        },
+        &file,
+        &mut eval,
+    );
+    assert!(matches!(unfiltered, DomainMemoAnswer::Unconstrained));
+    let filtered = eval_fact_domain(
+        &program,
+        &ScreenDomain::Fact {
+            slot: FactSlot(0_usize),
+            filter: Some(FactColumnFilter {
+                column: ColumnNumber::from(1_u32),
+                literals: vec![TextId::from(7_u32)].into_boxed_slice(),
+            }),
+        },
+        &file,
+        &mut eval,
+    );
+    assert!(matches!(filtered, DomainMemoAnswer::Unconstrained));
+
+    // Refused pattern returns PatternMatch::Unknown, Unconstrained domain, and MayHold need.
+    assert_eq!(
+        match_word_cached(
+            &program,
+            PatternSlot(0_usize),
+            TextId::from(7_u32),
+            Polarity::Positive,
+            &file,
+            &mut eval
+        ),
+        PatternMatch::Unknown
+    );
+    assert_eq!(
+        eval_fact_column_need(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            PatternSlot(0_usize),
+            Polarity::Positive,
+            &file,
+            &mut eval
+        ),
+        NeedMemoAnswer::MayHold
     );
 }

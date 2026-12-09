@@ -2,9 +2,9 @@
 
 use super::schema::{
     ReceiptCheck, RelationWriter, drain_into_writers, observe_sorted_entries, open_relation_writer,
-    pack_whole_table, receipt_matches, repository_kind,
+    pack_whole_table, receipt_matches, release_writers, repository_kind,
 };
-use super::types::ProjectRowCollector;
+use super::types::{DigestState, ObservationFreshness, ProjectRowCollector};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::missing::interface::MissingContribution;
 use crate::cross_file::concepts::population::types::{
@@ -19,33 +19,62 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    FileNote, LanguagePort, ManifestFile, ObservedEntries, ProjectToRead, Refused, Symbols,
+    EntryObservation, FileNote, FilePath, FileProject, LanguagePort, ManifestFile, ObservedEntries,
+    ProjectToRead, Refused, Symbols,
 };
 use ryo_relations::{Catalog, Relation};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, TableWrite as _, Tables};
 use std::collections::BTreeMap;
 
-/// Builds the full cache key for closed project collection.
+/// Verifies whether a cached population's recorded entry observations still match live state.
+fn check_observation_freshness(
+    observe: &dyn FileProject,
+    observed: &[EntryObservation],
+) -> ObservationFreshness {
+    if observed.is_empty() {
+        return ObservationFreshness::Fresh;
+    }
+    let paths: Vec<FilePath> = observed.iter().map(|item| item.path.clone()).collect();
+    if observe.entries(&paths).as_slice() == observed {
+        ObservationFreshness::Fresh
+    } else {
+        ObservationFreshness::Stale
+    }
+}
+
+/// Builds the full cache key for closed project collection including root check and input digest.
 #[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ensure_closed_population."]
-pub(crate) fn closed_population_key(
+pub(crate) fn closed_population_key<S>(
     inputs: &ProjectInputs<'_>,
+    inventory_files: &[RequestFile<'_>],
+    joined: &JoinedHandovers<S>,
     wanted: &[Relation],
-) -> ClosedPopulationKey {
+) -> ClosedPopulationKey
+where
+    S: Tables,
+{
     let mut sorted_wanted = wanted.to_vec();
     sorted_wanted.sort_unstable();
     sorted_wanted.dedup();
     ClosedPopulationKey {
         root: inputs.root.clone(),
         authority: OwnedAuthority::from(inputs.authority),
+        root_check: inputs.root_check.clone(),
         scope: inputs.scope.clone(),
         given_inventory: inputs.given_inventory.clone(),
         inventory: inputs.inventory.to_vec(),
         wanted: sorted_wanted,
+        inputs_digest: DigestState::digest_inventory(inputs, inventory_files, joined),
     }
 }
 
-/// Collects a closed project population on a cache miss and inserts it into `retained`.
+/// Collects a closed project population on a cache miss or stale hit and inserts only `Ok` results
+/// into `retained` (refusals are never cached).
+///
+/// # Errors
+///
+/// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
 #[expect(
     clippy::too_many_arguments,
     reason = "Closed collection requires language, store, catalog, missing port, inputs, inventory files, handovers, wanted, retained, and instruments."
@@ -61,7 +90,7 @@ pub(crate) fn ensure_closed_population<L, S, Cat, M, I>(
     wanted: &[Relation],
     retained: &mut ClosedPopulations<S::Packed>,
     instruments: &I,
-) -> ClosedPopulationKey
+) -> Result<ClosedPopulationKey, FileRefusal>
 where
     L: LanguagePort,
     S: Tables,
@@ -69,9 +98,14 @@ where
     M: MissingContribution,
     I: Instruments,
 {
-    let key = closed_population_key(inputs, wanted);
-    if retained.find(&key).is_some() {
-        return key;
+    let key = closed_population_key(inputs, inventory_files, joined, wanted);
+    if let Some(cached) = retained.find(&key) {
+        if check_observation_freshness(inputs.observe, &cached.observed)
+            == ObservationFreshness::Fresh
+        {
+            return Ok(key);
+        }
+        retained.remove(&key);
     }
     let collected = collect_closed_once(
         language,
@@ -83,9 +117,9 @@ where
         joined,
         &key.wanted,
         instruments,
-    );
+    )?;
     retained.insert(key.clone(), collected);
-    key
+    Ok(key)
 }
 
 /// Per-file notes, manifests, and missing-file refusals assembled for a closed project read.
@@ -240,10 +274,16 @@ where
     let mut collector = ProjectRowCollector::default();
     let answer = language.project(&read_req, &mut symbols, &mut collector);
     instruments.leave(provider_start, &[]);
-    let answer =
-        answer.map_err(|err| FileRefusal::Project(ProjectRefusal::from(err.to_string())))?;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(err) => {
+            release_writers(store, &mut writers, wanted);
+            return Err(FileRefusal::Project(ProjectRefusal::from(err.to_string())));
+        }
+    };
 
     if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
+        release_writers(store, &mut writers, wanted);
         return Err(FileRefusal::Project(ProjectRefusal::from(
             MSG_RECEIPT_DIFFERS.to_owned(),
         )));
@@ -254,7 +294,7 @@ where
 
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut partials = Vec::new();
-    drain_into_writers::<S, Cat>(
+    if let Err(err) = drain_into_writers::<S, Cat>(
         catalog,
         collector,
         &symbols,
@@ -262,18 +302,12 @@ where
         &mut words,
         &mut writers,
         &mut partials,
-    )?;
-
-    let mut packed_tables = BTreeMap::new();
-    for &rel in wanted {
-        if let Some(entry) = writers.remove(&rel) {
-            let table = entry.writer.finish();
-            let packed = pack_whole_table(store, &table, Count::from(entry.kinds.len()))
-                .map_err(FileRefusal::Table)?;
-            store.release(table);
-            let _prev = packed_tables.insert(rel, packed);
-        }
+    ) {
+        release_writers(store, &mut writers, wanted);
+        return Err(err);
     }
+
+    let packed_tables = pack_collected_writers(store, &mut writers, wanted)?;
 
     let mut refused: Vec<Refused> = answer
         .refused
@@ -294,4 +328,32 @@ where
         consulted: answer.consulted,
         observed: observed.as_slice().to_vec(),
     })
+}
+
+/// Finishes and packs all collected relation writers, releasing every remaining writer on error.
+fn pack_collected_writers<S>(
+    store: &mut S,
+    writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
+    wanted: &[Relation],
+) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>
+where
+    S: Tables,
+{
+    let mut packed_tables = BTreeMap::new();
+    for &rel in wanted {
+        if let Some(entry) = writers.remove(&rel) {
+            let table = entry.writer.finish();
+            let packed = match pack_whole_table(store, &table, Count::from(entry.kinds.len())) {
+                Ok(packed) => packed,
+                Err(err) => {
+                    store.release(table);
+                    release_writers(store, writers, wanted);
+                    return Err(FileRefusal::Table(err));
+                }
+            };
+            store.release(table);
+            let _prev = packed_tables.insert(rel, packed);
+        }
+    }
+    Ok(packed_tables)
 }

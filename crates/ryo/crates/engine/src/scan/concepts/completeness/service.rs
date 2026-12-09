@@ -261,8 +261,16 @@ where
         match sensitivity_of(plan, node) {
             AbsenceSensitivity::Monotonic => {}
             AbsenceSensitivity::OrderedRight(src_idx) => {
-                if let Some(&src) = node_inputs.get(usize::from(src_idx))
-                    && let Some(src_scopes) = affected.get(&src)
+                let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                    .get(usize::from(src_idx))
+                {
+                    Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                    Some(_) => direct.get(&node),
+                    None => node_inputs
+                        .get(usize::from(src_idx))
+                        .and_then(|src| affected.get(src)),
+                };
+                if let Some(src_scopes) = src_scopes
                     && !src_scopes.is_empty()
                 {
                     restrict_ordered_right(
@@ -271,8 +279,16 @@ where
                 }
             }
             AbsenceSensitivity::WithholdInput(src_idx) => {
-                if let Some(&src) = node_inputs.get(usize::from(src_idx))
-                    && let Some(src_scopes) = affected.get(&src)
+                let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                    .get(usize::from(src_idx))
+                {
+                    Some(ryo_operators::BoundSource::Node(src)) => affected.get(src),
+                    Some(_) => direct.get(&node),
+                    None => node_inputs
+                        .get(usize::from(src_idx))
+                        .and_then(|src| affected.get(src)),
+                };
+                if let Some(src_scopes) = src_scopes
                     && !src_scopes.is_empty()
                 {
                     let shape = ryo_operators::prepare::service::shape(plan, node);

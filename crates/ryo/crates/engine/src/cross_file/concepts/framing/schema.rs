@@ -3,6 +3,7 @@
 use crate::cross_file::concepts::joined::service::{
     InventoryPresence, build_inventory_table, materialize_project_table,
 };
+use crate::cross_file::concepts::joined::types::checked_file_id;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::concepts::readiness::schema::filesystem_file_name;
 use crate::cross_file::concepts::repeats::types::ProjectMemoTable;
@@ -17,7 +18,7 @@ use ryo_operators::{FileBuffers, HostedNumber, PlanNodeId, RelationInput, RuleOr
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{Catalog, FileId, NameRef, Relation, RelationLookup, RowScope};
 use ryo_symbols::Dictionary;
-use ryo_table::{ColumnNumber, Tables};
+use ryo_table::{ColumnNumber, Count, Tables};
 use std::collections::BTreeSet;
 
 /// Bound fact tables plus project tables captured in `RelationInput` order for repeat memo checks.
@@ -38,7 +39,7 @@ where
     Cat: Catalog,
 {
     let mut rels = Vec::new();
-    for base in ryo_programs::load::service::bases(programs, rule) {
+    for base in ryo_programs::bases(programs, rule) {
         if let RelationLookup::Found(rel) =
             catalog.relation_named(NameRef::from(base.name.as_ref()))
             && catalog.scope_of(rel) == RowScope::Project
@@ -110,8 +111,8 @@ where
 /// Resolves a rule's `PlanEmit` into a [`BoundEmit`] over its own prepared plan.
 #[must_use = "Pass BoundEmit to locate_emit_candidates and AnswerTable::publish."]
 pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
-    let plan = ryo_programs::load::service::plan(programs, rule);
-    let emit = ryo_programs::load::service::emit(programs, rule);
+    let plan = ryo_programs::program_plan(programs, rule);
+    let emit = ryo_programs::program_emit(programs, rule);
     let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
     let shape = ryo_operators::prepare::service::shape(plan, node);
     let cols = ryo_table::table::service::columns(shape);
@@ -129,24 +130,28 @@ pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> Bou
 }
 
 /// Numbers a request's inventory in the shard's path vector, reusing existing ordinals.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Table`] with `TooManyRows` if the path count exceeds `u32::MAX`.
 pub(crate) fn number_inventory(
     inventory: &[FilePath],
     paths: &mut Vec<FilePath>,
     path_ids: &mut FxHashMap<FilePath, FileId>,
-) -> Vec<FileId> {
+) -> Result<Vec<FileId>, FileRefusal> {
     let mut numbers = Vec::with_capacity(inventory.len());
     for inv in inventory {
         let id = if let Some(&existing) = path_ids.get(inv) {
             existing
         } else {
-            let next = FileId::from(u32::try_from(paths.len()).unwrap_or(u32::MAX));
+            let next = checked_file_id(Count::from(paths.len())).map_err(FileRefusal::Table)?;
             paths.push(inv.clone());
             let _prev = path_ids.insert(inv.clone(), next);
             next
         };
         numbers.push(id);
     }
-    numbers
+    Ok(numbers)
 }
 
 /// Pre-binds `filesystem.file` and project relations for a cross-file rule evaluation.
@@ -177,7 +182,7 @@ where
 {
     let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
     let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
-    let bases = ryo_programs::load::service::bases(programs, rule);
+    let bases = ryo_programs::bases(programs, rule);
     for (base_idx, base) in bases.iter().enumerate() {
         let rel_input = RelationInput::from(u32::try_from(base_idx).unwrap_or(u32::MAX));
         if base.name.as_ref() == <&str>::from(filesystem_file_name()) {
@@ -192,14 +197,15 @@ where
             && let Some(pop) = population
             && let Some(packed) = pop.tables.get(&rel)
         {
-            let mut intern_fn = |path: &FilePath| -> FileId {
+            let mut intern_fn = |path: &FilePath| -> Result<FileId, FileRefusal> {
                 if let Some(&id) = path_ids.get(path) {
-                    id
+                    Ok(id)
                 } else {
-                    let next = FileId::from(u32::try_from(paths.len()).unwrap_or(u32::MAX));
+                    let next =
+                        checked_file_id(Count::from(paths.len())).map_err(FileRefusal::Table)?;
                     paths.push(path.clone());
                     let _prev = path_ids.insert(path.clone(), next);
-                    next
+                    Ok(next)
                 }
             };
             let mat = materialize_project_table(
@@ -210,7 +216,7 @@ where
                 &mut intern_fn,
                 words,
                 buffers,
-            );
+            )?;
             project_for_memo.push(ProjectMemoTable {
                 input: rel_input,
                 table: mat.clone(),

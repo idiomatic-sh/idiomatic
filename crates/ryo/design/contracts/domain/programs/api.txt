@@ -169,6 +169,25 @@ pub use ryo_programs::load::types::RuleRefusal
 pub use ryo_programs::load::types::RuleSource
 pub use ryo_programs::load::types::Supply
 pub use ryo_programs::bind::types::TreeNeed
+pub use ryo_programs::load::service::absent_word
+pub use ryo_programs::load::service::admission
+pub use ryo_programs::load::service::bases
+pub use ryo_programs::load::service::coverage
+pub use ryo_programs::load::service::cut as program_cut
+pub use ryo_programs::load::service::emit as program_emit
+pub use ryo_programs::load::service::hosted
+pub use ryo_programs::load::service::plan as program_plan
+pub use ryo_programs::load::service::programs
+pub use ryo_programs::load::service::symbols
+pub use ryo_programs::bind::service::bindings
+pub use ryo_programs::bind::service::bound_programs
+pub use ryo_programs::bind::service::crossings
+pub use ryo_programs::bind::service::cut as bound_cut
+pub use ryo_programs::bind::service::emit as bound_emit
+pub use ryo_programs::bind::service::input
+pub use ryo_programs::bind::service::node
+pub use ryo_programs::bind::service::plan as bound_plan
+pub use ryo_programs::bind::service::reads
 
 # The crate's measuring points: one enum, each variant a stable point name (spec.md section 9)
 pub enum ryo_programs::load::types::ProgramsPoint  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]

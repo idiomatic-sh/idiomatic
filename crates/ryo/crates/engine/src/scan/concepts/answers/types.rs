@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{SourcePath, ToolMessage};
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
-use ryo_symbols::TextId;
+use ryo_symbols::{TextBytes, TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::{Line, LineColumn};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
@@ -80,6 +80,13 @@ impl From<&str> for StoredText {
     }
 }
 
+impl core::borrow::Borrow<str> for StoredText {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
 impl StoredText {
     /// Clones the text into an owned [`AnswerText`].
     #[must_use = "Return or compare the owned AnswerText."]
@@ -124,24 +131,36 @@ impl AnswerWordsInner {
     ///
     /// Returns [`ToolMessage`] if the path table overflows `u32`.
     pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
-        let key = StoredText::from(path.as_ref());
-        if let Some(&existing) = self.path_ids.get(&key) {
+        let path_str = path.as_ref();
+        if let Some(&existing) = self.path_ids.get(path_str) {
             return Ok(existing);
         }
         let raw =
             u32::try_from(self.paths.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
         let ordinal = PathOrdinal::from(raw);
+        let key = StoredText::from(path_str);
         self.paths.push(key.clone());
         let _old = self.path_ids.insert(key, ordinal);
         Ok(ordinal)
     }
 
-    /// Interns a symbol spelling under its source `TextId` if not yet present.
-    pub(crate) fn insert_symbol(&mut self, id: TextId, text: &AnswerText) {
-        let _entry = self
-            .symbols
-            .entry(id)
-            .or_insert_with(|| StoredText::from(text.as_ref()));
+    /// Validates UTF-8 and interns a symbol spelling under its source `TextId` if not yet present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ToolMessage`] if `bytes` is not valid UTF-8.
+    pub(crate) fn insert_symbol_bytes(
+        &mut self,
+        id: TextId,
+        bytes: TextBytes<'_>,
+    ) -> Result<(), ToolMessage> {
+        if self.symbols.contains_key(&id) {
+            return Ok(());
+        }
+        let raw: &[u8] = bytes.into();
+        let text = core::str::from_utf8(raw).map_err(|err| ToolMessage::from(err.to_string()))?;
+        let _old = self.symbols.insert(id, StoredText::from(text));
+        Ok(())
     }
 
     /// Borrows a previously interned symbol text by `TextId`.

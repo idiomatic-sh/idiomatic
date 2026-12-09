@@ -25,7 +25,7 @@ use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount, RowNumber,
     StoredRead, TableColumns,
 };
-use ryo_tree::{FieldCode, FileTree, KindBits, TreeWrite as _};
+use ryo_tree::{FieldCode, FileTree, KindBits, Presence, TreeWrite as _};
 use std::collections::BTreeSet;
 use std::sync::{
     Arc,
@@ -209,6 +209,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
         },
     );
     let screens = Screens::from(ScreensState {
@@ -280,6 +281,7 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
         },
     );
     let screens = Screens::from(ScreensState {
@@ -355,6 +357,7 @@ fn cut_bindings_are_never_skipped_by_contents() {
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::Cut,
             filled_reads: rel.into_iter().collect(),
+            has_late_reads: Presence::Absent,
         },
     );
     let cut_screens = Screens::from(ScreensState {

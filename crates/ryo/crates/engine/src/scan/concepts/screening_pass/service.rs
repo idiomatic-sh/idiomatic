@@ -2,13 +2,13 @@
 
 use super::interface::ScreeningPass;
 use super::schema::{
-    FieldVocabulary, GroupViewInputs, ScreenViewContext, group_entries_for_file, lend_completeness,
-    lend_tree, make_screen_view, project_position_words, refresh_file_fields,
+    FieldVocabulary, GroupViewInputs, group_entries_for_file, lend_completeness, lend_tree,
+    make_screen_view, project_position_words, refresh_file_fields, with_checks_view,
 };
 use super::types::{FileLend, ScreenedFile, ScreenedRule};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::file_inputs::types::FileFactCache;
-use crate::scan::concepts::file_visit::types::{GroupKey, ScanScratch};
+use crate::scan::concepts::file_inputs::types::{FileFactCache, RunWordsView};
+use crate::scan::concepts::file_visit::types::{GroupKey, GroupWorkerState, ScanScratch};
 use crate::scan::concepts::upfront_fill::service::{GroupRuleEntry, fill_group_upfront};
 use crate::scan::constants::{EXECUTE_SCAN_CHECKS, EXECUTE_SCAN_CONTENTS, EXECUTE_SCAN_FILL};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile};
@@ -20,7 +20,7 @@ use ryo_language::FactSource;
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_relations::{Catalog as _, CatalogService, LanguageName, Relation};
 use ryo_table::{Count, Tables};
-use ryo_tree::Locate;
+use ryo_tree::{FileTree, Locate};
 
 /// Collaborator environment injected into [`ScreeningPassService`].
 pub trait ScreeningPassEnv: Send + Sync {
@@ -57,12 +57,19 @@ where
 }
 
 /// Runs the pre-fill contents pass for one group, bypassing contents exclusion on cut bindings.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Contents screening bridges service, file, group, bindings, view inputs, tree, cache, dictionary, scratch, and verdicts."
+)]
 fn run_group_contents<S, P, F, E>(
     service: &ScreeningPassService<E>,
     file: &ScanFile<'_, P>,
     group: &crate::scan::concepts::file_visit::types::PreparedGroup,
     binding_nums: &[BindingNumber],
-    view_ctx: &ScreenViewContext<'_, S>,
+    view_inputs: &GroupViewInputs<'_, S>,
+    tree: &FileTree,
+    cache: &FileFactCache<S>,
+    dictionary: &ryo_symbols::Dictionary,
     screen_scratch: &mut crate::screen::types::ScreenScratch,
     verdicts: &mut [Verdict],
 ) where
@@ -74,7 +81,16 @@ fn run_group_contents<S, P, F, E>(
     if matches!(file.read, FileRead::Available { .. }) {
         let empty_named = FxHashMap::default();
         let empty_err = FxHashMap::default();
-        let view = make_screen_view::<S, F>(view_ctx, &empty_named, &empty_err, &[]);
+        let view = make_screen_view::<S, F>(
+            view_inputs,
+            tree,
+            cache,
+            RunWordsView::Borrowed(dictionary),
+            None,
+            &empty_named,
+            &empty_err,
+            &[],
+        );
         service.screen.contents(
             &group.screens,
             binding_nums,
@@ -84,7 +100,7 @@ fn run_group_contents<S, P, F, E>(
         );
         for (verdict, &binding_num) in verdicts.iter_mut().zip(binding_nums.iter()) {
             if matches!(
-                ryo_programs::bind::service::cut(&group.bound, binding_num),
+                ryo_programs::bound_cut(&group.bound, binding_num),
                 RuleCut::Split(_)
             ) {
                 *verdict = Verdict::Run;
@@ -94,17 +110,21 @@ fn run_group_contents<S, P, F, E>(
     service.instruments.leave(contents_start, &[]);
 }
 
-/// Runs the post-fill witness checks pass for one group when syntax parsing was whole.
+/// Runs the post-fill witness checks pass for one group when syntax parsing was whole,
+/// wiring lazy first-use catalog fills when a language file is lent.
 #[expect(
     clippy::too_many_arguments,
-    reason = "Checks screening needs service, group, bindings, view context, scratch, counters, and verdicts."
+    reason = "Checks screening needs service, group, bindings, view inputs, lend, worker group, counters, and verdicts."
 )]
 fn run_group_checks<S, F, E>(
     service: &ScreeningPassService<E>,
     group: &crate::scan::concepts::file_visit::types::PreparedGroup,
     binding_nums: &[BindingNumber],
-    view_ctx: &ScreenViewContext<'_, S>,
-    screen_scratch: &mut crate::screen::types::ScreenScratch,
+    view_inputs: &GroupViewInputs<'_, S>,
+    language_name: &LanguageName,
+    empty_tree: &FileTree,
+    lend: &mut FileLend<'_, '_, F>,
+    worker_group: &mut GroupWorkerState<S>,
     last_distinct_pairs: &mut Count,
     last_literal_positions: &mut Count,
     verdicts: &mut [Verdict],
@@ -114,30 +134,33 @@ fn run_group_checks<S, F, E>(
     E: ScreeningPassEnv,
 {
     let checks_start = service.instruments.enter(EXECUTE_SCAN_CHECKS);
-    if view_ctx.parse == ParseRecovery::Whole {
-        let partial_rels: Vec<Relation> = view_ctx
-            .cache
+    if view_inputs.lend_state.parse == ParseRecovery::Whole {
+        let partial_rels: Vec<Relation> = worker_group
+            .fact_cache
             .partials_snapshot()
             .into_iter()
             .filter_map(|partial| partial.catalog_relation())
             .collect();
-        let empty_named = FxHashMap::default();
-        let empty_err = FxHashMap::default();
-        let view = make_screen_view::<S, F>(view_ctx, &empty_named, &empty_err, &partial_rels);
-        service.screen.checks(
-            &group.screens,
-            binding_nums,
-            &view,
-            screen_scratch,
-            verdicts,
+        with_checks_view(
+            view_inputs,
+            language_name,
+            empty_tree,
+            lend,
+            worker_group,
+            &partial_rels,
+            |view, scratch| {
+                service
+                    .screen
+                    .checks(&group.screens, binding_nums, view, scratch, verdicts);
+            },
         );
         *last_distinct_pairs = Count::from(
             usize::from(*last_distinct_pairs)
-                .saturating_add(usize::from(screen_scratch.distinct_pairs())),
+                .saturating_add(usize::from(worker_group.screen_scratch.distinct_pairs())),
         );
         *last_literal_positions = Count::from(
             usize::from(*last_literal_positions)
-                .saturating_add(usize::from(screen_scratch.literal_positions())),
+                .saturating_add(usize::from(worker_group.screen_scratch.literal_positions())),
         );
     }
     service.instruments.leave(checks_start, &[]);
@@ -146,7 +169,7 @@ fn run_group_checks<S, F, E>(
 /// Resets the per-group fact cache and refreshes per-file field and position word projections.
 fn prepare_group_projections<S, F>(
     group: &crate::scan::concepts::file_visit::types::PreparedGroup,
-    worker_group: &mut crate::scan::concepts::file_visit::types::GroupWorkerState<S>,
+    worker_group: &mut GroupWorkerState<S>,
     lend: &FileLend<'_, '_, F>,
     source_bytes: FileBytes<'_>,
     fills_complete: ryo_language::FillCompleteness,
@@ -237,17 +260,15 @@ fn screen_one_group<S, L, H, P, F, E>(
         hosted: &core.host_by_number,
         walk: walk_engine,
     };
-    let contents_ctx = view_inputs.context(
-        lend_tree(lend, &core.empty_tree),
-        &worker_group.fact_cache,
-        &worker_group.dictionary,
-    );
     run_group_contents::<S, P, F, E>(
         service,
         file,
         group,
         &binding_nums,
-        &contents_ctx,
+        &view_inputs,
+        lend_tree(lend, &core.empty_tree),
+        &worker_group.fact_cache,
+        &worker_group.dictionary,
         &mut worker_group.screen_scratch,
         &mut verdicts,
     );
@@ -272,17 +293,15 @@ fn screen_one_group<S, L, H, P, F, E>(
     );
     service.instruments.leave(fill_start, &[]);
 
-    let checks_ctx = view_inputs.context(
-        lend_tree(lend, &core.empty_tree),
-        &worker_group.fact_cache,
-        &worker_group.dictionary,
-    );
     run_group_checks::<S, F, E>(
         service,
         group,
         &binding_nums,
-        &checks_ctx,
-        &mut worker_group.screen_scratch,
+        &view_inputs,
+        language_name,
+        &core.empty_tree,
+        lend,
+        worker_group,
         &mut core.last_distinct_pairs,
         &mut core.last_literal_positions,
         &mut verdicts,

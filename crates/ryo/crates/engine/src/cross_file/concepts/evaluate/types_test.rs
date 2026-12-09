@@ -62,6 +62,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         },
         carried_for_memo: &[],
         project_for_memo: &[],
+        hosted_for_memo: &[],
         paths: &[],
         file_bytes: &file_bytes,
     };

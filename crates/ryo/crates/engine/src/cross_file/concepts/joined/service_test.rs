@@ -1,7 +1,8 @@
 //! Unit tests for `PlanInputs`, `Resources`, `RenderRows`, and inventory table synthesis.
 
-use super::service::{InventoryPresence, build_inventory_table};
-use super::types::{PhaseInputs, PhaseRender, PhaseResources};
+use super::service::{InventoryPresence, build_inventory_table, map_collected_cell};
+use super::types::{PhaseInputs, PhaseRender, PhaseResources, checked_file_id};
+use crate::cross_file::constants::NULL_WORD;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
@@ -12,7 +13,9 @@ use ryo_operators::{
 use ryo_relations::FileId;
 use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::{CellWord, Count, RowNumber, StoredRead as _, WorkerShare};
+use ryo_table::{
+    CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
+};
 use ryo_tree::FileTree;
 use std::collections::BTreeSet;
 
@@ -122,4 +125,48 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     )
     .expect_err("must refuse");
     assert!(err.to_string().contains("all file partitions excluded"));
+}
+
+#[test]
+fn out_of_range_cells_map_to_null_and_file_count_overflow_is_refused() {
+    let file_map = [Half::from(10_u32)];
+    let word_map = [Half::from(20_u32)];
+    let null = CellWord::from(NULL_WORD);
+
+    assert_eq!(
+        map_collected_cell(CellKind::File, CellWord::from(0_u64), &file_map, &word_map),
+        CellWord::from(10_u64)
+    );
+    assert_eq!(
+        map_collected_cell(CellKind::File, CellWord::from(99_u64), &file_map, &word_map),
+        null
+    );
+    assert_eq!(
+        map_collected_cell(
+            CellKind::Symbol,
+            CellWord::from(99_u64),
+            &file_map,
+            &word_map
+        ),
+        null
+    );
+    assert_eq!(
+        map_collected_cell(
+            CellKind::Node,
+            CellWord::from((99_u64 << 32_u32) | 7_u64),
+            &file_map,
+            &word_map
+        ),
+        null
+    );
+
+    let max_u32 = usize::try_from(u32::MAX).expect("64-bit platform");
+    assert_eq!(
+        checked_file_id(Count::from(max_u32)),
+        Ok(FileId::from(u32::MAX))
+    );
+    assert_eq!(
+        checked_file_id(Count::from(max_u32.saturating_add(1_usize))),
+        Err(TableError::TooManyRows)
+    );
 }

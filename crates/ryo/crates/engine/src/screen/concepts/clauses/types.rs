@@ -171,6 +171,8 @@ pub(crate) struct BindingClausePlan {
     pub cut: CutStatus,
     /// Filled relations read by this binding (checked against `read_in_part`).
     pub filled_reads: Box<[Relation]>,
+    /// Whether this binding reads declared or hosted relations.
+    pub has_late_reads: Presence,
 }
 
 /// Shared immutable table of deduplicated clauses and per-binding clause plans.

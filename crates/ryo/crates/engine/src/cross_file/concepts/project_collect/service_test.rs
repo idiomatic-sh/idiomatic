@@ -2,25 +2,27 @@
 //! contribution handling.
 
 use super::service::ensure_closed_population;
-use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
 use crate::cross_file::concepts::population::types::ClosedPopulations;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
-    LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
-    ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused, RootPath,
-    SourcePath, Symbols, ToolMessage, UnknownReasons,
+    Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
+    LanguageError, LanguageNumber, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
+    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
+    RootPath, SourcePath, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
 use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, StoreFactory as _, WorkerShare};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 type TestStore = Store<ColumnPoolService<Off>, Off>;
 
@@ -75,27 +77,48 @@ impl LanguagePort for MockLang {
     }
 }
 
-struct StubObserver(ProjectSearchScope);
+struct StubObserver {
+    scope: ProjectSearchScope,
+    missing_entries: AtomicBool,
+}
+
+impl StubObserver {
+    fn new(scope: ProjectSearchScope) -> Self {
+        Self {
+            scope,
+            missing_entries: AtomicBool::new(false),
+        }
+    }
+}
 
 impl FileProject for StubObserver {
     fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::File
+        if self.missing_entries.load(Ordering::SeqCst) {
+            ObservedEntryState::Missing
+        } else {
+            ObservedEntryState::File
+        }
     }
 
     fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
+        let state = if self.missing_entries.load(Ordering::SeqCst) {
+            ObservedEntryState::Missing
+        } else {
+            ObservedEntryState::File
+        };
         ObservedEntries::new(
             paths
                 .iter()
                 .map(|path| EntryObservation {
                     path: path.clone(),
-                    state: ObservedEntryState::File,
+                    state,
                 })
                 .collect(),
         )
     }
 
     fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
+        &self.scope
     }
 }
 
@@ -113,8 +136,8 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
         words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: FxHashMap::default(),
-        frontiers: FxHashMap::default(),
+        blocks: RwLock::new(FxHashMap::default()),
+        frontiers: RwLock::new(FxHashMap::default()),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     }
@@ -136,7 +159,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
     ];
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
-    let obs = StubObserver(scope.clone());
+    let obs = StubObserver::new(scope.clone());
     let inputs = ProjectInputs {
         root: &root,
         authority: ProjectAuthority::Given,
@@ -174,7 +197,8 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         &wanted,
         &mut retained,
         &Off,
-    );
+    )
+    .expect("collected ok");
     // Second call with identical key reuses cached entry without calling language again.
     let _key2 = ensure_closed_population(
         &lang,
@@ -187,22 +211,19 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         &wanted,
         &mut retained,
         &Off,
-    );
+    )
+    .expect("cache hit ok");
 
     assert_eq!(lang.calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(missing.0.load(Ordering::SeqCst), 1_usize);
-    let pop = retained
-        .find(&key)
-        .expect("entry present")
-        .as_ref()
-        .expect("collected ok");
+    let pop = retained.find(&key).expect("entry present");
     assert_eq!(pop.refused.len(), 2_usize);
     assert_eq!(pop.refused[0].reason.as_ref(), "permission denied");
     assert_eq!(pop.refused[1].reason.as_ref(), "late open failed: b.txt");
 }
 
 #[test]
-fn mismatched_observation_receipt_refuses_collection() {
+fn mismatched_observation_receipt_refuses_and_is_not_cached() {
     let lang = MockLang {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: true,
@@ -214,7 +235,7 @@ fn mismatched_observation_receipt_refuses_collection() {
     let inventory = [FilePath::from("a.txt".to_owned())];
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
-    let obs = StubObserver(scope.clone());
+    let obs = StubObserver::new(scope.clone());
     let inputs = ProjectInputs {
         root: &root,
         authority: ProjectAuthority::Given,
@@ -227,7 +248,7 @@ fn mismatched_observation_receipt_refuses_collection() {
     let joined = empty_joined();
     let mut retained = ClosedPopulations::new();
 
-    let key = ensure_closed_population(
+    let err = ensure_closed_population(
         &lang,
         &mut store,
         &CatalogService,
@@ -238,14 +259,129 @@ fn mismatched_observation_receipt_refuses_collection() {
         &[Relation::PackageDependency],
         &mut retained,
         &Off,
-    );
-    let err = retained
-        .find(&key)
-        .expect("entry present")
-        .as_ref()
-        .err()
-        .expect("must refuse");
+    )
+    .err()
+    .expect("must refuse");
     assert!(
         matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "project observation receipt differs from its input")
     );
+    assert_eq!(retained.len(), Count::from(0_usize));
+}
+
+#[test]
+fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
+    let lang = MockLang {
+        calls: AtomicUsize::new(0_usize),
+        bad_receipt: false,
+    };
+    let mut store =
+        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let missing = StubMissing(AtomicUsize::new(0_usize));
+    let root = RootPath::from("/repo".to_owned());
+    let inventory = [FilePath::from("a.txt".to_owned())];
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let obs = StubObserver::new(scope.clone());
+    let inv_files = [RequestFile::Read {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.txt"),
+        bytes: FileBytes::from(&b"hello"[..]),
+    }];
+    let wanted = [Relation::PackageDependency];
+    let mut retained = ClosedPopulations::new();
+
+    let mut joined = empty_joined();
+    let _prev = joined.notes.insert(
+        FileId::from(0_u32),
+        LanguageNotes {
+            language: LanguageNumber::from(0_u32),
+            bytes: Bytes::from(vec![1_u8]),
+        },
+    );
+    let usable_inputs = ProjectInputs {
+        root: &root,
+        authority: ProjectAuthority::Given,
+        root_check: ProjectRoot::Usable,
+        inventory: &inventory,
+        scope: &scope,
+        given_inventory: &given,
+        observe: &obs,
+    };
+    let _k1 = ensure_closed_population(
+        &lang,
+        &mut store,
+        &CatalogService,
+        &missing,
+        &usable_inputs,
+        &inv_files,
+        &joined,
+        &wanted,
+        &mut retained,
+        &Off,
+    )
+    .expect("first ok");
+    assert_eq!(lang.calls.load(Ordering::SeqCst), 1_usize);
+
+    // Changing notes bytes must miss cache and re-collect.
+    let _prev2 = joined.notes.insert(
+        FileId::from(0_u32),
+        LanguageNotes {
+            language: LanguageNumber::from(0_u32),
+            bytes: Bytes::from(vec![2_u8]),
+        },
+    );
+    let _k2 = ensure_closed_population(
+        &lang,
+        &mut store,
+        &CatalogService,
+        &missing,
+        &usable_inputs,
+        &inv_files,
+        &joined,
+        &wanted,
+        &mut retained,
+        &Off,
+    )
+    .expect("changed notes ok");
+    assert_eq!(lang.calls.load(Ordering::SeqCst), 2_usize);
+
+    // Changing observer live state must detect staleness on hit and re-collect.
+    obs.missing_entries.store(true, Ordering::SeqCst);
+    let _k3 = ensure_closed_population(
+        &lang,
+        &mut store,
+        &CatalogService,
+        &missing,
+        &usable_inputs,
+        &inv_files,
+        &joined,
+        &wanted,
+        &mut retained,
+        &Off,
+    )
+    .expect("stale evicted ok");
+    assert_eq!(lang.calls.load(Ordering::SeqCst), 3_usize);
+
+    // Changing root_check to Refused must miss cache and NOT store refusal in retained.
+    let before_len = retained.len();
+    let refused_inputs = ProjectInputs {
+        root_check: ProjectRoot::Refused(ToolMessage::from("root missing".to_owned())),
+        ..usable_inputs
+    };
+    let err = ensure_closed_population(
+        &lang,
+        &mut store,
+        &CatalogService,
+        &missing,
+        &refused_inputs,
+        &inv_files,
+        &joined,
+        &wanted,
+        &mut retained,
+        &Off,
+    )
+    .err()
+    .expect("refused root fails");
+    assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "root missing"));
+    assert_eq!(retained.len(), before_len);
 }

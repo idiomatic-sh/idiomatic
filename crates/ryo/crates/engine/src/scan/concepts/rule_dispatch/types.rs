@@ -2,13 +2,14 @@
 
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use crate::scan::concepts::file_relations::types::NamedReadResult;
-use crate::scan::concepts::file_visit::types::GroupKey;
+use crate::scan::concepts::file_visit::types::{GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, RequestPlace, ScanFile};
+use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_language::WalkEngine;
+use ryo_plan::BindingNumber;
 use ryo_relations::{LanguageName, RelationName};
 use ryo_table::{Count, Tables};
 use ryo_tree::Presence;
@@ -19,6 +20,8 @@ pub(crate) struct QueuedFrontier {
     pub binding: BindingPlace,
     /// Request ordinal.
     pub request: RequestPlace,
+    /// Owning prepared group, used to scope carry failures to only the failed group.
+    pub group: Option<GroupKey>,
     /// Stored frontier status.
     pub kind: QueuedFrontierKind,
 }
@@ -43,14 +46,40 @@ pub(crate) enum QueuedFrontierKind {
     Refused(FileRefusal),
 }
 
-/// Populated project layouts and their partial reads for one file visit.
+/// Map key scoping one populated project layout to its owning prepared group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GroupLayoutKey {
+    /// Owning prepared `(load, target)` group.
+    pub group: GroupKey,
+    /// Selected project layout ordinal.
+    pub layout: Count,
+}
+
+/// Populated project layouts and their partial reads for one file visit, keyed per group.
 pub(crate) struct PopulatedLayouts<T> {
-    /// Filled project tables indexed by layout ordinal then relation name.
-    pub tables: FxHashMap<Count, FxHashMap<RelationName, T>>,
-    /// Per-layout partial reads.
-    pub partials: FxHashMap<Count, Vec<PartialRead>>,
+    /// Filled project tables indexed by [`GroupLayoutKey`] then relation name.
+    pub tables: FxHashMap<GroupLayoutKey, FxHashMap<RelationName, T>>,
+    /// Per-[`GroupLayoutKey`] partial reads.
+    pub partials: FxHashMap<GroupLayoutKey, Vec<PartialRead>>,
     /// Accumulated `visit_projects` counter across all populated layouts.
     pub visit_projects: Count,
+}
+
+/// Disjointly borrowed prepared group, worker state, layout, and binding number for one rule.
+pub(crate) struct ResolvedRuleGroup<'a, 's, S>
+where
+    S: Tables,
+{
+    /// Owning group key.
+    pub key: GroupKey,
+    /// Selected project layout for this binding.
+    pub layout: BindingLayout,
+    /// Immutable prepared group.
+    pub group: &'s PreparedGroup,
+    /// Mutable per-worker group state.
+    pub worker_group: &'a mut GroupWorkerState<S>,
+    /// Dense per-group binding ordinal.
+    pub binding_num: BindingNumber,
 }
 
 /// Shared read-only per-file inputs for evaluating individual enabled rules.

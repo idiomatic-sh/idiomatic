@@ -1,25 +1,30 @@
 //! Single-rule dispatch (`evaluate_enabled_rule`) and local rule execution.
 
-use super::schema::{collect_rule_partials, evaluate_cut_rule, inc_rule, try_fast_path};
-use super::types::{QueuedFrontier, RuleLoopContext};
+use super::schema::{
+    collect_rule_partials, evaluate_cut_rule, flush_buffer_counts, inc_rule, record_refused_slot,
+    try_fast_path,
+};
+use super::types::{GroupLayoutKey, QueuedFrontier, ResolvedRuleGroup, RuleLoopContext};
 use crate::scan::concepts::crossing_origins::service::CarryBatch;
+use crate::scan::concepts::crossing_origins::types::CarriedBlock;
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
-    GroupKey, GroupWorkerState, PreparedGroup, ScanScratchCore,
+    FrozenScanState, GroupKey, GroupWorkerState, PreparedGroup, ScanScratchCore,
 };
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
-use crate::scan::concepts::rule_eval::schema::publish_local_emit;
+use crate::scan::concepts::rule_eval::schema::{NodeEvalContext, publish_local_emit};
 use crate::scan::concepts::rule_eval::service::{
-    EvalServices, LentFile, NodeEvalContext, NodeRunTarget, run_node_with_optional_restriction,
+    EvalServices, LentFile, NodeRunTarget, run_node_with_optional_restriction,
 };
 use crate::scan::constants::{
-    EXECUTE_RULE_COVERAGE, EXECUTE_RULE_EVALUATE, EXECUTE_RULE_FRAME, OUTCOME_EMPTY,
-    OUTCOME_PRODUCTIVE, OUTCOME_REFUSED,
+    EXECUTE_RULE_COVERAGE, EXECUTE_RULE_EVALUATE, EXECUTE_RULE_FRAME, MSG_BINDING_MISSING,
+    MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED, OUTCOME_EMPTY, OUTCOME_PRODUCTIVE,
+    OUTCOME_REFUSED,
 };
-use crate::scan::errors::FileRefusal;
-use crate::scan::types::{BindingLayout, EnabledRule};
+use crate::scan::errors::{BindingRefusal, FileRefusal};
+use crate::scan::types::{BindingLayout, EnabledRule, FileLanguage};
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
@@ -42,7 +47,7 @@ fn evaluate_local_rule<Pass, Runner, Cat, Inst, F, S, L>(
     group: &PreparedGroup,
     binding_num: BindingNumber,
     enabled: &EnabledRule,
-    partials: Vec<PartialRead>,
+    mut partials: Vec<PartialRead>,
     eval_ctx: &NodeEvalContext<'_, S>,
     worker_group: &mut GroupWorkerState<S>,
     locator: &mut L,
@@ -58,58 +63,56 @@ where
     F: FactSource + ?Sized,
 {
     let rule_eval_start = services.instruments.enter(EXECUTE_RULE_EVALUATE);
-    let emit_desc = ryo_programs::bind::service::emit(&group.bound, binding_num);
-    let ans = if let Err(fault) = run_node_with_optional_restriction(
+    let emit_desc = ryo_programs::bound_emit(&group.bound, binding_num);
+    let answer_words = worker_group.answer_words.clone();
+    let ans = match run_node_with_optional_restriction(
         NodeRunTarget {
             runner: services.runner,
             catalog: services.catalog,
             plan,
             node: emit_desc.node,
         },
-        &[],
+        &mut partials,
         eval_ctx,
         worker_group,
         lent,
+        |bufs, dict, active_partials| {
+            publish_local_emit(
+                services.instruments,
+                plan,
+                emit_desc,
+                enabled.rows,
+                active_partials.to_vec(),
+                eval_ctx,
+                bufs,
+                dict,
+                &answer_words,
+                locator,
+            )
+        },
     ) {
-        ryo_operators::run::service::ended(&mut worker_group.buffers);
-        ryo_operators::run::service::request_ended(&mut worker_group.buffers);
-        inc_rule(&mut counters.refused);
-        services
-            .instruments
-            .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
-        RuleAnswer::Refused(FileRefusal::Operator(fault))
-    } else {
-        let local_ans = publish_local_emit(
-            services.instruments,
-            plan,
-            emit_desc,
-            enabled.rows,
-            partials,
-            eval_ctx,
-            worker_group,
-            locator,
-        );
-        match &local_ans {
-            RuleAnswer::Rows { .. } => {
-                inc_rule(&mut counters.productive);
-                services
-                    .instruments
-                    .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_PRODUCTIVE);
-            }
-            RuleAnswer::Empty { .. } | RuleAnswer::SyntaxRejected => {
-                inc_rule(&mut counters.empty);
-                services
-                    .instruments
-                    .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_EMPTY);
-            }
-            RuleAnswer::Refused(_) => {
-                inc_rule(&mut counters.refused);
-                services
-                    .instruments
-                    .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
-            }
+        Err(refusal) => {
+            flush_buffer_counts(&worker_group.buffers, counters);
+            ryo_operators::run::service::ended(&mut worker_group.buffers);
+            ryo_operators::run::service::request_ended(&mut worker_group.buffers);
+            inc_rule(&mut counters.refused);
+            services
+                .instruments
+                .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
+            RuleAnswer::Refused(refusal)
         }
-        local_ans
+        Ok(local_ans) => {
+            let (bucket, label) = match &local_ans {
+                RuleAnswer::Rows { .. } => (&mut counters.productive, OUTCOME_PRODUCTIVE),
+                RuleAnswer::Empty { .. } | RuleAnswer::SyntaxRejected => {
+                    (&mut counters.empty, OUTCOME_EMPTY)
+                }
+                RuleAnswer::Refused(_) => (&mut counters.refused, OUTCOME_REFUSED),
+            };
+            inc_rule(bucket);
+            services.instruments.outcome(EXECUTE_RULE_EVALUATE, label);
+            local_ans
+        }
     };
     services.instruments.leave(rule_eval_start, &[]);
     ans
@@ -137,6 +140,7 @@ fn run_rule_body<Pass, Runner, Cat, Inst, F, S, L, P>(
     locator: &mut L,
     lent: &mut Option<LentFile<'_, F>>,
     group_batches: &mut BTreeMap<GroupKey, CarryBatch<S>>,
+    next_block: &mut CarriedBlock,
     queued_frontiers: &mut Vec<QueuedFrontier>,
     counters: &mut ScanCounters,
 ) -> RuleAnswer<S>
@@ -149,12 +153,13 @@ where
     F: FactSource + ?Sized,
 {
     inc_rule(&mut counters.evaluated);
-    let plan = ryo_programs::bind::service::plan(&group.bound);
+    let plan = ryo_programs::bound_plan(&group.bound);
     let project_map = match layout {
-        BindingLayout::Selected(idx) => match loop_ctx.populated.tables.get(&idx) {
-            Some(map) => map,
-            None => loop_ctx.empty_map,
-        },
+        BindingLayout::Selected(layout) => loop_ctx
+            .populated
+            .tables
+            .get(&GroupLayoutKey { group: key, layout })
+            .unwrap_or(loop_ctx.empty_map),
         BindingLayout::NoneNeeded => loop_ctx.empty_map,
     };
     let (named_tables_ref, named_errors_ref) = match loop_ctx.group_named.get(&key) {
@@ -180,15 +185,17 @@ where
         named_tables: named_tables_ref,
         named_errors: named_errors_ref,
         project_tables: project_map,
+        syntax_rejected: loop_ctx.syntax_rejected,
         paths,
     };
-    let cut = ryo_programs::bind::service::cut(&group.bound, binding_num);
+    let cut = ryo_programs::bound_cut(&group.bound, binding_num);
     if let RuleCut::Split(split_cut) = cut {
         let batch = group_batches.entry(key).or_default();
         evaluate_cut_rule(
             services.runner,
             services.catalog,
             services.instruments,
+            key,
             plan,
             group,
             binding_num,
@@ -199,6 +206,7 @@ where
             worker_group,
             lent,
             batch,
+            next_block,
             queued_frontiers,
             counters,
         )
@@ -219,6 +227,44 @@ where
     }
 }
 
+/// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
+fn resolve_rule_group<'a, 's, S, H>(
+    enabled: &EnabledRule,
+    language: FileLanguage,
+    shared: &'s FrozenScanState<'s, H>,
+    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
+where
+    S: Tables,
+{
+    let spec = shared
+        .bindings
+        .get(usize::from(enabled.binding.0))
+        .ok_or_else(|| BindingRefusal::from(MSG_BINDING_OUT_OF_RANGE.to_owned()))?;
+    let key = GroupKey {
+        load: spec.load,
+        language,
+    };
+    let group = shared
+        .groups
+        .get(&key)
+        .ok_or_else(|| BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))?;
+    let worker_group = groups
+        .get_mut(&key)
+        .ok_or_else(|| BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))?;
+    let &binding_num = group
+        .place_to_binding
+        .get(&enabled.binding)
+        .ok_or_else(|| BindingRefusal::from(MSG_BINDING_MISSING.to_owned()))?;
+    Ok(ResolvedRuleGroup {
+        key,
+        layout: spec.layout,
+        group,
+        worker_group,
+        binding_num,
+    })
+}
+
 /// Evaluates one enabled rule, updating `findings`, `group_batches`, `queued_frontiers`, and `counters`.
 #[expect(
     clippy::too_many_arguments,
@@ -232,6 +278,7 @@ pub(crate) fn evaluate_enabled_rule<Pass, Runner, Cat, Inst, F, S, L, H, P>(
     lent: &mut Option<LentFile<'_, F>>,
     core: &mut ScanScratchCore<'_, S, L, H>,
     group_batches: &mut BTreeMap<GroupKey, CarryBatch<S>>,
+    next_block: &mut CarriedBlock,
     queued_frontiers: &mut Vec<QueuedFrontier>,
     findings: &mut FileAnswers<S>,
     counters: &mut ScanCounters,
@@ -244,75 +291,74 @@ pub(crate) fn evaluate_enabled_rule<Pass, Runner, Cat, Inst, F, S, L, H, P>(
     F: FactSource + ?Sized,
 {
     let frame_start = services.instruments.enter(EXECUTE_RULE_FRAME);
-    if let Some(refusal) = loop_ctx.initial_refusals.get(&rule_idx) {
-        inc_rule(&mut counters.refused);
-        services
-            .instruments
-            .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
-        findings.rules.push(RuleOutcome {
-            binding: enabled.binding,
-            answer: RuleAnswer::Refused(refusal.clone()),
-        });
-        services.instruments.leave(frame_start, &[]);
-        return;
-    }
-    let Some(spec) = core
-        .shared
-        .state()
-        .bindings
-        .get(usize::from(enabled.binding.0))
-    else {
-        services.instruments.leave(frame_start, &[]);
-        return;
+    let shared = core.shared.state();
+    let known_cut = if shared.cut_bindings.contains(&enabled.binding) {
+        Presence::Present
+    } else {
+        Presence::Absent
     };
-    let key = GroupKey {
-        load: spec.load,
-        language: loop_ctx.file.language,
+    let resolved = match loop_ctx.initial_refusals.get(&rule_idx) {
+        Some(refusal) => Err(refusal.clone()),
+        None => resolve_rule_group(enabled, loop_ctx.file.language, shared, &mut core.groups)
+            .map_err(FileRefusal::Unbound),
     };
-    let (Some(group), Some(worker_group)) = (
-        core.shared.state().groups.get(&key),
-        core.groups.get_mut(&key),
-    ) else {
-        services.instruments.leave(frame_start, &[]);
-        return;
+    let ResolvedRuleGroup {
+        key,
+        layout,
+        group,
+        worker_group,
+        binding_num,
+    } = match resolved {
+        Ok(found) => found,
+        Err(refusal) => {
+            record_refused_slot(
+                services.instruments,
+                enabled,
+                known_cut,
+                refusal,
+                queued_frontiers,
+                findings,
+                counters,
+            );
+            services.instruments.leave(frame_start, &[]);
+            return;
+        }
     };
-    let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
-        services.instruments.leave(frame_start, &[]);
-        return;
-    };
+    let paths = shared.paths;
 
     let cov_start = services.instruments.enter(EXECUTE_RULE_COVERAGE);
-    let partials = collect_rule_partials(key, spec.layout, worker_group, loop_ctx);
+    let partials = collect_rule_partials(key, layout, worker_group, loop_ctx);
     services.instruments.leave(cov_start, &[]);
 
     let is_cut = if matches!(
-        ryo_programs::bind::service::cut(&group.bound, binding_num),
+        ryo_programs::bound_cut(&group.bound, binding_num),
         RuleCut::Split(_)
     ) {
         Presence::Present
     } else {
         Presence::Absent
     };
-    let verdict = match loop_ctx.verdicts.get(usize::from(rule_idx)) {
-        Some(&verdict_val) => verdict_val,
-        None => Verdict::Run,
-    };
-    let tree_ref = match lent {
-        Some(lent_file) => lent_file.file.tree,
-        None => &core.empty_tree,
-    };
+    let verdict = loop_ctx
+        .verdicts
+        .get(usize::from(rule_idx))
+        .copied()
+        .unwrap_or(Verdict::Run);
+    let tree_ref = lent
+        .as_ref()
+        .map_or(&core.empty_tree, |lent_file| lent_file.file.tree);
     let answer = match try_fast_path(
         services.instruments,
+        key,
         enabled,
         verdict,
-        spec.layout,
+        layout,
         is_cut,
         partials,
         group,
         binding_num,
         loop_ctx,
         tree_ref,
-        core.shared.state().paths,
+        paths,
         worker_group,
         &mut core.locator,
         queued_frontiers,
@@ -322,7 +368,7 @@ pub(crate) fn evaluate_enabled_rule<Pass, Runner, Cat, Inst, F, S, L, H, P>(
         Err(remaining) => run_rule_body::<Pass, Runner, Cat, Inst, F, S, L, P>(
             services,
             key,
-            spec.layout,
+            layout,
             group,
             binding_num,
             enabled,
@@ -332,10 +378,11 @@ pub(crate) fn evaluate_enabled_rule<Pass, Runner, Cat, Inst, F, S, L, H, P>(
             worker_group,
             &core.reader_store,
             &core.host_by_number,
-            core.shared.state().paths,
+            paths,
             &mut core.locator,
             lent,
             group_batches,
+            next_block,
             queued_frontiers,
             counters,
         ),

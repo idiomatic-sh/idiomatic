@@ -1,9 +1,11 @@
 //! Per-file layout probing, precollected file slicing, and live in-visit `file_rows` reading.
 
-use super::types::VisitContext;
+use super::types::{PopulationCatalog, RelationFileSlice, RuleProjectRelations, VisitContext};
+use crate::cross_file::concepts::joined::types::checked_file_id;
 use crate::cross_file::concepts::project_collect::schema::{
     ReceiptCheck, RelationWriter, drain_into_writers, drain_visit_rows, observe_sorted_entries,
-    open_relation_writer, pack_whole_table, receipt_matches, repository_kind, write_empty_fill,
+    open_relation_writer, pack_whole_table, receipt_matches, release_writers, repository_kind,
+    write_empty_fill,
 };
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::constants::{
@@ -23,29 +25,13 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::{Catalog, CatalogService, FileId, NameRef, Relation, RelationLookup, RowScope};
+use ryo_relations::{Catalog, FileId, NameRef, Relation, RelationLookup, RowScope};
 use ryo_symbols::Dictionary;
 use ryo_table::{
     CellKind, ColumnNumber, Count, RowCount, RowNumber, StoredRead as _, TableFill,
     TableWrite as _, Tables,
 };
 use std::collections::BTreeMap;
-
-/// Ordered, deduplicated project-scope catalog relations read by one selected rule.
-pub(crate) struct RuleProjectRelations {
-    /// Selected rule ordinal.
-    pub rule: RuleOrdinal,
-    /// Project-scope catalog relations read by `rule`.
-    pub relations: Vec<Relation>,
-}
-
-/// Per-file packed relation blocks for one catalog relation.
-pub(crate) struct RelationFileSlice<K> {
-    /// Catalog relation served by these per-file slices.
-    pub relation: Relation,
-    /// Packed blocks keyed by repository-relative file path.
-    pub slices: FxHashMap<FilePath, K>,
-}
 
 /// Resolves each selected rule's ordered, deduplicated project-scope catalog relations.
 pub(crate) fn selected_project_relations<Cat>(
@@ -59,7 +45,7 @@ where
     let mut out = Vec::with_capacity(selected.len());
     for &ordinal in selected {
         let mut rels = Vec::new();
-        for base in ryo_programs::load::service::bases(programs, ordinal) {
+        for base in ryo_programs::bases(programs, ordinal) {
             if let RelationLookup::Found(rel) =
                 catalog.relation_named(NameRef::from(base.name.as_ref()))
                 && catalog.scope_of(rel) == RowScope::Project
@@ -144,15 +130,15 @@ where
         for row_idx in 0_usize..row_count {
             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
             let file_raw = u64::from(reader.cell(rn, key_col));
-            if file_raw == NULL_WORD {
-                store.release(table);
-                return None;
-            }
-            let Ok(idx) = usize::try_from(file_raw) else {
-                store.release(table);
-                return None;
+            let path = if file_raw == NULL_WORD {
+                None
+            } else {
+                match usize::try_from(file_raw) {
+                    Ok(idx) => all_paths.get(idx),
+                    Err(_) => None,
+                }
             };
-            let Some(path) = all_paths.get(idx) else {
+            let Some(path) = path else {
                 store.release(table);
                 return None;
             };
@@ -216,11 +202,12 @@ where
     let mut entries = ProjectEntries::default();
     entries.0.extend(language.project_entries(&probe_read).0);
     let entry_count = Count::from(entries.0.len());
+    let entry_rows = u64::try_from(usize::from(entry_count)).unwrap_or(u64::MAX);
     instruments.leave(
         entry_start,
         &[MeasurementCount {
             name: ROWS_OUT,
-            value: CountAmount::from(u64::try_from(usize::from(entry_count)).unwrap_or(u64::MAX)),
+            value: CountAmount::from(entry_rows),
         }],
     );
 
@@ -237,10 +224,7 @@ where
     let mut collector = ProjectRowCollector::default();
     let answer_res = language.project(&read_req, &mut symbols, &mut collector);
     instruments.leave(prov_start, &[]);
-    let Ok(answer) = answer_res else {
-        return None;
-    };
-
+    let Ok(answer) = answer_res else { return None };
     if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched
         || !answer.refused.is_empty()
         || !collector.partials.is_empty()
@@ -250,17 +234,18 @@ where
 
     let mut all_paths = inputs.inventory.to_vec();
     all_paths.extend(answer.unlisted);
-
+    let all_sliceable = kept.iter().all(|&rel| {
+        let kinds = catalog.kinds(rel);
+        kinds.iter().filter(|&&kind| kind == CellKind::File).count() == 1_usize
+            && !kinds
+                .iter()
+                .any(|&kind| matches!(kind, CellKind::Node | CellKind::Span))
+    });
+    if !all_sliceable {
+        return None;
+    }
     let mut writers: FxHashMap<Relation, RelationWriter<S::Writer>> = FxHashMap::default();
     for &rel in kept {
-        let kinds = catalog.kinds(rel);
-        let file_cols = kinds.iter().filter(|&&kind| kind == CellKind::File).count();
-        let has_node_or_span = kinds
-            .iter()
-            .any(|&kind| matches!(kind, CellKind::Node | CellKind::Span));
-        if file_cols != 1_usize || has_node_or_span {
-            return None;
-        }
         let _prev = writers.insert(rel, open_relation_writer(store, catalog, rel));
     }
 
@@ -277,14 +262,22 @@ where
     .is_err()
         || !partials.is_empty()
     {
+        release_writers(store, &mut writers, kept);
         return None;
     }
 
     let mut sliced = Vec::with_capacity(kept.len());
     for &rel in kept {
-        let entry = writers.remove(&rel)?;
+        let Some(entry) = writers.remove(&rel) else {
+            release_writers(store, &mut writers, kept);
+            return None;
+        };
         let table = entry.writer.finish();
-        let blocks = slice_table_by_file(store, catalog, rel, entry.kinds, table, &all_paths)?;
+        let Some(blocks) = slice_table_by_file(store, catalog, rel, entry.kinds, table, &all_paths)
+        else {
+            release_writers(store, &mut writers, kept);
+            return None;
+        };
         sliced.push(RelationFileSlice {
             relation: rel,
             slices: blocks,
@@ -303,6 +296,7 @@ where
     reason = "In-visit project read requires visit context, file identity, observer, notes, language, wanted slots, words, fills, and result."
 )]
 pub(crate) fn read_visit_tables<W>(
+    catalog: &PopulationCatalog,
     visit: &VisitContext,
     file: FileId,
     path: SourcePath<'_>,
@@ -318,7 +312,6 @@ pub(crate) fn read_visit_tables<W>(
 where
     W: TableFill,
 {
-    let catalog = CatalogService;
     let at_idx = visit
         .request
         .files
@@ -329,7 +322,7 @@ where
                 path.as_ref()
             )))
         })?;
-    let at_id = FileId::from(u32::try_from(at_idx).unwrap_or(u32::MAX));
+    let at_id = checked_file_id(Count::from(at_idx)).map_err(FileRefusal::Table)?;
     let conn = match language {
         FileLanguage::Unclaimed => None,
         FileLanguage::Claimed(lang_num) => {
@@ -338,11 +331,7 @@ where
         }
     };
     let Some(conn) = conn else {
-        for (&idx, &rel) in visit_indices.iter().zip(visit_rels) {
-            if let Some(sink) = fills.get_mut(usize::from(idx)) {
-                write_empty_fill(catalog.kinds(rel), sink);
-            }
-        }
+        fill_empty_visits(catalog, visit_rels, visit_indices, fills);
         result.visit_projects = Count::from(1_usize);
         return Ok(Count::from(0_usize));
     };
@@ -370,7 +359,7 @@ where
             let mut collector = ProjectRowCollector::default();
             staged.drain_into(&mut collector);
             let rows = drain_visit_rows(
-                &catalog,
+                catalog,
                 collector,
                 &symbols,
                 at_id,
@@ -385,13 +374,25 @@ where
             Ok(rows)
         }
         Err(ProjectError::Unsupported) => {
-            for (&idx, &rel) in visit_indices.iter().zip(visit_rels) {
-                if let Some(sink) = fills.get_mut(usize::from(idx)) {
-                    write_empty_fill(catalog.kinds(rel), sink);
-                }
-            }
+            fill_empty_visits(catalog, visit_rels, visit_indices, fills);
             Ok(Count::from(0_usize))
         }
         Err(err) => Err(FileRefusal::Project(ProjectRefusal::from(err.to_string()))),
+    }
+}
+
+/// Writes empty columns into each requested in-visit fill slot using the injected catalog kinds.
+fn fill_empty_visits<W>(
+    catalog: &PopulationCatalog,
+    visit_rels: &[Relation],
+    visit_indices: &[Count],
+    fills: &mut [W],
+) where
+    W: TableFill,
+{
+    for (&idx, &rel) in visit_indices.iter().zip(visit_rels) {
+        if let Some(sink) = fills.get_mut(usize::from(idx)) {
+            write_empty_fill(catalog.kinds(rel), sink);
+        }
     }
 }

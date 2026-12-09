@@ -6,7 +6,9 @@ use crate::cross_file::concepts::framing::types::{
     FramedEval, GroupMemos, ShardContext, ShardScratch, WorkEntry,
 };
 use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources};
-use crate::cross_file::concepts::population::types::{ClosedPopulations, CollectedPopulation};
+use crate::cross_file::concepts::population::types::{
+    ClosedPopulations, CollectedPopulation, ProjectPopulationSlot,
+};
 use crate::cross_file::concepts::readiness::schema::locate_emit_candidates;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::service::{
@@ -35,7 +37,7 @@ use ryo_symbols::Dictionary;
 use ryo_table::{CellWord, Count, StoredRead as _, Tables};
 use ryo_tree::{Line, LineColumn, Locate};
 
-/// Looks up a rule's retained closed population if `entry.project_key` is present.
+/// Looks up a rule's retained closed population (or call-local refusal) from `entry.project_slot`.
 pub(crate) fn lookup_population<'r, S>(
     retained: &'r ClosedPopulations<S::Packed>,
     entry: &WorkEntry,
@@ -43,15 +45,15 @@ pub(crate) fn lookup_population<'r, S>(
 where
     S: Tables,
 {
-    match &entry.project_key {
-        Some(key) => match retained.find(key) {
-            Some(Ok(pop)) => Ok(Some(pop)),
-            Some(Err(err)) => Err(err.clone()),
+    match &entry.project_slot {
+        ProjectPopulationSlot::Cached(key) => match retained.find(key) {
+            Some(pop) => Ok(Some(pop)),
             None => Err(FileRefusal::Project(ProjectRefusal::from(format!(
                 "{MSG_MISSING_POPULATION_PREFIX}{PROJECT_RELATION_LABEL}"
             )))),
         },
-        None => Ok(None),
+        ProjectPopulationSlot::Refused(err) => Err(err.clone()),
+        ProjectPopulationSlot::None => Ok(None),
     }
 }
 
@@ -87,6 +89,7 @@ where
             entry.scope,
             &framed.carried_for_memo,
             &framed.project_for_memo,
+            &framed.hosted_for_memo,
         );
         ctx.instruments.leave(
             prior_start,
@@ -115,7 +118,14 @@ where
         };
     let mut missed_nodes = Vec::new();
     for &candidate in &reuse_candidates {
-        if let Some(cached) = reuse_get(&memos.reuse, candidate.node, candidate.deps, entry.scope) {
+        if let Some(cached) = reuse_get(
+            &memos.reuse,
+            &scratch.buffers,
+            candidate.node,
+            candidate.deps,
+            entry.scope,
+            &framed.hosted_for_memo,
+        ) {
             let hit_tok = ctx.instruments.enter(CROSS_FILE_EVALUATE_MEMO_HIT);
             ryo_operators::run::service::seed(&mut scratch.buffers, candidate.node, cached);
             ctx.instruments.leave(hit_tok, &[]);
@@ -142,7 +152,7 @@ where
     let mut phase_resources = PhaseResources {
         symbols: &mut scratch.words,
         paths: &scratch.paths,
-        absent: ryo_programs::load::service::absent_word(req.programs),
+        absent: ryo_programs::absent_word(req.programs),
     };
     restrict_uncertain(
         ctx.runner,
@@ -170,6 +180,7 @@ where
         &mut scratch.buffers,
         &missed_nodes,
         entry.scope,
+        &framed.hosted_for_memo,
     );
     Ok(RepeatSeeded::Fresh)
 }
@@ -233,6 +244,7 @@ where
             req.scope,
             req.carried_for_memo,
             req.project_for_memo,
+            req.hosted_for_memo,
             tbl,
             Count::from(raw_rows),
         );

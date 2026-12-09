@@ -1,8 +1,7 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 
 use super::concepts::clauses::interface::Clauses;
-use super::concepts::clauses::schema::bind_all_clauses;
-use super::concepts::clauses::service::run_contents_pass;
+use super::concepts::clauses::service::{bind_all_clauses, run_contents_pass};
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::CompileTarget;
 use super::concepts::compile::types::{FactAvailability, TargetOffer, WitnessProgram};
@@ -28,7 +27,10 @@ use ryo_relations::{Catalog, Description, Relation};
 use ryo_symbols::Intern;
 use ryo_table::Count;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-global monotonic scope counter tagging each prepared `Screens` for worker caches.
+static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1_u64);
 
 /// Collaborator environment injected into [`ScreenService`].
 pub trait ScreenEnv: Send + Sync {
@@ -67,8 +69,6 @@ pub struct ScreenService<E: ScreenEnv> {
     instruments: E::Instruments,
     /// Thread-safe per-key memo of compiled regexes and grouped glob lists.
     pattern_memo: PatternMemo,
-    /// Monotonic scope counter tagging each prepared `Screens` for the worker 4096-slot cache.
-    next_scope: AtomicUsize,
 }
 
 impl<E: ScreenEnv> ScreenService<E> {
@@ -92,7 +92,6 @@ impl<E: ScreenEnv> ScreenService<E> {
             description,
             instruments,
             pattern_memo: PatternMemo::default(),
-            next_scope: AtomicUsize::new(1_usize),
         }
     }
 }
@@ -135,8 +134,8 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             if !distinct_rules.insert(rule) {
                 continue;
             }
-            for &binding in ryo_programs::bind::service::bindings(bound, rule) {
-                if ryo_programs::bind::service::reads(bound, binding).is_ok() {
+            for &binding in ryo_programs::bindings(bound, rule) {
+                if ryo_programs::reads(bound, binding).is_ok() {
                     witness_bindings.push(AdmittedBinding { rule, binding });
                     clause_bindings.push(ClauseBinding { rule, binding });
                 }
@@ -150,7 +149,8 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
         let live_start = self.instruments.enter(SCREEN_PREPARE_LIVE);
         let compile_target = build_compile_target(target);
-        let scope_tag = Count::from(self.next_scope.fetch_add(1_usize, Ordering::Relaxed));
+        let raw_scope = NEXT_SCOPE.fetch_add(1_u64, Ordering::Relaxed);
+        let scope_tag = Count::from(usize::try_from(raw_scope).unwrap_or(usize::MAX));
         let compile_ctx = CompileContext {
             programs,
             bound,
@@ -182,7 +182,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
         let mut tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>> = FxHashMap::default();
         for item in &witness_bindings {
-            let Ok(reads) = ryo_programs::bind::service::reads(bound, item.binding) else {
+            let Ok(reads) = ryo_programs::reads(bound, item.binding) else {
                 continue;
             };
             let mut merged = BTreeSet::new();

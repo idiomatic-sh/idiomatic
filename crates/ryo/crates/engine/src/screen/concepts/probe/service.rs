@@ -3,17 +3,17 @@
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactSlot, PatternSlot, Polarity, ScreenDomain, WitnessProgram,
 };
-use crate::screen::concepts::evaluate::constants::BITS_PER_WORD;
+use crate::screen::concepts::evaluate::constants::{BITS_PER_WORD, MAX_FACT_BITMASK_KEY};
 use crate::screen::concepts::evaluate::types::{
-    BitHit, DomainMemoAnswer, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer,
-    SlotVerdict, WitnessBitMask, WitnessEvalState,
+    DomainMemoAnswer, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer, SlotVerdict,
+    WitnessBitMask, WitnessEvalState,
 };
-use crate::screen::concepts::patterns::service::test_pattern;
+use crate::screen::concepts::patterns::service::{match_bytes_direct, test_pattern};
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{Facts, RowsKnown, ScreenWord, WordMatch, WordScan};
 use rustc_hash::FxHashMap;
-use ryo_symbols::{TextBytes, TextId};
+use ryo_symbols::TextId;
 use ryo_table::{
     ColumnNumber, ColumnRead as _, Count, Position, RowNumber, StoredRead as _, TableColumns as _,
 };
@@ -28,7 +28,7 @@ fn row_number(idx: Count) -> Option<RowNumber> {
 }
 
 /// Evaluates `pattern` against one worker `TextId` using the 4096-slot tagged cache.
-#[must_use = "Inspect BitHit to decide whether the cached word satisfies the pattern."]
+#[must_use = "Inspect PatternMatch to decide whether the word matched, missed, or is unknown."]
 pub(crate) fn match_word_cached<F>(
     program: &WitnessProgram,
     pattern_slot: PatternSlot,
@@ -36,17 +36,18 @@ pub(crate) fn match_word_cached<F>(
     polarity: Polarity,
     file: &F,
     eval: &mut WitnessEvalState,
-) -> BitHit
+) -> PatternMatch
 where
     F: ScreenFile,
 {
     let state = program.as_ref();
     let Some(pattern) = state.patterns.get(pattern_slot.0) else {
-        return BitHit::Present;
+        return PatternMatch::Unknown;
     };
     if matches!(pattern.outcome, CompiledOutcome::Refused) {
-        return BitHit::Present;
+        return PatternMatch::Unknown;
     }
+    let mut unknown = false;
     let verdict =
         eval.tag_cache.probe(
             state.scope_tag,
@@ -54,32 +55,22 @@ where
             word,
             || match file.test_text(word, |bytes| match test_pattern(pattern, bytes) {
                 PatternMatch::Matches => WordMatch::Matches,
-                PatternMatch::Misses | PatternMatch::Unknown => WordMatch::Misses,
+                PatternMatch::Misses => WordMatch::Misses,
+                PatternMatch::Unknown => {
+                    unknown = true;
+                    WordMatch::Matches
+                }
             }) {
                 WordMatch::Matches => SlotVerdict::Matches,
                 WordMatch::Misses => SlotVerdict::Misses,
             },
         );
-    match (verdict, polarity) {
-        (SlotVerdict::Matches, Polarity::Positive) => BitHit::Present,
-        (SlotVerdict::Misses, Polarity::Positive) => BitHit::Absent,
+    if unknown {
+        return PatternMatch::Unknown;
     }
-}
-
-/// Evaluates `pattern` directly against raw bytes, bypassing the tagged cache.
-#[must_use = "Inspect BitHit to decide whether raw bytes satisfy the pattern."]
-pub(crate) fn match_bytes_direct(
-    program: &WitnessProgram,
-    pattern_slot: PatternSlot,
-    bytes: TextBytes<'_>,
-    polarity: Polarity,
-) -> BitHit {
-    let Some(pattern) = program.as_ref().patterns.get(pattern_slot.0) else {
-        return BitHit::Present;
-    };
-    match (test_pattern(pattern, bytes), polarity) {
-        (PatternMatch::Unknown, _) | (PatternMatch::Matches, Polarity::Positive) => BitHit::Present,
-        (PatternMatch::Misses, Polarity::Positive) => BitHit::Absent,
+    match (verdict, polarity) {
+        (SlotVerdict::Matches, Polarity::Positive) => PatternMatch::Matches,
+        (SlotVerdict::Misses, Polarity::Positive) => PatternMatch::Misses,
     }
 }
 
@@ -123,6 +114,23 @@ where
     status
 }
 
+/// Resolves `(relation, key_column)` for a complete fact slot, returning `None` if unreadable/partial.
+fn fact_relation_key<F>(
+    program: &WitnessProgram,
+    slot: FactSlot,
+    file: &F,
+) -> Option<(ryo_relations::Relation, ColumnNumber)>
+where
+    F: ScreenFile,
+{
+    let fact = program.as_ref().facts.get(slot.0)?;
+    let key_col = fact.key_column?;
+    if file.read_in_part().contains(&fact.relation) {
+        return None;
+    }
+    Some((fact.relation, key_col))
+}
+
 /// Builds or reuses the per-file lazy value-to-position index for `(slot, column)` in place.
 fn fact_filtered_nodes<F>(
     program: &WitnessProgram,
@@ -134,15 +142,9 @@ fn fact_filtered_nodes<F>(
 where
     F: ScreenFile,
 {
-    let Some(fact) = program.as_ref().facts.get(slot.0) else {
+    let Some((relation, key_col)) = fact_relation_key(program, slot, file) else {
         return DomainMemoAnswer::Unconstrained;
     };
-    let Some(key_col) = fact.key_column else {
-        return DomainMemoAnswer::Unconstrained;
-    };
-    if file.read_in_part().contains(&fact.relation) {
-        return DomainMemoAnswer::Unconstrained;
-    }
     let cache_key = FactColumnKey {
         slot,
         column: filter.column,
@@ -150,18 +152,21 @@ where
     let index = match eval.fact_index.columns.entry(cache_key) {
         Entry::Occupied(occupied) => occupied.into_mut(),
         Entry::Vacant(vacant) => {
-            let Facts::Rows(reader) = file.facts(fact.relation) else {
+            let Facts::Rows(reader) = file.facts(relation) else {
                 return DomainMemoAnswer::Unconstrained;
             };
             let key_cursor = reader.column(key_col);
             let val_cursor = reader.column(filter.column);
             let mut built: FxHashMap<IndexedWord, Vec<Position>> = FxHashMap::default();
             for row_idx in 0_usize..usize::from(reader.rows()) {
-                if let Some(row) = row_number(Count::from(row_idx))
-                    && let Ok(pos_u32) = u32::try_from(u64::from(key_cursor.at(row)))
-                {
+                if let Some(row) = row_number(Count::from(row_idx)) {
+                    let raw_key = u64::from(key_cursor.at(row));
+                    let stored = match u32::try_from(raw_key) {
+                        Ok(pos_u32) if pos_u32 < MAX_FACT_BITMASK_KEY => Position::from(pos_u32),
+                        Ok(_) | Err(_) => Position::from(MAX_FACT_BITMASK_KEY),
+                    };
                     let key = IndexedWord(u64::from(val_cursor.at(row)));
-                    built.entry(key).or_default().push(Position::from(pos_u32));
+                    built.entry(key).or_default().push(stored);
                 }
             }
             vacant.insert(built)
@@ -171,11 +176,74 @@ where
     for &lit in &filter.literals {
         if let Some(positions) = index.get(&IndexedWord(u64::from(u32::from(lit)))) {
             for &pos in positions {
+                if u32::from(pos) >= MAX_FACT_BITMASK_KEY {
+                    return DomainMemoAnswer::Unconstrained;
+                }
                 mask.insert_position(pos);
             }
         }
     }
-    DomainMemoAnswer::Nodes(mask)
+    DomainMemoAnswer::exact(mask)
+}
+
+/// Evaluates `ScreenDomain::FactMatching` over a lent reader with huge-key and unknown-pattern guards.
+fn fact_matching_nodes<F>(
+    program: &WitnessProgram,
+    slot: FactSlot,
+    column: ColumnNumber,
+    pattern: PatternSlot,
+    polarity: Polarity,
+    file: &F,
+    eval: &mut WitnessEvalState,
+) -> DomainMemoAnswer
+where
+    F: ScreenFile,
+{
+    let Some((relation, key_col)) = fact_relation_key(program, slot, file) else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    if program
+        .as_ref()
+        .patterns
+        .get(pattern.0)
+        .is_none_or(|pat| matches!(pat.outcome, CompiledOutcome::Refused))
+    {
+        return DomainMemoAnswer::Unconstrained;
+    }
+    let Facts::Rows(reader) = file.facts(relation) else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    let (key_cur, val_cur) = (reader.column(key_col), reader.column(column));
+    let mut mask = WitnessBitMask::default();
+    for row_idx in 0_usize..usize::from(reader.rows()) {
+        let Some(row) = row_number(Count::from(row_idx)) else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        let Ok(word_u32) = u32::try_from(u64::from(val_cur.at(row))) else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        match match_word_cached(
+            program,
+            pattern,
+            TextId::from(word_u32),
+            polarity,
+            file,
+            eval,
+        ) {
+            PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
+            PatternMatch::Misses => {}
+            PatternMatch::Matches => {
+                let Ok(pos_u32) = u32::try_from(u64::from(key_cur.at(row))) else {
+                    return DomainMemoAnswer::Unconstrained;
+                };
+                if pos_u32 >= MAX_FACT_BITMASK_KEY {
+                    return DomainMemoAnswer::Unconstrained;
+                }
+                mask.insert_position(Position::from(pos_u32));
+            }
+        }
+    }
+    DomainMemoAnswer::exact(mask)
 }
 
 /// Evaluates a `ScreenDomain::Fact` or `ScreenDomain::FactMatching` over a lent reader.
@@ -195,67 +263,34 @@ where
             filter: Some(col_filter),
         } => fact_filtered_nodes(program, *slot, col_filter, file, eval),
         ScreenDomain::Fact { slot, filter: None } => {
-            let Some(fact) = program.as_ref().facts.get(slot.0) else {
+            let Some((relation, key_col)) = fact_relation_key(program, *slot, file) else {
                 return DomainMemoAnswer::Unconstrained;
             };
-            let Some(key_col) = fact.key_column else {
-                return DomainMemoAnswer::Unconstrained;
-            };
-            if file.read_in_part().contains(&fact.relation) {
-                return DomainMemoAnswer::Unconstrained;
-            }
-            let Facts::Rows(reader) = file.facts(fact.relation) else {
+            let Facts::Rows(reader) = file.facts(relation) else {
                 return DomainMemoAnswer::Unconstrained;
             };
             let cursor = reader.column(key_col);
             let mut mask = WitnessBitMask::default();
             for row_idx in 0_usize..usize::from(reader.rows()) {
-                if let Some(row) = row_number(Count::from(row_idx))
-                    && let Ok(pos_u32) = u32::try_from(u64::from(cursor.at(row)))
-                {
-                    mask.insert_position(Position::from(pos_u32));
+                let Some(row) = row_number(Count::from(row_idx)) else {
+                    return DomainMemoAnswer::Unconstrained;
+                };
+                let Ok(pos_u32) = u32::try_from(u64::from(cursor.at(row))) else {
+                    return DomainMemoAnswer::Unconstrained;
+                };
+                if pos_u32 >= MAX_FACT_BITMASK_KEY {
+                    return DomainMemoAnswer::Unconstrained;
                 }
+                mask.insert_position(Position::from(pos_u32));
             }
-            DomainMemoAnswer::Nodes(mask)
+            DomainMemoAnswer::exact(mask)
         }
         ScreenDomain::FactMatching {
             slot,
             column,
             pattern,
             polarity,
-        } => {
-            let Some(fact) = program.as_ref().facts.get(slot.0) else {
-                return DomainMemoAnswer::Unconstrained;
-            };
-            let Some(key_col) = fact.key_column else {
-                return DomainMemoAnswer::Unconstrained;
-            };
-            if file.read_in_part().contains(&fact.relation) {
-                return DomainMemoAnswer::Unconstrained;
-            }
-            let Facts::Rows(reader) = file.facts(fact.relation) else {
-                return DomainMemoAnswer::Unconstrained;
-            };
-            let (key_cur, val_cur) = (reader.column(key_col), reader.column(*column));
-            let mut mask = WitnessBitMask::default();
-            for row_idx in 0_usize..usize::from(reader.rows()) {
-                if let Some(row) = row_number(Count::from(row_idx))
-                    && let Ok(word_u32) = u32::try_from(u64::from(val_cur.at(row)))
-                    && match_word_cached(
-                        program,
-                        *pattern,
-                        TextId::from(word_u32),
-                        *polarity,
-                        file,
-                        eval,
-                    ) == BitHit::Present
-                    && let Ok(pos_u32) = u32::try_from(u64::from(key_cur.at(row)))
-                {
-                    mask.insert_position(Position::from(pos_u32));
-                }
-            }
-            DomainMemoAnswer::Nodes(mask)
-        }
+        } => fact_matching_nodes(program, *slot, *column, *pattern, *polarity, file, eval),
         ScreenDomain::Any
         | ScreenDomain::Empty
         | ScreenDomain::HasParent
@@ -297,8 +332,8 @@ where
             ScreenWord::Text(raw) => match_bytes_direct(program, pattern, raw, polarity),
         };
         match hit {
-            BitHit::Present => WordMatch::Matches,
-            BitHit::Absent => WordMatch::Misses,
+            PatternMatch::Matches | PatternMatch::Unknown => WordMatch::Matches,
+            PatternMatch::Misses => WordMatch::Misses,
         }
     });
     match scan {
@@ -309,17 +344,23 @@ where
             Facts::Rows(reader) => {
                 let cursor = reader.column(column);
                 for row_idx in 0_usize..usize::from(reader.rows()) {
-                    if let Some(row) = row_number(Count::from(row_idx))
-                        && let Ok(word_u32) = u32::try_from(u64::from(cursor.at(row)))
-                        && match_word_cached(
+                    let Some(row) = row_number(Count::from(row_idx)) else {
+                        return NeedMemoAnswer::MayHold;
+                    };
+                    let Ok(word_u32) = u32::try_from(u64::from(cursor.at(row))) else {
+                        return NeedMemoAnswer::MayHold;
+                    };
+                    if matches!(
+                        match_word_cached(
                             program,
                             pattern,
                             TextId::from(word_u32),
                             polarity,
                             file,
                             eval,
-                        ) == BitHit::Present
-                    {
+                        ),
+                        PatternMatch::Matches | PatternMatch::Unknown
+                    ) {
                         return NeedMemoAnswer::MayHold;
                     }
                 }

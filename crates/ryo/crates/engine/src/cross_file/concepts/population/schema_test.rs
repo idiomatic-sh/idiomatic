@@ -1,7 +1,7 @@
 //! Unit tests for `read_visit_tables` binary search miss and unclaimed visit accounting.
 
 use super::schema::read_visit_tables;
-use super::types::VisitContext;
+use super::types::{PopulationCatalog, VisitContext};
 use crate::scan::concepts::crossing_origins::types::ProjectFileRead;
 use crate::scan::concepts::file_relations::schema::catalog_shape;
 use crate::scan::errors::FileRefusal;
@@ -11,10 +11,13 @@ use ryo_language::{
     Bytes, FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath,
 };
-use ryo_relations::{CatalogService, FileId, Relation};
+use ryo_relations::{
+    Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, FileId,
+    HostKind, NameRef, NodeExtent, Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
+};
 use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::FrozenDictionary;
-use ryo_table::{Count, StoredRead as _, WorkerShare};
+use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn, StoredRead as _, WorkerShare};
 use std::path::Path;
 
 struct NoopObserver(ProjectSearchScope);
@@ -65,7 +68,9 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
+    let catalog = PopulationCatalog::from_catalog(&CatalogService);
     let err = read_visit_tables(
+        &catalog,
         &visit,
         FileId::from(0_u32),
         SourcePath::from("missing.txt"),
@@ -102,7 +107,9 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
+    let catalog = PopulationCatalog::from_catalog(&CatalogService);
     let rows = read_visit_tables(
+        &catalog,
         &visit,
         FileId::from(1_u32),
         SourcePath::from("b.txt"),
@@ -124,5 +131,111 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
     assert_eq!(
         usize::from(ryo_operators::run::service::read(&mut buffers, &tbl).rows()),
         0_usize
+    );
+}
+
+struct SingleColCatalog;
+
+impl Catalog for SingleColCatalog {
+    fn all(&self) -> &'static [Relation] {
+        &[Relation::SourceDependency]
+    }
+    fn name(&self, rel: Relation) -> NameRef<'static> {
+        CatalogService.name(rel)
+    }
+    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup {
+        CatalogService.relation_named(text)
+    }
+    fn relation_of(&self, col: Column) -> Relation {
+        CatalogService.relation_of(col)
+    }
+    fn number_of(&self, rel: Relation) -> Count {
+        CatalogService.number_of(rel)
+    }
+    fn columns(&self, rel: Relation) -> &'static [Column] {
+        CatalogService.columns(rel)
+    }
+    fn column_name(&self, col: Column) -> NameRef<'static> {
+        CatalogService.column_name(col)
+    }
+    fn column_named(&self, rel: Relation, text: NameRef<'_>) -> ColumnLookup {
+        CatalogService.column_named(rel, text)
+    }
+    fn kind(&self, col: Column) -> CellKind {
+        CatalogService.kind(col)
+    }
+    fn kinds(&self, _rel: Relation) -> &'static [CellKind] {
+        &[CellKind::File]
+    }
+    fn fact_form(&self, rel: Relation) -> FactForm {
+        CatalogService.fact_form(rel)
+    }
+    fn scope_of(&self, rel: Relation) -> RowScope {
+        CatalogService.scope_of(rel)
+    }
+    fn key_columns(&self, rel: Relation) -> &'static [Column] {
+        CatalogService.key_columns(rel)
+    }
+    fn is_key(&self, col: Column) -> ColumnKeyness {
+        CatalogService.is_key(col)
+    }
+    fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent {
+        CatalogService.effective_extent(extent, expansions)
+    }
+    fn covers_own_tree_for(&self, rel: Relation, expansions: Expansions) -> TreeCoverage {
+        CatalogService.covers_own_tree_for(rel, expansions)
+    }
+    fn tree_reading(&self, rel: Relation) -> TreeReading {
+        CatalogService.tree_reading(rel)
+    }
+    fn host_cell_kind(&self, kind: HostKind) -> CellKind {
+        CatalogService.host_cell_kind(kind)
+    }
+}
+
+#[test]
+fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
+    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let custom_shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("file".to_owned()),
+        kind: CellKind::File,
+    }]);
+    let prep = ryo_operators::run::service::prepare(&mut buffers, &custom_shape);
+    let custom_catalog = PopulationCatalog::from_catalog(&SingleColCatalog);
+    let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
+    let obs = NoopObserver(ProjectSearchScope::Undeclared);
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut fills = [ryo_operators::run::service::write_filled(
+        &mut buffers,
+        &prep,
+    )];
+    let mut res = ProjectFileRead::default();
+    let rows = read_visit_tables(
+        &custom_catalog,
+        &visit,
+        FileId::from(0_u32),
+        SourcePath::from("a.txt"),
+        &obs,
+        &Bytes::default(),
+        FileLanguage::Unclaimed,
+        &[Relation::SourceDependency],
+        &[Count::from(0_usize)],
+        &mut words,
+        &mut fills,
+        &mut res,
+    )
+    .expect("injected catalog succeeds");
+    assert_eq!(rows, Count::from(0_usize));
+    // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
+    // validating against the 1-column shape succeeds only when the injected catalog was used.
+    let [filler] = fills;
+    let validated = ryo_operators::run::service::filled(&mut buffers, filler)
+        .expect("matches 1-column injected catalog shape");
+    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
+    assert_eq!(
+        ryo_operators::run::service::read(&mut buffers, &tbl).width(),
+        Count::from(1_usize)
     );
 }

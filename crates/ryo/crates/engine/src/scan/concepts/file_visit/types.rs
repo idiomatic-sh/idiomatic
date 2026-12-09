@@ -9,7 +9,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{FileLanguage, HostSource, ScanBinding, ScanLanguage, SelectionNumber};
 use crate::screen::types::{ScreenScratch, Screens};
 use core::fmt;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, HostedNumber, TextCarriage};
 use ryo_plan::BindingNumber;
@@ -93,6 +93,8 @@ pub(crate) struct PreparedGroup {
     pub place_to_binding: FxHashMap<BindingPlace, BindingNumber>,
     /// Pre-rendered binding refusals for refused places in this group.
     pub refusals: FxHashMap<BindingPlace, BindingRefusal>,
+    /// Canonical bindings in this group whose effective cut is `RuleCut::Split`.
+    pub cut_places: FxHashSet<BindingPlace>,
     /// Deduplicated crossing output registry for unrestricted crossings in this group.
     pub crossings: CrossingRegistry,
     /// Number of requirement bindings prepared in this group.
@@ -115,6 +117,8 @@ pub(crate) struct FrozenScanState<'p, H> {
     pub catalog: CatalogSnapshot,
     /// Prepared immutable groups keyed by `(load, target)`.
     pub groups: BTreeMap<GroupKey, PreparedGroup>,
+    /// Canonical bindings known to have a cross-file `RuleCut::Split` in any prepared group.
+    pub cut_bindings: FxHashSet<BindingPlace>,
     /// Total preparation counters charged once across workers.
     pub open_counters: OpenCounters,
 }
@@ -150,6 +154,8 @@ pub(crate) struct InitialRefusal {
     pub rule_index: Count,
     /// Canonical binding place.
     pub binding: BindingPlace,
+    /// Whether this binding is known to be a cross-file cut rule.
+    pub is_cut: Presence,
     /// Recorded refusal.
     pub refusal: FileRefusal,
 }

@@ -1,19 +1,21 @@
 //! Per-rule operator evaluation and restricted-frame execution helpers.
 
+use super::schema::{NodeEvalContext, build_incomplete_reads};
 use crate::scan::concepts::completeness::service::restrict_uncertain;
 use crate::scan::concepts::completeness::types::IncompleteRead;
-use crate::scan::concepts::file_inputs::types::{FileInputs, FileResources, LentProvider};
-use crate::scan::concepts::file_relations::types::ExtentBounds;
-use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::file_inputs::types::{
+    FileInputs, FileResources, LentProvider, RunWordsView,
+};
+use crate::scan::concepts::file_visit::types::GroupWorkerState;
+use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileBytes;
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
-use rustc_hash::FxHashMap;
-use ryo_language::{FactSource, NumberedFile, SourcePath, Symbols, WalkEngine};
+use ryo_language::{FactSource, NumberedFile, Symbols};
 use ryo_operators::{FieldWords, FileBuffers, OperatorFault, PlanNodeId, PreparedProgram, Run};
-use ryo_relations::{Catalog, FileId, LanguageName, RelationName};
-use ryo_table::Tables;
-use ryo_tree::FileTree;
+use ryo_relations::Catalog;
+use ryo_symbols::Dictionary;
+use ryo_table::{Count, Tables};
+use ryo_tree::Presence;
 use std::cell::RefCell;
 
 /// Borrowed scan collaborators handed downward into evaluation without coupling to `ScanService`.
@@ -47,41 +49,6 @@ where
     pub symbols: &'a mut Symbols,
 }
 
-/// Borrowed per-rule evaluation context for [`run_node_with_optional_restriction`].
-pub(crate) struct NodeEvalContext<'a, S>
-where
-    S: Tables,
-{
-    /// Visited file identifier.
-    pub file: FileId,
-    /// Repository-relative path.
-    pub path: SourcePath<'a>,
-    /// Raw file source bytes.
-    pub source_bytes: FileBytes<'a>,
-    /// Lent or empty syntax tree.
-    pub tree: &'a FileTree,
-    /// File extent bounds.
-    pub bounds: ExtentBounds,
-    /// Producing language name.
-    pub language_name: &'a LanguageName,
-    /// Active walk engine for expansion lookups.
-    pub walk: Option<&'a dyn WalkEngine>,
-    /// Prepared immutable group.
-    pub group: &'a PreparedGroup,
-    /// Lightweight store handle.
-    pub reader_store: &'a S,
-    /// Host tables by number.
-    pub hosted: &'a FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>,
-    /// Language-declared named tables.
-    pub named_tables: &'a FxHashMap<RelationName, S::Table>,
-    /// Language-declared named table refusals.
-    pub named_errors: &'a FxHashMap<RelationName, FileRefusal>,
-    /// Selected project layout tables.
-    pub project_tables: &'a FxHashMap<RelationName, S::Table>,
-    /// Run-wide paths.
-    pub paths: &'a [SourcePath<'a>],
-}
-
 /// Target runner, catalog, plan, and node bundled for [`run_node_with_optional_restriction`].
 pub(crate) struct NodeRunTarget<'a, Runner, Cat> {
     /// Operator graph runner.
@@ -107,24 +74,35 @@ fn build_eval_inputs<'a, 'f, S, F, Cat>(
     catalog: &'a Cat,
     ctx: &'a NodeEvalContext<'a, S>,
     cache: &'a crate::scan::concepts::file_inputs::types::FileFactCache<S>,
-    view_dict: &'a ryo_symbols::Dictionary,
+    view_dict: &'a Dictionary,
     provider: Option<LentProvider<'a, 'f, F>>,
+    refusal_out: &'a RefCell<Option<FileRefusal>>,
 ) -> FileInputs<'a, 'f, S, F, Cat>
 where
     S: Tables,
     F: FactSource + ?Sized,
     Cat: Catalog,
 {
+    let parse = if ctx.syntax_rejected == Presence::Present {
+        ParseRecovery::Recovered
+    } else {
+        ParseRecovery::Whole
+    };
+    let cov = if ctx.syntax_rejected == Presence::Present {
+        ProjectionCoverage::Partial
+    } else {
+        ProjectionCoverage::Complete
+    };
     FileInputs {
         file: ctx.file,
         path: ctx.path,
         source: ctx.source_bytes,
         tree: ctx.tree,
-        parse: ParseRecovery::Whole,
+        parse,
         completeness: Completeness {
-            kinds: ProjectionCoverage::Complete,
-            fields: ProjectionCoverage::Complete,
-            words: ProjectionCoverage::Complete,
+            kinds: cov,
+            fields: cov,
+            words: cov,
         },
         position_words: None,
         kind_words: ctx.group.kind_words.as_slice(),
@@ -140,32 +118,44 @@ where
         named_errors: ctx.named_errors,
         project_tables: ctx.project_tables,
         partial_snapshot: &[],
-        run_words_view: view_dict,
+        run_words_view: RunWordsView::Borrowed(view_dict),
         lazy_buffers: None,
-        lazy_run_words: None,
+        refusal_out: Some(refusal_out),
         walk: ctx.walk,
     }
 }
 
 /// Evaluates `target.node` directly when `incomplete` is empty, or inside `with_restricted_frame` +
-/// `restrict_uncertain` otherwise.
+/// `restrict_uncertain` otherwise, executing `after` while the active frame's result is still live.
+///
+/// If a lazy fill records a new partial read during an initially unrestricted run, re-evaluates
+/// inside `with_restricted_frame` + `restrict_uncertain` so uncertain rows are still withheld.
 ///
 /// # Errors
 ///
-/// Propagates any [`OperatorFault`] raised during evaluation.
-pub(crate) fn run_node_with_optional_restriction<Runner, Cat, F, S>(
+/// Preserves typed [`FileRefusal`] from fill/provider failures, or wraps other [`OperatorFault`]s.
+pub(crate) fn run_node_with_optional_restriction<Runner, Cat, F, S, T>(
     target: NodeRunTarget<'_, Runner, Cat>,
-    incomplete: &[IncompleteRead],
+    partials: &mut Vec<PartialRead>,
     ctx: &NodeEvalContext<'_, S>,
     worker_group: &mut GroupWorkerState<S>,
     lent: &mut Option<LentFile<'_, F>>,
-) -> Result<(), OperatorFault>
+    after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+) -> Result<T, FileRefusal>
 where
     S: Tables,
     Runner: Run<S>,
     Cat: Catalog,
     F: FactSource + ?Sized,
 {
+    let incomplete = build_incomplete_reads(
+        target.plan,
+        target.node,
+        target.catalog,
+        ctx.file,
+        ctx.syntax_rejected,
+        partials,
+    );
     let absent_id = match ctx.group.absent {
         crate::scan::concepts::answers::types::AbsentWord::Known(id) => id,
         crate::scan::concepts::answers::types::AbsentWord::Missing => {
@@ -173,7 +163,9 @@ where
         }
     };
     let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
+    let refusal_cell = RefCell::new(None);
     let view_dict = ryo_symbols::intern::service::seeded(&ctx.group.dictionary);
+    let partials_before = Count::from(worker_group.fact_cache.partials_snapshot().len());
 
     let result = if let Some(lent_file) = lent {
         let facts_cell = RefCell::new(&mut *lent_file.file.facts);
@@ -192,6 +184,7 @@ where
             &worker_group.fact_cache,
             &view_dict,
             Some(provider),
+            &refusal_cell,
         );
         let mut resources = FileResources {
             symbols: &mut worker_group.dictionary,
@@ -201,14 +194,17 @@ where
             facts: Some(&facts_cell),
             file_words: Some(&file_words_cell),
         };
-        eval_in_frame(
-            target.runner,
-            target.plan,
-            target.node,
-            incomplete,
+        eval_and_consume(
+            target,
+            &incomplete,
+            partials,
+            partials_before,
+            ctx,
+            &worker_group.fact_cache,
             &mut worker_group.buffers,
             &mut inputs,
             &mut resources,
+            after,
         )
     } else {
         let mut inputs = build_eval_inputs::<S, F, Cat>(
@@ -217,6 +213,7 @@ where
             &worker_group.fact_cache,
             &view_dict,
             None,
+            &refusal_cell,
         );
         let mut resources = FileResources::<F> {
             symbols: &mut worker_group.dictionary,
@@ -226,42 +223,122 @@ where
             facts: None,
             file_words: None,
         };
-        eval_in_frame(
+        eval_and_consume(
+            target,
+            &incomplete,
+            partials,
+            partials_before,
+            ctx,
+            &worker_group.fact_cache,
+            &mut worker_group.buffers,
+            &mut inputs,
+            &mut resources,
+            after,
+        )
+    };
+    worker_group.file_word_cache = word_cache_cell.into_inner();
+    result.map_err(|fault| match refusal_cell.into_inner() {
+        Some(typed) if matches!(fault, OperatorFault::Fill(_)) => typed,
+        _ => FileRefusal::Operator(fault),
+    })
+}
+
+/// Evaluates `target.node` directly or inside `with_restricted_frame` + `restrict_uncertain`,
+/// invoking `after` while the resulting table is live in `buffers`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Frame helper coordinates runner, plan, partials, cache, buffers, inputs, resources, and consumer closure."
+)]
+fn eval_and_consume<S, R, Cat, F, T>(
+    target: NodeRunTarget<'_, R, Cat>,
+    incomplete: &[IncompleteRead],
+    partials: &mut Vec<PartialRead>,
+    partials_before: Count,
+    ctx: &NodeEvalContext<'_, S>,
+    cache: &crate::scan::concepts::file_inputs::types::FileFactCache<S>,
+    buffers: &mut FileBuffers<S>,
+    inputs: &mut impl ryo_operators::PlanInputs<S>,
+    resources: &mut FileResources<'_, '_, F>,
+    after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+) -> Result<T, OperatorFault>
+where
+    S: Tables,
+    R: Run<S>,
+    Cat: Catalog,
+    F: FactSource + ?Sized,
+{
+    if incomplete.is_empty() {
+        target
+            .runner
+            .run(target.plan, target.node, buffers, inputs, resources)?;
+        let snapshot = cache.partials_snapshot();
+        let before_len = usize::from(partials_before);
+        if snapshot.len() > before_len {
+            for item in snapshot.into_iter().skip(before_len) {
+                if !partials.contains(&item) {
+                    partials.push(item);
+                }
+            }
+            let late_incomplete = build_incomplete_reads(
+                target.plan,
+                target.node,
+                target.catalog,
+                ctx.file,
+                ctx.syntax_rejected,
+                partials,
+            );
+            if !late_incomplete.is_empty() {
+                return run_restricted(
+                    target,
+                    &late_incomplete,
+                    partials,
+                    buffers,
+                    inputs,
+                    resources,
+                    after,
+                );
+            }
+        }
+        return Ok(after(buffers, resources.symbols, partials));
+    }
+    run_restricted(
+        target, incomplete, partials, buffers, inputs, resources, after,
+    )
+}
+
+/// Runs `restrict_uncertain`, `runner.run`, and `after` inside `with_restricted_frame`.
+fn run_restricted<S, R, Cat, F, T>(
+    target: NodeRunTarget<'_, R, Cat>,
+    incomplete: &[IncompleteRead],
+    partials: &[PartialRead],
+    buffers: &mut FileBuffers<S>,
+    inputs: &mut impl ryo_operators::PlanInputs<S>,
+    resources: &mut FileResources<'_, '_, F>,
+    after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+) -> Result<T, OperatorFault>
+where
+    S: Tables,
+    R: Run<S>,
+    Cat: Catalog,
+    F: FactSource + ?Sized,
+{
+    ryo_operators::run::service::with_restricted_frame(buffers, |bufs| {
+        let res = restrict_uncertain(
             target.runner,
             target.plan,
             target.node,
             incomplete,
-            &mut worker_group.buffers,
-            &mut inputs,
-            &mut resources,
+            bufs,
+            inputs,
+            resources,
         )
-    };
-    worker_group.file_word_cache = word_cache_cell.into_inner();
-    result
-}
-
-/// Evaluates `node` directly or inside `with_restricted_frame` when `incomplete` is non-empty.
-fn eval_in_frame<S, R>(
-    runner: &R,
-    plan: &PreparedProgram,
-    node: PlanNodeId,
-    incomplete: &[IncompleteRead],
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut impl ryo_operators::PlanInputs<S>,
-    resources: &mut impl ryo_operators::Resources,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Run<S>,
-{
-    if incomplete.is_empty() {
-        runner.run(plan, node, buffers, inputs, resources)
-    } else {
-        ryo_operators::run::service::with_restricted_frame(buffers, |bufs| {
-            restrict_uncertain(runner, plan, node, incomplete, bufs, inputs, resources)?;
-            let res = runner.run(plan, node, bufs, inputs, resources);
-            ryo_operators::run::service::request_ended(bufs);
-            res
+        .and_then(|()| {
+            target
+                .runner
+                .run(target.plan, target.node, bufs, inputs, resources)
         })
-    }
+        .map(|()| after(bufs, resources.symbols, partials));
+        ryo_operators::run::service::request_ended(bufs);
+        res
+    })
 }

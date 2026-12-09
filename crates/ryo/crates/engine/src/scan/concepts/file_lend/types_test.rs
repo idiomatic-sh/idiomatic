@@ -2,7 +2,7 @@
 
 use super::types::{WorkerFile, WorkerFileParts};
 use crate::scan::concepts::crossing_origins::types::SinkEvent;
-use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, OpenCounters};
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, ScanFile,
@@ -66,6 +66,7 @@ fn worker_file_parts_round_trip_and_debug() {
     };
     let worker_file = WorkerFile::from_parts(WorkerFileParts {
         file,
+        demand: FileDemand::default(),
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,

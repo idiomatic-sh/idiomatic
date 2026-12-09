@@ -1,7 +1,7 @@
 //! Primary per-file scanning service (`ScanService`), its `ScanEnv`, and `WorkerFile::visit_with`.
 
 use super::concepts::crossing_origins::interface::ProjectTables;
-use super::concepts::crossing_origins::types::SinkEvent;
+use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
 use super::concepts::evaluation::service::evaluate_file_body;
 use super::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker as _};
 use super::concepts::file_lend::service::{forward_sink, leave_scan_window, visit_with_reader};
@@ -279,6 +279,16 @@ where
                 inc_rule(&mut counters.refused);
                 self.instruments
                     .outcome(EXECUTE_RULE_EVALUATE, OUTCOME_REFUSED);
+                if item.is_cut == Presence::Present
+                    && let Some(enabled) = file.rules.rules.get(usize::from(item.rule_index))
+                {
+                    cross_file.frontier(
+                        file.file,
+                        item.binding,
+                        enabled.request,
+                        CutFrontier::Refused(&item.refusal),
+                    );
+                }
                 findings.rules.push(RuleOutcome {
                     binding: item.binding,
                     answer: RuleAnswer::Refused(item.refusal.clone()),
@@ -312,6 +322,7 @@ where
                     Some(worker) => {
                         let wf = WorkerFile::from_parts(WorkerFileParts {
                             file,
+                            demand,
                             scratch: &mut pass_scratch,
                             findings,
                             sink: &mut sink_fn,

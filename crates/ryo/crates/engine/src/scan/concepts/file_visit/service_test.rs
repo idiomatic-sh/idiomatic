@@ -2,8 +2,8 @@
 
 use super::schema::resolve_file_demand;
 use super::service::{open_worker_core, prepare_frozen_scan};
-use super::types::ScanScratch;
-use crate::scan::concepts::answers::types::RowKeeping;
+use super::types::{GroupKey, ScanScratch};
+use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
@@ -20,8 +20,8 @@ use ryo_plan::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_store::{ColumnPoolService, Stores};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
-use ryo_table::{Count, Shape, TableFill, WorkerShare};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
+use ryo_table::{CellWord, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
 
@@ -60,7 +60,7 @@ impl Bind for RefusingBind {
                 result: Err(RuleRefusal::Operator(OperatorFault::MissingInput)),
             })
             .collect();
-        ryo_programs::bind::service::bound_programs(
+        ryo_programs::bound_programs(
             PreparedProgram::default(),
             ryo_plan::lower::service::step_nodes(BTreeMap::new()),
             Vec::new(),
@@ -110,7 +110,7 @@ impl Screen for EmptyScreen {
 fn prepare_open_and_common_vs_individual_demand_memoization() {
     let mut seed_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = seed_dict.reserve(TextBytes::from(&b""[..]));
-    let programs = ryo_programs::load::service::programs(
+    let programs = ryo_programs::programs(
         ryo_symbols::intern::service::freeze(seed_dict),
         absent,
         Vec::new(),
@@ -191,5 +191,131 @@ fn prepare_open_and_common_vs_individual_demand_memoization() {
         scratch.open_counters().requirement_bindings,
         Count::from(0_usize)
     );
+    scratch.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Regression test constructs two separately seeded loads in one worker to prove AnswerWords isolation at identical TextIds."
+)]
+#[test]
+fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
+    let mut dict_a = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent_a = dict_a.reserve(TextBytes::from(&b""[..]));
+    let word_a = dict_a.intern(TextBytes::from(&b"alpha"[..]));
+    let prog_a = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict_a),
+        absent_a,
+        Vec::new(),
+        Vec::new(),
+    );
+
+    let mut dict_b = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent_b = dict_b.reserve(TextBytes::from(&b""[..]));
+    let word_b = dict_b.intern(TextBytes::from(&b"beta"[..]));
+    let prog_b = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict_b),
+        absent_b,
+        Vec::new(),
+        Vec::new(),
+    );
+    assert_eq!(word_a, word_b, "both loads must share the same TextId");
+
+    let req_a = ScreenRequirements::default();
+    let req_b = ScreenRequirements::default();
+    let loads = [
+        ScanLoad {
+            programs: &prog_a,
+            requirements: &req_a,
+        },
+        ScanLoad {
+            programs: &prog_b,
+            requirements: &req_b,
+        },
+    ];
+    let bindings = [
+        ScanBinding {
+            load: Count::from(0_usize),
+            rule: RuleOrdinal::from(0_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+        ScanBinding {
+            load: Count::from(1_usize),
+            rule: RuleOrdinal::from(0_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+    ];
+    let places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+    ];
+    let targets = [ScanTarget {
+        language: FileLanguage::Unclaimed,
+        bindings: &places,
+    }];
+    let hosts: [NoopHost; 0] = [];
+    let inputs = ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &[],
+        hosted: &hosts,
+    };
+
+    let frozen = prepare_frozen_scan(inputs, &RefusingBind, &EmptyScreen, &CatalogService, &Off);
+    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let locate = LocateService::new(Off);
+    let core = open_worker_core(
+        &frozen,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+        &stores,
+        &locate,
+        &TermsService,
+        &Off,
+    );
+
+    let key_a = GroupKey {
+        load: Count::from(0_usize),
+        language: FileLanguage::Unclaimed,
+    };
+    let key_b = GroupKey {
+        load: Count::from(1_usize),
+        language: FileLanguage::Unclaimed,
+    };
+    let group_a = core.groups.get(&key_a).expect("group A");
+    let group_b = core.groups.get(&key_b).expect("group B");
+
+    let bytes_a = group_a.dictionary.text(word_a);
+    let bytes_b = group_b.dictionary.text(word_b);
+    group_a
+        .answer_words
+        .with_write(|inner| inner.insert_symbol_bytes(word_a, bytes_a))
+        .expect("utf8 a");
+    group_b
+        .answer_words
+        .with_write(|inner| inner.insert_symbol_bytes(word_b, bytes_b))
+        .expect("utf8 b");
+
+    let cell = CellWord::from(u64::from(u32::from(word_a)));
+    assert_eq!(
+        group_a.answer_words.read().text(cell),
+        AnswerWord::Known(AnswerText::from("alpha".to_owned()))
+    );
+    assert_eq!(
+        group_b.answer_words.read().text(cell),
+        AnswerWord::Known(AnswerText::from("beta".to_owned()))
+    );
+
+    let counters = core.open_counters;
+    let scratch: ScanScratch<'_, _, _, _, ()> =
+        ScanScratch::from_parts(Some(core), counters, Vec::new());
     scratch.close();
 }

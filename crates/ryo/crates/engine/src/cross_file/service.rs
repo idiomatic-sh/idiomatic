@@ -12,7 +12,7 @@ use super::concepts::last_reader::service::release_all;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::service::build_project_population;
 use super::concepts::population::types::{
-    ClosedPopulationKey, ClosedPopulations, ProjectPopulation,
+    ClosedPopulations, ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::ensure_closed_population;
 use super::concepts::spread::interface::CrossFileSpread;
@@ -87,10 +87,10 @@ where
     instruments: E::Instruments,
 }
 
-/// Collected closed project population keys, dependencies, and unread files across requests.
+/// Collected closed project population slots, dependencies, and unread files across requests.
 struct CollectedRequests {
-    /// Closed population cache key per request index (`None` when the request reads no project relations).
-    pop_keys: Vec<Option<ClosedPopulationKey>>,
+    /// Closed population resolution per request index.
+    pop_slots: Vec<ProjectPopulationSlot>,
     /// Per-request consulted and observed dependency metadata.
     dependencies: Vec<RequestDependencies>,
     /// Per-request unread files encountered during closed population collection.
@@ -143,7 +143,7 @@ where
             <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
         >,
     ) -> CollectedRequests {
-        let mut pop_keys = Vec::with_capacity(run.requests.len());
+        let mut pop_slots = Vec::with_capacity(run.requests.len());
         let mut dependencies = Vec::new();
         let mut unread = Vec::new();
 
@@ -158,10 +158,10 @@ where
                 }
             }
             if wanted.is_empty() {
-                pop_keys.push(None);
+                pop_slots.push(ProjectPopulationSlot::None);
                 continue;
             }
-            let key = ensure_closed_population(
+            match ensure_closed_population(
                 &self.language,
                 coord_store,
                 &self.catalog,
@@ -172,24 +172,30 @@ where
                 &wanted,
                 retained,
                 &self.instruments,
-            );
-            if let Some(Ok(pop)) = retained.find(&key) {
-                dependencies.push(RequestDependencies {
-                    request: req.request,
-                    consulted: pop.consulted.clone(),
-                    observed: pop.observed.clone(),
-                });
-                if !pop.refused.is_empty() {
-                    unread.push(RequestUnread {
-                        request: req.request,
-                        files: pop.refused.clone().into_boxed_slice(),
-                    });
+            ) {
+                Ok(key) => {
+                    if let Some(pop) = retained.find(&key) {
+                        dependencies.push(RequestDependencies {
+                            request: req.request,
+                            consulted: pop.consulted.clone(),
+                            observed: pop.observed.clone(),
+                        });
+                        if !pop.refused.is_empty() {
+                            unread.push(RequestUnread {
+                                request: req.request,
+                                files: pop.refused.clone().into_boxed_slice(),
+                            });
+                        }
+                    }
+                    pop_slots.push(ProjectPopulationSlot::Cached(key));
+                }
+                Err(refusal) => {
+                    pop_slots.push(ProjectPopulationSlot::Refused(refusal));
                 }
             }
-            pop_keys.push(Some(key));
         }
         CollectedRequests {
-            pop_keys,
+            pop_slots,
             dependencies,
             unread,
         }
@@ -234,13 +240,19 @@ where
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError> {
         let phase_start = self.instruments.enter(CROSS_FILE_CROSS_FILE);
         let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));
-        let mut joined = join_handovers(handed, &mut coord_store, &self.instruments);
+        let joined = match join_handovers(handed, &mut coord_store, &self.instruments) {
+            Ok(joined) => joined,
+            Err(_err) => {
+                self.instruments.leave(phase_start, &[]);
+                return Err(CrossFileError::WorkersFailed);
+            }
+        };
 
         let collected = self.collect_request_populations(&run, &mut coord_store, &joined, retained);
-        let mut work_plan = plan_work_groups(
+        let work_plan = plan_work_groups(
             &self.catalog,
             &run,
-            &collected.pop_keys,
+            &collected.pop_slots,
             &joined,
             &self.instruments,
         );
@@ -255,6 +267,7 @@ where
                 joined: &joined,
                 shared_words: &shared_words,
                 retained,
+                tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
                 catalog: &self.catalog,
                 runner: &self.run,
@@ -271,7 +284,7 @@ where
             self.spread.spread(jobs)
         };
 
-        release_all(&mut work_plan.tracker, &mut joined, &self.instruments);
+        release_all(&work_plan.tracker, &joined, &self.instruments);
 
         let rules = spread_result?.into_ordered();
         let total_rows: u64 = rules

@@ -20,3 +20,6 @@ pub(crate) const LITERAL_LIST_END: u32 = u32::MAX;
 
 /// Number of node positions packed into one bitset word.
 pub(crate) const BITS_PER_WORD: usize = 64_usize;
+
+/// Safe upper bound for dense fact-key bitmask positions before falling back to `Unconstrained`.
+pub(crate) const MAX_FACT_BITMASK_KEY: u32 = 65_536_u32;

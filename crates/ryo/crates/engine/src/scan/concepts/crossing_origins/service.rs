@@ -56,7 +56,7 @@ pub(crate) struct CrossingRegistry {
 impl CrossingRegistry {
     /// Registers every eligible crossing of `binding` from `bound`.
     pub(crate) fn register_binding(&mut self, bound: &BoundPrograms, binding: BindingNumber) {
-        let RuleCut::Split(cut) = ryo_programs::bind::service::cut(bound, binding) else {
+        let RuleCut::Split(cut) = ryo_programs::bound_cut(bound, binding) else {
             return;
         };
         for (idx, crossing) in cut.crossing.iter().enumerate() {
@@ -80,7 +80,7 @@ impl CrossingRegistry {
         if crossing.bound != CrossingBound::All || !crossing.keys.is_empty() {
             return None;
         }
-        let node = ryo_programs::bind::service::node(bound, binding, crossing.step);
+        let node = ryo_programs::node(bound, binding, crossing.step);
         let key = CrossingKeySignature {
             node,
             retained: crossing.columns.0.clone(),
@@ -134,7 +134,8 @@ impl<S> CarryBatch<S>
 where
     S: Tables,
 {
-    /// Records one crossing's table, reusing a registered [`CrossingOutput`] when `Unrestricted`.
+    /// Records one crossing's table, reusing a registered [`CrossingOutput`] when `Unrestricted`
+    /// and allocating block numbers from the file-wide monotonic `next_block` counter.
     pub(crate) fn stage(
         &mut self,
         output: Option<CrossingOutput>,
@@ -142,6 +143,7 @@ where
         table: S::Table,
         row_count: RowCount,
         retained: &[ColumnNumber],
+        next_block: &mut CarriedBlock,
     ) -> CarriedInput {
         if restriction == CarryRestriction::Unrestricted
             && let Some(key) = output
@@ -152,7 +154,8 @@ where
         let input = if usize::from(row_count) == 0_usize {
             CarriedInput::Empty
         } else {
-            let block = CarriedBlock::from(u32::try_from(self.staged.len()).unwrap_or(u32::MAX));
+            let block = *next_block;
+            *next_block = CarriedBlock::from(u32::from(block).saturating_add(1_u32));
             self.staged.push(StagedCarry {
                 block,
                 table,

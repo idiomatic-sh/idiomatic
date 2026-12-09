@@ -2,84 +2,71 @@
 
 use super::constants::{FIELD_PREFIX, KIND_PREFIX};
 use super::types::{
-    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseBinding, ClauseId, ClauseList,
-    ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause, RuleRequirements,
-    UnsatisfiableFlag,
+    BoundShapeClause, BoundWordClause, ClauseId, ClauseList, ClauseSpelling, RawClause,
+    RuleRequirements, UnsatisfiableFlag,
 };
+use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
+use crate::screen::concepts::exact::service::{ColumnProvenance, trace_column_provenance};
 use crate::screen::types::{
-    ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
+    Availability, ProgramRequirementSlot, ScreenLanguage, ScreenRequirements, ScreenTarget,
+    TargetCacheKey,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{SourceWords, WordForm};
-use ryo_operators::{Gate, PlanNodeId, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingNumber, RuleCut};
-use ryo_programs::{BoundPrograms, Programs, TreeNeed};
-use ryo_relations::Relation;
+use ryo_operators::{BoundSource, Function, Gate, PlanNodeId, PreparedProgram, RuleOrdinal};
+use ryo_programs::Programs;
+use ryo_relations::{CatalogService, Relation};
 use ryo_symbols::{Intern, Lookup, TextBytes, TextId};
-use ryo_table::{Count, NameText};
+use ryo_table::NameText;
 use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence};
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 /// Result of retrieving or computing cached requirements for one `(rule, target)`.
 #[derive(Clone, Debug)]
-struct CachedRequirementLookup {
+pub(crate) struct CachedRequirementLookup {
     /// Cached unbound prerequisites.
-    requirements: Arc<RuleRequirements>,
+    pub requirements: Arc<RuleRequirements>,
     /// Whether this call inserted a newly computed entry (counted in `requirement_programs`).
-    inserted: InsertionState,
+    pub inserted: InsertionState,
 }
 
 /// Whether a cache lookup performed a fresh insertion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InsertionState {
+pub(crate) enum InsertionState {
     /// Newly computed and inserted.
     Inserted,
     /// Reused an already cached entry.
     Reused,
 }
 
-/// Output of binding all admitted rules' prerequisite clauses for one target.
-#[derive(Debug)]
-pub(crate) struct PreparedClauses {
-    /// Shared immutable clause table.
-    pub table: ClauseTable,
-    /// Additional `TreeNeed`s contributed by bound clauses per binding.
-    pub extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>>,
-    /// Count of fresh rule-requirement cache insertions performed.
-    pub insertions: Count,
-}
-
 /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
-fn cached_rule_requirements(
+pub(crate) fn cached_rule_requirements(
     cache: &ScreenRequirements,
     programs: &Programs,
     rule: RuleOrdinal,
     target: ScreenTarget<'_>,
 ) -> CachedRequirementLookup {
-    let slot = match cache.as_ref().programs.lock() {
-        Ok(mut guard) => Arc::clone(
+    let slot = {
+        let mut guard = cache
+            .as_ref()
+            .programs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
             guard
                 .entry(rule)
                 .or_insert_with(|| Arc::new(ProgramRequirementSlot::default())),
-        ),
-        Err(poisoned) => {
-            let mut guard = poisoned.into_inner();
-            Arc::clone(
-                guard
-                    .entry(rule)
-                    .or_insert_with(|| Arc::new(ProgramRequirementSlot::default())),
-            )
-        }
+        )
     };
     let target_key = match target {
         ScreenTarget::Claimed(lang) => TargetCacheKey::Claimed(lang.language),
         ScreenTarget::Unclaimed => TargetCacheKey::Unclaimed,
     };
-    let mut target_guard = match slot.by_target.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut target_guard = slot
+        .by_target
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if let Some(existing) = target_guard.get(&target_key) {
         return CachedRequirementLookup {
             requirements: Arc::clone(existing),
@@ -103,11 +90,19 @@ fn derive_rule_requirements(
     let ScreenTarget::Claimed(language) = target else {
         return RuleRequirements::default();
     };
-    let plan = ryo_programs::load::service::plan(programs, rule);
-    let symbols = ryo_programs::load::service::symbols(programs);
-    let emit = ryo_programs::load::service::emit(programs, rule);
+    let plan = ryo_programs::program_plan(programs, rule);
+    let symbols = ryo_programs::symbols(programs);
+    let emit = ryo_programs::program_emit(programs, rule);
     let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
-    let raw_list = collect_word_clauses(plan, root_node, symbols, &mut FxHashSet::default());
+    let offers = language_offers(language);
+    let raw_list = collect_word_clauses(
+        plan,
+        root_node,
+        symbols,
+        &offers,
+        &mut FxHashMap::default(),
+        &mut FxHashSet::default(),
+    );
     if raw_list.items.is_empty() {
         return RuleRequirements::default();
     }
@@ -142,56 +137,123 @@ fn derive_rule_requirements(
     }
 }
 
+/// Builds an offer map from `language.relations` for provenance checks.
+fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
+    language
+        .relations
+        .iter()
+        .map(|entry| {
+            let available = match entry.offered.available {
+                Availability::Available => FactAvailability::Available,
+                Availability::Unavailable => FactAvailability::Unavailable,
+            };
+            (
+                entry.relation,
+                TargetOffer {
+                    available,
+                    expands: entry.offered.expands,
+                    absent: entry.offered.absent,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Returns true when `bytes` contains no glob metacharacters.
+fn is_wildcard_free(bytes: &[u8]) -> bool {
+    !bytes
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+}
+
 /// Walks a rule's own prepared graph to derive conjunctive/disjunctive literal word clauses.
-fn collect_word_clauses(
+pub(crate) fn collect_word_clauses(
     plan: &PreparedProgram,
     node: PlanNodeId,
     symbols: &impl Lookup,
-    visited: &mut FxHashSet<PlanNodeId>,
+    offers: &FxHashMap<Relation, TargetOffer>,
+    memo: &mut FxHashMap<PlanNodeId, ClauseList>,
+    active: &mut FxHashSet<PlanNodeId>,
 ) -> ClauseList {
-    if !visited.insert(node) {
+    if let Some(cached) = memo.get(&node) {
+        return cached.clone();
+    }
+    if !active.insert(node) {
         return ClauseList::default();
     }
-    let inputs = ryo_operators::prepare::service::inputs(plan, node);
+    let sources = ryo_operators::prepare::service::sources(plan, node);
     let summary = ryo_operators::prepare::service::summary(plan, node);
     let mut out = match &summary.gate {
         Gate::Always => ClauseList::default(),
-        Gate::AllOf(_) => {
+        Gate::AllOf(required) => {
             let mut acc = ClauseList::default();
-            for &upstream in inputs {
-                let sub = collect_word_clauses(plan, upstream, symbols, visited);
-                acc.include(&sub);
+            for &input_num in &required.0 {
+                if let Some(BoundSource::Node(upstream)) = sources.get(usize::from(input_num)) {
+                    let sub = collect_word_clauses(plan, *upstream, symbols, offers, memo, active);
+                    acc.include(&sub);
+                }
             }
             acc
         }
-        Gate::AnyOf(_) => {
-            let mut iter = inputs.iter();
-            let Some(&first) = iter.next() else {
+        Gate::AnyOf(branches) => {
+            let mut iter = branches.0.iter();
+            let Some(&first_num) = iter.next() else {
+                let _removed = active.remove(&node);
+                let _old = memo.insert(node, ClauseList::default());
                 return ClauseList::default();
             };
-            let mut acc = collect_word_clauses(plan, first, symbols, visited);
-            for &branch in iter {
-                let sub = collect_word_clauses(plan, branch, symbols, visited);
+            let mut acc = match sources.get(usize::from(first_num)) {
+                Some(BoundSource::Node(upstream)) => {
+                    collect_word_clauses(plan, *upstream, symbols, offers, memo, active)
+                }
+                Some(
+                    BoundSource::Tree { .. } | BoundSource::Catalog { .. } | BoundSource::Other,
+                )
+                | None => ClauseList::default(),
+            };
+            for &branch_num in iter {
+                let sub = match sources.get(usize::from(branch_num)) {
+                    Some(BoundSource::Node(upstream)) => {
+                        collect_word_clauses(plan, *upstream, symbols, offers, memo, active)
+                    }
+                    Some(
+                        BoundSource::Tree { .. } | BoundSource::Catalog { .. } | BoundSource::Other,
+                    )
+                    | None => ClauseList::default(),
+                };
                 acc = acc.either(&sub);
             }
             acc
         }
     };
     for test in &summary.tests {
-        if test.literals.len() == 1_usize
-            && let Some(&word_id) = test.literals.first()
+        if test.function != Function::GlobAny
+            || test.literals.is_empty()
+            || trace_column_provenance(plan, node, test.input, test.column, offers, &CatalogService)
+                != ColumnProvenance::SourceText
         {
+            continue;
+        }
+        let mut alts = BTreeSet::new();
+        let mut all_plain = true;
+        for &word_id in &test.literals {
             let bytes: &[u8] = symbols.text(word_id).into();
             if let Ok(spelling) = core::str::from_utf8(bytes)
                 && !spelling.is_empty()
+                && is_wildcard_free(bytes)
             {
-                let clause = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-                    spelling,
-                ))])));
-                out.include(&ClauseList::singleton(clause));
+                let _inserted = alts.insert(ClauseSpelling(Box::from(spelling)));
+            } else {
+                all_plain = false;
+                break;
             }
         }
+        if all_plain && !alts.is_empty() {
+            out.include(&ClauseList::singleton(RawClause(Arc::new(alts))));
+        }
     }
+    let _removed = active.remove(&node);
+    let _old = memo.insert(node, out.clone());
     out
 }
 
@@ -282,100 +344,4 @@ pub(crate) fn intern_word_clause(
     });
     let _old = dedup.insert(raw.clone(), id);
     id
-}
-
-/// Binds prerequisite clauses for all admitted bindings and interns clause words before freeze.
-#[must_use = "Store the bound ClauseTable and merge extra_tree_needs into Screens."]
-pub(crate) fn bind_all_clauses(
-    programs: &Programs,
-    requirements: &ScreenRequirements,
-    bound: &BoundPrograms,
-    admitted: &[ClauseBinding],
-    target: ScreenTarget<'_>,
-    words: &mut impl Intern,
-) -> PreparedClauses {
-    let mut table = ClauseTable::default();
-    let mut shape_dedup = FxHashMap::default();
-    let mut word_dedup = FxHashMap::default();
-    let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
-    let mut insertions = 0_usize;
-    let (kinds_vocab, fields_vocab) = match target {
-        ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
-        ScreenTarget::Unclaimed => (&[][..], &[][..]),
-    };
-
-    for entry in admitted {
-        let Ok(reads) = ryo_programs::bind::service::reads(bound, entry.binding) else {
-            continue;
-        };
-        let lookup = cached_rule_requirements(requirements, programs, entry.rule, target);
-        if lookup.inserted == InsertionState::Inserted {
-            insertions = insertions.saturating_add(1_usize);
-        }
-        let mut shape_ids = Vec::with_capacity(lookup.requirements.shape.items.len());
-        let mut needs_fields = false;
-        for raw_shape in &lookup.requirements.shape.items {
-            let cid = intern_shape_clause(
-                raw_shape,
-                kinds_vocab,
-                fields_vocab,
-                &mut table.shape_clauses,
-                &mut shape_dedup,
-            );
-            if table
-                .shape_clauses
-                .get(cid.0)
-                .is_some_and(|clause| !clause.fields.is_empty())
-            {
-                needs_fields = true;
-            }
-            shape_ids.push(cid);
-        }
-        let mut word_ids = Vec::with_capacity(lookup.requirements.words.items.len());
-        for raw_word in &lookup.requirements.words.items {
-            let cid = intern_word_clause(raw_word, words, &mut table.word_clauses, &mut word_dedup);
-            word_ids.push(cid);
-        }
-        let mut extra = Vec::new();
-        if needs_fields {
-            extra.push(TreeNeed::Fields);
-        }
-        if !word_ids.is_empty() {
-            extra.push(TreeNeed::Words);
-        }
-        if !extra.is_empty() {
-            let _old = extra_tree_needs.insert(entry.binding, extra);
-        }
-        let cut = match ryo_programs::bind::service::cut(bound, entry.binding) {
-            RuleCut::FileLocal => CutStatus::FileLocal,
-            RuleCut::ProjectOnly | RuleCut::Split(_) => CutStatus::Cut,
-        };
-        let early_retire = if cut == CutStatus::FileLocal
-            && reads.filled.is_empty()
-            && reads.declared.is_empty()
-            && reads.hosted.is_empty()
-        {
-            EarlyRetireEligibility::Eligible
-        } else {
-            EarlyRetireEligibility::Deferred
-        };
-        let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
-        let _old = table.by_binding.insert(
-            entry.binding,
-            BindingClausePlan {
-                unsatisfiable: lookup.requirements.unsatisfiable,
-                shape_clauses: shape_ids.into_boxed_slice(),
-                word_clauses: word_ids.into_boxed_slice(),
-                early_retire,
-                cut,
-                filled_reads,
-            },
-        );
-    }
-
-    PreparedClauses {
-        table,
-        extra_tree_needs,
-        insertions: Count::from(insertions),
-    }
 }

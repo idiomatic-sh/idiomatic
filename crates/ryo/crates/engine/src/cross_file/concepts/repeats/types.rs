@@ -2,7 +2,7 @@
 
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use rustc_hash::FxHashMap;
-use ryo_operators::{InputNumber, PlanNodeId, RelationInput};
+use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_table::{Count, Tables};
 
 /// Reuse scope classification derived from a [`ReuseDeps`] bitmask.
@@ -71,6 +71,15 @@ pub(crate) struct ProjectMemoTable<T> {
     pub table: T,
 }
 
+/// Host table paired with its [`HostedNumber`] for repeat and node-reuse memo comparison.
+#[derive(Clone)]
+pub(crate) struct HostedMemoTable<T> {
+    /// Hosted table ordinal.
+    pub number: HostedNumber,
+    /// Stored host table handle.
+    pub table: T,
+}
+
 /// Candidate plan node eligible for [`NodeReuseMemo`] caching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NodeReuseCandidate {
@@ -98,7 +107,7 @@ pub(crate) enum MemoAdmission {
     Rejected,
 }
 
-/// One remembered cross-file evaluation keyed by `(WorkScope, inputs, project_tables)`.
+/// One remembered cross-file evaluation keyed by `(WorkScope, inputs, project, hosted)`.
 pub(crate) struct RememberedEvaluation<S>
 where
     S: Tables,
@@ -107,6 +116,8 @@ where
     pub inputs: Vec<CarriedMemoTable<S::Table>>,
     /// Project base tables in `RelationInput` order.
     pub project: Vec<ProjectMemoTable<S::Table>>,
+    /// Bound host tables in `HostedNumber` order.
+    pub hosted: Vec<HostedMemoTable<S::Table>>,
     /// Emitted node output table retained without copying cells.
     pub output: S::Table,
 }
@@ -149,6 +160,17 @@ pub(crate) struct ReuseKey {
     pub scope: WorkScope,
 }
 
+/// One cached intermediate node entry paired with host tables when `HostScoped`.
+pub(crate) struct RememberedNode<S>
+where
+    S: Tables,
+{
+    /// Bound host tables in `HostedNumber` order (empty for `Constant` and `InventoryOnly` nodes).
+    pub hosted: Vec<HostedMemoTable<S::Table>>,
+    /// Cached intermediate node output table.
+    pub table: S::Table,
+}
+
 /// Per-group memo seeding small intermediate node tables across requests via `FileBuffers::seed`.
 pub(crate) struct NodeReuseMemo<S>
 where
@@ -157,7 +179,9 @@ where
     /// Enabled only when a group serves more than one request.
     pub toggle: ReuseToggle,
     /// Cached intermediate node tables bounded by `REUSE_ENTRY_LIMIT` (512).
-    pub rows: FxHashMap<ReuseKey, S::Table>,
+    pub rows: FxHashMap<ReuseKey, Vec<RememberedNode<S>>>,
+    /// Total entries stored across all buckets in `rows`.
+    pub entry_count: Count,
 }
 
 impl<S> NodeReuseMemo<S>
@@ -174,6 +198,7 @@ where
                 ReuseToggle::Disabled
             },
             rows: FxHashMap::default(),
+            entry_count: Count::from(0_usize),
         }
     }
 }

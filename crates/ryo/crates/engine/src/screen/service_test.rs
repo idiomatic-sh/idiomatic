@@ -188,9 +188,8 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
     let frozen = ryo_symbols::intern::service::freeze(load_dict);
     let mut owner_dict = ryo_symbols::intern::service::layer(&frozen);
-    let programs =
-        ryo_programs::load::service::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
-    let bound = ryo_programs::bind::service::bound_programs(
+    let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
+    let bound = ryo_programs::bound_programs(
         ryo_operators::PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         Vec::new(),
@@ -326,3 +325,5 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
         "WitnessRunService must emit screen.witness.run:deferred_empty outcome"
     );
 }
+
+mod parity;

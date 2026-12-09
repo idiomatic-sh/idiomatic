@@ -3,6 +3,7 @@
 
 use super::types::{
     FileFactCache, FileInputs, FillTiming, LentProvider, RelationCoverage, RelationSlot,
+    RunWordsView,
 };
 use crate::scan::concepts::file_relations::schema::{
     catalog_shape, validate_and_bind_catalog_fill,
@@ -23,8 +24,8 @@ use ryo_plan::BindingNumber;
 use ryo_relations::{AbsenceCause, Catalog, FactForm, Missing, Relation};
 use ryo_symbols::{Dictionary, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber, StoredRead as _,
-    TableColumns as _, Tables,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, StoredRead as _,
+    TableColumns as _, TableWrite as _, Tables,
 };
 use ryo_tree::FileTree;
 
@@ -54,7 +55,7 @@ where
         Ok(slot) => slot,
         Err(table_err) => {
             if timing == FillTiming::Lazy {
-                cache.mark_lazy_failed();
+                cache.record_lazy_failure(relation);
             }
             let refusal = FileRefusal::Fill {
                 relation: rel_name,
@@ -84,7 +85,7 @@ where
         }
         Err(refusal) => {
             if timing == FillTiming::Lazy {
-                cache.mark_lazy_failed();
+                cache.record_lazy_failure(relation);
             }
             let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
             Err(refusal)
@@ -123,7 +124,7 @@ where
     };
     if let Some(existing) = slot_cell.get() {
         return match existing {
-            RelationSlot::Table(_) | RelationSlot::Absent => Ok(()),
+            RelationSlot::Table(_) | RelationSlot::Absent(_) => Ok(()),
             RelationSlot::Refused(err) => Err(err.clone()),
         };
     }
@@ -139,9 +140,6 @@ where
         ryo_relations::RelationName::from(<&str>::from(catalog.name(relation)).to_owned());
     match answer {
         FactAnswer::Refused(AbsenceCause::NotYetRead) => {
-            if timing == FillTiming::Lazy {
-                cache.mark_lazy_failed();
-            }
             cache.record_partial(
                 relation,
                 PartialRead::catalog(
@@ -150,17 +148,22 @@ where
                     Missing::Any,
                 ),
             );
-            let _set = slot_cell.set(RelationSlot::Absent);
+            drop(filler);
+            let empty =
+                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
+                    .finish();
+            let _set = slot_cell.set(RelationSlot::Absent(empty));
             Ok(())
         }
         FactAnswer::Refused(_) => {
-            let _set = slot_cell.set(RelationSlot::Absent);
+            drop(filler);
+            let empty =
+                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
+                    .finish();
+            let _set = slot_cell.set(RelationSlot::Absent(empty));
             Ok(())
         }
         FactAnswer::Partial(partial_rows) => {
-            if timing == FillTiming::Lazy {
-                cache.mark_lazy_failed();
-            }
             cache.record_partial(
                 relation,
                 PartialRead::catalog(
@@ -241,7 +244,7 @@ where
                     RowsKnown::Rows
                 }
             }
-            Some(RelationSlot::Absent) => RowsKnown::NoRows,
+            Some(RelationSlot::Absent(_)) => RowsKnown::NoRows,
             Some(RelationSlot::Refused(_)) => RowsKnown::Unknown,
             None => {
                 let _can_lazy = self.cache.fill_completeness() == FillCompleteness::Complete
@@ -261,10 +264,10 @@ where
         };
         if slot.get().is_none()
             && self.cache.fill_completeness() == FillCompleteness::Complete
-            && let (Some(provider), Some(buffers_cell), Some(words_cell)) = (
+            && let (Some(provider), Some(buffers_cell), RunWordsView::Lazy(words_cell)) = (
                 self.provider.as_ref(),
                 self.lazy_buffers,
-                self.lazy_run_words,
+                &self.run_words_view,
             )
         {
             let mut buffers = buffers_cell.borrow_mut();
@@ -284,16 +287,22 @@ where
             return Facts::Unknown;
         }
         match slot.get() {
-            Some(RelationSlot::Table(table)) => Facts::Rows(self.reader_store.read(table)),
-            Some(RelationSlot::Absent | RelationSlot::Refused(_)) | None => Facts::Unknown,
+            Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) => {
+                Facts::Rows(self.reader_store.read(table))
+            }
+            Some(RelationSlot::Refused(_)) | None => Facts::Unknown,
         }
     }
 
+    #[expect(
+        clippy::renamed_function_params,
+        reason = "Avoids naming a production identifier `test` per fixtures-only-in-tests."
+    )]
     fn any_word(
         &self,
         relation: Relation,
         column: ColumnNumber,
-        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
+        mut predicate: impl FnMut(ScreenWord<'_>) -> WordMatch,
     ) -> WordScan {
         if self.cache.coverage(relation) == RelationCoverage::Partial {
             return WordScan::Unknown;
@@ -316,24 +325,31 @@ where
                         cursor.at(RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX))),
                     );
                     if let Ok(word_id) = u32::try_from(raw)
-                        && test(ScreenWord::Known(TextId::from(word_id))) == WordMatch::Matches
+                        && predicate(ScreenWord::Known(TextId::from(word_id))) == WordMatch::Matches
                     {
                         return WordScan::Matched;
                     }
                 }
                 WordScan::NoneMatched
             }
-            Some(RelationSlot::Absent) => WordScan::NoneMatched,
+            Some(RelationSlot::Absent(_)) => WordScan::NoneMatched,
             Some(RelationSlot::Refused(_)) | None => WordScan::Unknown,
         }
     }
 
+    #[expect(
+        clippy::renamed_function_params,
+        reason = "Avoids naming a production identifier `test` per fixtures-only-in-tests."
+    )]
     fn test_text(
         &self,
         word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
+        predicate: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
     ) -> WordMatch {
-        test(self.run_words_view.text(word))
+        match &self.run_words_view {
+            RunWordsView::Borrowed(dict) => predicate(dict.text(word)),
+            RunWordsView::Lazy(cell) => predicate(cell.borrow().text(word)),
+        }
     }
 
     fn field_words(&self) -> &[CellWord] {
@@ -343,7 +359,10 @@ where
     }
 
     fn find(&self, spelling: TextBytes<'_>) -> TextLookup {
-        self.run_words_view.find(spelling)
+        match &self.run_words_view {
+            RunWordsView::Borrowed(dict) => dict.find(spelling),
+            RunWordsView::Lazy(cell) => cell.borrow().find(spelling),
+        }
     }
 
     fn projection_domain(&self, _binding: BindingNumber, _place: FrontierPlace) -> DomainDemand {

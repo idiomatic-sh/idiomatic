@@ -1,7 +1,7 @@
 //! Borrowed `WorkerFile` handle and internal unpacked parts for `TypedReader::visit` delivery.
 
 use crate::scan::concepts::crossing_origins::types::SinkEvent;
-use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::FileAnswers;
 use crate::scan::types::ScanFile;
 use core::fmt;
@@ -20,6 +20,8 @@ where
 {
     /// File request being scanned.
     file: ScanFile<'a, P>,
+    /// Pre-resolved file demand computed once by `Scan::scan`.
+    demand: FileDemand,
     /// Active worker scratch borrowed separately from the worker entry.
     scratch: &'a mut ScanScratch<'s, S, L, H>,
     /// Destination outcomes buffer for this file.
@@ -36,6 +38,8 @@ where
 {
     /// File request being scanned.
     pub file: ScanFile<'a, P>,
+    /// Pre-resolved file demand computed once by `Scan::scan`.
+    pub demand: FileDemand,
     /// Active worker scratch.
     pub scratch: &'a mut ScanScratch<'s, S, L, H>,
     /// Destination outcomes buffer.
@@ -53,12 +57,14 @@ where
     pub(crate) fn from_parts(parts: WorkerFileParts<'a, 's, S, L, H, P>) -> Self {
         let WorkerFileParts {
             file,
+            demand,
             scratch,
             findings,
             sink,
         } = parts;
         Self {
             file,
+            demand,
             scratch,
             findings,
             sink,
@@ -69,6 +75,7 @@ where
     pub(crate) fn into_parts(self) -> WorkerFileParts<'a, 's, S, L, H, P> {
         WorkerFileParts {
             file: self.file,
+            demand: self.demand,
             scratch: self.scratch,
             findings: self.findings,
             sink: self.sink,

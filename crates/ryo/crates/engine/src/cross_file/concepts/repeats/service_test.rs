@@ -2,13 +2,13 @@
 
 use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember, try_remember};
 use super::types::{
-    CarriedMemoTable, EvaluatedMemo, MemoAdmission, NodeReuseCandidate, NodeReuseMemo,
-    ProjectMemoTable, ReuseDeps,
+    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, NodeReuseCandidate,
+    NodeReuseMemo, ProjectMemoTable, ReuseDeps,
 };
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use instrumentation::Off;
-use ryo_operators::{InputNumber, PlanNodeId, RelationInput};
+use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn, TableWrite as _,
@@ -86,6 +86,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
             scope,
             &carried,
             &[],
+            &[],
             &out_ok,
             Count::from(32_usize),
         ),
@@ -99,6 +100,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
             &mut buffers,
             scope,
             &carried,
+            &[],
             &[],
             &out_ok,
             Count::from(33_usize),
@@ -117,6 +119,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
                 input: InputNumber::from(0_usize),
                 table: over_in,
             }],
+            &[],
             &[],
             &out_ok,
             Count::from(1_usize),
@@ -150,6 +153,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
             scope,
             &carried,
             &[],
+            &[],
             &out_ok,
             Count::from(1_usize),
         ),
@@ -167,6 +171,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
                     input: InputNumber::from(0_usize),
                     table: tbl,
                 }],
+                &[],
                 &[],
                 &out_ok,
                 Count::from(1_usize),
@@ -186,6 +191,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
                 table: empty_in,
             }],
             &[],
+            &[],
             &out_ok,
             Count::from(0_usize),
         ),
@@ -203,6 +209,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
             table: same_in,
         }],
         &[],
+        &[],
     );
     assert!(hit.is_some());
     assert_eq!(memo.hits, Count::from(1_usize));
@@ -217,6 +224,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
             input: RelationInput::from(0_u32),
             table: proj,
         }],
+        &[],
     );
     assert!(miss.is_none());
 }
@@ -249,6 +257,83 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
             deps: ReuseDeps::INVENTORY,
         }],
         scope_a,
+        &[],
     );
-    assert!(reuse_get(&reuse, node, ReuseDeps::INVENTORY, scope_b).is_some());
+    assert!(reuse_get(&reuse, &buffers, node, ReuseDeps::INVENTORY, scope_b, &[]).is_some());
+}
+
+#[test]
+fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
+    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let scope = WorkScope {
+        binding: BindingPlace(Count::from(0_usize)),
+        inventory: Count::from(0_usize),
+        files: Count::from(0_usize),
+    };
+    let host_a = [HostedMemoTable {
+        number: HostedNumber::from(0_u32),
+        table: make_table(&mut buffers, 1_usize, 2_usize, 10_u64),
+    }];
+    let host_a_copy = [HostedMemoTable {
+        number: HostedNumber::from(0_u32),
+        table: make_table(&mut buffers, 1_usize, 2_usize, 10_u64),
+    }];
+    let host_b = [HostedMemoTable {
+        number: HostedNumber::from(0_u32),
+        table: make_table(&mut buffers, 1_usize, 2_usize, 99_u64),
+    }];
+    let out = make_table(&mut buffers, 1_usize, 1_usize, 1_u64);
+
+    let mut memo = EvaluatedMemo::<TestStore>::default();
+    assert_eq!(
+        try_remember(
+            &mut memo,
+            &mut buffers,
+            scope,
+            &[],
+            &[],
+            &host_a,
+            &out,
+            Count::from(1_usize),
+        ),
+        MemoAdmission::Admitted
+    );
+    assert!(find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_b).is_none());
+    assert!(find_evaluated(&mut memo, &buffers, scope, &[], &[], &host_a_copy).is_some());
+
+    // Empty-input memo entries must charge at least 1 cell so they never accumulate for free.
+    let mut empty_memo = EvaluatedMemo::<TestStore>::default();
+    assert_eq!(
+        try_remember(
+            &mut empty_memo,
+            &mut buffers,
+            scope,
+            &[],
+            &[],
+            &[],
+            &out,
+            Count::from(0_usize),
+        ),
+        MemoAdmission::Admitted
+    );
+    assert_eq!(empty_memo.cells, Count::from(1_usize));
+
+    // HostScoped node reuse must not collide when host-table contents differ.
+    let node = PlanNodeId::from(1_u32);
+    ryo_operators::run::service::seed(&mut buffers, node, out);
+    let mut reuse = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
+    reuse_remember(
+        &mut reuse,
+        &mut buffers,
+        &[NodeReuseCandidate {
+            node,
+            deps: ReuseDeps::HOST,
+        }],
+        scope,
+        &host_a,
+    );
+    assert!(reuse_get(&reuse, &buffers, node, ReuseDeps::HOST, scope, &host_b).is_none());
+    assert!(reuse_get(&reuse, &buffers, node, ReuseDeps::HOST, scope, &host_a_copy).is_some());
 }

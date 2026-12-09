@@ -7,7 +7,7 @@ use super::types::{
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
     MSG_ALL_EXCLUDED_INVENTORY, MSG_INCOMPLETE_FRONTIER, MSG_MISSING_FRONTIER,
-    MSG_SOURCE_FRONTIER_OPEN,
+    MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use crate::scan::concepts::outcomes::types::BindingPlace;
@@ -187,7 +187,7 @@ where
     S: Tables,
 {
     let crossing_count = cut.crossing.len();
-    let mut per_crossing: Vec<Vec<&S::Packed>> = vec![Vec::new(); crossing_count];
+    let mut per_crossing: Vec<Vec<Arc<S::Packed>>> = vec![Vec::new(); crossing_count];
 
     for &file in files {
         let key = FrontierSlotKey {
@@ -195,12 +195,12 @@ where
             binding,
             request,
         };
-        let Some(frontier) = joined.frontiers.get(&key) else {
+        let Some(frontier) = joined.get_frontier(&key) else {
             return Err(FileRefusal::Project(ProjectRefusal::from(
                 MSG_MISSING_FRONTIER.to_owned(),
             )));
         };
-        match frontier {
+        match frontier.as_ref() {
             OwnedCutFrontier::Rows { inputs, .. } => {
                 if inputs.len() != crossing_count {
                     return Err(FileRefusal::Project(ProjectRefusal::from(
@@ -214,7 +214,7 @@ where
                                 file,
                                 block: block_id,
                             };
-                            let Some(packed) = joined.blocks.get(&block_key) else {
+                            let Some(packed) = joined.get_block(block_key) else {
                                 return Err(FileRefusal::Project(ProjectRefusal::from(
                                     MSG_SOURCE_FRONTIER_OPEN.to_owned(),
                                 )));
@@ -236,7 +236,8 @@ where
     for (cross_idx, (crossing, pieces)) in cut.crossing.iter().zip(per_crossing.iter()).enumerate()
     {
         let prepared = ryo_operators::run::service::prepare(buffers, &crossing.shape);
-        let table = ryo_operators::run::service::population(buffers, &prepared, pieces)
+        let piece_refs: Vec<&S::Packed> = pieces.iter().map(Arc::as_ref).collect();
+        let table = ryo_operators::run::service::population(buffers, &prepared, &piece_refs)
             .map_err(FileRefusal::Table)?;
         let _prev = out.insert(InputNumber::from(cross_idx), table);
     }
@@ -292,15 +293,19 @@ where
 
 /// Re-numbers a packed closed project relation into the active worker's file and word numbering
 /// and wraps it as a store-backed `S::Table`.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal`] if interning a project path exceeds `u32::MAX`.
 pub(crate) fn materialize_project_table<S, Cat>(
     catalog: &Cat,
     relation: Relation,
     collected: &CollectedPopulation<S::Packed>,
     packed: &S::Packed,
-    path_lookup: &mut impl FnMut(&FilePath) -> FileId,
+    path_lookup: &mut impl FnMut(&FilePath) -> Result<FileId, FileRefusal>,
     words: &mut Dictionary,
     buffers: &mut FileBuffers<S>,
-) -> S::Table
+) -> Result<S::Table, FileRefusal>
 where
     S: Tables,
     Cat: Catalog,
@@ -312,14 +317,13 @@ where
     if row_count == 0_usize {
         let writer =
             ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
-        return writer.finish();
+        return Ok(writer.finish());
     }
 
-    let file_map: Vec<Half> = collected
-        .paths
-        .iter()
-        .map(|path| Half::from(u32::from(path_lookup(path))))
-        .collect();
+    let mut file_map = Vec::with_capacity(collected.paths.len());
+    for path in &collected.paths {
+        file_map.push(Half::from(u32::from(path_lookup(path)?)));
+    }
     let word_count = usize::try_from(u64::from(collected.words.count())).unwrap_or(0_usize);
     let mut word_map = Vec::with_capacity(word_count);
     for slot in 0_usize..word_count {
@@ -344,37 +348,39 @@ where
         }
         tmp_writer.row(&row_cells);
     }
-    tmp_writer.finish()
+    Ok(tmp_writer.finish())
 }
 
 /// Maps one cell from a `CollectedPopulation` packed block into the worker's file/word numbering.
-fn map_collected_cell(
+/// Out-of-range file, symbol, or node-file identifiers map to [`NULL_WORD`].
+pub(crate) fn map_collected_cell(
     kind: CellKind,
     raw: CellWord,
     file_map: &[Half],
     word_map: &[Half],
 ) -> CellWord {
     let val = u64::from(raw);
-    if val == u64::MAX {
+    if val == NULL_WORD {
         return raw;
     }
+    let null_cell = CellWord::from(NULL_WORD);
     match kind {
         CellKind::File => match usize::try_from(val) {
-            Ok(idx) => file_map
-                .get(idx)
-                .map_or(raw, |&half| CellWord::from(u64::from(u32::from(half)))),
-            Err(_) => raw,
+            Ok(idx) => file_map.get(idx).map_or(null_cell, |&half| {
+                CellWord::from(u64::from(u32::from(half)))
+            }),
+            Err(_) => null_cell,
         },
         CellKind::Symbol => match usize::try_from(val) {
-            Ok(idx) => word_map
-                .get(idx)
-                .map_or(raw, |&half| CellWord::from(u64::from(u32::from(half)))),
-            Err(_) => raw,
+            Ok(idx) => word_map.get(idx).map_or(null_cell, |&half| {
+                CellWord::from(u64::from(u32::from(half)))
+            }),
+            Err(_) => null_cell,
         },
         CellKind::Node => {
             let hi = usize::try_from(val >> 32_u32).unwrap_or(usize::MAX);
             let lo = val & u64::from(u32::MAX);
-            file_map.get(hi).map_or(raw, |&half| {
+            file_map.get(hi).map_or(null_cell, |&half| {
                 CellWord::from((u64::from(u32::from(half)) << 32_u32) | lo)
             })
         }

@@ -102,11 +102,11 @@ fn compile_split_binding<C, Cat, Desc>(
     Cat: Catalog,
     Desc: Description,
 {
-    let bound_crossings = ryo_programs::bind::service::crossings(bound, entry.binding);
+    let bound_crossings = ryo_programs::crossings(bound, entry.binding);
     let mut roots = Vec::with_capacity(split.crossing.len());
     let mut domain_roots = Vec::new();
     for (cross_idx, crossing) in split.crossing.iter().enumerate() {
-        let cross_node = ryo_programs::bind::service::node(bound, entry.binding, crossing.step);
+        let cross_node = ryo_programs::node(bound, entry.binding, crossing.step);
         let mut witness = builder.compile_node(cross_node);
         if let Some(bound_cross) = bound_crossings.get(cross_idx)
             && let Some(fact_slot) = witness.fact_slot
@@ -130,7 +130,7 @@ fn compile_split_binding<C, Cat, Desc>(
         builder.program.as_mut().roots.push(witness.need);
         roots.push(root_idx);
         if let Some(domain_step) = single_domain_step(&crossing.bound) {
-            let dom_node = ryo_programs::bind::service::node(bound, entry.binding, domain_step);
+            let dom_node = ryo_programs::node(bound, entry.binding, domain_step);
             let dom_witness = builder.compile_node(dom_node);
             let dom_root = RootIndex(builder.program.as_ref().roots.len());
             builder.program.as_mut().roots.push(dom_witness.need);
@@ -163,7 +163,7 @@ fn compile_binding<C, Cat, Desc>(
     Cat: Catalog,
     Desc: Description,
 {
-    let Ok(reads) = ryo_programs::bind::service::reads(bound, entry.binding) else {
+    let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
         return;
     };
     let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
@@ -172,9 +172,9 @@ fn compile_binding<C, Cat, Desc>(
     } else {
         Presence::Absent
     };
-    match ryo_programs::bind::service::cut(bound, entry.binding) {
+    match ryo_programs::bound_cut(bound, entry.binding) {
         RuleCut::FileLocal => {
-            let emit = ryo_programs::bind::service::emit(bound, entry.binding);
+            let emit = ryo_programs::bound_emit(bound, entry.binding);
             let witness = builder.compile_node(emit.node);
             let root_idx = RootIndex(builder.program.as_ref().roots.len());
             builder.program.as_mut().roots.push(witness.need);
@@ -224,7 +224,7 @@ where
     Cat: Catalog,
     Desc: Description,
 {
-    let plan = ryo_programs::bind::service::plan(ctx.bound);
+    let plan = ryo_programs::bound_plan(ctx.bound);
     let mut builder = WitnessBuilder {
         program: WitnessProgram::empty(),
         loaded: ctx.programs,

@@ -1,6 +1,7 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 
-use crate::cross_file::types::{PartialPlace, ProjectAuthority, ProjectReach};
+use crate::cross_file::constants::{CLOSED_POPULATION_LIMIT, EMPTY_RELATION_NAME};
+use crate::cross_file::types::{PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot};
 use crate::scan::errors::{FileRefusal, PartialCause};
 use core::fmt;
 use instrumentation::Instruments;
@@ -10,7 +11,7 @@ use ryo_language::{
     ProjectRequest, ProjectSearchScope, Refused, RootPath,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{Missing, Relation};
+use ryo_relations::{Catalog, Missing, NameRef, Relation};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, StoredRead};
 use std::collections::BTreeMap;
@@ -34,6 +35,49 @@ impl From<ProjectAuthority<'_>> for OwnedAuthority {
     }
 }
 
+/// Deterministic 128-bit digest of inventory read states, per-file notes, and manifests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct InventoryInputsDigest(pub [u64; 2]);
+
+/// Snapshot of catalog relation names and column kinds captured from an injected [`Catalog`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PopulationCatalog {
+    /// Column kinds per catalog relation.
+    kinds: FxHashMap<Relation, &'static [CellKind]>,
+    /// Relation names per catalog relation.
+    names: FxHashMap<Relation, NameRef<'static>>,
+}
+
+impl PopulationCatalog {
+    /// Captures all relation names and column kinds from the injected `catalog`.
+    #[must_use = "Store PopulationCatalog in PopulationState to avoid hard-coding CatalogService."]
+    pub(crate) fn from_catalog<Cat>(catalog: &Cat) -> Self
+    where
+        Cat: Catalog,
+    {
+        let mut kinds = FxHashMap::default();
+        let mut names = FxHashMap::default();
+        for &rel in catalog.all() {
+            let _prev_k = kinds.insert(rel, catalog.kinds(rel));
+            let _prev_n = names.insert(rel, catalog.name(rel));
+        }
+        Self { kinds, names }
+    }
+
+    /// Returns column cell kinds for `relation`.
+    pub(crate) fn kinds(&self, relation: Relation) -> &'static [CellKind] {
+        self.kinds.get(&relation).copied().unwrap_or(&[])
+    }
+
+    /// Returns the catalog name of `relation`.
+    pub(crate) fn name(&self, relation: Relation) -> NameRef<'static> {
+        self.names
+            .get(&relation)
+            .copied()
+            .unwrap_or_else(|| NameRef::from(EMPTY_RELATION_NAME))
+    }
+}
+
 /// Full cache key matching a retained closed population across lint calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedPopulationKey {
@@ -41,6 +85,8 @@ pub(crate) struct ClosedPopulationKey {
     pub root: RootPath,
     /// Owned authority (`Given` or native base path).
     pub authority: OwnedAuthority,
+    /// Caller's pre-checked root usability verdict.
+    pub root_check: ProjectRoot,
     /// Declared or undeclared search scope and ordered roots.
     pub scope: ProjectSearchScope,
     /// Host overlay inventory and completeness.
@@ -49,6 +95,19 @@ pub(crate) struct ClosedPopulationKey {
     pub inventory: Vec<FilePath>,
     /// Sorted deduplicated union of wanted project relations.
     pub wanted: Vec<Relation>,
+    /// Digest of inventory read states, per-file notes, and manifests.
+    pub inputs_digest: InventoryInputsDigest,
+}
+
+/// Per-request closed project population resolution carried within a single `cross_file` call.
+#[derive(Clone, Debug)]
+pub(crate) enum ProjectPopulationSlot {
+    /// Request or rule reads no project relations.
+    None,
+    /// Successfully collected population retained in [`ClosedPopulations`] under this key.
+    Cached(ClosedPopulationKey),
+    /// Closed collection refused during this call (never stored in [`ClosedPopulations`]).
+    Refused(FileRefusal),
 }
 
 /// One partial read recorded during closed project collection.
@@ -90,10 +149,10 @@ pub(crate) struct CachedPopulation<K>
 where
     K: StoredRead + Send + Sync + 'static,
 {
-    /// Cache key capturing root, authority, scope, inventory, and wanted relations.
+    /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
     pub key: ClosedPopulationKey,
-    /// Collected population or cached refusal.
-    pub result: Result<CollectedPopulation<K>, FileRefusal>,
+    /// Successfully collected population (refusals are never cached).
+    pub population: CollectedPopulation<K>,
 }
 
 /// Whether a [`PopulationPart`] serves precollected slices or reads live notes during file visits.
@@ -148,26 +207,29 @@ where
     }
 
     /// Looks up a previously collected population matching `key`.
-    pub(crate) fn find(
-        &self,
-        key: &ClosedPopulationKey,
-    ) -> Option<&Result<CollectedPopulation<K>, FileRefusal>> {
+    pub(crate) fn find(&self, key: &ClosedPopulationKey) -> Option<&CollectedPopulation<K>> {
         self.entries
             .iter()
             .find(|entry| &entry.key == key)
-            .map(|entry| &entry.result)
+            .map(|entry| &entry.population)
     }
 
-    /// Stores or replaces a collected population under `key`.
-    pub(crate) fn insert(
-        &mut self,
-        key: ClosedPopulationKey,
-        value: Result<CollectedPopulation<K>, FileRefusal>,
-    ) {
-        if let Some(existing) = self.entries.iter_mut().find(|entry| entry.key == key) {
-            existing.result = value;
-        } else {
-            self.entries.push(CachedPopulation { key, result: value });
+    /// Stores or replaces a successfully collected population under `key`, evicting the oldest
+    /// entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
+    pub(crate) fn insert(&mut self, key: ClosedPopulationKey, population: CollectedPopulation<K>) {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
+            let _removed = self.entries.remove(pos);
+        }
+        self.entries.push(CachedPopulation { key, population });
+        while self.entries.len() > CLOSED_POPULATION_LIMIT {
+            let _evicted = self.entries.remove(0_usize);
+        }
+    }
+
+    /// Evicts any cached entry matching `key` (for example, after a failed freshness check).
+    pub(crate) fn remove(&mut self, key: &ClosedPopulationKey) {
+        if let Some(pos) = self.entries.iter().position(|entry| &entry.key == key) {
+            let _removed = self.entries.remove(pos);
         }
     }
 
@@ -185,6 +247,22 @@ pub(crate) struct VisitContext {
     pub request: ProjectRequest,
     /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
     pub connections: Vec<LanguageConnection>,
+}
+
+/// Ordered, deduplicated project-scope catalog relations read by one selected rule.
+pub(crate) struct RuleProjectRelations {
+    /// Selected rule ordinal.
+    pub rule: RuleOrdinal,
+    /// Project-scope catalog relations read by `rule`.
+    pub relations: Vec<Relation>,
+}
+
+/// Per-file packed relation blocks for one catalog relation.
+pub(crate) struct RelationFileSlice<K> {
+    /// Catalog relation served by these per-file slices.
+    pub relation: Relation,
+    /// Packed blocks keyed by repository-relative file path.
+    pub slices: FxHashMap<FilePath, K>,
 }
 
 /// One relation part inside [`ProjectPopulation`], either precollected per file or read in-visit.
@@ -214,6 +292,8 @@ where
     pub words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.
     pub visit: Option<VisitContext>,
+    /// Snapshot of relation names and column kinds captured from the injected catalog.
+    pub catalog: PopulationCatalog,
     /// Measuring adapter retained for `ProjectTables::file_tables`.
     pub instruments: I,
 }

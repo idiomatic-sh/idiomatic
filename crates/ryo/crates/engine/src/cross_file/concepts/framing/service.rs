@@ -5,18 +5,18 @@ use super::schema::{
     project_relations_for_rule,
 };
 use super::types::{
-    FramedEval, ProgramsAddress, RequestIndex, ShardContext, ShardScratch, WorkEntry, WorkGroupKey,
+    FramedEval, LoadIndex, RequestIndex, ShardContext, ShardScratch, WorkEntry, WorkGroupKey,
     WorkPlan,
 };
 use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::joined::service::{InventoryPresence, build_joined_frontiers};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::last_reader::service::{ReaderItem, count_readers};
-use crate::cross_file::concepts::population::types::{ClosedPopulationKey, CollectedPopulation};
+use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::schema::{
     request_file_id, request_file_path, resolve_admitted_paths, validate_closed_plan,
 };
-use crate::cross_file::concepts::repeats::types::CarriedMemoTable;
+use crate::cross_file::concepts::repeats::types::{CarriedMemoTable, HostedMemoTable};
 use crate::cross_file::constants::{CROSS_FILE_EVALUATE_SETUP, CROSS_FILE_JOINED_NUMBER, ROWS_IN};
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun, RequestFile};
 use crate::scan::concepts::completeness::types::IncompleteRead;
@@ -33,11 +33,16 @@ use ryo_table::{Count, Tables};
 use ryo_tree::Locate;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Gathers flat work entries, counts frontier/block readers, and groups by `(Programs, rule, binding)`.
+/// Identity key for deduplicating `Programs` references while assigning deterministic `LoadIndex` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ProgramsPtr(usize);
+
+/// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
+/// `(load_index, rule, binding)`.
 pub(crate) fn plan_work_groups<S, H, Cat, I>(
     catalog: &Cat,
     run: &CrossFileRun<'_, H>,
-    request_pop_keys: &[Option<ClosedPopulationKey>],
+    request_pop_slots: &[ProjectPopulationSlot],
     joined: &JoinedHandovers<S>,
     instruments: &I,
 ) -> WorkPlan
@@ -49,7 +54,16 @@ where
     let mut raw_entries = Vec::new();
     let mut frontier_file_lists: Vec<Vec<FileId>> = Vec::new();
     let mut file_path_lists: Vec<Vec<FilePath>> = Vec::new();
+    let mut load_indices: FxHashMap<ProgramsPtr, LoadIndex> = FxHashMap::default();
+    let mut next_load = 0_usize;
+
     for (req_idx, req) in run.requests.iter().enumerate() {
+        let addr = ProgramsPtr(std::ptr::from_ref(req.programs).addr());
+        let load = *load_indices.entry(addr).or_insert_with(|| {
+            let assigned = LoadIndex(next_load);
+            next_load = next_load.saturating_add(1_usize);
+            assigned
+        });
         let paths: Vec<FilePath> = req
             .files
             .iter()
@@ -58,14 +72,17 @@ where
         let file_ids: Vec<FileId> = req.files.iter().map(request_file_id).collect();
         for closed_rule in req.rules {
             let order = Count::from(raw_entries.len());
-            let cut = ryo_programs::load::service::cut(req.programs, closed_rule.rule);
+            let cut = ryo_programs::program_cut(req.programs, closed_rule.rule);
             let reads_frontiers = matches!(cut, RuleCut::Split(_));
             let rule_needs_project =
                 !project_relations_for_rule(catalog, req.programs, closed_rule.rule).is_empty();
-            let pop_key = if rule_needs_project {
-                request_pop_keys.get(req_idx).cloned().flatten()
+            let pop_slot = if rule_needs_project {
+                request_pop_slots
+                    .get(req_idx)
+                    .cloned()
+                    .unwrap_or(ProjectPopulationSlot::None)
             } else {
-                None
+                ProjectPopulationSlot::None
             };
             frontier_file_lists.push(if reads_frontiers {
                 file_ids.clone()
@@ -73,14 +90,14 @@ where
                 Vec::new()
             });
             file_path_lists.push(paths.clone());
-            raw_entries.push((order, req_idx, *closed_rule, pop_key));
+            raw_entries.push((order, req_idx, load, *closed_rule, pop_slot));
         }
     }
 
     let reader_items: Vec<ReaderItem<'_>> = raw_entries
         .iter()
         .enumerate()
-        .filter_map(|(idx, &(_, req_idx, closed_rule, _))| {
+        .filter_map(|(idx, &(_, req_idx, _, closed_rule, _))| {
             let req = run.requests.get(req_idx)?;
             let files = file_path_lists.get(idx).map_or(&[][..], Vec::as_slice);
             let frontier_files = frontier_file_lists.get(idx).map_or(&[][..], Vec::as_slice);
@@ -96,7 +113,9 @@ where
     let tracker = count_readers(&reader_items, joined, instruments);
 
     let mut grouped_map: BTreeMap<WorkGroupKey, Vec<WorkEntry>> = BTreeMap::new();
-    for (idx, (order, req_idx, closed_rule, project_key)) in raw_entries.into_iter().enumerate() {
+    for (idx, (order, req_idx, load, closed_rule, project_slot)) in
+        raw_entries.into_iter().enumerate()
+    {
         let Some(req) = run.requests.get(req_idx) else {
             continue;
         };
@@ -105,7 +124,7 @@ where
         };
         let repeat = tracker.may_repeat(scope);
         let group_key = WorkGroupKey {
-            programs_ptr: ProgramsAddress(std::ptr::from_ref(req.programs).addr()),
+            load,
             rule: closed_rule.rule,
             binding: closed_rule.binding,
         };
@@ -118,7 +137,7 @@ where
             rows: closed_rule.rows,
             scope,
             repeat,
-            project_key,
+            project_slot,
         });
     }
     WorkPlan {
@@ -159,6 +178,48 @@ fn partition_accepted_files<'a>(
     }
 }
 
+/// Collects bound host tables in sorted `HostedNumber` order for repeat and node-reuse memos.
+fn collect_hosted_for_memo<S>(
+    binding: &ScanBinding,
+    hosted: &FxHashMap<ryo_operators::HostedNumber, S::Table>,
+) -> Vec<HostedMemoTable<S::Table>>
+where
+    S: Tables,
+{
+    let mut out: Vec<HostedMemoTable<S::Table>> = Vec::with_capacity(hosted.len());
+    for &source in &binding.hosted {
+        if out.iter().any(|item| item.number == source.table) {
+            continue;
+        }
+        if let Some(table) = hosted.get(&source.table) {
+            out.push(HostedMemoTable {
+                number: source.table,
+                table: table.clone(),
+            });
+        }
+    }
+    out.sort_by_key(|item| item.number);
+    out
+}
+
+/// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
+fn collect_carried_for_memo<S>(
+    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+) -> Vec<CarriedMemoTable<S::Table>>
+where
+    S: Tables,
+{
+    let mut out: Vec<CarriedMemoTable<S::Table>> = frontiers
+        .iter()
+        .map(|(&input, table)| CarriedMemoTable {
+            input,
+            table: table.clone(),
+        })
+        .collect();
+    out.sort_by_key(|item| item.input);
+    out
+}
+
 /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
 ///
 /// # Errors
@@ -189,18 +250,20 @@ where
     I: Instruments,
 {
     let num_start = ctx.instruments.enter(CROSS_FILE_JOINED_NUMBER);
-    let inv_numbers = number_inventory(
+    let inv_result = number_inventory(
         req.inputs.inventory,
         &mut scratch.paths,
         &mut scratch.path_ids,
     );
+    let inv_count = inv_result.as_ref().map_or(0_usize, Vec::len);
     ctx.instruments.leave(
         num_start,
         &[MeasurementCount {
             name: ROWS_IN,
-            value: CountAmount::from(u64::try_from(inv_numbers.len()).unwrap_or(u64::MAX)),
+            value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
         }],
     );
+    let inv_numbers = inv_result?;
 
     let accepted: Vec<RequestFile<'a>> = req
         .files
@@ -236,7 +299,7 @@ where
     };
 
     let setup_start = ctx.instruments.enter(CROSS_FILE_EVALUATE_SETUP);
-    let plan = ryo_programs::load::service::plan(req.programs, entry.rule);
+    let plan = ryo_programs::program_plan(req.programs, entry.rule);
     let emit = bound_emit_for_rule(req.programs, entry.rule);
     let mut carried_nodes = FxHashSet::default();
     if let RuleCut::Split(split_cut) = cut {
@@ -271,14 +334,8 @@ where
     )?;
     ctx.instruments.leave(setup_start, &[]);
 
-    let mut carried_for_memo: Vec<CarriedMemoTable<S::Table>> = frontiers
-        .iter()
-        .map(|(&input, table)| CarriedMemoTable {
-            input,
-            table: table.clone(),
-        })
-        .collect();
-    carried_for_memo.sort_by_key(|item| item.input);
+    let carried_for_memo = collect_carried_for_memo::<S>(&frontiers);
+    let hosted_for_memo = collect_hosted_for_memo::<S>(binding, &hosted);
 
     Ok(FramedEval {
         plan,
@@ -290,6 +347,7 @@ where
         facts: bound_facts.facts,
         project_for_memo: bound_facts.project_for_memo,
         carried_for_memo,
+        hosted_for_memo,
         file_bytes: accepted_slices.file_bytes,
     })
 }

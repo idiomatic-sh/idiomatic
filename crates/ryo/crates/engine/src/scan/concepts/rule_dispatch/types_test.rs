@@ -85,6 +85,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
     let frontier = QueuedFrontier {
         binding: BindingPlace(Count::from(0_usize)),
         request: RequestPlace::from(0_u32),
+        group: None,
         kind: QueuedFrontierKind::SyntaxRejected,
     };
     assert_eq!(frontier.binding, BindingPlace(Count::from(0_usize)));

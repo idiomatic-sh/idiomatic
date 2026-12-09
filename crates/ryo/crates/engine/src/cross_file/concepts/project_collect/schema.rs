@@ -1,7 +1,7 @@
 //! Symbol decoding, observation batching, packed slice writing, and collector draining helpers.
 
 use super::types::ProjectRowCollector;
-use crate::cross_file::concepts::population::types::CollectedPartial;
+use crate::cross_file::concepts::population::types::{CollectedPartial, PopulationCatalog};
 use crate::cross_file::constants::{
     MSG_UNBOUND_PARTIAL_FILE, MSG_UNBOUND_PROJECT_FILE_PREFIX, MSG_UNREQUESTED_RELATION_PREFIX,
     NULL_WORD,
@@ -235,8 +235,8 @@ where
     clippy::too_many_arguments,
     reason = "In-visit draining maps staged file rows and partials onto selected TableFill slots."
 )]
-pub(crate) fn drain_visit_rows<Cat, W>(
-    catalog: &Cat,
+pub(crate) fn drain_visit_rows<W>(
+    catalog: &PopulationCatalog,
     collector: ProjectRowCollector,
     symbols: &Symbols,
     inventory_at: FileId,
@@ -248,7 +248,6 @@ pub(crate) fn drain_visit_rows<Cat, W>(
     partials_out: &mut Vec<PartialRead>,
 ) -> Result<Count, FileRefusal>
 where
-    Cat: Catalog,
     W: TableFill,
 {
     let at_u64 = u64::from(u32::from(inventory_at));
@@ -369,5 +368,21 @@ where
     RelationWriter {
         kinds: catalog.kinds(relation),
         writer,
+    }
+}
+
+/// Finishes and releases every open writer in `relations` order so store pools are reclaimed on refusal.
+pub(crate) fn release_writers<S>(
+    store: &mut S,
+    writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
+    relations: &[Relation],
+) where
+    S: Tables,
+{
+    for &rel in relations {
+        if let Some(entry) = writers.remove(&rel) {
+            let table = entry.writer.finish();
+            store.release(table);
+        }
     }
 }

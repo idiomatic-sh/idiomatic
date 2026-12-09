@@ -134,11 +134,17 @@ pub(crate) const REUSE_ENTRY_LIMIT: usize = 512;
 /// Maximum cells for a single reusable intermediate node table.
 pub(crate) const REUSE_NODE_CELL_LIMIT: usize = 128;
 
+/// Maximum number of retained closed project populations kept in `ClosedPopulations`.
+pub(crate) const CLOSED_POPULATION_LIMIT: usize = 64;
+
 /// Sentinel cell word representing a null cell across all table encodings.
 pub(crate) const NULL_WORD: u64 = u64::MAX;
 
 /// Fallback label when formatting missing project population diagnostics.
 pub(crate) const PROJECT_RELATION_LABEL: &str = "project";
+
+/// Empty relation name fallback when a relation is absent from a captured catalog snapshot.
+pub(crate) const EMPTY_RELATION_NAME: &str = "";
 
 /// Diagnostic emitted for each skipped inventory or syntax-rejected file on a withheld rule.
 pub(crate) const MSG_WITHHELD_SKIPPED: &str = "project phase diagnostic emit: named producer is incomplete: every source partition was explicitly skipped";

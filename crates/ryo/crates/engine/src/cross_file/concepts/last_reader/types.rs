@@ -4,6 +4,9 @@ use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use rustc_hash::FxHashMap;
 use ryo_table::Count;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,26 +29,30 @@ pub(crate) struct WorkScope {
 }
 
 /// Frontier slots and carried blocks read by one cross-file work item.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ReaderUsage {
+    /// Whether this work item's reader counts have already been released.
+    pub released: AtomicBool,
     /// Frontier slots consulted by this work item.
     pub frontiers: Vec<FrontierSlotKey>,
     /// Packed carried blocks referenced by those frontiers.
     pub blocks: Vec<BlockKey>,
 }
 
-/// Reference counts across all requests in a call so carried tables release immediately after
-/// their final reader finishes.
+/// Thread-safe reference counts across all requests in a call so carried tables release
+/// immediately inside shard execution after their final reader finishes.
 #[derive(Debug, Default)]
 pub(crate) struct ReaderTracker {
     /// Scope assigned to each work item index.
     pub scopes: Vec<WorkScope>,
     /// Distinct work items sharing each [`WorkScope`].
     pub scope_repeats: FxHashMap<WorkScope, Count>,
-    /// Remaining readers for each frontier slot.
-    pub frontier_refs: FxHashMap<FrontierSlotKey, Count>,
-    /// Remaining readers for each packed carried block.
-    pub block_refs: FxHashMap<BlockKey, Count>,
+    /// Remaining atomic reader count for each frontier slot.
+    pub frontier_refs: FxHashMap<FrontierSlotKey, AtomicUsize>,
+    /// Remaining atomic reader count for each packed carried block.
+    pub block_refs: FxHashMap<BlockKey, AtomicUsize>,
+    /// Count of carried blocks whose remaining reader count is still above zero.
+    pub live_blocks: AtomicUsize,
     /// Per-work-item list of frontier slots and blocks to decrement on completion.
     pub usage: Vec<ReaderUsage>,
 }
@@ -68,6 +75,6 @@ impl ReaderTracker {
     /// Returns the number of carried blocks still alive (not yet released).
     #[cfg(test)]
     pub(crate) fn live_block_count(&self) -> Count {
-        Count::from(self.block_refs.len())
+        Count::from(self.live_blocks.load(Ordering::Acquire))
     }
 }

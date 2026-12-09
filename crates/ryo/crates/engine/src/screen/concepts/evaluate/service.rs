@@ -1,22 +1,75 @@
 //! Per-file witness runner service orchestrating `checks`, absences, and exact certificates.
 
+use super::constants::{
+    PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_MASK, TAG_CACHE_SLOTS, UNSUPPORTED_SCOPE,
+};
 use super::interface::WitnessRun;
 use super::schema::{eval_domain, eval_need};
-use super::types::{DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask};
+use super::types::{
+    DomainMemoAnswer, DomainPrecision, FactSlotStatus, NeedMemoAnswer, PredicateTag, ScopeTag,
+    SlotVerdict, TagSlotTable, TaggedSlot,
+};
 use crate::screen::concepts::compile::types::BindingWitnessPlan;
+use crate::screen::concepts::probe::service::probe_fact_exists;
 use crate::screen::constants::{
     OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE, OUTCOME_RUN, OUTCOME_SKIP,
     ROWS_IN, ROWS_OUT, SCREEN_CHECKS_EXACT, SCREEN_CHECKS_WITNESS, SCREEN_WITNESS_RUN,
 };
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    DomainDemand, ParseRecovery, PositionWords, ScreenScratch, Screens, Verdict,
+    DomainDemand, ParseRecovery, PositionWords, ProjectionCoverage, ScreenScratch, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::FrontierPlace;
 use ryo_plan::BindingNumber;
+use ryo_symbols::TextId;
 use ryo_table::Count;
 use ryo_tree::Presence;
+
+impl TagSlotTable {
+    /// Looks up or computes the pattern verdict for `(scope, predicate, subject)`.
+    #[must_use = "Inspect the SlotVerdict to decide whether the word matched."]
+    pub(crate) fn probe(
+        &mut self,
+        scope: Count,
+        predicate: Count,
+        subject: TextId,
+        compute: impl FnOnce() -> SlotVerdict,
+    ) -> SlotVerdict {
+        let (Ok(scope_u32), Ok(pred_u32)) = (
+            u32::try_from(usize::from(scope)),
+            u32::try_from(usize::from(predicate)),
+        ) else {
+            return compute();
+        };
+        if scope_u32 == UNSUPPORTED_SCOPE {
+            return compute();
+        }
+        if self.slots.is_empty() {
+            self.slots.resize(TAG_CACHE_SLOTS, TaggedSlot::default());
+        }
+        let subject_usize = usize::try_from(u32::from(subject)).unwrap_or(0_usize);
+        let slot_idx = (usize::from(predicate).wrapping_mul(PREDICATE_HASH_MUL)
+            ^ usize::from(scope).wrapping_mul(SCOPE_HASH_MUL)
+            ^ subject_usize)
+            & TAG_CACHE_MASK;
+        let Some(entry) = self.slots.get_mut(slot_idx) else {
+            return compute();
+        };
+        let (scope_tag, pred_tag) = (ScopeTag(scope_u32), PredicateTag(pred_u32));
+        if entry.scope == scope_tag && entry.predicate == pred_tag && entry.subject == subject {
+            return entry.outcome;
+        }
+        let computed = compute();
+        *entry = TaggedSlot {
+            scope: scope_tag,
+            predicate: pred_tag,
+            subject,
+            outcome: computed,
+        };
+        computed
+    }
+}
 
 /// Default [`WitnessRun`] service executing the post-fill checks pass.
 #[derive(Clone, Debug)]
@@ -140,7 +193,7 @@ where
     }
 }
 
-/// Attempts to certify exact node sets for an uncut, whole binding when words are projected.
+/// Attempts to certify exact node sets for an uncut, whole binding when projections are complete.
 fn try_certify_exact<F, I>(
     screens: &Screens,
     binding: BindingNumber,
@@ -148,16 +201,19 @@ fn try_certify_exact<F, I>(
     file: &F,
     scratch: &mut ScreenScratch,
     instruments: &I,
-) -> Option<Vec<WitnessBitMask>>
+) -> Presence
 where
     F: ScreenFile,
     I: Instruments,
 {
+    let complete = file.complete();
     if !file.read_in_part().is_empty()
+        || complete.words != ProjectionCoverage::Complete
+        || complete.kinds != ProjectionCoverage::Complete
         || !matches!(file.words(), PositionWords::Projected(_))
         || plan.roots.is_empty()
     {
-        return None;
+        return Presence::Absent;
     }
     let program = &screens.as_ref().program;
     let prog_state = program.as_ref();
@@ -169,38 +225,48 @@ where
             .binary_search_by_key(root_idx, |cert| cert.root)
         else {
             instruments.leave(exact_start, &[]);
-            return None;
+            return Presence::Absent;
         };
         let Some(cert) = prog_state.exact.get(cert_pos) else {
             instruments.leave(exact_start, &[]);
-            return None;
+            return Presence::Absent;
         };
         if eval_need(program, cert.guard, file, &mut scratch.as_mut().eval) != NeedMemoAnswer::Empty
         {
             instruments.leave(exact_start, &[]);
-            return None;
+            return Presence::Absent;
         }
-        let all_facts_complete = cert.facts.iter().all(|&slot| {
+        let all_facts_known = cert.facts.iter().all(|&slot| {
             prog_state
                 .facts
                 .get(slot.0)
                 .is_some_and(|fact| !file.read_in_part().contains(&fact.relation))
+                && probe_fact_exists(program, slot, file, &mut scratch.as_mut().eval)
+                    != FactSlotStatus::Unknown
         });
-        if !all_facts_complete {
+        if !all_facts_known {
             instruments.leave(exact_start, &[]);
-            return None;
+            return Presence::Absent;
         }
         match eval_domain(program, cert.nodes, file, &mut scratch.as_mut().eval) {
-            DomainMemoAnswer::Nodes(mask) => masks.push(mask),
-            DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => {
+            DomainMemoAnswer::Nodes {
+                mask,
+                precision: DomainPrecision::Exact,
+            } => masks.push(mask),
+            DomainMemoAnswer::Nodes {
+                precision: DomainPrecision::Approximate,
+                ..
+            }
+            | DomainMemoAnswer::Unconstrained
+            | DomainMemoAnswer::Pending => {
                 instruments.leave(exact_start, &[]);
-                return None;
+                return Presence::Absent;
             }
         }
     }
-    let _old = scratch.as_mut().exact.insert(binding, masks.clone());
+    let _old = scratch.as_mut().exact.insert(binding, masks);
     instruments.leave(exact_start, &[]);
-    Some(masks)
+    Presence::Present
 }
 
 /// Executes the post-fill checks pass over `bindings` and returns the count left `Run`.
@@ -240,6 +306,9 @@ where
             .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)))
             || clause_plan
                 .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)));
+        let has_late_reads = witness_plan
+            .is_some_and(|plan| plan.has_late_reads == Presence::Present)
+            || clause_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present);
 
         if scratch
             .as_ref()
@@ -247,10 +316,12 @@ where
             .deferred_excluded
             .contains(&binding)
         {
-            if reads_partial {
+            if reads_partial || (has_late_reads && !partials.is_empty()) {
                 *verdict = Verdict::Run;
                 survivors = survivors.saturating_add(1_usize);
-            } else if recovered {
+            } else if has_late_reads {
+                *verdict = Verdict::DeferredEmpty;
+            } else if recovered && partials.is_empty() {
                 *verdict = Verdict::Skip;
             } else {
                 *verdict = Verdict::DeferredEmpty;
@@ -303,7 +374,9 @@ where
             continue;
         }
 
-        if try_certify_exact(screens, binding, plan, file, scratch, instruments).is_some() {
+        if try_certify_exact(screens, binding, plan, file, scratch, instruments)
+            == Presence::Present
+        {
             *verdict = Verdict::ExactCandidate;
         } else {
             *verdict = Verdict::Run;

@@ -8,9 +8,17 @@ use super::types::{
     CompiledMatcher, CompiledOutcome, CompiledPattern, GlobLiteral, GlobPatternText, PatternKey,
     PatternMatch, PatternMemo, PatternValidity,
 };
+use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
+use crate::screen::concepts::evaluate::types::{
+    DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+};
+use crate::screen::concepts::probe::service::match_word_cached;
+use crate::screen::interface::ScreenFile;
+use crate::screen::types::{PositionWords, ProjectionCoverage};
 use regex::bytes::Regex;
 use ryo_operators::{Compare, Function, LiteralText, PredicateOutcome};
 use ryo_symbols::TextBytes;
+use ryo_table::Position;
 use std::sync::{Arc, OnceLock};
 
 /// Extracts the longest required literal substring from a brace-free ASCII glob.
@@ -160,4 +168,90 @@ pub(crate) fn pattern_validity(pattern: &CompiledPattern) -> PatternValidity {
         CompiledOutcome::Ready(_) => PatternValidity::Valid,
         CompiledOutcome::Refused => PatternValidity::Refused,
     }
+}
+
+/// Evaluates `pattern` directly against raw bytes, bypassing the tagged cache.
+#[must_use = "Inspect PatternMatch to decide whether raw bytes matched, missed, or are unknown."]
+pub(crate) fn match_bytes_direct(
+    program: &WitnessProgram,
+    pattern_slot: PatternSlot,
+    bytes: TextBytes<'_>,
+    polarity: Polarity,
+) -> PatternMatch {
+    let Some(pattern) = program.as_ref().patterns.get(pattern_slot.0) else {
+        return PatternMatch::Unknown;
+    };
+    match (test_pattern(pattern, bytes), polarity) {
+        (PatternMatch::Unknown, _) => PatternMatch::Unknown,
+        (PatternMatch::Matches, Polarity::Positive) => PatternMatch::Matches,
+        (PatternMatch::Misses, Polarity::Positive) => PatternMatch::Misses,
+    }
+}
+
+/// Evaluates `ScreenDomain::TextMatching` over projected words under complete coverage.
+#[must_use = "Inspect DomainMemoAnswer for text pattern matching positions."]
+pub(crate) fn eval_text_matching_domain<F>(
+    program: &WitnessProgram,
+    pattern: PatternSlot,
+    polarity: Polarity,
+    file: &F,
+    eval: &mut WitnessEvalState,
+) -> DomainMemoAnswer
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return DomainMemoAnswer::Unconstrained;
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    let mut mask = WitnessBitMask::default();
+    for (idx, &word) in words.iter().enumerate() {
+        match match_word_cached(program, pattern, word, polarity, file, eval) {
+            PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
+            PatternMatch::Misses => {}
+            PatternMatch::Matches => {
+                if let Ok(pos_u32) = u32::try_from(idx) {
+                    mask.insert_position(Position::from(pos_u32));
+                }
+            }
+        }
+    }
+    DomainMemoAnswer::exact(mask)
+}
+
+/// Evaluates `ScreenNeed::SyntaxMatches` using the lazy distinct-word scanner and tagged cache.
+#[must_use = "Inspect NeedMemoAnswer to decide whether any syntax word matches."]
+pub(crate) fn eval_syntax_matches<F>(
+    program: &WitnessProgram,
+    pattern: PatternSlot,
+    polarity: Polarity,
+    file: &F,
+    eval: &mut WitnessEvalState,
+) -> NeedMemoAnswer
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return NeedMemoAnswer::MayHold;
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return NeedMemoAnswer::MayHold;
+    };
+    let existing_len = eval.distinct_words.unique.len();
+    for idx in 0_usize..existing_len {
+        let Some(&word) = eval.distinct_words.unique.get(idx) else {
+            break;
+        };
+        if match_word_cached(program, pattern, word, polarity, file, eval) != PatternMatch::Misses {
+            return NeedMemoAnswer::MayHold;
+        }
+    }
+    while let Some(word) = eval.distinct_words.next_distinct(words) {
+        if match_word_cached(program, pattern, word, polarity, file, eval) != PatternMatch::Misses {
+            return NeedMemoAnswer::MayHold;
+        }
+    }
+    NeedMemoAnswer::Empty
 }

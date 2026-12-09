@@ -3,7 +3,9 @@
 use super::schema::{
     collect_precollected_slices, probe_visit_context, read_visit_tables, selected_project_relations,
 };
-use super::types::{PartSource, PopulationPart, PopulationState, ProjectPopulation};
+use super::types::{
+    PartSource, PopulationCatalog, PopulationPart, PopulationState, ProjectPopulation,
+};
 use crate::cross_file::concepts::project_collect::schema::{write_empty_fill, write_packed_slice};
 use crate::cross_file::constants::{
     CROSS_FILE_POPULATION_FILE_TABLES, CROSS_FILE_PROJECT_POPULATION, ROWS_OUT,
@@ -18,7 +20,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, FileProject, LanguagePort, NoteRequest, SourcePath};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::{Catalog, CatalogService, Description, FileId, Relation, RelationNotes};
+use ryo_relations::{Catalog, Description, FileId, Relation, RelationNotes};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellKind, Count, PackTables, StoreFactory, StoredRead, TableFill, WorkerShare};
 
@@ -48,6 +50,7 @@ where
     let rule_rels = selected_project_relations(programs, selected, catalog);
     let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
 
+    let catalog_snapshot = PopulationCatalog::from_catalog(catalog);
     if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
         for item in &rule_rels {
             let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
@@ -58,6 +61,7 @@ where
             parts: FxHashMap::default(),
             words: FrozenDictionary::default(),
             visit: None,
+            catalog: catalog_snapshot,
             instruments,
         });
     }
@@ -119,6 +123,7 @@ where
         parts,
         words: frozen_words,
         visit,
+        catalog: catalog_snapshot,
         instruments,
     })
 }
@@ -263,7 +268,6 @@ where
         let mut total_rows = 0_usize;
         let mut visit_indices = Vec::new();
         let mut visit_rels = Vec::new();
-        let catalog = CatalogService;
         let path_key = FilePath::from(path.as_ref().to_owned());
 
         for (idx, &rel) in wanted.iter().enumerate() {
@@ -282,7 +286,7 @@ where
                     visit_rels.push(rel);
                 }
                 None => {
-                    write_empty_fill(catalog.kinds(rel), sink);
+                    write_empty_fill(state.catalog.kinds(rel), sink);
                 }
             }
         }
@@ -292,6 +296,7 @@ where
             && let Some(visit) = &state.visit
         {
             match read_visit_tables(
+                &state.catalog,
                 visit,
                 file,
                 path,

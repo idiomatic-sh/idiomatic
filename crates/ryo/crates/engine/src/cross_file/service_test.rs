@@ -285,7 +285,7 @@ fn make_programs(rule_count: u32) -> Programs {
         unplanned: Vec::new(),
         indices,
     };
-    ryo_programs::load::service::programs(
+    ryo_programs::programs(
         FrozenDictionary::default(),
         TextId::from(0_u32),
         vec![catalog],

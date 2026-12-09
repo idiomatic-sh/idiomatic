@@ -69,6 +69,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         },
         carried_for_memo: &[],
         project_for_memo: &[],
+        hosted_for_memo: &[],
         paths: &[],
         file_bytes: &file_bytes,
     };

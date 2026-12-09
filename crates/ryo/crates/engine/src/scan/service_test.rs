@@ -175,7 +175,7 @@ impl Bind for TestStub {
                 }),
             })
             .collect();
-        ryo_programs::bind::service::bound_programs(
+        ryo_programs::bound_programs(
             PreparedProgram::default(),
             ryo_plan::lower::service::step_nodes(BTreeMap::new()),
             Vec::new(),
@@ -293,7 +293,7 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
     let frozen = ryo_symbols::intern::service::freeze(dict);
     (
         service,
-        ryo_programs::load::service::programs(frozen, absent, Vec::new(), Vec::new()),
+        ryo_programs::programs(frozen, absent, Vec::new(), Vec::new()),
     )
 }
 

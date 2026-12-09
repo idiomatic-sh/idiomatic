@@ -7,6 +7,7 @@ use crate::cross_file::concepts::framing::service::frame_ready_entry;
 use crate::cross_file::concepts::framing::types::{
     GroupMemos, ShardContext, ShardScratch, WorkEntry,
 };
+use crate::cross_file::concepts::last_reader::service::release_after_reader;
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::concepts::readiness::service::{CutPresence, prepare_request_readiness};
@@ -86,8 +87,8 @@ where
         Err(refusal) => return Ok(refused_answer(entry, refusal)),
     };
 
-    let cut = ryo_programs::load::service::cut(req.programs, entry.rule);
-    let coverage = ryo_programs::load::service::coverage(req.programs, entry.rule, binding.slice);
+    let cut = ryo_programs::program_cut(req.programs, entry.rule);
+    let coverage = ryo_programs::coverage(req.programs, entry.rule, binding.slice);
     let cut_presence = if matches!(cut, RuleCut::Split(_)) {
         CutPresence::Split
     } else {
@@ -217,11 +218,12 @@ where
         emit: &framed.emit,
         rows: entry.rows,
         admitted_files: &framed.admitted_files,
-        absent_word: AbsentWord::Known(ryo_programs::load::service::absent_word(req.programs)),
+        absent_word: AbsentWord::Known(ryo_programs::absent_word(req.programs)),
         admit_memo,
         scope: entry.scope,
         carried_for_memo: &framed.carried_for_memo,
         project_for_memo: &framed.project_for_memo,
+        hosted_for_memo: &framed.hosted_for_memo,
         paths: &scratch.paths,
         file_bytes: &framed.file_bytes,
     };
@@ -292,7 +294,9 @@ where
             reuse: NodeReuseMemo::new(Count::from(group.len())),
         };
         for entry in group {
-            let answer = evaluate_work_entry(ctx, entry, &mut scratch, &mut memos)?;
+            let result = evaluate_work_entry(ctx, entry, &mut scratch, &mut memos);
+            release_after_reader(ctx.tracker, entry.order, ctx.joined, ctx.instruments);
+            let answer = result?;
             answers.push_tagged(entry.order, answer);
         }
     }

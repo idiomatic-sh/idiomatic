@@ -1,17 +1,18 @@
 //! Fast-path rule screening, certified publication, cut-rule carry, and partial collection.
 
-use super::types::{QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
+use super::types::{GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, publish_locations};
 use crate::scan::concepts::answers::types::AnswerWords;
 use crate::scan::concepts::completeness::service::{EmptinessProof, reachable_partials};
 use crate::scan::concepts::crossing_origins::service::{
     CarryBatch, CarryRestriction, CrossingSlot, table_row_count,
 };
-use crate::scan::concepts::crossing_origins::types::CarriedInput;
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::file_visit::types::{GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer, RuleCount, ScanCounters};
+use crate::scan::concepts::rule_eval::schema::NodeEvalContext;
 use crate::scan::concepts::rule_eval::service::{
-    LentFile, NodeEvalContext, NodeRunTarget, run_node_with_optional_restriction,
+    LentFile, NodeRunTarget, run_node_with_optional_restriction,
 };
 use crate::scan::constants::{
     EXECUTE_CARRY_GATHER, EXECUTE_RULE_CARRY, EXECUTE_RULE_REACHABLE_PARTIALS, EXECUTE_SCAN_CHECKS,
@@ -22,7 +23,7 @@ use crate::scan::types::{BindingLayout, EnabledRule, FileBytes, SyntaxGate};
 use crate::screen::types::{LocatedNodes, Verdict};
 use instrumentation::Instruments;
 use ryo_language::FactSource;
-use ryo_operators::{FileBuffers, NodeTable, PreparedProgram, Run};
+use ryo_operators::{FileBuffers, NodeTable, PreparedProgram, Run, StepCount};
 use ryo_plan::{BindingNumber, Cut};
 use ryo_relations::{Catalog, FileId};
 use ryo_table::{Count, StoredRead as _, Tables};
@@ -31,6 +32,54 @@ use ryo_tree::{FileTree, Locate, Presence};
 /// Helper to increment a [`RuleCount`] by one.
 pub(crate) fn inc_rule(count: &mut RuleCount) {
     *count = RuleCount::from(u64::from(*count).saturating_add(1_u64));
+}
+
+/// Adds `buffers`' current `step_runs` and `nodes_made` into `counters` before an `ended()` reset.
+pub(crate) fn flush_buffer_counts<S>(buffers: &FileBuffers<S>, counters: &mut ScanCounters)
+where
+    S: Tables,
+{
+    let run_counts = ryo_operators::run::service::counts(buffers);
+    counters.step_runs = StepCount::from(
+        u64::from(counters.step_runs).saturating_add(u64::from(run_counts.step_runs)),
+    );
+    counters.nodes_made = StepCount::from(
+        u64::from(counters.nodes_made).saturating_add(u64::from(run_counts.nodes_made)),
+    );
+}
+
+/// Pushes a refused outcome (and a refused frontier when the binding is a cut rule).
+pub(crate) fn record_refused_slot<Inst, S>(
+    instruments: &Inst,
+    enabled: &EnabledRule,
+    is_cut: Presence,
+    refusal: FileRefusal,
+    queued_frontiers: &mut Vec<QueuedFrontier>,
+    findings: &mut crate::scan::concepts::outcomes::types::FileAnswers<S>,
+    counters: &mut ScanCounters,
+) where
+    Inst: Instruments,
+    S: Tables,
+{
+    inc_rule(&mut counters.refused);
+    instruments.outcome(
+        crate::scan::constants::EXECUTE_RULE_EVALUATE,
+        crate::scan::constants::OUTCOME_REFUSED,
+    );
+    if is_cut == Presence::Present {
+        queued_frontiers.push(QueuedFrontier {
+            binding: enabled.binding,
+            request: enabled.request,
+            group: None,
+            kind: QueuedFrontierKind::Refused(refusal.clone()),
+        });
+    }
+    findings
+        .rules
+        .push(crate::scan::concepts::outcomes::types::RuleOutcome {
+            binding: enabled.binding,
+            answer: RuleAnswer::Refused(refusal),
+        });
 }
 
 /// Collects all catalog, project-layout, and named partial reads for one enabled binding.
@@ -45,7 +94,10 @@ where
 {
     let mut partials = worker_group.fact_cache.partials_snapshot();
     if let BindingLayout::Selected(layout_idx) = layout
-        && let Some(extra) = loop_ctx.populated.partials.get(&layout_idx)
+        && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
+            group: key,
+            layout: layout_idx,
+        })
     {
         partials.extend(extra.iter().cloned());
     }
@@ -81,7 +133,7 @@ where
     L: Locate,
 {
     let pub_start = instruments.enter(EXECUTE_SCAN_PUBLISH);
-    let emit_desc = ryo_programs::bind::service::emit(&group.bound, binding_num);
+    let emit_desc = ryo_programs::bound_emit(&group.bound, binding_num);
     let ctx = CertifiedLocationContext {
         located,
         subject: emit_desc.subject,
@@ -127,6 +179,7 @@ where
 )]
 pub(crate) fn try_fast_path<I, S, L, P>(
     instruments: &I,
+    key: GroupKey,
     enabled: &EnabledRule,
     verdict: Verdict,
     layout: BindingLayout,
@@ -154,6 +207,7 @@ where
             queued_frontiers.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
+                group: Some(key),
                 kind: QueuedFrontierKind::SyntaxRejected,
             });
         }
@@ -166,6 +220,7 @@ where
             queued_frontiers.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
+                group: Some(key),
                 kind: QueuedFrontierKind::Empty {
                     partial: partials.clone(),
                 },
@@ -210,16 +265,18 @@ pub(crate) fn evaluate_cut_rule<Runner, Cat, I, F, S>(
     runner: &Runner,
     catalog: &Cat,
     instruments: &I,
+    key: GroupKey,
     plan: &PreparedProgram,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     enabled: &EnabledRule,
     split_cut: &Cut,
-    partials: Vec<PartialRead>,
+    mut partials: Vec<PartialRead>,
     eval_ctx: &NodeEvalContext<'_, S>,
     worker_group: &mut GroupWorkerState<S>,
     lent: &mut Option<LentFile<'_, F>>,
     batch: &mut CarryBatch<S>,
+    next_block: &mut CarriedBlock,
     queued_frontiers: &mut Vec<QueuedFrontier>,
     counters: &mut ScanCounters,
 ) -> RuleAnswer<S>
@@ -233,15 +290,10 @@ where
     let carry_start = instruments.enter(EXECUTE_RULE_CARRY);
     let mut inputs_carried = Vec::with_capacity(split_cut.crossing.len());
     let mut carry_error: Option<FileRefusal> = None;
-    let restriction = if partials.is_empty() {
-        CarryRestriction::Unrestricted
-    } else {
-        CarryRestriction::Restricted
-    };
 
     for (c_idx, crossing) in split_cut.crossing.iter().enumerate() {
         let gather_start = instruments.enter(EXECUTE_CARRY_GATHER);
-        let node = ryo_programs::bind::service::node(&group.bound, binding_num, crossing.step);
+        let node = ryo_programs::node(&group.bound, binding_num, crossing.step);
         let eval_res = run_node_with_optional_restriction(
             NodeRunTarget {
                 runner,
@@ -249,31 +301,46 @@ where
                 plan,
                 node,
             },
-            &[],
+            &mut partials,
             eval_ctx,
             worker_group,
             lent,
+            |bufs, _, _| match ryo_operators::run::service::table(bufs, node) {
+                NodeTable::Materialized(table) => {
+                    let rc = table_row_count(bufs, &table);
+                    Some((table, rc))
+                }
+                NodeTable::Absent | NodeTable::Empty => None,
+            },
         );
         instruments.leave(gather_start, &[]);
         match eval_res {
-            Ok(()) => match ryo_operators::run::service::table(&worker_group.buffers, node) {
-                NodeTable::Materialized(table) => {
-                    let rc = table_row_count(&mut worker_group.buffers, &table);
-                    let reg_out = group.crossings.output_of(CrossingSlot {
-                        binding: binding_num,
-                        index: Count::from(c_idx),
-                    });
-                    let input = batch.stage(reg_out, restriction, table, rc, &crossing.columns.0);
-                    inputs_carried.push(input);
-                }
-                NodeTable::Absent | NodeTable::Empty => {
-                    inputs_carried.push(CarriedInput::Empty);
-                }
-            },
-            Err(fault) => {
+            Ok(Some((table, rc))) => {
+                let restriction = if partials.is_empty() {
+                    CarryRestriction::Unrestricted
+                } else {
+                    CarryRestriction::Restricted
+                };
+                let reg_out = group.crossings.output_of(CrossingSlot {
+                    binding: binding_num,
+                    index: Count::from(c_idx),
+                });
+                let input = batch.stage(
+                    reg_out,
+                    restriction,
+                    table,
+                    rc,
+                    &crossing.columns.0,
+                    next_block,
+                );
+                inputs_carried.push(input);
+            }
+            Ok(None) => inputs_carried.push(CarriedInput::Empty),
+            Err(refusal) => {
+                flush_buffer_counts(&worker_group.buffers, counters);
                 ryo_operators::run::service::ended(&mut worker_group.buffers);
                 ryo_operators::run::service::request_ended(&mut worker_group.buffers);
-                carry_error = Some(FileRefusal::Operator(fault));
+                carry_error = Some(refusal);
                 break;
             }
         }
@@ -282,7 +349,7 @@ where
     if !partials.is_empty() && carry_error.is_none() {
         let _reached = reachable_partials(
             plan,
-            ryo_programs::bind::service::emit(&group.bound, binding_num).node,
+            ryo_programs::bound_emit(&group.bound, binding_num).node,
             |_| EmptinessProof::NotProved,
         );
     }
@@ -316,6 +383,7 @@ where
     queued_frontiers.push(QueuedFrontier {
         binding: enabled.binding,
         request: enabled.request,
+        group: Some(key),
         kind: frontier_kind,
     });
     answer

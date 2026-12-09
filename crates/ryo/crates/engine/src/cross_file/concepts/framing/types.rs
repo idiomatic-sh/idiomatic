@@ -4,10 +4,10 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::last_reader::types::{
     ReaderTracker, RepeatEligibility, WorkScope,
 };
-use crate::cross_file::concepts::population::types::{ClosedPopulationKey, ClosedPopulations};
+use crate::cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::{
-    CarriedMemoTable, EvaluatedMemo, NodeReuseMemo, ProjectMemoTable,
+    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
 };
 use crate::cross_file::types::CrossFileRun;
 use crate::scan::concepts::answers::types::{AnswerWords, RowKeeping};
@@ -27,9 +27,9 @@ use ryo_table::{Count, Tables};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct RequestIndex(pub usize);
 
-/// Stable address of a loaded `Programs` allocation for the duration of `cross_file`.
+/// Deterministic first-seen load ordinal of a `Programs` allocation within `CrossFileRun.requests`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct ProgramsAddress(pub usize);
+pub(crate) struct LoadIndex(pub usize);
 
 /// One admitted `(request, rule)` cross-file work item assigned a dense coordinator order.
 #[derive(Clone, Debug)]
@@ -50,16 +50,16 @@ pub(crate) struct WorkEntry {
     pub scope: WorkScope,
     /// Whether `last_reader` saw multiple work items sharing `scope`.
     pub repeat: RepeatEligibility,
-    /// Closed population cache key when this rule reads project relations.
-    pub project_key: Option<ClosedPopulationKey>,
+    /// Closed population resolution (cached key or call-local refusal) when this rule reads project relations.
+    pub project_slot: ProjectPopulationSlot,
 }
 
-/// Group key combining loaded program identity, rule ordinal, and canonical binding so compatible
-/// requests share one `FileBuffers` and repeat memo inside a shard.
+/// Group key combining deterministic load index, rule ordinal, and canonical binding so compatible
+/// requests share one `FileBuffers` and repeat memo inside a shard in deterministic order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct WorkGroupKey {
-    /// Pointer identity of the request's `Programs` (stable for the duration of `cross_file`).
-    pub programs_ptr: ProgramsAddress,
+    /// First-seen index of the request's `Programs` within `run.requests`.
+    pub load: LoadIndex,
     /// Rule ordinal within `Programs`.
     pub rule: RuleOrdinal,
     /// Canonical binding ordinal identifying host schemas and slice.
@@ -81,12 +81,14 @@ where
 {
     /// Original cross-file run with requests and canonical bindings.
     pub run: &'r CrossFileRun<'r, H>,
-    /// Coordinator-joined handovers (read-only across shards).
+    /// Coordinator-joined handovers (interior-mutable for immediate last-reader release across shards).
     pub joined: &'r JoinedHandovers<S>,
     /// Shared frozen dictionary snapshot of `joined.words`.
     pub shared_words: &'r FrozenDictionary,
     /// Retained closed project populations (read-only across shards).
     pub retained: &'r ClosedPopulations<S::Packed>,
+    /// Atomic last-reader tracker releasing carried blocks and frontiers inside shard execution.
+    pub tracker: &'r ReaderTracker,
     /// Grouped work entries partitioned into nonempty program groups.
     pub groups: &'r [Vec<WorkEntry>],
     /// Relation catalog metadata.
@@ -155,6 +157,8 @@ where
     pub project_for_memo: Vec<ProjectMemoTable<S::Table>>,
     /// Carried frontier tables in `InputNumber` order for repeat memo comparison.
     pub carried_for_memo: Vec<CarriedMemoTable<S::Table>>,
+    /// Bound host tables in `HostedNumber` order for repeat and node-reuse memo comparison.
+    pub hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
     /// Read file bytes keyed by joined `FileId`.
     pub file_bytes: FxHashMap<FileId, FileBytes<'a>>,
 }
