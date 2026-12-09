@@ -225,6 +225,10 @@ pub use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead, Count, Half, NameText, Offset,
     Position, RowNumber, TableFill, TableRead,
 };
+pub use ryo_tree::tree_read::service::kind_codes;
+pub use ryo_tree::tree_write::service::{
+    classify_written_fields, finished, structured_writer, writer,
+};
 pub use ryo_tree::{
     ChildOrdinal, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementForm, ElementOrigin,
     EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedText, Expanded, ExpansionId, Extent,
