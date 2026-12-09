@@ -1,0 +1,164 @@
+format = 1
+corpus_matrix = true
+corpus = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+source = "django/db/models/query.py"
+workload = "Validate django corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+
+[operations]
+"validate.validate" = 2
+"validate.check" = 2
+"validate.judge" = 2
+
+[[files]]
+path = "controls/E902.ryoql"
+roles = ["input"]
+sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "1ba72f8206d71408bfbee36fad82056ae6b623b1927c686ec774b2e4fd5d240e"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "bfa167c673206fa51f8b9b40447aa870124cf362ccda2ca3c7cad5a61cab94d4"
+
+[[files]]
+path = "fragments/directive-active-file.ryoql"
+roles = ["input"]
+sha256 = "530bc20dc531e909caf0979096ad0c92548957d95638e5fff6b3f9aa7e1b5595"
+
+[[files]]
+path = "fragments/directive-comment-seed.ryoql"
+roles = ["input"]
+sha256 = "476be2e1810b7360900be41fda034f25f9e77ebe117214b48733c68d0640208c"
+
+[[files]]
+path = "fragments/noqa-blankets.ryoql"
+roles = ["input"]
+sha256 = "438d927c4ad3bedb056bdede908376ba11b39e27cff9b1d20eef5f0a2ba7bb64"
+
+[[files]]
+path = "fragments/noqa-codes.ryoql"
+roles = ["input"]
+sha256 = "93a60e7ff93e06ec119a96e07659582dc2a007b6e7f5eb0587213df7849422e1"
+
+[[files]]
+path = "fragments/noqa-directive-index.ryoql"
+roles = ["input"]
+sha256 = "984f25462ea44ce8c6795dd37d2b20638ef6537448a0fafa25cb92ccc79394e7"
+
+[[files]]
+path = "fragments/noqa-heads.ryoql"
+roles = ["input"]
+sha256 = "7701f9aabb215abfb5a712875d3bfa86123ac4d579eeff39d2cd41da9eb70119"
+
+[[files]]
+path = "fragments/noqa-line-map.ryoql"
+roles = ["input"]
+sha256 = "6556074d7922d36b5dd1de290e715a22cc2ee227772aa1ad0f396a03723dcdaf"
+
+[[files]]
+path = "fragments/noqa-probe.ryoql"
+roles = ["input"]
+sha256 = "9b5ee439bac0a3f051df4b3344b62f977dd45e672da807bec40d49e64a543094"
+
+[[files]]
+path = "fragments/noqa-ranges.ryoql"
+roles = ["input"]
+sha256 = "9f2cd33bc1c379cea84be7522aeb2cd487c9ac5a5e8d35655e411d7fdac6980e"
+
+[[files]]
+path = "fragments/suppress-matches.ryoql"
+roles = ["input"]
+sha256 = "37f768d278758a193c26c25f6ea862ae3958450bd94c9e50f7864fd654dbab45"
+
+[[files]]
+path = "fragments/suppression-catalog.ryoql"
+roles = ["input"]
+sha256 = "e917274946a55b02ccd1c3a1f96f3c29c3ebd80ffad5ec387440a1da2d30ef19"
+
+[[files]]
+path = "fragments/suppression-code-aliases.ryoql"
+roles = ["input"]
+sha256 = "e1bcd4149bba3b550210080adae3d48b299e1c7853f7225e6598a60d314249a8"
+
+[[files]]
+path = "kinds.list"
+roles = ["input"]
+sha256 = "e4f6edd360a0c1f1741500cfe88411eecfa90ceee22cca19ca4ad51cadef715a"
+
+[[files]]
+path = "named-schema.capture"
+roles = ["input"]
+sha256 = "ac6f6992c6a55a4fde0aae6fb7997d024b6bbed1bf20882f0a9f47db64acbcda"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "8439383b772673f6e61df8001e45cd2d62347406d1414951973a93ad7437a622"
+
+[[files]]
+path = "rule.ryoql"
+roles = ["input"]
+sha256 = "8d9a82951f3802fd6da8908a70a467a2fcae9741bd461bdb1332b7d4a26f15f9"
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate"
+calls = 2
+counts = {}
+outcomes = { valid = 2 }
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.kinds"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.judge"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.locate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.judge"
+point = "validate.validate.judge"
+calls = 2
+counts = {}

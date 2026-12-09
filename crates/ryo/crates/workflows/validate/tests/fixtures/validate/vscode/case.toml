@@ -1,0 +1,129 @@
+format = 1
+corpus_matrix = true
+corpus = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec_ts"
+image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
+source = "src/vs/editor/common/model/textModel.ts"
+workload = "Validate vscode corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+
+[operations]
+"validate.validate" = 2
+"validate.check" = 2
+"validate.judge" = 2
+
+[[files]]
+path = "controls/eslint.no-debugger.ryoql"
+roles = ["input"]
+sha256 = "4cf42afb7fd6aa7c4a2fec41623facfdc4d29f6d96d302cac255cbe121e81ea1"
+
+[[files]]
+path = "controls/fragments.list"
+roles = ["input"]
+sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "986f94ca5ecd03c84fe7b575990aba8833e6d1d099d79f182f059bb34b42bcc8"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "b7f739eaba09b54315637e7168061ffa417d8a93b8fc66696917e69cdda1d2f0"
+
+[[files]]
+path = "fragments/constant-values.ryoql"
+roles = ["input"]
+sha256 = "6febbccadc44b49a8892e02df86aad2e1a5d9972eea726a6e77624adfbbd869d"
+
+[[files]]
+path = "fragments/eslint-directives.ryoql"
+roles = ["input"]
+sha256 = "cad6806a350bda231cf87ace49bf6b3126f091faaefeb4c4bf6b28095ee48905"
+
+[[files]]
+path = "fragments/parenthesized.ryoql"
+roles = ["input"]
+sha256 = "45e0be24614da469ff5ad475138762bcd8470056f086ece69edc62b03ffa402f"
+
+[[files]]
+path = "fragments/regexp-without-global.ryoql"
+roles = ["input"]
+sha256 = "49007bf94ca375e1cfec54f32d0d0acb6fbf0724974cafb30b3c5a95072d136e"
+
+[[files]]
+path = "fragments/unique-bindings.ryoql"
+roles = ["input"]
+sha256 = "d826a76506b344eb0245533ad339b95a2d57bccff653f5bc7a101599e42f0588"
+
+[[files]]
+path = "kinds.list"
+roles = ["input"]
+sha256 = "a44079811c304753573899295a280aa0a28929091930a33f4788af209fd7966d"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "550acebddbcedeade031b120f54c82333f489c837fbe8b00d5189e0d478af2f3"
+
+[[files]]
+path = "rule.ryoql"
+roles = ["input"]
+sha256 = "9a9d7780b304c9d988d7f93da96ee8a09e09fc0d3bb110245d66b3cced958cb3"
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate"
+calls = 2
+counts = {}
+outcomes = { valid = 2 }
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.kinds"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.judge"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.validate.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.check"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.summary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.validate.locate"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.judge"
+point = "validate.validate.judge"
+calls = 2
+counts = {}

@@ -1,0 +1,2 @@
+self_assignment	rule.ryoql	fragments.list
+deprecated_cfg_attr	controls/deprecated_cfg_attr.ryoql	controls/fragments.list

@@ -1,0 +1,55 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-validate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Validate one RyoQL query against catalog, hosted, and language-declared relations and kind vocabularies"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo_validate"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.2.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.2.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
+thiserror.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+cucumber.workspace = true
+dhat.workspace = true
+divan.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+tokio.workspace = true
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[test]]
+name = "points"
+path = "tests/points/main.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations/main.rs"
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
