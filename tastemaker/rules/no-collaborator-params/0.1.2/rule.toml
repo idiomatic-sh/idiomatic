@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait as a parameter or generic/where bound, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs), `*Env` traits themselves, traits bound on generic type parameters stored as non-`PhantomData` fields of service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type, or carried only in `PhantomData<T>`) remain allowed as parameters. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs), `*Env` traits themselves, traits bound on generic type parameters stored as non-`PhantomData` fields of service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type, or carried only in `PhantomData<T>`) remain allowed as parameters. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -189,7 +189,7 @@ let facade-traits-filtered = select * from facade-traits-raw where not glob_any(
 let facade-traits = project(from=facade-traits-filtered, columns=["trait_name"]);
 let collaborators-union = union(left=base-collaborators, right=facade-traits);
 let collaborators = project(from=collaborators-union, columns=["trait_name"]);
-let all-fns = select * from tree-nodes where kind = "fn" and not glob_any(file, "{**/factory.rs,factory.rs,**/composition.rs,composition.rs,**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
+let all-fns = select * from tree-nodes where kind = "fn" and not glob_any(file, "{**/src/lib.rs,src/lib.rs,**/src/main.rs,src/main.rs,**/factory.rs,factory.rs,**/composition.rs,composition.rs,**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
 let all-traits = select l."id" as "id" from tree-nodes as l where l."kind" = "trait";
 let trait-list-edges = select r."child" as "child" from all-traits as l join "syntax-child" as r on l."id" = r."parent";
 let trait-lists = select r."id" as "id" from trait-list-edges as l join assoc-lists as r on l."child" = r."id";
@@ -1181,3 +1181,44 @@ then.findings = [
   { path = 'src/engine/service.rs', line = 32 },
   { path = 'src/engine/service.rs', line = 36 },
 ]
+
+[[scenarios]]
+id = 'crate-root-composition-functions-allowed'
+scenario = 'Crate-root composition entry points in src/lib.rs (such as linked and register taking Instruments) are excluded alongside factory.rs and composition.rs.'
+given.files.'src/lib.rs' = '''
+use crate::instruments::interface::Instruments;
+
+pub trait ProjectEnv {
+    type Kit: Instruments;
+    fn kit(&self) -> &Self::Kit;
+}
+
+pub trait Registration {
+    type Registered;
+}
+
+pub struct Connection;
+pub struct FixedNamesError;
+
+struct Env<I> {
+    kit: I,
+}
+
+impl<I: Instruments> ProjectEnv for Env<I> {
+    type Kit = I;
+    fn kit(&self) -> &Self::Kit {
+        &self.kit
+    }
+}
+
+pub fn linked<I: Instruments>(_instruments: I) -> Result<Connection, FixedNamesError> {
+    Ok(Connection)
+}
+
+pub fn register<I: Instruments, R: Registration>(
+    _instruments: I,
+    _registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError> {
+    unimplemented!()
+}
+'''

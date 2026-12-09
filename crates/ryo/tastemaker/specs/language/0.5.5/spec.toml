@@ -2,7 +2,7 @@ description = "A language: the crate that fulfils ryo's concepts for one languag
 why = "Ryo owns the concepts, the language fulfils them. The compiler holds that `Parse` and `Project` answer every relation of the catalog; the conformance holds each answer to the language's fixtures; this spec holds the rest, so that a language added by the directory is complete or says what it lacks: no part is optional, none is left for an author to remember, and no list of languages, of parsers or of rules is kept anywhere else. Shared-engine changes must pass every established language's declared correctness, allocation, and performance gates. Discover language benchmarks from their declarations; absent, skipped, incomplete, or failed evidence is not a pass. Preserve pinned workloads, settings, source and executable identities and enforce each supported CPU, wall, and memory bound independently, including cold, retained-cache warm, and edit conditions where established. A gain in one language or metric cannot offset a regression in another; existing thresholds must not be weakened to admit an engine change. A language may implement itself with any library, inside itself, and Ryo owns what crosses its boundary (owner, 2026-11-20: \"im fine with using external libs in our providers to implement languages. but we must own the contracts, and they must plug into a common system\"). What a program links of a language is the `link!` arm `linked` returns, a `ryo_language::Language` built from its contracts, and nothing else: the command line is the one crate that depends on a language (`internal-package-allowlist`; an engine crate below the SDK cannot, Cargo refusing the cycle); each library of a language is linked by that language's package alone (the bans of `deny.toml`, whose wrappers are the languages that read with it); and the language's own placement holds `no-library-types-at-boundary` over its sources, so no type of its `libraries` or `domain-libraries` is in a public signature or in a contract implementation's associated types and signatures."
 closed = false
 specs = [
-  { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.3", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = [], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the six this spec places itself (the extras, the language, the nodes, the relations, the syntax and the tokens) are left to it." },
+  { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.3", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::FillItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the six this spec places itself (the extras, the language, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.8", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The parse contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`, which answers every syntax relation of the catalog." },
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The project contract: the language's implementation of `ryo_language::project::interface::ProjectUseCase`, which answers every manifest relation of the catalog." },
@@ -47,9 +47,9 @@ templates = [
   { template = "language-domain-relations-collections-relations", file = "src/domain/relations/collections/relations.rs", description = "A file of the `relations` collection (its local cases): relations.rs." },
   { template = "language-domain-relations-collections-relations-fixtures", file = "src/domain/relations/collections/relations/fixtures.rs", description = "A file of the `relations` collection (its local cases): fixtures.rs." },
   { template = "language-domain-relations-collections-relations-fixtures-contract", file = "src/domain/relations/collections/relations/fixtures/contract.rs", description = "A file of the `relations` collection (its local cases): contract.rs." },
-  { template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/syntax_tree.rs", description = "A file of the `relations` collection (the syntax_tree item): syntax_tree.rs." },
-  { template = "language-domain-relations-collections-relations-syntax-tree-item", file = "src/domain/relations/collections/relations/syntax_tree/item.rs", description = "A file of the `relations` collection (the syntax_tree item): item.rs." },
-  { template = "language-domain-relations-collections-relations-syntax-tree-item-test", file = "src/domain/relations/collections/relations/syntax_tree/item_test.rs", description = "A file of the `relations` collection (the syntax_tree item): item_test.rs." },
+  { template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/syntax_tree.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): syntax_tree.rs." },
+  { template = "language-domain-relations-collections-relations-syntax-tree-item", file = "src/domain/relations/collections/relations/syntax_tree/item.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): item.rs." },
+  { template = "language-domain-relations-collections-relations-syntax-tree-item-test", file = "src/domain/relations/collections/relations/syntax_tree/item_test.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): item_test.rs." },
   { template = "language-domain-syntax", file = "src/domain/syntax.rs", params = { lang = { param = "lang" } }, description = "The module file of the `syntax` concept: the kind of an element of a tree, its number and its name: it declares the files beside it." },
   { template = "language-domain-syntax-constants", file = "src/domain/syntax/constants.rs", description = "The constants.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the text and numbers its code uses, so no literal sits in code." },
   { template = "language-domain-syntax-service", file = "src/domain/syntax/service.rs", description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: its service: free functions named by verb over the types, with no IO and no ports." },
@@ -254,10 +254,9 @@ name = "ryo_demo"
 
 [dependencies]
 strum.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -273,8 +272,6 @@ harness = false
 name = "provider"
 path = "benchmarks/provider/bench.rs"
 harness = false
-
-[features]
 
 [lints]
 workspace = true
@@ -1241,229 +1238,70 @@ pub(crate) mod use_case;
 mod use_case_test;
 '''
 files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
-//! The `walk` contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`. It says which files are the language's, builds the file's
-//! tree in the worker's element table through the syntax port, and answers, for every syntax relation of ryo's catalog, how the
-//! language reads it or that it is not in the language yet.
-
-use std::sync::Arc;
+//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{self, Reader, AbsenceCause, Support, UnknownName};
+use ryo_language::{
+    Count, Expansions, FileRelation, FileTreeWriter, FileVisit, LanguageNaming,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
-use crate::domain::language::service::reads;
-use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
-
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract {
-    syntax: Arc<dyn SyntaxPort>,
+pub(crate) struct WalkPorts<S, I> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
 }
 
-impl WalkContract {
-    /// `walk` over the ports it calls, which the edge injects.
-    #[must_use]
-    pub(crate) fn new(syntax: Arc<dyn SyntaxPort>) -> Self {
-        Self { syntax }
-    }
-}
+impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+    type Scratch = DemoScratch;
 
-impl WalkUseCase for WalkContract {
-    type FileModel = ();
+    const KIND_COUNT: Count = Count(1);
 
-    /// The file relations declared by this language.
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
-    fn begin_semantics(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        _tree: &ryo_language::Elements,
-        _slot: &mut ryo_language::SemanticSlot,
-    ) {
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
-    fn semantics(&self) -> ryo_language::SemanticAnswers<'_> {
-        ryo_language::SemanticAnswers::Absent
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
     }
 
-    fn completion_requirement(&self) -> ryo_language::CompletionRequirement {
-        ryo_language::CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(
-        &self,
-        _tree: &ryo_language::Tree<'_>,
-        _from: ryo_language::Position,
-        _model: &mut (),
-    ) {
-    }
-
-    fn recognizes_explicit(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-    ) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
-    }
-
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity("")
-    }
-
-    fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
-
-    fn capabilities(&self) -> &'static [ryo_language::OptionalCapability] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn semantic_syntax(&self) -> Support<Reader<ryo_language::SemanticSyntax, Self::FileModel>> {
-        ryo_language::native_semantic_syntax()
+    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        Recognition::Declines
     }
 
-    fn semantic_child(&self) -> Support<Reader<ryo_language::SemanticChild, Self::FileModel>> {
-        ryo_language::native_semantic_child()
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
     }
 
-    fn source_location(&self) -> Support<Reader<ryo_language::SourceLocation, Self::FileModel>> {
-        ryo_language::source_locations()
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
-
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn recognizes(&self, request: &ryo_language::ParseRequest<'_>) -> ryo_language::Recognition {
-        reads(request.path)
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Independent
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
-        crate::domain::language::constants::SKIPS
-    }
-
-    fn kind_count(&self) -> ryo_language::Count {
-        ryo_language::Count(kinds().count())
-    }
-
-    fn kind_names(&self) -> ryo_language::KindNames {
-        ryo_language::KindNames(kinds().map(kind_name).collect())
-    }
-
-    fn read_tree(
+    fn walk(
         &self,
-        request: &ryo_language::ParseRequest<'_>,
-        builder: &mut ryo_language::TableBuilder<'_>,
-    ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        _request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
         Ok(())
-    }
-
-    fn complete(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        completion: &mut ryo_language::Completion<'_>,
-    ) {
-        for kind in kinds() {
-            ryo_language::name_kind(completion, kind_bits(kind), kind_name(kind));
-        }
-    }
-
-    fn syntax_tree(&self) -> Support<Reader<ryo_language::SyntaxTree, ()>> {
-        ryo_language::reads::<SyntaxTreeItem>()
-    }
-
-    fn comment(&self) -> Support<Reader<ryo_language::Comment, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn directive(&self) -> Support<Reader<ryo_language::Directive, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn visibility(&self) -> Support<Reader<ryo_language::Visibility, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn string_literal(&self) -> Support<Reader<ryo_language::StringLiteral, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn prose(&self) -> Support<Reader<ryo_language::Prose, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_child(&self) -> Support<Reader<ryo_language::SyntaxChild, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_error(&self) -> Support<Reader<ryo_language::SyntaxError, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn mapping(&self) -> Support<Reader<ryo_language::Mapping, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn entry(&self) -> Support<Reader<ryo_language::Entry, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn sequence_element(&self) -> Support<Reader<ryo_language::SequenceElement, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn function(&self) -> Support<Reader<ryo_language::Function, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn annotates(&self) -> Support<Reader<ryo_language::Annotates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn assigns(&self) -> Support<Reader<ryo_language::Assigns, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn decorates(&self) -> Support<Reader<ryo_language::Decorates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn defines(&self) -> Support<Reader<ryo_language::Defines, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn inherits(&self) -> Support<Reader<ryo_language::Inherits, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn parameter(&self) -> Support<Reader<ryo_language::Parameter, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn reference(&self) -> Support<Reader<ryo_language::Reference, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn scope(&self) -> Support<Reader<ryo_language::Scope, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_call(&self) -> Support<Reader<ryo_language::StaticCall, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn call_argument(&self) -> Support<Reader<ryo_language::CallArgument, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn resolves(&self) -> Support<Reader<ryo_language::Resolves, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_import(&self) -> Support<Reader<ryo_language::StaticImport, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 }
 '''
@@ -1554,32 +1392,67 @@ mod use_case_test;
 '''
 files.'demo/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
-#![cfg_attr(
-    test,
-    expect(
-        dead_code_pub_in_binary,
-        reason = "the unit-test build is the one binary that compiles this language's public items with no dependent: the command line crate links the production language, and the language's own unit tests do not"
-    )
-)]
 
 pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
 
-/// The demo language, composed over its syntax port: what an edge links to read demo.
-#[must_use]
-pub fn linked() -> ryo_language::Language {
-    use std::sync::Arc;
-
-    use crate::inbound::contracts::parse::contract::WalkContract;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+/// Links demo with the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I: ryo_language::Instruments>(
+    instruments: I,
+) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::DemoWalk;
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
     use crate::outbound::syntax::factory::demo_parser;
 
+    let walk = DemoWalk {
+        ports: WalkPorts {
+            syntax: demo_parser(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
     ryo_language::link!(
         domain::language::constants::NAME,
-        parse: Arc::new(WalkContract::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers demo's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(
+    instruments: I,
+    registrar: &mut R,
+) -> Result<R::Registered, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::DemoWalk;
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::outbound::syntax::factory::demo_parser;
+
+    let walk = DemoWalk {
+        ports: WalkPorts {
+            syntax: demo_parser(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
     )
 }
 
@@ -2348,6 +2221,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -2634,6 +2528,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -2977,6 +2892,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -3303,6 +3239,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -3603,6 +3560,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -3921,6 +3899,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -4326,6 +4325,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -5139,6 +5159,8 @@ then.findings = [
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
+  { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
+  { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
 ]
 
 [[scenarios]]
@@ -5329,6 +5351,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -5654,6 +5697,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -6057,6 +6121,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -6455,6 +6540,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -6855,6 +6961,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -7209,6 +7336,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -7598,6 +7746,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -7830,10 +7999,9 @@ name = "ryo_demo"
 
 [dependencies]
 strum.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -7841,8 +8009,6 @@ divan.workspace = true
 name = "provider"
 path = "benchmarks/provider/bench.rs"
 harness = false
-
-[features]
 
 [lints]
 workspace = true
@@ -8037,6 +8203,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -8444,6 +8631,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -8666,6 +8874,7 @@ then.findings = [
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
+  { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
 ]
 
 # The language placed beside its crate and its nu-hex: the crate and the hex render what the language is, which is the subject here.
@@ -8705,8 +8914,6 @@ harness = false
 name = "provider"
 path = "benchmarks/provider/bench.rs"
 harness = false
-
-[features]
 
 [lints]
 workspace = true
@@ -8932,6 +9139,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -9371,6 +9599,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -9760,6 +10009,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -10159,6 +10429,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -10550,6 +10841,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -11025,6 +11337,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -11426,6 +11759,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -11951,6 +12305,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -12465,6 +12840,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -12867,6 +13263,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -13311,6 +13728,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -13729,6 +14167,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -14173,6 +14632,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -14615,6 +15095,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -15098,229 +15599,70 @@ pub(crate) mod contract;
 mod use_case_test;
 '''
 given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
-//! The `walk` contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`. It says which files are the language's, builds the file's
-//! tree in the worker's element table through the syntax port, and answers, for every syntax relation of ryo's catalog, how the
-//! language reads it or that it is not in the language yet.
-
-use std::sync::Arc;
+//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{self, Reader, AbsenceCause, Support, UnknownName};
+use ryo_language::{
+    Count, Expansions, FileRelation, FileTreeWriter, FileVisit, LanguageNaming,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
-use crate::domain::language::service::reads;
-use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
-
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract {
-    syntax: Arc<dyn SyntaxPort>,
+pub(crate) struct WalkPorts<S, I> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
 }
 
-impl WalkContract {
-    /// `walk` over the ports it calls, which the edge injects.
-    #[must_use]
-    pub fn new(syntax: Arc<dyn SyntaxPort>) -> Self {
-        Self { syntax }
-    }
-}
+impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+    type Scratch = DemoScratch;
 
-impl WalkUseCase for WalkContract {
-    type FileModel = ();
+    const KIND_COUNT: Count = Count(1);
 
-    /// The file relations declared by this language.
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
-    fn begin_semantics(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        _tree: &ryo_language::Elements,
-        _slot: &mut ryo_language::SemanticSlot,
-    ) {
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
-    fn semantics(&self) -> ryo_language::SemanticAnswers<'_> {
-        ryo_language::SemanticAnswers::Absent
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
     }
 
-    fn completion_requirement(&self) -> ryo_language::CompletionRequirement {
-        ryo_language::CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(
-        &self,
-        _tree: &ryo_language::Tree<'_>,
-        _from: ryo_language::Position,
-        _model: &mut (),
-    ) {
-    }
-
-    fn recognizes_explicit(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-    ) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
-    }
-
-    fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
-
-    fn capabilities(&self) -> &'static [ryo_language::OptionalCapability] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity("")
+    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        Recognition::Declines
     }
 
-    fn semantic_syntax(&self) -> Support<Reader<ryo_language::SemanticSyntax, Self::FileModel>> {
-        ryo_language::native_semantic_syntax()
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
     }
 
-    fn semantic_child(&self) -> Support<Reader<ryo_language::SemanticChild, Self::FileModel>> {
-        ryo_language::native_semantic_child()
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
-
-    fn source_location(&self) -> Support<Reader<ryo_language::SourceLocation, Self::FileModel>> {
-        ryo_language::source_locations()
-    }
-
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn recognizes(&self, request: &ryo_language::ParseRequest<'_>) -> ryo_language::Recognition {
-        reads(request.path)
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Independent
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
-        crate::domain::language::constants::SKIPS
-    }
-
-    fn kind_count(&self) -> ryo_language::Count {
-        ryo_language::Count(kinds().count())
-    }
-
-    fn kind_names(&self) -> ryo_language::KindNames {
-        ryo_language::KindNames(kinds().map(kind_name).collect())
-    }
-
-    fn read_tree(
+    fn walk(
         &self,
-        request: &ryo_language::ParseRequest<'_>,
-        builder: &mut ryo_language::TableBuilder<'_>,
-    ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        _request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
         Ok(())
-    }
-
-    fn complete(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        completion: &mut ryo_language::Completion<'_>,
-    ) {
-        for kind in kinds() {
-            ryo_language::name_kind(completion, kind_bits(kind), kind_name(kind));
-        }
-    }
-
-    fn syntax_tree(&self) -> Support<Reader<ryo_language::SyntaxTree, ()>> {
-        ryo_language::reads::<SyntaxTreeItem>()
-    }
-
-    fn comment(&self) -> Support<Reader<ryo_language::Comment, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn directive(&self) -> Support<Reader<ryo_language::Directive, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn visibility(&self) -> Support<Reader<ryo_language::Visibility, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn string_literal(&self) -> Support<Reader<ryo_language::StringLiteral, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn prose(&self) -> Support<Reader<ryo_language::Prose, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_child(&self) -> Support<Reader<ryo_language::SyntaxChild, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_error(&self) -> Support<Reader<ryo_language::SyntaxError, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn mapping(&self) -> Support<Reader<ryo_language::Mapping, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn entry(&self) -> Support<Reader<ryo_language::Entry, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn sequence_element(&self) -> Support<Reader<ryo_language::SequenceElement, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn function(&self) -> Support<Reader<ryo_language::Function, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn annotates(&self) -> Support<Reader<ryo_language::Annotates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn assigns(&self) -> Support<Reader<ryo_language::Assigns, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn decorates(&self) -> Support<Reader<ryo_language::Decorates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn defines(&self) -> Support<Reader<ryo_language::Defines, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn inherits(&self) -> Support<Reader<ryo_language::Inherits, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn parameter(&self) -> Support<Reader<ryo_language::Parameter, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn reference(&self) -> Support<Reader<ryo_language::Reference, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn scope(&self) -> Support<Reader<ryo_language::Scope, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_call(&self) -> Support<Reader<ryo_language::StaticCall, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn call_argument(&self) -> Support<Reader<ryo_language::CallArgument, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn resolves(&self) -> Support<Reader<ryo_language::Resolves, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_import(&self) -> Support<Reader<ryo_language::StaticImport, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 }
 
@@ -15361,6 +15703,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -15842,7 +16205,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 228 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 69 },
 ]
 
 [[scenarios]]
@@ -16097,229 +16460,70 @@ pub(crate) mod contract;
 mod use_case_test;
 '''
 given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
-//! The `walk` contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`. It says which files are the language's, builds the file's
-//! tree in the worker's element table through the syntax port, and answers, for every syntax relation of ryo's catalog, how the
-//! language reads it or that it is not in the language yet.
-
-use std::sync::Arc;
+//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{self, Reader, AbsenceCause, Support, UnknownName};
+use ryo_language::{
+    Count, Expansions, FileRelation, FileTreeWriter, FileVisit, LanguageNaming,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
-use crate::domain::language::service::reads;
-use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
-
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract {
-    syntax: Arc<dyn SyntaxPort>,
+pub(crate) struct WalkPorts<S, I> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
 }
 
-impl WalkContract {
-    /// `walk` over the ports it calls, which the edge injects.
-    #[must_use]
-    pub fn new(syntax: Arc<dyn SyntaxPort>) -> Self {
-        Self { syntax }
-    }
-}
+impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+    type Scratch = DemoScratch;
 
-impl WalkUseCase for WalkContract {
-    type FileModel = ();
+    const KIND_COUNT: Count = Count(1);
 
-    /// The file relations declared by this language.
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
-    fn begin_semantics(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        _tree: &ryo_language::Elements,
-        _slot: &mut ryo_language::SemanticSlot,
-    ) {
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
-    fn semantics(&self) -> ryo_language::SemanticAnswers<'_> {
-        ryo_language::SemanticAnswers::Absent
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
     }
 
-    fn completion_requirement(&self) -> ryo_language::CompletionRequirement {
-        ryo_language::CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(
-        &self,
-        _tree: &ryo_language::Tree<'_>,
-        _from: ryo_language::Position,
-        _model: &mut (),
-    ) {
-    }
-
-    fn recognizes_explicit(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-    ) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
-    }
-
-    fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
-
-    fn capabilities(&self) -> &'static [ryo_language::OptionalCapability] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity("")
+    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        Recognition::Declines
     }
 
-    fn semantic_syntax(&self) -> Support<Reader<ryo_language::SemanticSyntax, Self::FileModel>> {
-        ryo_language::native_semantic_syntax()
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
     }
 
-    fn semantic_child(&self) -> Support<Reader<ryo_language::SemanticChild, Self::FileModel>> {
-        ryo_language::native_semantic_child()
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
-
-    fn source_location(&self) -> Support<Reader<ryo_language::SourceLocation, Self::FileModel>> {
-        ryo_language::source_locations()
-    }
-
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn recognizes(&self, request: &ryo_language::ParseRequest<'_>) -> ryo_language::Recognition {
-        reads(request.path)
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Independent
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
-        crate::domain::language::constants::SKIPS
-    }
-
-    fn kind_count(&self) -> ryo_language::Count {
-        ryo_language::Count(kinds().count())
-    }
-
-    fn kind_names(&self) -> ryo_language::KindNames {
-        ryo_language::KindNames(kinds().map(kind_name).collect())
-    }
-
-    fn read_tree(
+    fn walk(
         &self,
-        request: &ryo_language::ParseRequest<'_>,
-        builder: &mut ryo_language::TableBuilder<'_>,
-    ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        _request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
         Ok(())
-    }
-
-    fn complete(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        completion: &mut ryo_language::Completion<'_>,
-    ) {
-        for kind in kinds() {
-            ryo_language::name_kind(completion, kind_bits(kind), kind_name(kind));
-        }
-    }
-
-    fn syntax_tree(&self) -> Support<Reader<ryo_language::SyntaxTree, ()>> {
-        ryo_language::reads::<SyntaxTreeItem>()
-    }
-
-    fn comment(&self) -> Support<Reader<ryo_language::Comment, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn directive(&self) -> Support<Reader<ryo_language::Directive, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn visibility(&self) -> Support<Reader<ryo_language::Visibility, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn string_literal(&self) -> Support<Reader<ryo_language::StringLiteral, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn prose(&self) -> Support<Reader<ryo_language::Prose, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_child(&self) -> Support<Reader<ryo_language::SyntaxChild, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_error(&self) -> Support<Reader<ryo_language::SyntaxError, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn mapping(&self) -> Support<Reader<ryo_language::Mapping, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn entry(&self) -> Support<Reader<ryo_language::Entry, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn sequence_element(&self) -> Support<Reader<ryo_language::SequenceElement, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn function(&self) -> Support<Reader<ryo_language::Function, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn annotates(&self) -> Support<Reader<ryo_language::Annotates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn assigns(&self) -> Support<Reader<ryo_language::Assigns, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn decorates(&self) -> Support<Reader<ryo_language::Decorates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn defines(&self) -> Support<Reader<ryo_language::Defines, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn inherits(&self) -> Support<Reader<ryo_language::Inherits, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn parameter(&self) -> Support<Reader<ryo_language::Parameter, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn reference(&self) -> Support<Reader<ryo_language::Reference, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn scope(&self) -> Support<Reader<ryo_language::Scope, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_call(&self) -> Support<Reader<ryo_language::StaticCall, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn call_argument(&self) -> Support<Reader<ryo_language::CallArgument, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn resolves(&self) -> Support<Reader<ryo_language::Resolves, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_import(&self) -> Support<Reader<ryo_language::StaticImport, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 }
 
@@ -16361,6 +16565,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -16842,7 +17067,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 231 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 72 },
 ]
 
 [[scenarios]]
@@ -17319,6 +17544,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -18057,229 +18303,70 @@ pub(crate) mod contract;
 mod use_case_test;
 '''
 given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
-//! The `walk` contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`. It says which files are the language's, builds the file's
-//! tree in the worker's element table through the syntax port, and answers, for every syntax relation of ryo's catalog, how the
-//! language reads it or that it is not in the language yet.
-
-use std::sync::Arc;
+//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{self, Reader, AbsenceCause, Support, UnknownName};
+use ryo_language::{
+    Count, Expansions, FileRelation, FileTreeWriter, FileVisit, LanguageNaming,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
-use crate::domain::language::service::reads;
-use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
-
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract {
-    syntax: Arc<dyn SyntaxPort>,
+pub(crate) struct WalkPorts<S, I> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
 }
 
-impl WalkContract {
-    /// `walk` over the ports it calls, which the edge injects.
-    #[must_use]
-    pub fn new(syntax: Arc<dyn SyntaxPort>) -> Self {
-        Self { syntax }
-    }
-}
+impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+    type Scratch = DemoScratch;
 
-impl WalkUseCase for WalkContract {
-    type FileModel = ();
+    const KIND_COUNT: Count = Count(1);
 
-    /// The file relations declared by this language.
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
-    fn begin_semantics(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        _tree: &ryo_language::Elements,
-        _slot: &mut ryo_language::SemanticSlot,
-    ) {
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
-    fn semantics(&self) -> ryo_language::SemanticAnswers<'_> {
-        ryo_language::SemanticAnswers::Absent
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
     }
 
-    fn completion_requirement(&self) -> ryo_language::CompletionRequirement {
-        ryo_language::CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(
-        &self,
-        _tree: &ryo_language::Tree<'_>,
-        _from: ryo_language::Position,
-        _model: &mut (),
-    ) {
-    }
-
-    fn recognizes_explicit(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-    ) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
-    }
-
-    fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
-
-    fn capabilities(&self) -> &'static [ryo_language::OptionalCapability] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity("")
+    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        Recognition::Declines
     }
 
-    fn semantic_syntax(&self) -> Support<Reader<ryo_language::SemanticSyntax, Self::FileModel>> {
-        ryo_language::native_semantic_syntax()
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
     }
 
-    fn semantic_child(&self) -> Support<Reader<ryo_language::SemanticChild, Self::FileModel>> {
-        ryo_language::native_semantic_child()
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
-
-    fn source_location(&self) -> Support<Reader<ryo_language::SourceLocation, Self::FileModel>> {
-        ryo_language::source_locations()
-    }
-
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn recognizes(&self, request: &ryo_language::ParseRequest<'_>) -> ryo_language::Recognition {
-        reads(request.path)
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Independent
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
-        crate::domain::language::constants::SKIPS
-    }
-
-    fn kind_count(&self) -> ryo_language::Count {
-        ryo_language::Count(kinds().count())
-    }
-
-    fn kind_names(&self) -> ryo_language::KindNames {
-        ryo_language::KindNames(kinds().map(kind_name).collect())
-    }
-
-    fn read_tree(
+    fn walk(
         &self,
-        request: &ryo_language::ParseRequest<'_>,
-        builder: &mut ryo_language::TableBuilder<'_>,
-    ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        _request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
         Ok(())
-    }
-
-    fn complete(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        completion: &mut ryo_language::Completion<'_>,
-    ) {
-        for kind in kinds() {
-            ryo_language::name_kind(completion, kind_bits(kind), kind_name(kind));
-        }
-    }
-
-    fn syntax_tree(&self) -> Support<Reader<ryo_language::SyntaxTree, ()>> {
-        ryo_language::reads::<SyntaxTreeItem>()
-    }
-
-    fn comment(&self) -> Support<Reader<ryo_language::Comment, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn directive(&self) -> Support<Reader<ryo_language::Directive, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn visibility(&self) -> Support<Reader<ryo_language::Visibility, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn string_literal(&self) -> Support<Reader<ryo_language::StringLiteral, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn prose(&self) -> Support<Reader<ryo_language::Prose, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_child(&self) -> Support<Reader<ryo_language::SyntaxChild, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_error(&self) -> Support<Reader<ryo_language::SyntaxError, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn mapping(&self) -> Support<Reader<ryo_language::Mapping, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn entry(&self) -> Support<Reader<ryo_language::Entry, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn sequence_element(&self) -> Support<Reader<ryo_language::SequenceElement, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn function(&self) -> Support<Reader<ryo_language::Function, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn annotates(&self) -> Support<Reader<ryo_language::Annotates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn assigns(&self) -> Support<Reader<ryo_language::Assigns, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn decorates(&self) -> Support<Reader<ryo_language::Decorates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn defines(&self) -> Support<Reader<ryo_language::Defines, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn inherits(&self) -> Support<Reader<ryo_language::Inherits, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn parameter(&self) -> Support<Reader<ryo_language::Parameter, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn reference(&self) -> Support<Reader<ryo_language::Reference, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn scope(&self) -> Support<Reader<ryo_language::Scope, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_call(&self) -> Support<Reader<ryo_language::StaticCall, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn call_argument(&self) -> Support<Reader<ryo_language::CallArgument, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn resolves(&self) -> Support<Reader<ryo_language::Resolves, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_import(&self) -> Support<Reader<ryo_language::StaticImport, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 }
 
@@ -18318,6 +18405,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -19054,229 +19162,70 @@ pub(crate) mod contract;
 mod use_case_test;
 '''
 given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
-//! The `walk` contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`. It says which files are the language's, builds the file's
-//! tree in the worker's element table through the syntax port, and answers, for every syntax relation of ryo's catalog, how the
-//! language reads it or that it is not in the language yet.
-
-use std::sync::Arc;
+//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{self, Reader, AbsenceCause, Support, UnknownName};
+use ryo_language::{
+    Count, Expansions, FileRelation, FileTreeWriter, FileVisit, LanguageNaming,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
-use crate::domain::language::service::reads;
-use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
-use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
-use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
-
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract {
-    syntax: Arc<dyn SyntaxPort>,
+pub(crate) struct WalkPorts<S, I> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
 }
 
-impl WalkContract {
-    /// `walk` over the ports it calls, which the edge injects.
-    #[must_use]
-    pub fn new(syntax: Arc<dyn SyntaxPort>) -> Self {
-        Self { syntax }
-    }
-}
+impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+    type Scratch = DemoScratch;
 
-impl WalkUseCase for WalkContract {
-    type FileModel = ();
+    const KIND_COUNT: Count = Count(1);
 
-    /// The file relations declared by this language.
-    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+    fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
-    fn begin_semantics(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        _tree: &ryo_language::Elements,
-        _slot: &mut ryo_language::SemanticSlot,
-    ) {
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
     }
 
-    fn semantics(&self) -> ryo_language::SemanticAnswers<'_> {
-        ryo_language::SemanticAnswers::Absent
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
     }
 
-    fn completion_requirement(&self) -> ryo_language::CompletionRequirement {
-        ryo_language::CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(
-        &self,
-        _tree: &ryo_language::Tree<'_>,
-        _from: ryo_language::Position,
-        _model: &mut (),
-    ) {
-    }
-
-    fn recognizes_explicit(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-    ) -> ryo_language::Recognition {
-        ryo_language::Recognition::Declines
-    }
-
-    fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
-
-    fn capabilities(&self) -> &'static [ryo_language::OptionalCapability] {
+    fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
 
-    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
-        ryo_language::ParseConfigurationIdentity("")
+    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        Recognition::Declines
     }
 
-    fn semantic_syntax(&self) -> Support<Reader<ryo_language::SemanticSyntax, Self::FileModel>> {
-        ryo_language::native_semantic_syntax()
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
     }
 
-    fn semantic_child(&self) -> Support<Reader<ryo_language::SemanticChild, Self::FileModel>> {
-        ryo_language::native_semantic_child()
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
     }
-
-    fn source_location(&self) -> Support<Reader<ryo_language::SourceLocation, Self::FileModel>> {
-        ryo_language::source_locations()
-    }
-
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         &[]
     }
 
-    fn recognizes(&self, request: &ryo_language::ParseRequest<'_>) -> ryo_language::Recognition {
-        reads(request.path)
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Independent
     }
 
-    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
-        crate::domain::language::constants::SKIPS
-    }
-
-    fn kind_count(&self) -> ryo_language::Count {
-        ryo_language::Count(kinds().count())
-    }
-
-    fn kind_names(&self) -> ryo_language::KindNames {
-        ryo_language::KindNames(kinds().map(kind_name).collect())
-    }
-
-    fn read_tree(
+    fn walk(
         &self,
-        request: &ryo_language::ParseRequest<'_>,
-        builder: &mut ryo_language::TableBuilder<'_>,
-    ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        _request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
         Ok(())
-    }
-
-    fn complete(
-        &self,
-        _request: &ryo_language::ParseRequest<'_>,
-        completion: &mut ryo_language::Completion<'_>,
-    ) {
-        for kind in kinds() {
-            ryo_language::name_kind(completion, kind_bits(kind), kind_name(kind));
-        }
-    }
-
-    fn syntax_tree(&self) -> Support<Reader<ryo_language::SyntaxTree, ()>> {
-        ryo_language::reads::<SyntaxTreeItem>()
-    }
-
-    fn comment(&self) -> Support<Reader<ryo_language::Comment, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn directive(&self) -> Support<Reader<ryo_language::Directive, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn visibility(&self) -> Support<Reader<ryo_language::Visibility, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn string_literal(&self) -> Support<Reader<ryo_language::StringLiteral, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn prose(&self) -> Support<Reader<ryo_language::Prose, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_child(&self) -> Support<Reader<ryo_language::SyntaxChild, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn syntax_error(&self) -> Support<Reader<ryo_language::SyntaxError, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn mapping(&self) -> Support<Reader<ryo_language::Mapping, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn entry(&self) -> Support<Reader<ryo_language::Entry, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn sequence_element(&self) -> Support<Reader<ryo_language::SequenceElement, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn function(&self) -> Support<Reader<ryo_language::Function, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn annotates(&self) -> Support<Reader<ryo_language::Annotates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn assigns(&self) -> Support<Reader<ryo_language::Assigns, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn decorates(&self) -> Support<Reader<ryo_language::Decorates, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn defines(&self) -> Support<Reader<ryo_language::Defines, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn inherits(&self) -> Support<Reader<ryo_language::Inherits, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn parameter(&self) -> Support<Reader<ryo_language::Parameter, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn reference(&self) -> Support<Reader<ryo_language::Reference, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn scope(&self) -> Support<Reader<ryo_language::Scope, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_call(&self) -> Support<Reader<ryo_language::StaticCall, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn call_argument(&self) -> Support<Reader<ryo_language::CallArgument, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn resolves(&self) -> Support<Reader<ryo_language::Resolves, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
-    }
-
-    fn static_import(&self) -> Support<Reader<ryo_language::StaticImport, ()>> {
-        ryo_language::absent(AbsenceCause::NotYetRead)
     }
 }
 
@@ -19317,6 +19266,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -19798,7 +19768,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 229 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 70 },
 ]
 
 [[scenarios]]
@@ -19989,6 +19959,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -20458,6 +20449,27 @@ impl ProjectContract {
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
 
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
@@ -20923,6 +20935,27 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ryo_language::ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]

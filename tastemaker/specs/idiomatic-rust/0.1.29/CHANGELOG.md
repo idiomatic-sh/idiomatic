@@ -1,3 +1,7 @@
+# 0.1.29
+
+- Update `idiomatic.arch/no-collaborator-params` from `0.1.1` to `0.1.2` so crate-root composition entry points (`src/lib.rs`, `src/main.rs`) are excluded alongside `factory.rs` and `composition.rs`.
+
 # 0.1.28
 
 - Update `idiomatic.arch/no-collaborator-params` from `0.1.0` to `0.1.1` to fix four precision issues: scope facade-trait inference to same-package traits (`file-package`), only treat `*Env` associated types that are stored in non-`PhantomData` struct fields as injected collaborators, restrict method `where`-clause checks to the function's own generic parameters or direct parameter types, and inspect parameter types structurally through transparent wrappers instead of arbitrary descendants.

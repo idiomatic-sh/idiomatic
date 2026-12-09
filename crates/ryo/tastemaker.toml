@@ -1,6 +1,6 @@
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
-workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
+workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/languages/adapters/*/src", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
 variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], adapter-packages = ["idiomatic-sh-ryo-store", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-profile"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"] }
 
 [[specs]]
@@ -682,8 +682,20 @@ include = ["crates/languages/adapters/{lang}"]
 
 [[specs]]
 spec = "idiomatic.ryo/provider-imports"
-include = ["crates/languages/adapters/{lang}/src", "crates/languages/adapters/{lang}/tests", "crates/languages/adapters/{lang}/benchmarks/provider"]
+include = ["crates/languages/adapters/{lang}/src"]
 imports = { default = "deny", allow = ["benchmark::*", "ryo_language::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }
+
+[[specs]]
+alias = "provider-imports-tests"
+spec = "idiomatic.ryo/provider-imports"
+include = ["crates/languages/adapters/{lang}/tests"]
+imports = { default = "deny", allow = ["benchmark::*", "ryo_language::*", "ryo_css::*", "ryo_go::*", "ryo_html::*", "ryo_json::*", "ryo_markdown::*", "ryo_python::*", "ryo_rust::*", "ryo_toml::*", "ryo_typescript::*", "dhat::*", "divan::*", "sha2::*", "serde_json::*", "tempfile::*", "crate::*", "self::*", "super::*", "std::*", "core::*"] }
+
+[[specs]]
+alias = "provider-imports-bench"
+spec = "idiomatic.ryo/provider-imports"
+include = ["crates/languages/adapters/{lang}/benchmarks/provider"]
+imports = { default = "deny", allow = ["benchmark::*", "divan::*", "ryo_language::*", "ryo_css::*", "ryo_go::*", "ryo_html::*", "ryo_json::*", "ryo_markdown::*", "ryo_python::*", "ryo_rust::*", "ryo_toml::*", "ryo_typescript::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }
 
 [[specs]]
 alias = "package-css"
@@ -1496,7 +1508,7 @@ spec = "idiomatic.arch/idiomatic-project"
 include = ["."]
 description = "The rules every product of the monorepo is held to: file length, catch-all names, the Cargo workspace and no tab-separated tables."
 [specs.params]
-allowed-test-targets = ["allocations", "bdd", "check", "compile_fail", "contracts", "fit", "points"]
+allowed-test-targets = ["allocation", "allocations", "bdd", "check", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "routes"]
 replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }]
 cli = "crates/edges/cli"
 

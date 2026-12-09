@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.2
+
+- Exclude crate-root composition entry points (`src/lib.rs`, `src/main.rs`) from checked functions alongside `factory.rs` and `composition.rs`, so crate-root adapter-graph constructors (`linked`, `register`, `compose`) taking capability traits like `Instruments` pass while still allowing struct collaborator discovery in crate roots.
+
 ## 0.1.1
 
 Precision fixes for multi-crate workspaces, `*Env` data traits, method `where` clauses, and structural parameter types:

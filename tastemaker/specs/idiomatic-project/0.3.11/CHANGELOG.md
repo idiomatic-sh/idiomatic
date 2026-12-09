@@ -1,3 +1,7 @@
+# idiomatic-project 0.3.11
+
+- Exclude `**/tests/fixtures/**` and `**/tests/frozen/**` from `no-tsv` so test fixture and frozen golden TSV datasets (such as language provider `tests/fixtures/unreachable_kinds.tsv` and `tests/frozen/*.tsv`) pass while authored `.tsv` files elsewhere remain forbidden.
+
 # idiomatic-project 0.3.10
 
 - Add `idiomatic.arch/dhat-leak-and-scale@0.1.0` on `["**/tests/**/*.rs", "**/*_test.rs"]` (excluding `**/tests/fixtures/**` and `**/tests/ui/**`) requiring every Rust test file calling `dhat::HeapStats::get` to read both retained memory (`curr_bytes` or `curr_blocks`) and total allocations (`total_blocks` or `total_bytes`).

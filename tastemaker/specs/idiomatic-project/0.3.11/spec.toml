@@ -14,7 +14,7 @@ rules = [
   { rule = "idiomatic.arch/no-registry-renames@0.1.0", include = ["Cargo.toml"], description = "The workspace names every registry dependency by its package, so a crate that inherits a dependency names the crate it compiles against." },
   { rule = "idiomatic.arch/workspace-membership@0.1.0", include = ["**"], description = "Every member of the product's Cargo workspace lies inside the product." },
   { rule = "idiomatic.arch/workspace-completeness@0.1.0", include = ["**"], description = "Every crate the product places is a member of its Cargo workspace." },
-  { rule = "no-tsv", include = ["**"], description = "No file of the product is a tab-separated table: expected data is typed Rust, recorded data is TOML." },
+  { rule = "no-tsv", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/frozen/**"], description = "No authored file of the product is a tab-separated table: expected data is typed Rust, recorded data is TOML; test fixtures and frozen golden tables are excluded." },
   { rule = "idiomatic.arch/no-machine-paths-shipped@0.1.0", include = ["**"], exclude = ["**/tests/**", "**/benches/**", "**/*_test.rs", "**/fixtures/**", "**/fixtures.rs", "**/.asymptote/**", "**/tastemaker.lock", "**/Cargo.lock"], description = "No file the product ships names a path of one machine: none under /workspaces, /tmp, /home or /Users." },
   { alias = "no-machine-paths-in-ui", rule = "idiomatic.arch/no-machine-paths-shipped@0.1.0", include = ["**/tests/ui/**/*.rs"], description = "UI compile-fail/compile-pass Rust source cases name no path of one machine (note: `.stderr`/`.snap` files are not parsed by Ryo languages and are verified separately)." },
   { rule = "idiomatic.arch/closed-test-targets@0.1.0", include = ["**/Cargo.toml", "**/tests/**", "Cargo.toml", "tests/**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], params = { allowed-targets = { param = "allowed-test-targets" } }, description = "Every top-level `tests/<stem>.rs` file uses a stem from `allowed-test-targets` and is explicitly declared by a `[[test]]` entry in its crate's `Cargo.toml`." },
@@ -3981,3 +3981,14 @@ then.only = ['idiomatic.arch/no-throwaway-replay-calls']
 then.findings = [
   { rule = 'idiomatic.arch/no-throwaway-replay-calls', path = 'demo/benches/suites/sample.rs', line = 10 },
 ]
+
+[[scenarios]]
+id = 'fixture-and-frozen-tsv-allowed'
+scenario = 'Tab-separated golden tables under tests/fixtures/ and tests/frozen/ are excluded from no-tsv.'
+given.files.'demo/tests/fixtures/unreachable_kinds.tsv' = '''
+kind	reason
+'''
+given.files.'demo/tests/frozen/completeness.tsv' = '''
+relation	status
+'''
+then.only = ['idiomatic.arch/idiomatic-project/no-tsv']
