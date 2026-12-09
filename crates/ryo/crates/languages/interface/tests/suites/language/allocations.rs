@@ -1,7 +1,8 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 
+use crate::catalog_shape;
 use crate::isolated;
-use crate::store_table::{catalog_shape, open_worker};
+use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, ColumnNumber, ColumnRead as _,

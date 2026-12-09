@@ -1,10 +1,9 @@
 //! `ConnectionService`, `FileSource`, and `link!`.
 
 use super::concepts::filler_writer::types::FillResult;
-use super::concepts::points::types::LanguagePoint;
+use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::{
-    COUNT_RELATIONS, COUNT_ROWS, IMPACT_INCOMPLETE, IMPACT_LEXICALLY_COMPLETE, IMPACT_PRESERVED,
-    OUTCOME_ABSENT, OUTCOME_WRITTEN, PHASE_PARSE, PHASE_VALIDATION,
+    IMPACT_INCOMPLETE, IMPACT_LEXICALLY_COMPLETE, IMPACT_PRESERVED, PHASE_PARSE, PHASE_VALIDATION,
 };
 use super::errors::WalkError;
 use super::interface::{Connection, FactSource, FillItem, Fillers, KeyedFillItem};
@@ -12,7 +11,9 @@ use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
 };
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::syntax_error::SyntaxErrorRow;
 use ryo_relations::{
@@ -196,7 +197,7 @@ macro_rules! fill_arm {
                 words: &'a mut Dictionary,
                 demand: &'a Demand,
             }
-            impl<W: Fillers> crate::connection::concepts::filler_writer::types::FillRunner<Item>
+            impl<W: Fillers> crate::connection::concepts::filler_writer::service::FillRunner<Item>
                 for Arm<'_, '_, W>
             {
                 #[inline]
@@ -207,14 +208,12 @@ macro_rules! fill_arm {
                     W::$module(self.file, self.words, self.demand, rows)
                 }
             }
-            return crate::connection::concepts::filler_writer::service::run_fill::<Item, _, WIDTH>(
-                $out,
-                Arm::<$walk> {
+            return crate::connection::concepts::filler_writer::service::ColumnFill::new($out)
+                .run::<Item, WIDTH>(Arm::<$walk> {
                     file: $file,
                     words: $words,
                     demand: $demand,
-                },
-            );
+                });
         }
     };
 }
@@ -258,21 +257,22 @@ macro_rules! file_source_answers {
                 relation: Relation,
                 demand: &Demand,
                 words: &mut Dictionary,
-                // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
                 out: &mut dyn TableFill,
             ) -> FactAnswer {
                 let point = PointName::from(LanguagePoint::Fill(relation));
                 let start = self.instruments.enter(point);
                 let outcome = self.answered(relation, demand, words, out);
                 let verdict = match &outcome.answer {
-                    FactAnswer::Answered(_) | FactAnswer::Partial(_) => OUTCOME_WRITTEN,
-                    FactAnswer::Refused(_) => OUTCOME_ABSENT,
+                    FactAnswer::Answered(_) | FactAnswer::Partial(_) => {
+                        OutcomeName::from(LanguageOutcome::Written)
+                    }
+                    FactAnswer::Refused(_) => OutcomeName::from(LanguageOutcome::Absent),
                 };
                 self.instruments.outcome(point, verdict);
                 self.instruments.leave(
                     start,
                     &[MeasurementCount {
-                        name: COUNT_ROWS,
+                        name: CountName::from(LanguageCount::Rows),
                         value: outcome.rows,
                     }],
                 );
@@ -286,7 +286,6 @@ macro_rules! file_source_answers {
             fn named(
                 &mut self,
                 request: NamedRequest<'_, '_>,
-                // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
                 out: &mut [&mut dyn TableFill],
             ) -> Vec<Result<FileRows, WalkError>> {
                 let point = PointName::from(LanguagePoint::Named);
@@ -302,7 +301,7 @@ macro_rules! file_source_answers {
                 self.instruments.leave(
                     start,
                     &[MeasurementCount {
-                        name: COUNT_RELATIONS,
+                        name: CountName::from(LanguageCount::Relations),
                         value: CountAmount::from(count),
                     }],
                 );

@@ -23,10 +23,3 @@ pub(crate) struct ElementPlacement {
 
 /// Formatter writing UTF-8 bytes directly into retained property storage.
 pub(crate) struct DecodedBuffer<'a>(pub &'a mut Vec<u8>);
-
-impl std::fmt::Write for DecodedBuffer<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.0.extend_from_slice(s.as_bytes());
-        Ok(())
-    }
-}

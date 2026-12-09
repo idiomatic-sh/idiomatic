@@ -1,19 +1,58 @@
 //! Restored unit tests for table completion (`name_kind`, `name_field`, `write_fields`, `write_notes`).
 
-use super::service::{completion, name_field, name_kind, write_fields, write_notes};
+use super::service::{completion, name_field, name_kind};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
-use crate::author::concepts::element_reads::service::{clear_elements, kind_names};
-use crate::author::concepts::element_reads::types::Elements;
+use crate::author::concepts::element_reads::interface::ElementReads as _;
+use crate::author::concepts::element_reads::service::{
+    ElementReadsService, clear_elements, expanded_positions, kind_names, set_number,
+};
+use crate::author::concepts::element_reads::types::{ElementCompletion, Elements, Tree};
 use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::NamesService;
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::ByteSlice;
+use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{FileId, NO_SYMBOL};
-use ryo_table::{NameText, Offset};
-use ryo_tree::{FieldCode, KindBits};
+use ryo_table::{NameText, Offset, Position};
+use ryo_tree::{FieldCode, KindBits, NO_FIELD};
+
+fn write_notes(completing: &mut ElementCompletion<'_>, write: impl FnOnce(&Tree<'_>, &mut Bytes)) {
+    let engine = completing.engine_mut();
+    let mut notes = std::mem::take(&mut engine.elements.inner_mut().engine.notes);
+    let tree = Tree {
+        elements: engine.elements,
+        source: engine.source,
+        file: engine.file,
+    };
+    write(&tree, &mut notes);
+    engine.elements.inner_mut().engine.notes = notes;
+}
+
+fn write_fields(
+    completing: &mut ElementCompletion<'_>,
+    assign: impl Fn(&Tree<'_>, Position) -> FieldCode,
+) {
+    let engine = completing.engine_mut();
+    let mut roles = std::mem::take(&mut engine.elements.inner_mut().field);
+    roles.values.clear();
+    roles
+        .values
+        .resize(engine.elements.inner().kind.values.len(), NO_FIELD);
+    let tree = Tree {
+        elements: engine.elements,
+        source: engine.source,
+        file: engine.file,
+    };
+    for at in ElementReadsService
+        .positions(engine.elements)
+        .chain(expanded_positions(engine.elements))
+    {
+        set_number(&mut roles, at, assign(&tree, at));
+    }
+    engine.elements.inner_mut().field = roles;
+}
 
 #[test]
 fn a_named_kind_is_found_by_its_number() {
@@ -85,7 +124,7 @@ fn completion_records_field_names_roles_and_notes() {
             if u32::from(at) == 1_u32 {
                 FieldCode::from(1_u16)
             } else {
-                ryo_tree::NO_FIELD
+                NO_FIELD
             }
         });
         write_notes(&mut completing, |_tree, notes| {
@@ -94,7 +133,7 @@ fn completion_records_field_names_roles_and_notes() {
     }
     assert_eq!(
         elements.inner().field.values,
-        vec![ryo_tree::NO_FIELD, FieldCode::from(1_u16)],
+        vec![NO_FIELD, FieldCode::from(1_u16)],
         "assigned field codes are persisted"
     );
     assert_eq!(

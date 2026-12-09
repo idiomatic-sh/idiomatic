@@ -1,13 +1,11 @@
 //! Linked adapter implementation and factory for `LanguagePort`.
 
-use super::constants::{
-    COUNT_CONSULTED, COUNT_ENTRIES, OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED,
-};
+use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
 use super::interface::LanguagePort;
 use super::types::{
-    FileNote, LanguageLinkedAdapter, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead,
-    RefusedManifest, wrap_language_number,
+    FileNote, LanguageLinkedAdapter, LanguageNumber, LanguageNumberStorage, ManifestReading,
+    ProjectAnswer, ProjectToRead, RefusedManifest, wrap_language_number,
 };
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
@@ -18,10 +16,10 @@ use crate::author::types::{
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
-use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
     FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
 };
@@ -34,12 +32,13 @@ impl LanguageNumber {
     #[inline]
     #[must_use = "discarding the decoded language number drops the index"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_language_number(u32::from_le_bytes(bytes))
+        wrap_language_number(LanguageNumberStorage(u32::from_le_bytes(bytes)))
     }
 }
 
 /// Builds the `LanguagePort` adapter over the linked languages and measuring kit.
 #[must_use = "discarding the linked adapter drops the configured language port"]
+// ignore: idiomatic.arch/no-collaborator-params - outbound/language/api.txt mandates pub fn linked<I: Instruments>(Languages, I) -> impl LanguagePort in connection::concepts::language_port::service
 pub fn linked<I>(languages: Languages, instruments: I) -> impl LanguagePort
 where
     I: Instruments,
@@ -215,7 +214,7 @@ where
         self.instruments.leave(
             start,
             &[MeasurementCount {
-                name: COUNT_CONSULTED,
+                name: CountName::from(LanguageCount::Consulted),
                 value: CountAmount::from(consulted_count),
             }],
         );
@@ -238,7 +237,7 @@ where
         self.instruments.leave(
             start,
             &[MeasurementCount {
-                name: COUNT_ENTRIES,
+                name: CountName::from(LanguageCount::Entries),
                 value: CountAmount::from(entry_count),
             }],
         );

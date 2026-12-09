@@ -143,6 +143,7 @@ pub use ryo_relations::{
     decorates::{Decorates, DecoratesColumn, DecoratesRow},
     defines::{Defines, DefinesColumn, DefinesRow},
     directive::{Directive, DirectiveColumn, DirectiveRow},
+    document_link::{DocumentLink, DocumentLinkColumn, DocumentLinkRow},
     embedded_expression::{EmbeddedExpression, EmbeddedExpressionColumn, EmbeddedExpressionRow},
     entry::{Entry, EntryColumn, EntryRow},
     expression_shape::{ExpressionShape, ExpressionShapeColumn, ExpressionShapeRow},
@@ -152,6 +153,7 @@ pub use ryo_relations::{
         FilesystemExecutable, FilesystemExecutableColumn, FilesystemExecutableRow,
     },
     filesystem_file::{FilesystemFile, FilesystemFileColumn, FilesystemFileRow},
+    filesystem_line::{FilesystemLine, FilesystemLineColumn, FilesystemLineRow},
     filesystem_line_count::{
         FilesystemLineCount, FilesystemLineCountColumn, FilesystemLineCountRow,
     },
@@ -170,6 +172,7 @@ pub use ryo_relations::{
     function::{Function, FunctionColumn, FunctionRow},
     function_terminal::{FunctionTerminal, FunctionTerminalColumn, FunctionTerminalRow},
     identifier::{Identifier, IdentifierColumn, IdentifierRow},
+    impl_block::{ImplBlock, ImplBlockColumn, ImplBlockRow},
     implicit_symbol::{ImplicitSymbol, ImplicitSymbolColumn, ImplicitSymbolRow},
     inherits::{Inherits, InheritsColumn, InheritsRow},
     interpolated_string_literal::{
@@ -215,6 +218,7 @@ pub use ryo_relations::{
     syntax_error::{SyntaxError, SyntaxErrorColumn, SyntaxErrorRow},
     syntax_tree::{SyntaxTree, SyntaxTreeColumn, SyntaxTreeRow},
     token_link::{TokenLink, TokenLinkColumn, TokenLinkRow},
+    type_bound::{TypeBound, TypeBoundColumn, TypeBoundRow},
     visibility::{Visibility, VisibilityColumn, VisibilityRow},
     workspace_member::{WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow},
 };

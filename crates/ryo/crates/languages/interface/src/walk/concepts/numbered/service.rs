@@ -1,9 +1,6 @@
 //! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_word`.
 
-use super::constants::{
-    COUNT_BYTES, COUNT_ELEMENTS, EMPTY_BYTES, OUTCOME_LIBRARY, OUTCOME_UNSUPPORTED, OUTCOME_WALKED,
-    PROJECTIONS,
-};
+use super::constants::{EMPTY_BYTES, PROJECTIONS};
 use super::types::{ClosureConsumer, Lend, NumberedWalk, NumberedWalkState, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
@@ -14,7 +11,7 @@ use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
 use crate::connection::concepts::typed_reader::types::NumberedFile;
@@ -28,7 +25,9 @@ use crate::connection::types::{
     WalkRequest,
 };
 use crate::walk::interface::WalkUseCase;
-use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
@@ -205,16 +204,19 @@ where
             self.words.reserve(count);
             for index in 0..count {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                self.words.push(token_word::<W>(
+                self.words.push(token_word(
                     tree,
                     source,
                     self.symbols,
                     at,
-                    tree.kind_of(at),
+                    W::spells(tree.kind_of(at)),
                 ));
             }
             let value = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
-            instruments.leave(token_start, &count_metric(COUNT_ELEMENTS, value));
+            instruments.leave(
+                token_start,
+                &count_metric(CountName::from(LanguageCount::Elements), value),
+            );
         }
         self.notes.as_mut_vec().clear();
         if self.request.notes == NoteRequest::Wanted {
@@ -222,7 +224,10 @@ where
             facts.notes(tree, source, self.notes);
             let bytes = <&[u8]>::from(self.notes.as_slice()).len();
             let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
-            instruments.leave(notes_start, &count_metric(COUNT_BYTES, value));
+            instruments.leave(
+                notes_start,
+                &count_metric(CountName::from(LanguageCount::Bytes), value),
+            );
         }
 
         let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
@@ -293,14 +298,17 @@ where
         };
         match checked {
             Ok(()) => {
-                instruments.outcome(walk_point, OUTCOME_WALKED);
-                instruments.leave(walk_start, &count_metric(COUNT_ELEMENTS, lend.elements));
+                instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
+                instruments.leave(
+                    walk_start,
+                    &count_metric(CountName::from(LanguageCount::Elements), lend.elements),
+                );
                 Ok(())
             }
             Err(error) => {
                 let verdict = match error {
-                    WalkError::Library => OUTCOME_LIBRARY,
-                    WalkError::Unsupported => OUTCOME_UNSUPPORTED,
+                    WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
+                    WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
                 };
                 instruments.outcome(walk_point, verdict);
                 instruments.leave(walk_start, &[]);
@@ -363,17 +371,14 @@ where
 }
 
 /// Extracts and interns the text of a leaf element whose kind carries text, else `NO_SYMBOL`.
-pub(super) fn token_word<W>(
+pub(super) fn token_word(
     tree: &FileTree,
     source: ByteSlice<'_>,
     symbols: &mut Symbols,
     at: Position,
-    kind: KindBits,
-) -> Symbol
-where
-    W: WalkUseCase,
-{
-    if W::spells(kind) == TextCarriage::Omitted
+    carriage: TextCarriage,
+) -> Symbol {
+    if carriage == TextCarriage::Omitted
         || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
     {
         return NO_SYMBOL;

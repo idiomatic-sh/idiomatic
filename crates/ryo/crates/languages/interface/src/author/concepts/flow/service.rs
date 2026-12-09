@@ -7,8 +7,9 @@ use super::constants::{
 };
 use super::interface::Flow;
 use super::types::{
-    BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowGraph, FlowStepKind, StepOrdinal,
-    wrap_block_number, wrap_edge_ordinal, wrap_step_ordinal,
+    BlockNumber, BlockNumberStorage, EdgeOrdinal, EdgeOrdinalStorage, FlowEdgeKind, FlowGraph,
+    FlowStepKind, StepOrdinal, StepOrdinalStorage, wrap_block_number, wrap_edge_ordinal,
+    wrap_step_ordinal,
 };
 use ryo_table::NameText;
 
@@ -20,7 +21,7 @@ impl BlockNumber {
     #[inline]
     #[must_use = "discarding the decoded block number drops the handle"]
     pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        wrap_block_number(u32::from_le_bytes(bytes))
+        wrap_block_number(BlockNumberStorage(u32::from_le_bytes(bytes)))
     }
 }
 
@@ -29,7 +30,7 @@ impl StepOrdinal {
     #[inline]
     #[must_use = "discarding the decoded step ordinal drops the handle"]
     pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        wrap_step_ordinal(u32::from_le_bytes(bytes))
+        wrap_step_ordinal(StepOrdinalStorage(u32::from_le_bytes(bytes)))
     }
 }
 
@@ -38,7 +39,7 @@ impl EdgeOrdinal {
     #[inline]
     #[must_use = "discarding the decoded edge ordinal drops the handle"]
     pub const fn from_le_bytes(bytes: FlowOrdinalBytes) -> Self {
-        wrap_edge_ordinal(u32::from_le_bytes(bytes))
+        wrap_edge_ordinal(EdgeOrdinalStorage(u32::from_le_bytes(bytes)))
     }
 }
 

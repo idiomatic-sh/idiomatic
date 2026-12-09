@@ -1,19 +1,17 @@
 //! Private helpers finishing an element table: interning decoded node values and naming kinds/fields.
 
 use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::{
-    ElementReadsService, expanded_positions, set_number,
-};
+use crate::author::concepts::element_reads::service::{ElementReadsService, set_number};
 use crate::author::concepts::element_reads::types::{
-    CompletionEngine, ElementCompletion, Elements, KindSum, Tree,
+    CompletionEngine, ElementCompletion, Elements, KindSum,
 };
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, hash_of_symbol};
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{ByteSlice, Bytes};
+use crate::author::types::ByteSlice;
 use ryo_relations::{FileId, NO_SYMBOL};
-use ryo_table::{Count, NameText, Position};
-use ryo_tree::{FieldCode, KindBits, NO_FIELD, TOKEN};
+use ryo_table::{Count, NameText};
+use ryo_tree::{FieldCode, KindBits, TOKEN};
 
 /// Mixing constant combining a kind's code and spelling hash into the vocabulary checksum.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -102,22 +100,6 @@ pub(crate) fn name_kind(
     );
 }
 
-/// Writes language-private file notes by lending a read-only `Tree` view to `write`.
-pub(crate) fn write_notes(
-    completion: &mut ElementCompletion<'_>,
-    write: impl FnOnce(&Tree<'_>, &mut Bytes),
-) {
-    let engine = completion.engine_mut();
-    let mut notes = std::mem::take(&mut engine.elements.inner_mut().engine.notes);
-    let tree = Tree {
-        elements: engine.elements,
-        source: engine.source,
-        file: engine.file,
-    };
-    write(&tree, &mut notes);
-    engine.elements.inner_mut().engine.notes = notes;
-}
-
 /// Records the vocabulary name of `field` on `completion`.
 pub(crate) fn name_field(
     completion: &mut ElementCompletion<'_>,
@@ -136,29 +118,4 @@ pub(crate) fn name_field(
     if let Some(slot) = table.field_names.get_mut(at) {
         *slot = symbol;
     }
-}
-
-/// Populates the `field` column for every native and expanded element using `assign`.
-pub(crate) fn write_fields(
-    completion: &mut ElementCompletion<'_>,
-    assign: impl Fn(&Tree<'_>, Position) -> FieldCode,
-) {
-    let engine = completion.engine_mut();
-    let mut roles = std::mem::take(&mut engine.elements.inner_mut().field);
-    roles.values.clear();
-    roles
-        .values
-        .resize(engine.elements.inner().kind.values.len(), NO_FIELD);
-    let tree = Tree {
-        elements: engine.elements,
-        source: engine.source,
-        file: engine.file,
-    };
-    for at in ElementReadsService
-        .positions(engine.elements)
-        .chain(expanded_positions(engine.elements))
-    {
-        set_number(&mut roles, at, assign(&tree, at));
-    }
-    engine.elements.inner_mut().field = roles;
 }

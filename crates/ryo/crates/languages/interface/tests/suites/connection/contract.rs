@@ -1,9 +1,10 @@
 //! Instrumentation point coverage, multi-language linking, shared skips, and fixed-word stability (`tests.tsv:94`).
 
+use crate::catalog_shape;
 use crate::project_fixture::{FIXTURE_MANIFEST, FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
-use crate::store_table::{catalog_shape, open_worker};
+use crate::store_table::open_worker;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
     FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FileTree, FillExtent,

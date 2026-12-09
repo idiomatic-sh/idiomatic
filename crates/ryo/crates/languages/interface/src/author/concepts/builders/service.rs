@@ -28,6 +28,13 @@ use std::fmt::Write as _;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BuildersService;
 
+impl std::fmt::Write for DecodedBuffer<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+}
+
 impl Builders for BuildersService {
     fn decoded_token(
         &self,

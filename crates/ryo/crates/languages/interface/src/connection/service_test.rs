@@ -27,8 +27,8 @@ use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
 use ryo_relations::{
-    AbsenceCause, Cells as _, CellsService, Column, FileId, Missing, Relation, RelationsItem as _,
-    ReportText, Rows, Symbol,
+    AbsenceCause, Catalog as _, CatalogService, Cells as _, CellsService, Column, FileId, Missing,
+    Relation, RelationsItem as _, ReportText, Rows, Symbol,
     syntax_error::SyntaxErrorRow,
     token_link::{TokenLink, TokenLinkColumn, TokenLinkRow},
 };
@@ -55,6 +55,20 @@ macro_rules! compact_methods {
 
 macro_rules! static_items {
     ($($item:item)*) => { $($item)* };
+}
+
+fn catalog_shape(relation: Relation) -> Shape {
+    let cols: Vec<ShapeColumn> = CatalogService
+        .columns(relation)
+        .iter()
+        .map(|&column| ShapeColumn {
+            name: <&str>::from(CatalogService.column_name(column))
+                .to_owned()
+                .into(),
+            kind: CatalogService.kind(column),
+        })
+        .collect();
+    Shape::from(cols)
 }
 
 #[derive(Clone, Default)]
@@ -104,7 +118,7 @@ compact_methods! {
         Shape::from(columns.iter().map(|&(name, kind)| ShapeColumn { name: name.to_owned().into(), kind }).collect::<Vec<_>>())
     }
     fn token_link_shape() -> Shape {
-        test_tables::catalog_shape(Relation::TokenLink)
+        catalog_shape(Relation::TokenLink)
     }
     fn link_row(file: FileId, pos: u32) -> TokenLinkRow {
         let span = ByteSpan { start: Offset::from(pos), end: Offset::from(pos + 1_u32) };

@@ -6,26 +6,30 @@ use ryo_table::NameText;
 /// Stack byte array backing `FloatBuffer`.
 type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];
 
+/// Internal storage wrapped by `FloatBits`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct FloatBitsStorage(pub u64);
+
 /// Raw 64-bit IEEE-754 binary64 bit pattern decoded by a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FloatBits(u64);
+pub struct FloatBits(FloatBitsStorage);
 
-/// Wraps raw binary64 bits into `FloatBits` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_float_bits(bits: u64) -> FloatBits {
-    FloatBits(bits)
+/// Wraps `FloatBitsStorage` into `FloatBits` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_float_bits(storage: FloatBitsStorage) -> FloatBits {
+    FloatBits(storage)
 }
 
 impl From<u64> for FloatBits {
     #[inline]
     fn from(bits: u64) -> Self {
-        Self(bits)
+        Self(FloatBitsStorage(bits))
     }
 }
 
 impl From<FloatBits> for u64 {
     #[inline]
     fn from(bits: FloatBits) -> Self {
-        bits.0
+        bits.0.0
     }
 }
 

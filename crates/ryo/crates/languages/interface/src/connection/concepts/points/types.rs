@@ -1,6 +1,9 @@
-//! Measuring point identifiers and their stable `PointName` conversions.
+//! Measuring point, count, and outcome identifiers and their closed vocabulary conversions.
 
-use instrumentation::{PointName, point_literal};
+use super::constants;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use ryo_relations::Relation;
 
 /// Stable measuring points entered by the language contract and services.
@@ -76,7 +79,7 @@ impl From<LanguagePoint> for PointName {
                 const fn fill_point_name(relation: Relation) -> PointName {
                     match relation {
                         $( $( Relation::$variant => const {
-                            point_literal(concat!("language.fill.", stringify!($module)).as_bytes())
+                            point_literal(constants::fill_bytes(Relation::$variant))
                         }, )* )*
                     }
                 }
@@ -84,7 +87,7 @@ impl From<LanguagePoint> for PointName {
                 const fn projection_point_name(relation: Relation) -> PointName {
                     match relation {
                         $( $( Relation::$variant => const {
-                            point_literal(concat!("language.projection.", stringify!($module)).as_bytes())
+                            point_literal(constants::projection_bytes(Relation::$variant))
                         }, )* )*
                     }
                 }
@@ -92,47 +95,130 @@ impl From<LanguagePoint> for PointName {
         }
         ryo_relations::each_relation!(relation_point_fns);
         match point {
-            LanguagePoint::Vocabulary => const { point_literal(b"language.vocabulary") },
+            LanguagePoint::Vocabulary => const { point_literal(constants::POINT_VOCABULARY) },
             LanguagePoint::VocabularyFreeze => {
-                const { point_literal(b"language.vocabulary.freeze") }
+                const { point_literal(constants::POINT_VOCABULARY_FREEZE) }
             }
-            LanguagePoint::Open => const { point_literal(b"language.open") },
-            LanguagePoint::OpenLayer => const { point_literal(b"language.open.layer") },
-            LanguagePoint::Walk => const { point_literal(b"language.walk") },
-            LanguagePoint::WalkClear => const { point_literal(b"language.walk.clear") },
-            LanguagePoint::WalkWriter => const { point_literal(b"language.walk.writer") },
+            LanguagePoint::Open => const { point_literal(constants::POINT_OPEN) },
+            LanguagePoint::OpenLayer => const { point_literal(constants::POINT_OPEN_LAYER) },
+            LanguagePoint::Walk => const { point_literal(constants::POINT_WALK) },
+            LanguagePoint::WalkClear => const { point_literal(constants::POINT_WALK_CLEAR) },
+            LanguagePoint::WalkWriter => const { point_literal(constants::POINT_WALK_WRITER) },
             #[cfg(test)]
-            LanguagePoint::WalkSyntax => const { point_literal(b"language.walk.syntax") },
+            LanguagePoint::WalkSyntax => const { point_literal(constants::POINT_WALK_SYNTAX) },
             #[cfg(test)]
-            LanguagePoint::WalkTree => const { point_literal(b"language.walk.tree") },
+            LanguagePoint::WalkTree => const { point_literal(constants::POINT_WALK_TREE) },
             #[cfg(test)]
-            LanguagePoint::WalkModel => const { point_literal(b"language.walk.model") },
+            LanguagePoint::WalkModel => const { point_literal(constants::POINT_WALK_MODEL) },
             #[cfg(test)]
-            LanguagePoint::WalkRecognize => const { point_literal(b"language.walk.recognize") },
+            LanguagePoint::WalkRecognize => {
+                const { point_literal(constants::POINT_WALK_RECOGNIZE) }
+            }
             #[cfg(test)]
-            LanguagePoint::WalkFinished => const { point_literal(b"language.walk.finished") },
-            LanguagePoint::Consume => const { point_literal(b"language.consume") },
-            LanguagePoint::TokenWords => const { point_literal(b"language.token_words") },
-            LanguagePoint::Notes => const { point_literal(b"language.notes") },
+            LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
+            LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
+            LanguagePoint::TokenWords => const { point_literal(constants::POINT_TOKEN_WORDS) },
+            LanguagePoint::Notes => const { point_literal(constants::POINT_NOTES) },
             LanguagePoint::Fill(relation) => fill_point_name(relation),
-            LanguagePoint::Named => const { point_literal(b"language.named") },
+            LanguagePoint::Named => const { point_literal(constants::POINT_NAMED) },
             #[cfg(test)]
             LanguagePoint::Projection(relation) => projection_point_name(relation),
-            LanguagePoint::Project => const { point_literal(b"language.project") },
-            LanguagePoint::ProjectEntries => const { point_literal(b"language.project_entries") },
-            LanguagePoint::ProjectResolve => const { point_literal(b"language.project.resolve") },
+            LanguagePoint::Project => const { point_literal(constants::POINT_PROJECT) },
+            LanguagePoint::ProjectEntries => {
+                const { point_literal(constants::POINT_PROJECT_ENTRIES) }
+            }
+            LanguagePoint::ProjectResolve => {
+                const { point_literal(constants::POINT_PROJECT_RESOLVE) }
+            }
             LanguagePoint::ProjectFileRows => {
-                const { point_literal(b"language.project.file_rows") }
+                const { point_literal(constants::POINT_PROJECT_FILE_ROWS) }
             }
             LanguagePoint::ProjectFileEntries => {
-                const { point_literal(b"language.project.file_entries") }
+                const { point_literal(constants::POINT_PROJECT_FILE_ENTRIES) }
             }
             #[cfg(test)]
-            LanguagePoint::ProjectContext => const { point_literal(b"language.project.context") },
+            LanguagePoint::ProjectContext => {
+                const { point_literal(constants::POINT_PROJECT_CONTEXT) }
+            }
             #[cfg(test)]
-            LanguagePoint::ProjectManifest => const { point_literal(b"language.project.manifest") },
+            LanguagePoint::ProjectManifest => {
+                const { point_literal(constants::POINT_PROJECT_MANIFEST) }
+            }
             #[cfg(test)]
-            LanguagePoint::ProjectSpread => const { point_literal(b"language.project.spread") },
+            LanguagePoint::ProjectSpread => {
+                const { point_literal(constants::POINT_PROJECT_SPREAD) }
+            }
+        }
+    }
+}
+
+/// Closed vocabulary of measurement count names recorded by language services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LanguageCount {
+    /// Consulted project dependencies.
+    Consulted,
+    /// Collected or appended candidate project entries.
+    Entries,
+    /// Written rows of a catalog relation fill.
+    Rows,
+    /// Requested named file-scope relations.
+    Relations,
+    /// Refused manifests returned by project resolution.
+    Refused,
+    /// Walked tree elements and token words.
+    Elements,
+    /// Written per-file project note bytes.
+    Bytes,
+}
+
+impl From<LanguageCount> for CountName {
+    fn from(count: LanguageCount) -> Self {
+        match count {
+            LanguageCount::Consulted => const { count_literal(constants::COUNT_CONSULTED) },
+            LanguageCount::Entries => const { count_literal(constants::COUNT_ENTRIES) },
+            LanguageCount::Rows => const { count_literal(constants::COUNT_ROWS) },
+            LanguageCount::Relations => const { count_literal(constants::COUNT_RELATIONS) },
+            LanguageCount::Refused => const { count_literal(constants::COUNT_REFUSED) },
+            LanguageCount::Elements => const { count_literal(constants::COUNT_ELEMENTS) },
+            LanguageCount::Bytes => const { count_literal(constants::COUNT_BYTES) },
+        }
+    }
+}
+
+/// Closed vocabulary of fallible operation outcomes recorded by language services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LanguageOutcome {
+    /// A catalog relation fill wrote rows (complete or partial).
+    Written,
+    /// A catalog relation fill was refused as absent.
+    Absent,
+    /// Project resolution succeeded.
+    Resolved,
+    /// Project resolution returned `ProjectError::Context`.
+    Context,
+    /// Project resolution returned `ProjectError::Manifest`.
+    Manifest,
+    /// Walk or project operation returned `Unsupported`.
+    Unsupported,
+    /// File walk succeeded.
+    Walked,
+    /// File walk returned `WalkError::Library`.
+    Library,
+}
+
+impl From<LanguageOutcome> for OutcomeName {
+    fn from(outcome: LanguageOutcome) -> Self {
+        match outcome {
+            LanguageOutcome::Written => const { outcome_literal(constants::OUTCOME_WRITTEN) },
+            LanguageOutcome::Absent => const { outcome_literal(constants::OUTCOME_ABSENT) },
+            LanguageOutcome::Resolved => const { outcome_literal(constants::OUTCOME_RESOLVED) },
+            LanguageOutcome::Context => const { outcome_literal(constants::OUTCOME_CONTEXT) },
+            LanguageOutcome::Manifest => const { outcome_literal(constants::OUTCOME_MANIFEST) },
+            LanguageOutcome::Unsupported => {
+                const { outcome_literal(constants::OUTCOME_UNSUPPORTED) }
+            }
+            LanguageOutcome::Walked => const { outcome_literal(constants::OUTCOME_WALKED) },
+            LanguageOutcome::Library => const { outcome_literal(constants::OUTCOME_LIBRARY) },
         }
     }
 }

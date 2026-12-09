@@ -3,12 +3,11 @@
 mod builder;
 
 use instrumentation::{Instruments, PointName, point_literal};
-use ryo_relations::{Catalog as _, CatalogService, Relation};
 use ryo_table::table::service::columns;
 use ryo_table::{
     AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count, MatchedRows,
-    RowCount, RowHit, RowNumber, Shape, ShapeColumn, StoreFactory, StoredRead, TableColumns,
-    TableFill, TableRead, TableWrite, WorkerShare,
+    RowCount, RowHit, RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableFill,
+    TableRead, TableWrite, WorkerShare,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,21 +16,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
 /// Stable store fill column point name observed by unit tests.
 const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
-
-/// Builds a `Shape` matching every declared column of catalog `relation`.
-pub(crate) fn catalog_shape(relation: Relation) -> Shape {
-    let cols: Vec<ShapeColumn> = CatalogService
-        .columns(relation)
-        .iter()
-        .map(|&column| ShapeColumn {
-            name: <&str>::from(CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: CatalogService.kind(column),
-        })
-        .collect();
-    Shape::from(cols)
-}
 
 /// Opens a single-worker pooled `Store` wired with `instruments`.
 pub(crate) fn open_worker<I>(instruments: I) -> Store<I>
@@ -42,33 +26,11 @@ where
 }
 
 /// Original row positions indexed by exact cell word.
-pub(crate) type Postings = HashMap<CellWord, Vec<RowNumber>>;
+type Postings = HashMap<CellWord, Vec<RowNumber>>;
 
 /// Prepared shape handle stored as an index into `Store::shapes` (`Copy`, zero-allocation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PreparedShape(pub usize);
-
-/// Shared recycled buffer pool owned by one worker `Store` and its active writers.
-#[derive(Default)]
-pub(crate) struct ColumnPool {
-    /// Cleared column cell buffers reused across fills with zero reallocation.
-    pub spares: Vec<Vec<CellWord>>,
-    /// Cleared outer column-list containers reused across writers.
-    pub vec_pool: Vec<Vec<Vec<CellWord>>>,
-    /// Uniquely owned table allocations recycled on `release`.
-    pub table_pool: Vec<Arc<Contents>>,
-}
-
-impl ColumnPool {
-    /// Recycles `cols` and every inner column vector into this pool while preserving capacity.
-    pub(crate) fn recycle_columns(&mut self, mut cols: Vec<Vec<CellWord>>) {
-        for mut column in cols.drain(..) {
-            column.clear();
-            self.spares.push(column);
-        }
-        self.vec_pool.push(cols);
-    }
-}
 
 /// Immutable column storage shared by readers of a finished or filled table.
 #[derive(Debug)]
@@ -77,6 +39,8 @@ pub(crate) struct Contents {
     pub shape: Arc<Shape>,
     /// One value vector per column.
     pub columns: Vec<Vec<CellWord>>,
+    /// Recycled empty column buffers carried inside pooled `Contents` shells.
+    pub spares: Vec<Vec<CellWord>>,
     /// Logical row count.
     pub rows: usize,
     /// Lazy equality postings for each column.
@@ -237,34 +201,61 @@ impl Iterator for DistinctKeys {
 
 impl ExactSizeIterator for DistinctKeys {}
 
-/// Column-buffered writer and `TableFill` sink recycling buffers back to `ColumnPool` on drop.
+/// Column-buffered writer and `TableFill` sink recycling buffers back to the worker pool on drop.
 pub(crate) struct TestWriter<I: Instruments> {
     /// Prepared shape owned by this writer (cloned only on `finish` / `filled` if no recycled table exists).
-    pub shape_id: usize,
+    shape_id: usize,
     /// Declared column width of the shape.
-    pub width: usize,
+    width: usize,
     /// Optional row-count capacity hint for `TableFill::take`.
-    pub room: usize,
+    room: usize,
     /// Columns written so far.
-    pub columns: Vec<Vec<CellWord>>,
+    columns: Vec<Vec<CellWord>>,
+    /// Cleared column buffers ready to hand out from `TableFill::take`.
+    spares: Vec<Vec<CellWord>>,
+    /// Recycled `Arc<Contents>` shell reused on `publish_table` or returned on `Drop`.
+    recycled: Option<Arc<Contents>>,
     /// Logical row count written via `TableWrite::row` or `TableFill::column`.
-    pub rows: usize,
+    rows: usize,
     /// Shared shape registry for finishing without per-write `Shape` clones.
-    pub shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
-    /// Shared buffer pool returning spares on `Drop`.
-    pub pool: Arc<Mutex<ColumnPool>>,
+    shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
+    /// Shared table shell pool returning buffers on `Drop`.
+    pool: Arc<Mutex<Vec<Arc<Contents>>>>,
     /// Measuring kit recording `store.fill.take` and `store.fill.column`.
-    pub instruments: I,
+    instruments: I,
 }
 
 impl<I: Instruments> Drop for TestWriter<I> {
     fn drop(&mut self) {
-        if self.columns.capacity() == 0_usize && self.columns.is_empty() {
+        if self.columns.capacity() == 0_usize
+            && self.columns.is_empty()
+            && self.spares.is_empty()
+            && self.recycled.is_none()
+        {
             return;
         }
-        let cols = std::mem::take(&mut self.columns);
-        if let Ok(mut pool) = self.pool.lock() {
-            pool.recycle_columns(cols);
+        let mut cols = std::mem::take(&mut self.columns);
+        let mut spares = std::mem::take(&mut self.spares);
+        for mut column in cols.drain(..) {
+            column.clear();
+            spares.push(column);
+        }
+        let mut handle = self.recycled.take().unwrap_or_else(|| {
+            Arc::new(Contents {
+                shape: self.shape(),
+                columns: Vec::new(),
+                spares: Vec::new(),
+                rows: 0_usize,
+                indices: OnceLock::new(),
+            })
+        });
+        if let Some(slot) = Arc::get_mut(&mut handle) {
+            slot.columns = cols;
+            slot.spares = spares;
+            slot.rows = 0_usize;
+            if let Ok(mut pool) = self.pool.lock() {
+                pool.push(handle);
+            }
         }
     }
 }
@@ -282,12 +273,17 @@ impl<I: Instruments> TestWriter<I> {
 
     /// Publishes `cols` and `rows` into a recycled or fresh `TestTable`.
     pub(crate) fn publish_table(&mut self, cols: Vec<Vec<CellWord>>, rows: usize) -> TestTable {
-        if let Ok(mut pool) = self.pool.lock()
-            && let Some(mut handle) = pool.table_pool.pop()
+        let spares = std::mem::take(&mut self.spares);
+        let candidate = self.recycled.take().or_else(|| {
+            let mut pool = self.pool.lock().ok()?;
+            pool.pop()
+        });
+        if let Some(mut handle) = candidate
             && let Some(slot) = Arc::get_mut(&mut handle)
         {
             slot.shape = self.shape();
             slot.columns = cols;
+            slot.spares = spares;
             slot.rows = rows;
             slot.indices = OnceLock::new();
             return TestTable(handle);
@@ -295,6 +291,7 @@ impl<I: Instruments> TestWriter<I> {
         TestTable(Arc::new(Contents {
             shape: self.shape(),
             columns: cols,
+            spares,
             rows,
             indices: OnceLock::new(),
         }))
@@ -305,10 +302,19 @@ impl<I: Instruments> TableFill for TestWriter<I> {
     fn take(&mut self) -> Vec<CellWord> {
         let start = self.instruments.enter(POINT_FILL_TAKE);
         let mut buf = self
-            .pool
-            .lock()
-            .ok()
-            .and_then(|mut pool| pool.spares.pop())
+            .spares
+            .pop()
+            .or_else(|| {
+                let mut pool = self.pool.lock().ok()?;
+                for entry in pool.iter_mut().rev() {
+                    if let Some(slot) = Arc::get_mut(entry)
+                        && let Some(spare) = slot.spares.pop()
+                    {
+                        return Some(spare);
+                    }
+                }
+                None
+            })
             .unwrap_or_default();
         buf.clear();
         if self.room > buf.capacity() {
@@ -410,8 +416,8 @@ impl<I: Instruments> AnswerWrite for TestWriter<I> {
 pub(crate) struct Store<I: Instruments> {
     /// Prepared shapes indexed by `PreparedShape`.
     pub shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
-    /// Shared column and table recycle pool.
-    pub pool: Arc<Mutex<ColumnPool>>,
+    /// Shared recycled table shells carrying cleared column buffers.
+    pub pool: Arc<Mutex<Vec<Arc<Contents>>>>,
     /// Measuring kit forwarded to `TestWriter` for `store.fill.*` observations.
     pub instruments: I,
 }
@@ -421,7 +427,7 @@ impl<I: Instruments> Store<I> {
     pub(crate) fn new(instruments: I) -> Self {
         Self {
             shapes: Arc::new(Mutex::new(Vec::new())),
-            pool: Arc::new(Mutex::new(ColumnPool::default())),
+            pool: Arc::new(Mutex::new(Vec::new())),
             instruments,
         }
     }
@@ -434,12 +440,17 @@ impl<I: Instruments> Store<I> {
             .ok()
             .and_then(|shapes| shapes.get(shape.0).map(|entry| columns(entry).len()))
             .unwrap_or(0_usize);
-        let mut cols = self
-            .pool
-            .lock()
-            .ok()
-            .and_then(|mut pool| pool.vec_pool.pop())
-            .unwrap_or_default();
+        let mut recycled = self.pool.lock().ok().and_then(|mut pool| pool.pop());
+        let (mut cols, spares) = if let Some(handle) = recycled.as_mut()
+            && let Some(slot) = Arc::get_mut(handle)
+        {
+            (
+                std::mem::take(&mut slot.columns),
+                std::mem::take(&mut slot.spares),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         cols.clear();
         if width > cols.capacity() {
             cols.reserve(width);
@@ -449,6 +460,8 @@ impl<I: Instruments> Store<I> {
             width,
             room,
             columns: cols,
+            spares,
+            recycled,
             rows: 0_usize,
             shapes: Arc::clone(&self.shapes),
             pool: Arc::clone(&self.pool),

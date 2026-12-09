@@ -1,7 +1,8 @@
 //! Numbered walk adapter, whole/keyed/named fills, and walk refusal contract tests (`tests.tsv:60`).
 
+use crate::catalog_shape;
 use crate::recorder::PointLog;
-use crate::store_table::{catalog_shape, open_worker};
+use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
     FactAnswer, FactSource, FieldRequest, FileId, FileRelation, FileRows, FileTree,

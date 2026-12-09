@@ -81,51 +81,59 @@ pub struct WalkVocabulary {
     pub fixed: FixedNames,
 }
 
+/// Internal storage wrapped by `SkippedDirectory`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct SkippedDirectoryStorage(pub &'static str);
+
 /// Directory name skipped at any depth when scanning a repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SkippedDirectory(&'static str);
+pub struct SkippedDirectory(SkippedDirectoryStorage);
 
-/// Wraps a static directory name for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_skipped_directory(name: &'static str) -> SkippedDirectory {
-    SkippedDirectory(name)
+/// Wraps `SkippedDirectoryStorage` into `SkippedDirectory` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_skipped_directory(storage: SkippedDirectoryStorage) -> SkippedDirectory {
+    SkippedDirectory(storage)
 }
 
 impl From<&'static str> for SkippedDirectory {
     #[inline]
     fn from(name: &'static str) -> Self {
-        Self(name)
+        Self(SkippedDirectoryStorage(name))
     }
 }
 
 impl From<SkippedDirectory> for &'static str {
     #[inline]
     fn from(directory: SkippedDirectory) -> Self {
-        directory.0
+        directory.0.0
     }
 }
 
+/// Internal storage wrapped by `ParseConfigurationIdentity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct ParseConfigurationIdentityStorage<'a>(pub &'a str);
+
 /// Canonical identity of a parser's configuration for cache reuse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ParseConfigurationIdentity<'a>(&'a str);
+pub struct ParseConfigurationIdentity<'a>(ParseConfigurationIdentityStorage<'a>);
 
-/// Wraps a static configuration identity for `const` constructors in sibling `service.rs`.
+/// Wraps `ParseConfigurationIdentityStorage` for `const` constructors in sibling `service.rs`.
 pub(super) const fn wrap_configuration_identity(
-    identity: &'static str,
+    storage: ParseConfigurationIdentityStorage<'static>,
 ) -> ParseConfigurationIdentity<'static> {
-    ParseConfigurationIdentity(identity)
+    ParseConfigurationIdentity(storage)
 }
 
 impl<'a> From<&'a str> for ParseConfigurationIdentity<'a> {
     #[inline]
     fn from(identity: &'a str) -> Self {
-        Self(identity)
+        Self(ParseConfigurationIdentityStorage(identity))
     }
 }
 
 impl<'a> From<ParseConfigurationIdentity<'a>> for &'a str {
     #[inline]
     fn from(identity: ParseConfigurationIdentity<'a>) -> Self {
-        identity.0
+        identity.0.0
     }
 }
 

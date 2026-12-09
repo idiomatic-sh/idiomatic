@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - domain-benchmarks closes benches/suites/ to one file per service, so project holds its reads!/ProjectUseCase harness, ProjectReplay, and Divan growth workload together
 //! Replay and synthetic growth workloads for `project`.
 
 use super::author::{FixtureManifest, LanguageFixture, check_operation_count, decode_capture};
@@ -407,6 +406,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let _manifest_names = black_box(state.engine.manifest_names());
         let coverage_ok = state.engine.coverage(Relation::WorkspaceMember) == Coverage::Answers
             && state.engine.coverage(Relation::PackageDependency) == Coverage::Answers
             && state.engine.coverage(Relation::SourceDependency)

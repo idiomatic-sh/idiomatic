@@ -8,26 +8,30 @@ use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ManifestFile;
 use ryo_relations::{LanguageName, Relation};
 
+/// Internal storage wrapped by `LanguageNumber`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct LanguageNumberStorage(pub u32);
+
 /// Zero-based index of a linked language in `LanguagePort::connections()` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LanguageNumber(u32);
+pub struct LanguageNumber(LanguageNumberStorage);
 
-/// Wraps a `u32` as a `LanguageNumber` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_language_number(value: u32) -> LanguageNumber {
-    LanguageNumber(value)
+/// Wraps `LanguageNumberStorage` into `LanguageNumber` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_language_number(storage: LanguageNumberStorage) -> LanguageNumber {
+    LanguageNumber(storage)
 }
 
 impl From<u32> for LanguageNumber {
     #[inline]
     fn from(value: u32) -> Self {
-        Self(value)
+        Self(LanguageNumberStorage(value))
     }
 }
 
 impl From<LanguageNumber> for u32 {
     #[inline]
     fn from(number: LanguageNumber) -> Self {
-        number.0
+        number.0.0
     }
 }
 

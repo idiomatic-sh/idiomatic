@@ -3,17 +3,7 @@
 use crate::connection::types::{FactAnswer, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::CountAmount;
-use ryo_relations::{CatalogMembership, RelationsItem, Rows};
 use ryo_table::CellWord;
-
-/// Statically monomorphized fill callback avoiding `dyn Rows` indirect calls per row.
-pub(crate) trait FillRunner<R: RelationsItem>
-where
-    CatalogMembership: From<[R; 0]>,
-{
-    /// Drives the fill directly against a concrete `Rows<R::Row>` sink.
-    fn call(self, rows: &mut impl Rows<R::Row>) -> crate::connection::types::Fill;
-}
 
 /// Result of completing one column-buffered relation fill.
 pub(crate) struct FillResult {

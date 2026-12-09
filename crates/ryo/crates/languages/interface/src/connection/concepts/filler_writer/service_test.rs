@@ -1,7 +1,6 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 
-use super::service::run_fill;
-use super::types::FillRunner;
+use super::service::{ColumnFill, FillRunner};
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
@@ -158,7 +157,7 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
+    let finished = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::TwoRowsPartialFirst);
 
     assert_eq!(u64::from(finished.rows), 2_u64, "reports two written rows");
     assert_eq!(probe.takes(), 7_usize, "takes once per catalog column");
@@ -194,7 +193,8 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = run_fill::<SyntaxError, _, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
+    let reverse =
+        ColumnFill::new(&mut reverse_sink).run::<SyntaxError, 7>(FillCase::PartialAtFirst);
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
@@ -212,7 +212,7 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::Absent);
+    let result = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::Absent);
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -229,7 +229,7 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::RepeatedPartials);
+    let result = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::RepeatedPartials);
 
     assert_eq!(
         result.answer,

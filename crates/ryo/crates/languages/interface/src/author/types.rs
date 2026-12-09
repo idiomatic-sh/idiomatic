@@ -20,6 +20,20 @@ macro_rules! impl_from_pair {
             }
         }
     };
+    ($wrapper:ident, $storage:ident, $inner:ty) => {
+        impl From<$inner> for $wrapper {
+            #[inline]
+            fn from(value: $inner) -> Self {
+                Self($storage(value))
+            }
+        }
+        impl From<$wrapper> for $inner {
+            #[inline]
+            fn from(value: $wrapper) -> Self {
+                value.0.0
+            }
+        }
+    };
 }
 
 /// Implements `AsRef<str>` and bidirectional `From<String>` for an owned string newtype.
@@ -89,16 +103,20 @@ impl From<Bytes> for Vec<u8> {
     }
 }
 
+/// Internal storage wrapped by `NameNote`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct NameNoteStorage(pub u32);
+
 /// A 32-bit note word attached to a symbol in a file's `Symbols`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NameNote(u32);
+pub struct NameNote(NameNoteStorage);
 
-/// Wraps a `u32` as a `NameNote` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_name_note(word: u32) -> NameNote {
-    NameNote(word)
+/// Wraps `NameNoteStorage` into `NameNote` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_name_note(storage: NameNoteStorage) -> NameNote {
+    NameNote(storage)
 }
 
-impl_from_pair!(NameNote, u32);
+impl_from_pair!(NameNote, NameNoteStorage, u32);
 
 /// A repository-relative file path borrowed from the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -131,16 +149,20 @@ pub struct FilePath(String);
 
 impl_owned_text!(FilePath);
 
+/// Internal storage wrapped by `ManifestName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct ManifestNameStorage(pub &'static str);
+
 /// The basename of a manifest file recognized by a language's project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ManifestName(&'static str);
+pub struct ManifestName(ManifestNameStorage);
 
-/// Wraps a static string as a `ManifestName` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_manifest_name(name: &'static str) -> ManifestName {
-    ManifestName(name)
+/// Wraps `ManifestNameStorage` into `ManifestName` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_manifest_name(storage: ManifestNameStorage) -> ManifestName {
+    ManifestName(storage)
 }
 
-impl_from_pair!(ManifestName, &'static str);
+impl_from_pair!(ManifestName, ManifestNameStorage, &'static str);
 
 /// Which language operation owns an explicitly requested primary file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -275,27 +297,35 @@ pub struct ToolMessage(String);
 
 impl_owned_text!(ToolMessage);
 
+/// Internal storage wrapped by `Why`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct WhyStorage(pub &'static str);
+
 /// Static explanatory sentence for a contract refusal or unavailable capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Why(&'static str);
+pub struct Why(WhyStorage);
 
-/// Wraps a static string as a `Why` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_why(reason: &'static str) -> Why {
-    Why(reason)
+/// Wraps `WhyStorage` into `Why` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_why(storage: WhyStorage) -> Why {
+    Why(storage)
 }
 
-impl_from_pair!(Why, &'static str);
+impl_from_pair!(Why, WhyStorage, &'static str);
+
+/// Internal storage wrapped by `FixedWord`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct FixedWordStorage(pub u32);
 
 /// Zero-based place handle into a language's fixed names (`WalkVocabulary::fixed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FixedWord(u32);
+pub struct FixedWord(FixedWordStorage);
 
-/// Wraps a `u32` as a `FixedWord` for `const` constructors in sibling `service.rs`.
-pub(super) const fn wrap_fixed_word(word: u32) -> FixedWord {
-    FixedWord(word)
+/// Wraps `FixedWordStorage` into `FixedWord` for `const` constructors in sibling `service.rs`.
+pub(super) const fn wrap_fixed_word(storage: FixedWordStorage) -> FixedWord {
+    FixedWord(storage)
 }
 
-impl_from_pair!(FixedWord, u32);
+impl_from_pair!(FixedWord, FixedWordStorage, u32);
 
 /// Fixed word spellings declared by a language's vocabulary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

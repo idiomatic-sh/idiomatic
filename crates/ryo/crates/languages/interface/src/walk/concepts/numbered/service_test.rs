@@ -175,12 +175,12 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     let source = ByteSlice::from(&b"one"[..]);
     let mut symbols = Symbols::default();
     let mut word = |at: u32| {
-        token_word::<SpelledWalk>(
+        token_word(
             finished,
             source,
             &mut symbols,
             Position::from(at),
-            KindBits::from(2_u16),
+            SpelledWalk::spells(KindBits::from(2_u16)),
         )
     };
     assert_eq!(word(1_u32), NO_SYMBOL, "node with children has no text");

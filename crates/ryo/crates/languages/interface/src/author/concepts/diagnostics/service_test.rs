@@ -2,16 +2,41 @@
 
 use super::constants::UNSPECIFIED_CODE;
 use super::service::{
-    clear, count, impact_name, incomplete_lexical_stream, incomplete_lexical_stream_of,
-    incomplete_syntax, incomplete_syntax_of, listed, phase_name, record,
+    clear, count, impact_name, incomplete_lexical_stream, incomplete_syntax, listed, phase_name,
+    record,
 };
 use super::types::{Diagnostics, SyntaxCompleteness};
 use ryo_relations::ReportText;
 use ryo_table::{Count, Offset};
 use ryo_tree::tree_write::service::{finished, writer};
 use ryo_tree::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, TreeImpact, TreeWrite as _,
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, TreeImpact, TreeText,
+    TreeWrite as _,
 };
+
+/// Whether any diagnostic on a finished `TreeText` compromises syntax completeness.
+fn incomplete_syntax_of_tree(tree: &impl TreeText) -> SyntaxCompleteness {
+    if tree
+        .diagnostics()
+        .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
+    {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Whether any diagnostic on a finished `TreeText` compromises lexical completeness.
+fn incomplete_lexical_stream_of_tree(tree: &impl TreeText) -> SyntaxCompleteness {
+    if tree
+        .diagnostics()
+        .any(|diagnostic| diagnostic.metadata.impact == TreeImpact::Incomplete)
+    {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
 
 /// Records one validation diagnostic with a fixture code and the chosen impact.
 fn record_fixture(found: &mut Diagnostics, impact: TreeImpact, message: &str) {
@@ -100,7 +125,7 @@ fn completeness_follows_the_impact_of_the_reports() {
         "incomplete impact makes lexical stream incomplete"
     );
 
-    let mut tree = FileTree::default();
+    let mut tree: FileTree = FileTree::default();
     let mut sink = writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.diagnose_with_metadata(
@@ -116,12 +141,12 @@ fn completeness_follows_the_impact_of_the_reports() {
     sink.leave_node(Offset::from(1_u32));
     let built = finished(&mut sink);
     assert_eq!(
-        incomplete_syntax_of(built),
+        incomplete_syntax_of_tree(built),
         SyntaxCompleteness::Incomplete,
         "tree diagnostic with lexically-complete impact marks syntax incomplete"
     );
     assert_eq!(
-        incomplete_lexical_stream_of(built),
+        incomplete_lexical_stream_of_tree(built),
         SyntaxCompleteness::Complete,
         "tree diagnostic with lexically-complete impact keeps lexical stream complete"
     );

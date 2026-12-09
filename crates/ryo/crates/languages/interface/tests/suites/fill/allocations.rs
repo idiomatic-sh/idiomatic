@@ -1,6 +1,7 @@
 //! DHAT heap allocation suite proving pooled column reuse across whole, keyed, and repeated-partial fills (`tests.tsv:51`).
 
-use crate::store_table::{catalog_shape, open_worker};
+use crate::catalog_shape;
+use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellWord, Cells as _, CellsService, Column, ColumnNumber,

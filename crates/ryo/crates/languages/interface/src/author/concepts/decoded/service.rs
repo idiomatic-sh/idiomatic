@@ -5,7 +5,9 @@ use super::constants::{
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
 };
 use super::interface::Decoded;
-use super::types::{DecodedText, FloatBits, FloatBuffer, FloatBufferStorage, wrap_float_bits};
+use super::types::{
+    DecodedText, FloatBits, FloatBitsStorage, FloatBuffer, FloatBufferStorage, wrap_float_bits,
+};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
 use ryo_relations::Flag;
@@ -37,7 +39,7 @@ impl FloatBits {
     #[inline]
     #[must_use = "discarding the decoded float bits drops the value"]
     pub const fn from_le_bytes(bytes: FloatRawBytes) -> Self {
-        wrap_float_bits(u64::from_le_bytes(bytes))
+        wrap_float_bits(FloatBitsStorage(u64::from_le_bytes(bytes)))
     }
 }
 

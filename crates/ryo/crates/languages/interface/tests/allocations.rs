@@ -8,6 +8,22 @@ mod store_table;
 #[path = "suites/allocations.rs"]
 mod suites;
 
+/// Builds a `Shape` matching every declared column of catalog `relation`.
+pub(crate) fn catalog_shape(relation: subject::Relation) -> ryo_table::Shape {
+    use subject::Catalog as _;
+    let cols: Vec<ryo_table::ShapeColumn> = subject::CatalogService
+        .columns(relation)
+        .iter()
+        .map(|&column| ryo_table::ShapeColumn {
+            name: <&str>::from(subject::CatalogService.column_name(column))
+                .to_owned()
+                .into(),
+            kind: subject::CatalogService.kind(column),
+        })
+        .collect();
+    ryo_table::Shape::from(cols)
+}
+
 /// Counts every heap allocation inside this isolated allocation test process.
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;

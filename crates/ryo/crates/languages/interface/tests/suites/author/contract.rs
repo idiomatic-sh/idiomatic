@@ -113,7 +113,7 @@ fn external_author_contract() {
     // Exercise public tree and instrumentation paths as an external author.
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
-    let mut tree = FileTree::default();
+    let mut tree: FileTree = FileTree::default();
     let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 4_usize.into());
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
     writer.token(

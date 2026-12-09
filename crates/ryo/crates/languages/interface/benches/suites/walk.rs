@@ -1,10 +1,9 @@
-// ignore: idiomatic.arch/file-length - domain-benchmarks closes benches/suites/ to one file per service, so walk holds its WalkUseCase/NumberedConsumer harness, WalkReplay, and Divan growth workload together
 //! Replay and synthetic growth workloads for `walk`.
 
 use super::author::{
     FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
 };
-use crate::store_table::{PreparedShape, Store, catalog_shape, open_worker};
+use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -12,17 +11,17 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Cells as _, CellsService, ColumnNumber, ColumnSet,
-    Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode, DiagnosticMetadata,
-    DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest, FileCompleteness, FileFacts,
-    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
-    Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits, LanguageNaming, NO_FIELD,
-    NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk,
-    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, Position, ProjectSearchScope,
-    ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, Rows,
-    SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
-    TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _, TypedReader as _,
-    UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    AbsenceCause, ByteSlice, ByteSpan, Bytes, Catalog as _, Cells as _, CellsService, ColumnNumber,
+    ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest,
+    FileCompleteness, FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree,
+    FileTreeWriter, FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
+    LanguageNaming, NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
+    Position, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
+    RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
+    TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _,
+    TypedReader as _, UnknownName, WalkEngine as _, WalkError, WalkRequest, WalkVocabulary,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::Dictionary;
@@ -321,7 +320,17 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    catalog_shape(Relation::TokenLink)
+    let cols: Vec<ryo_table::ShapeColumn> = ryo_language::CatalogService
+        .columns(Relation::TokenLink)
+        .iter()
+        .map(|&column| ryo_table::ShapeColumn {
+            name: <&str>::from(ryo_language::CatalogService.column_name(column))
+                .to_owned()
+                .into(),
+            kind: ryo_language::CatalogService.kind(column),
+        })
+        .collect();
+    Shape::from(cols)
 }
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
@@ -438,6 +447,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let walk = &state.walk;
+        let _projections = black_box(walk.projections());
         let inputs = &state.inputs;
         std::thread::scope(|scope| {
             scope
@@ -604,6 +614,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);
     let project = EmptyProject(ProjectSearchScope::Undeclared);
+    let _boxed_reader = black_box(walk.open());
     let mut reader = walk.open_typed();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();

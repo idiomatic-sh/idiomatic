@@ -33,7 +33,6 @@ macro_rules! reads {
             fn __read(
                 $input: &$crate::ManifestInput<'_, $derived>,
                 $symbols: &mut $crate::Symbols,
-                // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
                 out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 if let ::core::option::Option::Some(model) = $source {

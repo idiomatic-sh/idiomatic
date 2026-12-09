@@ -1,9 +1,5 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 
-use super::constants::{
-    COUNT_ENTRIES, COUNT_REFUSED, OUTCOME_CONTEXT, OUTCOME_MANIFEST, OUTCOME_RESOLVED,
-    OUTCOME_UNSUPPORTED,
-};
 use super::types::{LinkedProject, LinkedProjectState};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -13,12 +9,14 @@ use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ProjectRequest, Resolved, SupportAnswer,
 };
-use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::interface::ProjectUseCase;
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
 use ryo_relations::{FileId, Relation, RowWriter};
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
@@ -33,7 +31,6 @@ macro_rules! manifest_readings {
             language: &P,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
-            // ignore: idiomatic.arch/no-dyn-trait - outbound/language/api.txt heterogeneous language-plugin boundary
             out: &mut dyn RowWriter,
         ) where
             P: ProjectUseCase + ?Sized,
@@ -107,7 +104,7 @@ where
         instruments.leave(
             start,
             &[MeasurementCount {
-                name: COUNT_ENTRIES,
+                name: CountName::from(LanguageCount::Entries),
                 value: CountAmount::from(added),
             }],
         );
@@ -130,10 +127,10 @@ where
             .project
             .file_rows(request, file, bytes, observed, symbols, rows);
         let verdict = match &outcome {
-            Ok(_) => OUTCOME_RESOLVED,
-            Err(ProjectError::Context { .. }) => OUTCOME_CONTEXT,
-            Err(ProjectError::Manifest { .. }) => OUTCOME_MANIFEST,
-            Err(ProjectError::Unsupported) => OUTCOME_UNSUPPORTED,
+            Ok(_) => OutcomeName::from(LanguageOutcome::Resolved),
+            Err(ProjectError::Context { .. }) => OutcomeName::from(LanguageOutcome::Context),
+            Err(ProjectError::Manifest { .. }) => OutcomeName::from(LanguageOutcome::Manifest),
+            Err(ProjectError::Unsupported) => OutcomeName::from(LanguageOutcome::Unsupported),
         };
         instruments.outcome(point, verdict);
         instruments.leave(start, &[]);
@@ -170,11 +167,11 @@ where
                 };
                 write_wanted(&state.project, &input, symbols, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
-                instruments.outcome(point, OUTCOME_RESOLVED);
+                instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
                 instruments.leave(
                     start,
                     &[MeasurementCount {
-                        name: COUNT_REFUSED,
+                        name: CountName::from(LanguageCount::Refused),
                         value: CountAmount::from(refused_count),
                     }],
                 );
@@ -188,9 +185,9 @@ where
             }
             Err(error) => {
                 let verdict = match &error {
-                    ProjectError::Context { .. } => OUTCOME_CONTEXT,
-                    ProjectError::Manifest { .. } => OUTCOME_MANIFEST,
-                    ProjectError::Unsupported => OUTCOME_UNSUPPORTED,
+                    ProjectError::Context { .. } => OutcomeName::from(LanguageOutcome::Context),
+                    ProjectError::Manifest { .. } => OutcomeName::from(LanguageOutcome::Manifest),
+                    ProjectError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
                 };
                 instruments.outcome(point, verdict);
                 instruments.leave(start, &[]);

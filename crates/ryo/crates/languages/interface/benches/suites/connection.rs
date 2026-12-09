@@ -821,6 +821,7 @@ where
         return 0_u64;
     };
     let port = linked(Languages(vec![connection]), kit.clone());
+    let _connections = black_box(port.connections().len());
     let linked_count = u64::try_from(port.linked().0.len()).unwrap_or(u64::MAX);
     let _vocabs = black_box(port.kind_vocabularies());
     let manifests: Vec<ManifestFile> = fixture

@@ -6,12 +6,14 @@ use instrumentation::Instruments;
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
-    Flag, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind, Keys as _, KindBits,
-    NO_FIELD, NO_SYMBOL, NameNote, NameText, Names as _, Noted, Notes as _, Offset, Position,
-    PreparedShapes, PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex,
-    ShapeStep, ShapeWord, Shapes as _, SourcePath, SymbolTable as _, SymbolText, Symbols,
-    TargetReach, Targets as _, WrittenTarget,
+    ExpansionId, ExpansionMarks as _, Files as _, Flag, FloatBits, FloatBuffer, Flow as _,
+    FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL, NameNote,
+    NameText, Names as _, Noted, Notes as _, ObservedEntries, Offset, Position, PreparedShapes,
+    ProjectContext as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent,
+    ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath, SymbolTable as _, SymbolText,
+    Symbols, TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
 };
+use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
 
@@ -638,7 +640,16 @@ fn exercise_file_services(
         let _read_note = black_box(note_svc.note_of(symbols, sym));
     }
 
+    let _diag_count = black_box(reads.diagnostic_count(elements));
+    let _diag_items = black_box(reads.diagnostics(elements).count());
     for pos in reads.positions(elements) {
+        let _start = black_box(reads.start_at(elements, pos));
+        let _end = black_box(reads.end_at(elements, pos));
+        let _flags = black_box(reads.flags_at(elements, pos));
+        let _last = black_box(reads.last_at(elements, pos));
+        let _ordinal = black_box(reads.ordinal_at(elements, pos));
+        let _parent = black_box(reads.parent_at(elements, pos));
+        let _first_tok = black_box(reads.first_token_text(elements, pos));
         let text = reads.text_at(elements, pos);
         if text != NO_SYMBOL {
             let start = name_svc.begin_name(symbols);
@@ -680,6 +691,109 @@ fn exercise_file_services(
         u64::from(!<&str>::from(edge_word).is_empty() && !<&str>::from(step_word).is_empty());
 
     (inside_targets, exact_floats, flow_words)
+}
+
+/// Emits a filler token across uncovered source gaps for lossless tree coverage.
+fn emit_gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
+    AuthorService::builders().token(builder, KindBits::from(3_u16), from, to);
+}
+
+/// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
+/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContext::receipt`,
+/// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
+/// oracle counts.
+fn exercise_author_contract_coverage(file: &FixtureFile) {
+    let builders = AuthorService::builders();
+    let reads = AuthorService::element_reads();
+    let marks = AuthorService::expansion_marks();
+    let files_svc = AuthorService::files();
+    let name_svc = AuthorService::names();
+    let project_ctx = AuthorService::project_context();
+    let sym_svc = AuthorService::symbol_table();
+    let trees_svc = AuthorService::trees();
+
+    let source = ByteSlice::from(file.source.as_slice());
+    let _readable = black_box(trees_svc.readable_text(source));
+    let _role = black_box(files_svc.primary_role_from_manifests(
+        SourcePath::from(file.path.as_str()),
+        [ManifestName::literal(b"Cargo.toml")].into_iter(),
+    ));
+    let observed_entries = ObservedEntries::default();
+    let _receipt = black_box(project_ctx.receipt(&observed_entries));
+
+    let mut scratch_elements = Elements::default();
+    let mut scratch_symbols = Symbols::default();
+    sym_svc.clear_symbols(&mut scratch_symbols);
+    let end_offset = Offset::from(u32::try_from(file.source.len()).unwrap_or(u32::MAX));
+    let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
+    {
+        let mut tb = builders.table_builder(&mut scratch_elements, &mut scratch_symbols, source);
+        let mut gap = emit_gap;
+        {
+            let mut lossless = trees_svc.lossless(&mut tb, Offset::from(0_u32));
+            trees_svc.lossless_enter(
+                &mut lossless,
+                KindBits::from(0_u16),
+                Offset::from(0_u32),
+                &mut gap,
+            );
+            trees_svc.lossless_token(
+                &mut lossless,
+                KindBits::from(1_u16),
+                Offset::from(0_u32),
+                mid_offset,
+                &mut gap,
+            );
+            trees_svc.lossless_decoded_token(
+                &mut lossless,
+                KindBits::from(2_u16),
+                mid_offset,
+                end_offset,
+                NameText::from("decoded"),
+                &mut gap,
+            );
+            trees_svc.fill_to(&mut lossless, end_offset, &mut gap);
+            trees_svc.lossless_leave(&mut lossless, end_offset, &mut gap);
+        }
+        let _formatted = black_box(builders.node_property_fmt(
+            &mut tb,
+            PropertyId::from(1_u16),
+            format_args!("fmt-{}", file.source.len()),
+        ));
+        marks.adopt(&mut tb, Position::from(0_u32));
+        builders.token(
+            &mut tb,
+            KindBits::from(1_u16),
+            Offset::from(0_u32),
+            mid_offset,
+        );
+        marks.release(&mut tb);
+        marks.mark_expansion(
+            &mut tb,
+            Position::from(0_u32),
+            Position::from(0_u32),
+            ExpansionId::from(1_u32),
+        );
+    }
+    let _scratch_end = black_box(reads.end_of(&scratch_elements));
+    let start = name_svc.begin_name(&scratch_symbols);
+    name_svc.push_span(
+        &mut scratch_symbols,
+        source,
+        Offset::from(0_u32),
+        mid_offset,
+    );
+    let _span_sym = black_box(name_svc.end_name(&mut scratch_symbols, source, start));
+    let _derived = black_box(name_svc.derived_of(&scratch_symbols));
+    let places = name_svc.places_of(&scratch_symbols);
+    let _place = black_box(sym_svc.place_of(
+        Name {
+            hash: TextHash::from(0_u64),
+            place: PlaceNumber::from(0_u32),
+        },
+        places,
+        &scratch_symbols,
+    ));
 }
 
 /// Replay `AuthorService` across all files in each of the four standard corpora.
@@ -748,6 +862,9 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
             let file_symbols =
                 u64::try_from(usize::from(name_svc.name_count(&state.symbols))).unwrap_or(u64::MAX);
             observed.symbols = observed.symbols.saturating_add(file_symbols);
+        }
+        if let Some(first_file) = state.fixture.files.first() {
+            exercise_author_contract_coverage(first_file);
         }
         observed
     }

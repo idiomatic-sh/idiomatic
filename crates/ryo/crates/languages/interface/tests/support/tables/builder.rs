@@ -89,9 +89,7 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         }
         if cols.len() != fill.width {
             let filled = cols.len();
-            if let Ok(mut pool) = self.pool.lock() {
-                pool.recycle_columns(cols);
-            }
+            fill.columns = cols;
             return Err(TableError::WrongColumnCount {
                 filled: filled.into(),
                 shape: fill.width.into(),
@@ -99,9 +97,7 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         }
         let rows = cols.first().map_or(0_usize, Vec::len);
         if cols.iter().any(|column| column.len() != rows) {
-            if let Ok(mut pool) = self.pool.lock() {
-                pool.recycle_columns(cols);
-            }
+            fill.columns = cols;
             return Err(TableError::UnequalColumnLengths);
         }
         Ok(fill.publish_table(cols, rows))
@@ -153,11 +149,13 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
 
     fn release(&mut self, mut table: Self::Table) {
         if let Some(slot) = Arc::get_mut(&mut table.0) {
-            let cols = std::mem::take(&mut slot.columns);
+            for mut column in slot.columns.drain(..) {
+                column.clear();
+                slot.spares.push(column);
+            }
             slot.rows = 0_usize;
             if let Ok(mut pool) = self.pool.lock() {
-                pool.recycle_columns(cols);
-                pool.table_pool.push(table.0);
+                pool.push(table.0);
             }
         }
     }

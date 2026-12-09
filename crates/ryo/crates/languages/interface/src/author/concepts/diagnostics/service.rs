@@ -8,8 +8,6 @@ use super::constants::{
 use super::types::{Diagnostics, SyntaxCompleteness};
 use ryo_relations::ReportText;
 use ryo_table::{Count, NameText, Offset};
-#[cfg(test)]
-use ryo_tree::TreeText;
 use ryo_tree::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// Empties recorded diagnostics while retaining vector allocations.
@@ -101,34 +99,6 @@ pub(crate) fn incomplete_lexical_stream(found: &Diagnostics) -> SyntaxCompletene
             .get(index)
             .is_none_or(|impact| *impact == TreeImpact::Incomplete)
     }) {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
-    }
-}
-
-/// Whether any diagnostic on a finished `TreeText` compromises syntax completeness.
-#[cfg(test)]
-#[must_use = "discarding syntax completeness drops the tree diagnostic verdict"]
-pub(crate) fn incomplete_syntax_of(tree: &impl TreeText) -> SyntaxCompleteness {
-    if tree
-        .diagnostics()
-        .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
-    {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
-    }
-}
-
-/// Whether any diagnostic on a finished `TreeText` compromises lexical completeness.
-#[cfg(test)]
-#[must_use = "discarding lexical completeness drops the tree lexical verdict"]
-pub(crate) fn incomplete_lexical_stream_of(tree: &impl TreeText) -> SyntaxCompleteness {
-    if tree
-        .diagnostics()
-        .any(|diagnostic| diagnostic.metadata.impact == TreeImpact::Incomplete)
-    {
         SyntaxCompleteness::Incomplete
     } else {
         SyntaxCompleteness::Complete

@@ -16,9 +16,10 @@ use super::concepts::targets::service::TargetsService;
 use super::concepts::trees::service::TreesService;
 use super::errors::FixedNamesError;
 use super::types::{
-    ByteSlice, Bytes, BytesStorage, CheckedNames, EntryObservation, FixedWord, ManifestName,
-    NameNote, ObservedEntries, ObservedEntriesStorage, Why, unwrap_checked_names,
-    wrap_checked_names, wrap_fixed_word, wrap_manifest_name, wrap_name_note, wrap_why,
+    ByteSlice, Bytes, BytesStorage, CheckedNames, EntryObservation, FixedWord, FixedWordStorage,
+    ManifestName, ManifestNameStorage, NameNote, NameNoteStorage, ObservedEntries,
+    ObservedEntriesStorage, Why, WhyStorage, unwrap_checked_names, wrap_checked_names,
+    wrap_fixed_word, wrap_manifest_name, wrap_name_note, wrap_why,
 };
 use ryo_table::NameText;
 use ryo_tree::KindBits;
@@ -61,7 +62,7 @@ impl NameNote {
     #[inline]
     #[must_use = "discarding the decoded name note drops the word"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_name_note(u32::from_le_bytes(bytes))
+        wrap_name_note(NameNoteStorage(u32::from_le_bytes(bytes)))
     }
 }
 
@@ -80,8 +81,8 @@ impl ManifestName {
             "ManifestName::literal requires valid UTF-8 bytes",
         );
         match decoded {
-            Ok(text) => wrap_manifest_name(text),
-            Err(_) => wrap_manifest_name(EMPTY_STR),
+            Ok(text) => wrap_manifest_name(ManifestNameStorage(text)),
+            Err(_) => wrap_manifest_name(ManifestNameStorage(EMPTY_STR)),
         }
     }
 }
@@ -115,8 +116,8 @@ impl Why {
         let decoded = core::str::from_utf8(bytes);
         assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
         match decoded {
-            Ok(text) => wrap_why(text),
-            Err(_) => wrap_why(EMPTY_STR),
+            Ok(text) => wrap_why(WhyStorage(text)),
+            Err(_) => wrap_why(WhyStorage(EMPTY_STR)),
         }
     }
 }
@@ -126,7 +127,7 @@ impl FixedWord {
     #[inline]
     #[must_use = "discarding the fixed word drops the handle"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        wrap_fixed_word(u32::from_le_bytes(bytes))
+        wrap_fixed_word(FixedWordStorage(u32::from_le_bytes(bytes)))
     }
 }
 
