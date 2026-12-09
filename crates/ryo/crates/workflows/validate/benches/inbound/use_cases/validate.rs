@@ -24,7 +24,7 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidateEnv, ValidateUseCaseImpl};
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::check::interface::CheckPort;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
@@ -311,16 +311,6 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
     })
 }
 
-/// Concrete `ValidateEnv` for `ValidateReplay<I>`.
-pub(crate) struct ValidateBenchEnv<C, J, I>(PhantomData<(C, J, I)>);
-
-impl<C: CheckPort, J: JudgePort, I: Instruments> ValidateEnv for ValidateBenchEnv<C, J, I> {
-    type Check = C;
-    type Judge = J;
-    type Language = CorpusLanguage;
-    type Instruments = I;
-}
-
 /// Local newtype erasing the opaque `impl CheckPort` return type for replay storage.
 pub(crate) struct DynCheck(Box<dyn CheckPort>);
 
@@ -364,7 +354,7 @@ pub(crate) struct ValidateReplay<I>(PhantomData<I>);
 /// Prepared state for [`ValidateReplay`].
 pub(crate) struct ValidateInput<I: Instruments> {
     /// Composed validator wired with the active measuring kit.
-    validator: ValidateUseCaseImpl<ValidateBenchEnv<DynCheck, DynJudge, I>>,
+    validator: ValidateUseCaseImpl<ValidatePorts<DynCheck, DynJudge, CorpusLanguage, I>>,
     /// Requests to validate during the timed run.
     requests: Vec<ValidateRequest>,
 }
@@ -482,7 +472,7 @@ pub(crate) fn validate_growth(
     };
     let check = DynCheck(Box::new(check_adapter(check_service(), Off)));
     let judge = DynJudge(Box::new(judge_adapter(lower_service(), Off)));
-    let validator = ValidateUseCaseImpl::<ValidateBenchEnv<_, _, _>>::new(
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check,
         judge,
         CorpusLanguage::new(KindVocabularies(Vec::new())),

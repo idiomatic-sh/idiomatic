@@ -1,4 +1,4 @@
-//! The `validate` use case implementation, environment trait, and edge ports bundle.
+//! The `validate` use case implementation, environment trait, and default edge environment.
 
 use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
@@ -7,6 +7,7 @@ use super::types::{ValidateOutcome, ValidatePoint, ValidateReport, ValidateReque
 use crate::outbound::check::interface::CheckPort;
 use crate::outbound::judge::interface::JudgePort;
 use core::fmt;
+use core::marker::PhantomData;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_language::LanguagePort;
 use ryo_plan::PlanError;
@@ -17,7 +18,6 @@ use ryo_ryoql::{
     RefusedQuery,
 };
 use ryo_table::{ColumnName, ShapeColumn};
-use std::sync::Arc;
 
 /// Static collaborators supplied together so each request uses the same ports and kit.
 pub trait ValidateEnv: Send + Sync {
@@ -31,17 +31,9 @@ pub trait ValidateEnv: Send + Sync {
     type Instruments: Instruments;
 }
 
-/// Default environment bundle shared by SDK and CLI compositions.
-pub struct ValidatePorts<C, J, L, I> {
-    /// Checks, summarizes and locates one query.
-    pub check: C,
-    /// Judges a checked query.
-    pub judge: J,
-    /// Shares linked declarations with the edge.
-    pub language: Arc<L>,
-    /// Measures the outer verdict and kinds.
-    pub instruments: I,
-}
+/// Default zero-sized environment selecting four concrete collaborators for SDK and CLI compositions.
+#[derive(Debug)]
+pub struct ValidatePorts<C, J, L, I>(PhantomData<fn(C, J, L, I)>);
 
 impl<C: CheckPort, J: JudgePort, L: LanguagePort, I: Instruments> ValidateEnv
     for ValidatePorts<C, J, L, I>
@@ -50,13 +42,6 @@ impl<C: CheckPort, J: JudgePort, L: LanguagePort, I: Instruments> ValidateEnv
     type Judge = J;
     type Language = L;
     type Instruments = I;
-}
-
-impl<C, J, L, I> fmt::Debug for ValidatePorts<C, J, L, I> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ValidatePorts))
-            .finish_non_exhaustive()
-    }
 }
 
 /// Implements the one public query verdict over the injected environment.

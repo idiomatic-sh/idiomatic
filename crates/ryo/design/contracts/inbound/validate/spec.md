@@ -102,37 +102,25 @@ pub trait JudgePort: Send + Sync {
 pub trait ValidateEnv: Send + Sync {
     /// Query checker selected by the edge.
     type Check: CheckPort;
-    /// Borrows the injected check for this request.
-    fn check(&self) -> &Self::Check;
     /// Plan judge selected by the edge.
     type Judge: JudgePort;
-    /// Borrows the injected judge for this request.
-    fn judge(&self) -> &Self::Judge;
     /// Declaration source selected by the edge.
     type Language: ryo_language::LanguagePort;
-    /// Borrows the injected language for this request.
-    fn language(&self) -> &Self::Language;
     /// Measurement kit selected by the edge.
     type Instruments: instrumentation::Instruments;
-    /// Borrows the injected instruments for this request.
-    fn instruments(&self) -> &Self::Instruments;
 }
-/// Default environment shared by SDK and CLI compositions.
-pub struct ValidatePorts<C, J, L, I> {
-    /// Checks, summarizes and locates one query.
-    pub check: C,
-    /// Judges a checked query.
-    pub judge: J,
-    /// Shares linked declarations with the edge.
-    pub language: Arc<L>,
-    /// Measures the outer verdict and kinds.
-    pub instruments: I,
-}
+/// Default zero-sized environment selecting four concrete collaborators for SDK and CLI compositions.
+pub struct ValidatePorts<C, J, L, I>(/* private PhantomData */);
 /// Implements the one public query verdict over the injected environment.
-pub struct ValidateUseCaseImpl<E: ValidateEnv> { /* private environment */ }
+pub struct ValidateUseCaseImpl<E: ValidateEnv> { /* private collaborators */ }
 impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
-    /// Retains the environment across requests.
-    pub fn new(env: E) -> Self;
+    /// Retains the collaborators across requests.
+    pub const fn new(
+        check: E::Check,
+        judge: E::Judge,
+        language: E::Language,
+        instruments: E::Instruments,
+    ) -> Self;
 }
 /// Wraps RyoQL's check service as the check port; the edge calls it once.
 pub fn ryoql<C: ryo_ryoql::Check + 'static, I: Instruments>(check: C, kit: I) -> impl CheckPort;
@@ -207,7 +195,7 @@ pub(crate) enum ValidatePoint {
     /// validate.validate.summary measures the successful summary outside its traversal.
     Summary,
 }
-// impl<I> Debug for ValidateUseCaseImpl<E>: hand-written, no bound (finish_non_exhaustive).
+// impl<E: ValidateEnv> Debug for ValidateUseCaseImpl<E>: hand-written, no bound on E's associated types (finish_non_exhaustive).
 ```
 
 Ask for kinds first. Pass explicit schemas followed by linked declarations in registration order to Check.
@@ -319,13 +307,13 @@ Feature: validate one query
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `ValidateUseCaseImpl::new` | E: ValidateEnv with Check, Judge, Language and Instruments | SDK, CLI |
+| `ValidateUseCaseImpl::new` | `E::Check`, `E::Judge`, `E::Language`, `E::Instruments` for `E: ValidateEnv` (default `ValidatePorts<C, J, L, I>`) | SDK, CLI |
 | `outbound::check::factory::ryoql` | `C: ryo_ryoql::Check`, injected kit | sdk, cli |
 | `outbound::judge::factory::plan` | `L: ryo_plan::Lower`, injected kit | sdk, cli |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
-| ryoql's check service, plan's lower service, the language port, a clock, a global | through `ValidatePorts` in `new` |
+| ryoql's check service, plan's lower service, the language port, a clock, a global | through `ValidateUseCaseImpl::new` (parameterized by `E: ValidateEnv`, e.g. `ValidatePorts`) |
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
@@ -355,7 +343,7 @@ landing-gate line.
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | Where do linked kinds and named declarations come from? | Keep it: `ValidatePorts.language: Arc<L>`, asked for kinds and connections once per request. | Settled | Contracts are not dropped for having one caller; main's shape and tested paths stay. |
+| 1 | Where do linked kinds and named declarations come from? | Keep it: `ValidateEnv::Language: LanguagePort` passed to `ValidateUseCaseImpl::new` (edges share via `&L` or a local wrapper so no `Arc` appears in the public API), asked for kinds and connections once per request. | Settled | Contracts are not dropped for having one caller; main's shape and tested paths stay without exposing `Arc` in public signatures. |
 | 2 | What does `Uncompilable` mean, when build 139 never builds it? | Built from `Unplanned` and `MissingEmit`, with the whole root text as its span. Admission retains the failing step span and origin. | Accepted | A designed variant with no producer is hollow; this restores main's meaning. |
 | 3 | Where is a refused lint rule worded? | Through lint's `RefusalPort`, which lint asks during the run only for a rule lowering refused; the SDK edge implements it over validate, and the command line over its own composition for `query run`. A lint load only lowers each rule and runs no typed check; `ryo query validate` always runs the full check (owner D3). | Made | D3, the code’s way (owner: "3. not following"). An inbound crate may not import another; calling ryoql and plan in lint would be a second validate. |
 | 4 | The report's operator words for a written join | Operators keeps `OperatorName::Join` as a written name with no kernel. The report keeps the written operator words, through `OperatorCatalog::word`, not the bytes: `OperatorName` is a fieldless enum, so the report prints `Select` where build 139 printed `OperatorName("select")`, and the oracle's 2 accepted rows are translated, proved equal by word. | Settled | `ValidateReport.operators` lists what the query writes (validate_contract.rs:101, :137-138). |

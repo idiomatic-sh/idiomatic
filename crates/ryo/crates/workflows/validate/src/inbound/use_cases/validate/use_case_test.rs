@@ -31,7 +31,7 @@ use ryo_ryoql::{
     RefusedQuery, RyoQlQuery,
 };
 use ryo_table::{CellKind, ColumnName, Count, ShapeColumn};
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 
 /// Local mock of `ryo_language::LanguagePort` with scripted vocabularies and call logging.
 struct ScriptedLanguage {
@@ -1045,31 +1045,19 @@ fn validate_reports_each_verdict() {
 }
 
 #[test]
-fn validate_ports_fields_and_debug() {
-    let ports = ValidatePorts {
-        check: CheckFake::contract(),
-        judge: JudgeFake::contract(),
-        language: Arc::new(ScriptedLanguage::new(
-            KindVocabularies(Vec::new()),
-            Vec::new(),
-            None,
-        )),
-        instruments: NoopInstruments,
-    };
-    let ports_debug = format!("{ports:?}");
-    assert!(ports_debug.contains("ValidatePorts"));
-    let ValidatePorts {
-        check,
-        judge,
-        language,
-        instruments,
-    } = ports;
-    let service: ValidateUseCaseImpl<TestEnv> = ValidateUseCaseImpl::new(
-        check,
-        judge,
-        ScriptedLanguage::new(language.kind_vocabularies(), Vec::new(), None),
-        instruments,
+fn validate_ports_env_and_debug() {
+    let service: ValidateUseCaseImpl<
+        ValidatePorts<CheckFake, JudgeFake, ScriptedLanguage, NoopInstruments>,
+    > = ValidateUseCaseImpl::new(
+        CheckFake::contract(),
+        JudgeFake::contract(),
+        ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
+        NoopInstruments,
     );
     let svc_debug = format!("{service:?}");
     assert!(svc_debug.contains("ValidateUseCaseImpl"));
+    let report = service
+        .validate(plain_request(SAMPLE_ROOT))
+        .expect("ValidatePorts environment validates sample query");
+    assert!(u64::from(report.steps) > 0);
 }

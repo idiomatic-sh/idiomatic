@@ -10,7 +10,7 @@
 # Adapter dependencies: ryo_plan::{Lower, JudgedQuery, PlanError}; ryo_operators::{OperatorName, StepCount}; ryo_language::LanguagePort;
 # ryo_relations::{HostedRelation, RelationName, KindVocabularies}. `StepCount` is `ryo_operators::StepCount (u64)`.
 # No line names a table type. No layout word in any signature.
-# COUNT: 11 public types, traits and free factories; 38 listing lines (10 USE CASES, 6 PORTS, 22 FACTORIES).
+# COUNT: 11 public types, traits and free factories; 38 listing lines (13 USE CASES, 8 PORTS, 17 FACTORIES).
 # ValidateEnv supplies four statically dispatched dependencies.
 #
 # Sections: USE CASES is the contract the crate offers; PORTS the contract it needs, declared here because this crate uses
@@ -52,13 +52,12 @@ pub type ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv::Chec
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv::Judge: ryo_validate::outbound::judge::interface::JudgePort
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv::Language: ryo_language::LanguagePort
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv::Instruments: instrumentation::Instruments
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I> { pub check: C, pub judge: J, pub language: std::sync::Arc<L>, pub instruments: I }
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>  [derives: Debug]
 impl<C: ryo_validate::outbound::check::interface::CheckPort, J: ryo_validate::outbound::judge::interface::JudgePort, L: ryo_language::LanguagePort, I: instrumentation::Instruments> ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv for ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>::Check = C
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>::Judge = J
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>::Language = L
 pub type ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>::Instruments = I
-impl<C, J, L, I> core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>  [hand-written]
 pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<E: ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv>
 pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(E::Check, E::Judge, E::Language, E::Instruments) -> Self
 impl<E: ryo_validate::inbound::use_cases::validate::use_case::ValidateEnv> core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<E>  [hand-written]
