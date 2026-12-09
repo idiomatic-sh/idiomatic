@@ -4,6 +4,33 @@
 /// Maximum number of admitted rule/schema groups retained in [`super::types::SessionCache`].
 pub(crate) const SESSION_CACHE: usize = 64_usize;
 
+/// Target upper bound on parallel scan shards submitted to `SchedulerPort::spread`.
+pub(super) const MAX_SCAN_SHARDS: usize = 64_usize;
+
+/// Display name for [`super::types::Port::Corpus`].
+pub(super) const PORT_CORPUS: &str = "corpus";
+/// Display name for [`super::types::Port::Language`].
+pub(super) const PORT_LANGUAGE: &str = "language";
+/// Display name for [`super::types::Port::Memory`].
+pub(super) const PORT_MEMORY: &str = "memory";
+/// Display name for [`super::types::Port::Scheduler`].
+pub(super) const PORT_SCHEDULER: &str = "scheduler";
+/// Display name for [`super::types::Port::Store`].
+pub(super) const PORT_STORE: &str = "store";
+
+/// Diagnostic message when a given corpus omits a file path.
+pub(super) const MISSING_SOURCE_MESSAGE: &str = "missing source";
+/// Diagnostic message when a disk root is not a directory.
+pub(super) const ROOT_NOT_DIR_MESSAGE: &str = "root is not a directory";
+/// Default source-language seed tag for `SourceLanguage::Recognized`.
+pub(super) const RECOGNIZED_LANGUAGE_SEED: &str = "recognized";
+/// Diagnostic message when a runnable slot has no loaded programs.
+pub(super) const MISSING_PROGRAMS_MESSAGE: &str = "missing loaded programs for runnable slot";
+/// Diagnostic message when a batch request slot produced no result.
+pub(super) const MISSING_RESULT_MESSAGE: &str = "request produced no result";
+/// Fallback diagnostic when cross-file workers fail.
+pub(super) const CROSS_FILE_FAILED_MESSAGE: &str = "cross-file workers failed";
+
 /// Measuring point covering one complete `query` batch execution.
 pub(super) const POINT_QUERY: &[u8] = b"query.query";
 /// Measuring point covering request admission.

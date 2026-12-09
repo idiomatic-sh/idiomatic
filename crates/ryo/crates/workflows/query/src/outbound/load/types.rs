@@ -3,7 +3,9 @@
 use super::constants::{
     LOAD_EMPTY_OUTCOME, LOAD_GROUP_POINT, LOAD_GROUPS_COUNT, LOAD_GROUPS_POINT, LOAD_LOADED_OUTCOME,
 };
-use instrumentation::{CountName, OutcomeName, PointName};
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{ContextObservation, ContextTable, RuleId, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter};
@@ -68,8 +70,8 @@ pub(crate) enum LoadPoint {
 impl From<LoadPoint> for PointName {
     fn from(point: LoadPoint) -> Self {
         match point {
-            LoadPoint::Groups => LOAD_GROUPS_POINT,
-            LoadPoint::Group => LOAD_GROUP_POINT,
+            LoadPoint::Groups => const { point_literal(LOAD_GROUPS_POINT) },
+            LoadPoint::Group => const { point_literal(LOAD_GROUP_POINT) },
         }
     }
 }
@@ -84,7 +86,7 @@ pub(crate) enum LoadCount {
 impl From<LoadCount> for CountName {
     fn from(count: LoadCount) -> Self {
         match count {
-            LoadCount::Groups => LOAD_GROUPS_COUNT,
+            LoadCount::Groups => const { count_literal(LOAD_GROUPS_COUNT) },
         }
     }
 }
@@ -101,8 +103,8 @@ pub(crate) enum LoadOutcome {
 impl From<LoadOutcome> for OutcomeName {
     fn from(outcome: LoadOutcome) -> Self {
         match outcome {
-            LoadOutcome::Loaded => LOAD_LOADED_OUTCOME,
-            LoadOutcome::Empty => LOAD_EMPTY_OUTCOME,
+            LoadOutcome::Loaded => const { outcome_literal(LOAD_LOADED_OUTCOME) },
+            LoadOutcome::Empty => const { outcome_literal(LOAD_EMPTY_OUTCOME) },
         }
     }
 }

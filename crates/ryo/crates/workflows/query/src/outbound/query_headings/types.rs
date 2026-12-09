@@ -4,7 +4,9 @@ use super::constants::{
     QUERY_HEADINGS_HEADINGS_COUNT, QUERY_HEADINGS_REFUSED_OUTCOME, QUERY_HEADINGS_RESOLVE_POINT,
     QUERY_HEADINGS_RESOLVED_OUTCOME,
 };
-use instrumentation::{CountName, OutcomeName, PointName};
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// One ordered projection column heading for a `query run` table.
@@ -73,7 +75,7 @@ pub(crate) enum QueryHeadingsPoint {
 impl From<QueryHeadingsPoint> for PointName {
     fn from(point: QueryHeadingsPoint) -> Self {
         match point {
-            QueryHeadingsPoint::Resolve => QUERY_HEADINGS_RESOLVE_POINT,
+            QueryHeadingsPoint::Resolve => const { point_literal(QUERY_HEADINGS_RESOLVE_POINT) },
         }
     }
 }
@@ -88,7 +90,7 @@ pub(crate) enum QueryHeadingsCount {
 impl From<QueryHeadingsCount> for CountName {
     fn from(count: QueryHeadingsCount) -> Self {
         match count {
-            QueryHeadingsCount::Headings => QUERY_HEADINGS_HEADINGS_COUNT,
+            QueryHeadingsCount::Headings => const { count_literal(QUERY_HEADINGS_HEADINGS_COUNT) },
         }
     }
 }
@@ -105,8 +107,12 @@ pub(crate) enum QueryHeadingsOutcome {
 impl From<QueryHeadingsOutcome> for OutcomeName {
     fn from(outcome: QueryHeadingsOutcome) -> Self {
         match outcome {
-            QueryHeadingsOutcome::Resolved => QUERY_HEADINGS_RESOLVED_OUTCOME,
-            QueryHeadingsOutcome::Refused => QUERY_HEADINGS_REFUSED_OUTCOME,
+            QueryHeadingsOutcome::Resolved => {
+                const { outcome_literal(QUERY_HEADINGS_RESOLVED_OUTCOME) }
+            }
+            QueryHeadingsOutcome::Refused => {
+                const { outcome_literal(QUERY_HEADINGS_REFUSED_OUTCOME) }
+            }
         }
     }
 }

@@ -1,14 +1,18 @@
-//! Local self-contained fakes for `query` use-case unit proofs (zero `ryo_store` dependency).
+//! Local self-contained fakes for `query` use-case unit proofs (pure in-memory doubles).
 
-use crate::application::pipeline::types::{CaseSource, Corpus, NamedQuery, QueryRequest};
-use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
-use crate::domain::route::types::{RequestHosts, SourceText};
-use crate::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
-use crate::outbound::corpus::fixtures::fake::CorpusFake;
-use crate::outbound::corpus::types::{
-    ClosedInventory, ExecutablePermission, ProjectAuthorityInputs, RepositorySource,
+use super::constants::{
+    FIXTURE_BROKEN_MARKER, FIXTURE_BROKEN_QUERY, FIXTURE_BROKEN_RELATION, FIXTURE_COLUMN_LINES,
+    FIXTURE_CROSS_FILE_RELATION, FIXTURE_LINE_COUNT_QUERY, FIXTURE_MISSING_REASON,
+    FIXTURE_PARSE_EXPECT, FIXTURE_PREPARE_EXPECT, FIXTURE_RELATION_LINE_COUNT,
+    FIXTURE_REPO_PARTIAL, FIXTURE_REPO_ROOT, FIXTURE_RULE_ID_EXPECT,
 };
-use crate::outbound::kept_run::fixtures::fake::KeptRunFake;
+use crate::application::pipeline::types::{CaseSource, Corpus, CorpusQueryRequest, NamedQuery};
+use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
+use crate::domain::route::types::RequestHosts;
+use crate::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
+use crate::outbound::cache::fixtures::fake::CacheFake;
+use crate::outbound::corpus::fixtures::fake::CorpusFake;
+use crate::outbound::corpus::types::{ClosedInventory, ProjectAuthorityInputs, RepositorySource};
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::load::types::LoadGroups;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
@@ -30,26 +34,30 @@ use ryo_language::{
     SymbolTableService, UnknownReasons,
 };
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
-    RunService, StopsService,
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerService, RuleId, WrittenText};
-use ryo_programs::load::service::{LoadEnv, LoadService};
-use ryo_programs::{Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, RelationName, RowWriter, TermsService,
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
+    WrittenText,
 };
-use ryo_ryoql::parse::service::ParseService;
-use ryo_ryoql::syntax::service::{SyntaxEnv, SyntaxService};
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
+};
+use ryo_relations::{
+    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
+    TermsService,
+};
+use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, KeyReach, MatchedRows, PackTables, PackedColumn, PopulationEquality, RowCount,
-    RowHit, RowNumber, Shape, StoredRead, TableColumns, TableError, TableFill, TableRead,
-    TableWrite, Tables, WordMap, WordRenumbering, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, StoreFactory,
+    WorkerShare,
 };
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
@@ -57,254 +65,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Compact in-memory `StoredRead` answer table holding explicit rows and `(line, col)` pairs.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FakeAnswers {
-    /// Column kinds excluding trailing line/column coordinates.
-    pub(crate) kinds: Vec<CellKind>,
-    /// Rows of `(payload_cells, line, column)`.
-    pub(crate) rows: Vec<(Vec<CellWord>, u32, u32)>,
-}
-
-impl StoredRead for FakeAnswers {
-    fn width(&self) -> Count {
-        Count::from(self.kinds.len().saturating_add(2_usize))
-    }
-
-    fn kind(&self, column: ColumnNumber) -> CellKind {
-        let idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        self.kinds.get(idx).copied().unwrap_or(CellKind::Number)
-    }
-
-    fn rows(&self) -> RowCount {
-        RowCount::from(self.rows.len())
-    }
-
-    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
-        let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some((cells, line, col)) = self.rows.get(row_idx) else {
-            return CellWord::from(u64::MAX);
-        };
-        if let Some(&word) = cells.get(col_idx) {
-            return word;
-        }
-        if col_idx == cells.len() {
-            CellWord::from(u64::from(*line))
-        } else {
-            CellWord::from(u64::from(*col))
-        }
-    }
-}
-
-/// Minimal in-memory `Tables` test double with real `FakeAnswers`.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FakeStore;
-
-/// Minimal column cursor for `FakeStore`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FakeCursor;
-
-impl ColumnRead for FakeCursor {
-    fn at(&self, _row: RowNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-/// Minimal table reader for `FakeStore`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FakeReader;
-
-impl StoredRead for FakeReader {
-    fn width(&self) -> Count {
-        Count::from(0_usize)
-    }
-    fn kind(&self, _column: ColumnNumber) -> CellKind {
-        CellKind::Number
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(0_usize)
-    }
-    fn cell(&self, _row: RowNumber, _column: ColumnNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-impl TableColumns for FakeReader {
-    type Cursor<'c>
-        = FakeCursor
-    where
-        Self: 'c;
-    fn column(&self, _column: ColumnNumber) -> Self::Cursor<'_> {
-        FakeCursor
-    }
-}
-
-impl TableRead for FakeReader {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-    }
-    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
-        MatchedRows(&[])
-    }
-    fn find(
-        &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        RowHit::Miss
-    }
-}
-
-/// Minimal writer/filler for `FakeStore`.
-#[derive(Default)]
-pub(crate) struct FakeWriter;
-
-impl TableFill for FakeWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
-    }
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-}
-
-impl TableWrite for FakeWriter {
-    type Table = FakeAnswers;
-    fn row(&mut self, _cells: &[CellWord]) {}
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-    fn gather(
-        &mut self,
-        _from: &impl TableColumns,
-        _rows: &[RowNumber],
-        _columns: &[ColumnNumber],
-    ) {
-    }
-    fn append(&mut self, _from: &impl TableColumns) {}
-    fn finish(self) -> Self::Table {
-        FakeAnswers::default()
-    }
-}
-
-impl AnswerWrite for FakeWriter {
-    type Table = FakeAnswers;
-    fn answer(&mut self, _words: Box<[CellWord]>, _location: AnswerLocation) {}
-    fn finish(self) -> Self::Table {
-        FakeAnswers::default()
-    }
-}
-
-impl PackTables for FakeStore {
-    type Table = FakeAnswers;
-    type Packed = FakeAnswers;
-    fn columns<'t>(&self, _table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        FakeReader
-    }
-    fn pack(
-        &mut self,
-        _table: &Self::Table,
-        _origin: CellWord,
-        _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<Self::Packed, TableError> {
-        Ok(FakeAnswers::default())
-    }
-}
-
-impl Tables for FakeStore {
-    type Reader<'t>
-        = FakeReader
-    where
-        Self: 't;
-    fn read<'t>(&self, _table: &'t Self::Table) -> Self::Reader<'t>
-    where
-        Self: 't,
-    {
-        FakeReader
-    }
-    type Prepared = Shape;
-    type Writer = FakeWriter;
-    type Filler = FakeWriter;
-    type Answers = FakeAnswers;
-    type AnswerWriter = FakeWriter;
-    type Pieces<'t>
-        = core::iter::Empty<FakeReader>
-    where
-        Self: 't;
-    type Validated = FakeAnswers;
-    type DistinctKeys = core::iter::Empty<CellWord>;
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        shape.clone()
-    }
-    fn write(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        FakeWriter
-    }
-    fn write_prefix(&mut self, _shape: &Self::Prepared, _source: &impl StoredRead) -> Self::Writer {
-        FakeWriter
-    }
-    fn write_retained(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        FakeWriter
-    }
-    fn write_filled(&mut self, _shape: &Self::Prepared) -> Self::Filler {
-        FakeWriter
-    }
-    fn filled(&mut self, _fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(FakeAnswers::default())
-    }
-    fn raw<'t>(&self, _slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        FakeReader
-    }
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
-    fn bound(&self, _slot: &Self::Validated) -> Self::Table {
-        FakeAnswers::default()
-    }
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
-        table
-    }
-    fn each_key(&self, _table: &Self::Table, _column: ColumnNumber) -> Self::DistinctKeys {
-        core::iter::empty()
-    }
-    fn same_rows(&self, _left: &Self::Table, _right: &Self::Table) -> PopulationEquality {
-        PopulationEquality::Same
-    }
-    fn release(&mut self, _table: Self::Table) {}
-    fn renumber(
-        &mut self,
-        packed: Self::Packed,
-        _files: FileRenumbering<'_>,
-        _words: WordRenumbering<'_>,
-    ) -> Self::Packed {
-        packed
-    }
-    fn population(
-        &mut self,
-        _shape: &Self::Prepared,
-        _pieces: &[&Self::Packed],
-    ) -> Result<Self::Table, TableError> {
-        Ok(FakeAnswers::default())
-    }
-    fn write_answers(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {
-        FakeWriter
-    }
-    fn pieces<'t>(
-        &self,
-        _table: &'t Self::Table,
-        _column: ColumnNumber,
-        _key: CellWord,
-    ) -> Self::Pieces<'t>
-    where
-        Self: 't,
-    {
-        core::iter::empty()
-    }
-    fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
-        KeyReach::EveryPiece
-    }
-}
+use crate::domain::route::service_test::fake_store::{
+    Store as FakeStore, TestTable as FakeAnswers,
+};
 
 /// Scripted per-file scan behavior for `FakeScan`.
 #[derive(Clone, Debug)]
@@ -456,7 +219,7 @@ pub(crate) struct FakeCrossFile {
     /// Total cross-file calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
     /// Optional row value emitted for each cross-file rule.
-    pub(crate) emit_number: Option<u64>,
+    pub(crate) emit_word: Option<CellWord>,
 }
 
 impl CrossFile for FakeCrossFile {
@@ -514,8 +277,8 @@ impl CrossFile for FakeCrossFile {
                 missing: DummyMissing,
                 instruments: rec,
             });
-        let dummy_programs = ryo_programs::programs(
-            ryo_symbols::FrozenDictionary::default(),
+        let dummy_programs = programs(
+            FrozenDictionary::default(),
             ryo_symbols::TextId::from(0_u32),
             Vec::new(),
             Vec::new(),
@@ -536,7 +299,7 @@ impl CrossFile for FakeCrossFile {
     {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let mut rules = Vec::new();
-        if let Some(number) = self.emit_number {
+        if let Some(word) = self.emit_word {
             for req in run.requests {
                 for closed in req.rules {
                     rules.push(CrossFileAnswer {
@@ -545,7 +308,7 @@ impl CrossFile for FakeCrossFile {
                         answer: RuleAnswer::Rows {
                             rows: FakeAnswers {
                                 kinds: vec![CellKind::Number],
-                                rows: vec![(vec![CellWord::from(number)], 2_u32, 3_u32)],
+                                rows: vec![(vec![word], 2_u32, 3_u32)],
                             },
                             words: AnswerWords::new(),
                             partial: Vec::new(),
@@ -555,9 +318,9 @@ impl CrossFile for FakeCrossFile {
                             at: PartialPlace::Repository,
                             read: PartialRead {
                                 relation: PartialRelation::Named(RelationName::from(
-                                    "cf_rel".to_owned(),
+                                    FIXTURE_CROSS_FILE_RELATION.to_owned(),
                                 )),
-                                cause: PartialCause::from("repo partial".to_owned()),
+                                cause: PartialCause::from(FIXTURE_REPO_PARTIAL.to_owned()),
                                 lacking: ryo_relations::Missing::Any,
                             },
                         }]),
@@ -577,7 +340,7 @@ impl CrossFile for FakeCrossFile {
 #[derive(Clone, Debug, Default)]
 struct FakeStoreFactory;
 
-impl ryo_table::StoreFactory for FakeStoreFactory {
+impl StoreFactory for FakeStoreFactory {
     type Store = FakeStore;
     fn worker(&self, _share: WorkerShare) -> Self::Store {
         FakeStore
@@ -594,7 +357,7 @@ impl ryo_engine::MissingContribution for DummyMissing {
         _root: &ryo_language::RootPath,
         _path: &FilePath,
     ) -> ryo_language::ToolMessage {
-        ryo_language::ToolMessage::from("missing".to_owned())
+        ryo_language::ToolMessage::from(FIXTURE_MISSING_REASON.to_owned())
     }
 }
 
@@ -631,14 +394,10 @@ impl LanguagePort for FakeLanguage {
     }
 }
 
-/// Environment wiring the real kernel `LoadService` inside `RealKernelLoad`.
-struct KernelLoadEnv;
+/// Environment wiring `LowerService::logical` for fixture program preparation.
+struct FixtureLowerEnv;
 
-impl SyntaxEnv for KernelLoadEnv {
-    type Instruments = Recorder;
-}
-
-impl LowerEnv for KernelLoadEnv {
+impl LowerEnv for FixtureLowerEnv {
     type Compare = CompareService<Recorder>;
     type Catalog = CatalogService;
     type Description = DescriptionService;
@@ -649,15 +408,8 @@ impl LowerEnv for KernelLoadEnv {
     type Instruments = Recorder;
 }
 
-impl LoadEnv for KernelLoadEnv {
-    type Parse = ParseService<SyntaxService<Self>, Recorder>;
-    type Lower = LowerService<Self>;
-    type Prepare = PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>;
-    type Terms = TermsService;
-    type Instruments = Recorder;
-}
-
-/// Real kernel-backed `LoadPort` test double counting every `LoadPort::load` invocation.
+/// Self-contained `LoadPort` test double building valid prepared `Programs` through public
+/// `ryo_programs::programs(...)` and refusing rules containing the broken fixture marker.
 #[derive(Clone, Debug)]
 pub(crate) struct CountingKernelLoad {
     /// Total `LoadPort::load` envelope calls observed.
@@ -665,7 +417,7 @@ pub(crate) struct CountingKernelLoad {
 }
 
 impl CountingKernelLoad {
-    /// Builds a fresh kernel-backed loader with zero recorded calls.
+    /// Builds a fresh loader with zero recorded calls.
     pub(crate) fn new() -> Self {
         Self {
             calls: Arc::new(AtomicUsize::new(0_usize)),
@@ -673,13 +425,132 @@ impl CountingKernelLoad {
     }
 }
 
+/// Builds one admitted rule entry from a prepared program.
+fn fixture_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -> LoadEntry {
+    LoadEntry {
+        rule,
+        result: Ok(AdmittedRule {
+            plan,
+            bases: Box::new([]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Unproved,
+            },
+            coverage: vec![(
+                BindingSlice::Ordinary,
+                RuleCoverage {
+                    emit: StepScope::PerFile,
+                    frontiers: Box::new([]),
+                    reads: Box::new([]),
+                    negative_file: Box::new([]),
+                    negative_project: Box::new([]),
+                },
+            )],
+        }),
+    }
+}
+
+/// Loads one fixture rule group into [`LoadedRules`] via `LowerService::logical` + `PrepareService`.
+fn load_one_fixture_group(
+    group: &crate::outbound::load::types::LoadGroup<'_>,
+    lower: &LowerService<FixtureLowerEnv>,
+    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+) -> LoadedRules {
+    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _empty = dictionary.intern(TextBytes::from(&[][..]));
+    let absent = dictionary.reserve(TextBytes::from(&[][..]));
+    let mut planned_rules = Vec::new();
+    let mut entries = Vec::new();
+    let mut refused = Vec::new();
+
+    let base_shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from(FIXTURE_COLUMN_LINES.to_owned()),
+        kind: CellKind::Number,
+    }]);
+    let relations = vec![PlanRelation {
+        name: RelationName::from(FIXTURE_RELATION_LINE_COUNT.to_owned()),
+        source: RelationSource::Catalog(Relation::FilesystemLineCount),
+        shape: base_shape,
+    }];
+
+    for pack in group.packs {
+        for rule in pack.rules {
+            let is_broken = match rule.text {
+                RuleText::Written(text) => format!("{text:?}").contains(FIXTURE_BROKEN_MARKER),
+                RuleText::Missing => true,
+            };
+            if is_broken {
+                let refusal = RuleRefusal::UnknownRelation {
+                    name: RelationName::from(FIXTURE_BROKEN_RELATION.to_owned()),
+                };
+                refused.push(RefusedRule {
+                    rule: rule.ordinal,
+                    refusal: refusal.clone(),
+                });
+                entries.push(LoadEntry {
+                    rule: rule.ordinal,
+                    result: Err(refusal),
+                });
+                continue;
+            }
+            planned_rules.push(PlannedRule {
+                rule: rule.ordinal,
+                steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                emit: RuleEmit::Written(PlanEmit {
+                    step: StepNumber::from(0_usize),
+                    subject: EmitSubject::from(FIXTURE_COLUMN_LINES.to_owned()),
+                    key: vec![ColumnName::from(FIXTURE_COLUMN_LINES.to_owned())],
+                    subject_column: ColumnNumber::from(0_u32),
+                }),
+                cut: RuleCut::FileLocal,
+                slice: RuleSlice::Unsliced,
+                scopes: vec![StepScope::PerFile],
+            });
+        }
+    }
+
+    let indices = planned_rules
+        .iter()
+        .enumerate()
+        .map(|(ix, planned)| (planned.rule, Count::from(ix)))
+        .collect();
+    let plan = Plan {
+        indices,
+        relations,
+        rules: planned_rules,
+        unplanned: Vec::new(),
+    };
+
+    for planned in &plan.rules {
+        let worker = [WorkerRule {
+            rule: planned.rule,
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(0_usize)),
+            slice: BindingSlice::Ordinary,
+        }];
+        let prepared = lower.logical(&plan, &worker, |logical, _| {
+            prepare
+                .prepare(logical, &[], &mut dictionary)
+                .expect(FIXTURE_PREPARE_EXPECT)
+        });
+        entries.push(fixture_admitted_entry(planned.rule, prepared));
+    }
+
+    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    LoadedRules {
+        programs: programs(frozen, absent, vec![plan], entries),
+        refused,
+    }
+}
+
 impl LoadPort for CountingKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
-        let syntax = SyntaxService::<KernelLoadEnv>::new(rec.clone());
-        let parse = ParseService::new(syntax, rec.clone());
-        let lower = LowerService::<KernelLoadEnv>::new(LowerParts {
+        let lower = LowerService::<FixtureLowerEnv>::new(LowerParts {
             compare: CompareService::new(rec.clone()),
             catalog: CatalogService,
             description: DescriptionService,
@@ -691,46 +562,14 @@ impl LoadPort for CountingKernelLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-            rec.clone(),
+            rec,
         );
-        let loader = LoadService::<KernelLoadEnv>::new(parse, lower, prepare, TermsService, rec);
 
-        let mut results = Vec::with_capacity(groups.groups.len());
-        for group in groups.groups {
-            let per_pack: Vec<Vec<RuleSource<'_>>> = group
-                .packs
-                .iter()
-                .map(|pack| {
-                    pack.rules
-                        .iter()
-                        .map(|rule| RuleSource {
-                            rule: rule.rule,
-                            role: rule.role,
-                            text: rule.text,
-                            parameters: rule.parameters,
-                            observes: rule.observes,
-                            ordinal: rule.ordinal,
-                            tables: rule.tables,
-                        })
-                        .collect()
-                })
-                .collect();
-            let packs: Vec<PackSource<'_>> = group
-                .packs
-                .iter()
-                .zip(per_pack.iter())
-                .map(|(pack, rules)| PackSource {
-                    modules: pack.modules,
-                    rules: rules.as_slice(),
-                })
-                .collect();
-            results.push(loader.load(LoadRequest {
-                packs: packs.as_slice(),
-                hosted: group.hosted,
-                languages: group.languages,
-            }));
-        }
-        results
+        groups
+            .groups
+            .iter()
+            .map(|group| load_one_fixture_group(group, &lower, &prepare))
+            .collect()
     }
 }
 
@@ -744,7 +583,7 @@ impl QueryEnv for TestQueryEnv {
     type Load = CountingKernelLoad;
     type Corpus = CorpusFake;
     type PathGlobs = PathGlobsFake;
-    type KeptRun = KeptRunFake;
+    type Cache = CacheFake;
     type SessionReport = SessionReportFake;
     type Refusal = RefusalFake;
     type Scheduler = SchedulerFake;
@@ -753,50 +592,37 @@ impl QueryEnv for TestQueryEnv {
 
 /// Parses a valid minimal RyoQL query projecting a single `lines` number column.
 pub(crate) fn line_count_query() -> RyoQlQuery {
-    RyoQlQuery::try_from(QueryView::from(
-        "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
-    ))
-    .expect("line_count query must parse")
+    RyoQlQuery::try_from(QueryView::from(FIXTURE_LINE_COUNT_QUERY)).expect(FIXTURE_PARSE_EXPECT)
 }
 
-/// Parses a syntactically broken query that `LoadService` refuses.
+/// Parses a syntactically broken query that [`CountingKernelLoad`] refuses.
 pub(crate) fn broken_query() -> RyoQlQuery {
-    RyoQlQuery::try_from(QueryView::from("let broken = ???;"))
-        .expect("non-blank broken query wraps into RyoQlQuery")
+    RyoQlQuery::try_from(QueryView::from(FIXTURE_BROKEN_QUERY)).expect(FIXTURE_PARSE_EXPECT)
 }
 
-/// Builds a valid [`RuleId`] from a string literal.
-pub(crate) fn rule_id(name: &str) -> RuleId {
-    RuleId::try_from(WrittenText::from(name.to_owned())).expect("rule id must be valid")
+/// Builds a valid [`RuleId`] from typed written text.
+pub(crate) fn rule_id(name: WrittenText) -> RuleId {
+    RuleId::try_from(name).expect(FIXTURE_RULE_ID_EXPECT)
 }
 
-/// Builds a [`QueryRequest`] over in-memory given sources.
+/// Builds a [`CorpusQueryRequest`] over in-memory given sources.
 pub(crate) fn given_request(
     rules: BTreeMap<RuleId, NamedQuery>,
-    sources: Vec<(&str, &str)>,
-) -> QueryRequest {
-    QueryRequest {
+    sources: Vec<CaseSource>,
+) -> CorpusQueryRequest {
+    CorpusQueryRequest {
         project_inputs: ProjectAuthorityInputs {
             repository: RepositorySource::FromCorpus,
             inventory: ClosedInventory::FromCorpus,
         },
         given_project_inventory: GivenProjectInventory::default(),
         source_language: SourceLanguage::Recognized,
-        root: PathBuf::from("/repo"),
+        root: PathBuf::from(FIXTURE_REPO_ROOT),
         project_search_scope: ProjectSearchScope::Undeclared,
         rules,
         files: Vec::new(),
         hosted: Vec::new(),
-        corpus: Corpus::Given(
-            sources
-                .into_iter()
-                .map(|(path, text)| CaseSource {
-                    path: FilePath::from(path.to_owned()),
-                    text: SourceText::from(text),
-                    executable: ExecutablePermission::PosixNotExecutable,
-                })
-                .collect(),
-        ),
+        corpus: Corpus::Given(sources),
         beside: Vec::new(),
     }
 }
@@ -823,10 +649,10 @@ pub(crate) struct QueryHarness {
     pub(crate) loads: Arc<AtomicUsize>,
 }
 
-/// Constructs a [`QueryUseCaseImpl`] wired with `workers`, `kept`, `refusal`, and `behavior`.
+/// Constructs a [`QueryUseCaseImpl`] wired with `workers`, `cache`, `refusal`, and `behavior`.
 pub(crate) fn build_use_case(
-    workers: u32,
-    kept: KeptRunFake,
+    workers: WorkerCount,
+    cache: CacheFake,
     refusal: RefusalFake,
     behavior: ScanBehavior,
 ) -> QueryHarness {
@@ -842,10 +668,10 @@ pub(crate) fn build_use_case(
             load,
             corpus: CorpusFake::from_files(Vec::new()),
             path_globs: PathGlobsFake,
-            kept_run: kept,
+            cache,
             session_report: SessionReportFake::default(),
             refusal,
-            scheduler: SchedulerFake::with_workers(WorkerCount::from(workers)),
+            scheduler: SchedulerFake::with_workers(workers),
         },
         Recorder::default(),
     );

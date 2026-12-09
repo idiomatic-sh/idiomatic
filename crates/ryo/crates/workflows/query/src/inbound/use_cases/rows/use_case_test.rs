@@ -1,26 +1,26 @@
-//! Behavioral proofs for [`super::use_case::RowsUseCaseImpl`] and all seven [`super::errors::RunError`]
-//! variants.
+//! Behavioral proofs for [`super::use_case::RowsUseCaseImpl`] and all seven
+//! [`super::errors::RowsError`] variants.
 
-use super::errors::RunError;
+use super::errors::RowsError;
 use super::interface::RowsUseCase as _;
 use super::types::RunRequest;
 use super::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
-use crate::domain::decode::types::{Cell, QueryPlurality, RowLimit, Slot};
+use crate::domain::decode::types::{Cell, CellNumber, QueryPlurality, RowLimit, Slot};
 use crate::domain::route::types::RequestHosts;
+use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{
-    CorpusFile, ExecutablePermission, FileBytes, FileSize, ReadFailure,
+    CorpusFile, FileExecutable, FileSize, OwnedFileBytes, ReadFailure,
 };
-use crate::outbound::kept_run::fixtures::fake::KeptRunFake;
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::load::types::LoadGroups;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::interface::MemoryPort;
 use crate::outbound::memory::types::{MemoryBytes, MemoryFailure};
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
-use crate::outbound::query_headings::errors::HeadingError;
+use crate::outbound::query_headings::errors::QueryHeadingsError;
 use crate::outbound::query_headings::interface::QueryHeadingsPort;
 use crate::outbound::query_headings::types::{Heading, Message};
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
@@ -40,29 +40,32 @@ use ryo_language::{
     UnknownReasons,
 };
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
-    RunService, StopsService,
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerService, RuleId, WrittenText};
-use ryo_programs::load::service::{LoadEnv, LoadService};
-use ryo_programs::{Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, RowWriter, TermsService,
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
+    WrittenText,
 };
-use ryo_ryoql::parse::service::ParseService;
-use ryo_ryoql::syntax::service::{SyntaxEnv, SyntaxService};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadedRules, RuleCoverage, programs,
+};
+use ryo_relations::{
+    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
+    TermsService,
+};
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
     RyoQlQuery,
 };
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, KeyReach, MatchedRows, PackTables, PackedColumn, PopulationEquality, RowCount,
-    RowHit, RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableError, TableFill,
-    TableRead, TableWrite, Tables, WordMap, WordRenumbering, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, WorkerShare,
 };
 use ryo_tree::LocateService;
 use std::collections::VecDeque;
@@ -70,258 +73,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Compact in-memory `StoredRead` answer table for `rows` tests.
-#[derive(Clone, Debug, Default)]
-struct RowsFakeAnswers {
-    /// Column kinds excluding trailing line/column coordinates.
-    kinds: Vec<CellKind>,
-    /// Rows of `(payload_cells, line, column)`.
-    rows: Vec<(Vec<CellWord>, u32, u32)>,
-}
-
-impl StoredRead for RowsFakeAnswers {
-    fn width(&self) -> Count {
-        Count::from(self.kinds.len().saturating_add(2_usize))
-    }
-    fn kind(&self, column: ColumnNumber) -> CellKind {
-        let idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        self.kinds.get(idx).copied().unwrap_or(CellKind::Number)
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(self.rows.len())
-    }
-    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
-        let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some((cells, line, col)) = self.rows.get(row_idx) else {
-            return CellWord::from(u64::MAX);
-        };
-        if let Some(&word) = cells.get(col_idx) {
-            return word;
-        }
-        if col_idx == cells.len() {
-            CellWord::from(u64::from(*line))
-        } else {
-            CellWord::from(u64::from(*col))
-        }
-    }
-}
-
-/// Minimal in-memory `Tables` double for `rows` tests.
-#[derive(Clone, Debug, Default)]
-struct RowsFakeStore;
-
-/// Minimal column cursor.
-#[derive(Clone, Copy, Debug)]
-struct RowsFakeCursor;
-
-impl ColumnRead for RowsFakeCursor {
-    fn at(&self, _row: RowNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-/// Minimal table reader.
-#[derive(Clone, Copy, Debug)]
-struct RowsFakeReader;
-
-impl StoredRead for RowsFakeReader {
-    fn width(&self) -> Count {
-        Count::from(0_usize)
-    }
-    fn kind(&self, _column: ColumnNumber) -> CellKind {
-        CellKind::Number
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(0_usize)
-    }
-    fn cell(&self, _row: RowNumber, _column: ColumnNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-impl TableColumns for RowsFakeReader {
-    type Cursor<'c>
-        = RowsFakeCursor
-    where
-        Self: 'c;
-    fn column(&self, _column: ColumnNumber) -> Self::Cursor<'_> {
-        RowsFakeCursor
-    }
-}
-
-impl TableRead for RowsFakeReader {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-    }
-    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
-        MatchedRows(&[])
-    }
-    fn find(
-        &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        RowHit::Miss
-    }
-}
-
-/// Minimal writer/filler.
-#[derive(Default)]
-struct RowsFakeWriter;
-
-impl TableFill for RowsFakeWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
-    }
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-}
-
-impl TableWrite for RowsFakeWriter {
-    type Table = RowsFakeAnswers;
-    fn row(&mut self, _cells: &[CellWord]) {}
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-    fn gather(
-        &mut self,
-        _from: &impl TableColumns,
-        _rows: &[RowNumber],
-        _columns: &[ColumnNumber],
-    ) {
-    }
-    fn append(&mut self, _from: &impl TableColumns) {}
-    fn finish(self) -> Self::Table {
-        RowsFakeAnswers::default()
-    }
-}
-
-impl AnswerWrite for RowsFakeWriter {
-    type Table = RowsFakeAnswers;
-    fn answer(&mut self, _words: Box<[CellWord]>, _location: AnswerLocation) {}
-    fn finish(self) -> Self::Table {
-        RowsFakeAnswers::default()
-    }
-}
-
-impl PackTables for RowsFakeStore {
-    type Table = RowsFakeAnswers;
-    type Packed = RowsFakeAnswers;
-    fn columns<'t>(&self, _table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        RowsFakeReader
-    }
-    fn pack(
-        &mut self,
-        _table: &Self::Table,
-        _origin: CellWord,
-        _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<Self::Packed, TableError> {
-        Ok(RowsFakeAnswers::default())
-    }
-}
-
-impl Tables for RowsFakeStore {
-    type Reader<'t>
-        = RowsFakeReader
-    where
-        Self: 't;
-    fn read<'t>(&self, _table: &'t Self::Table) -> Self::Reader<'t>
-    where
-        Self: 't,
-    {
-        RowsFakeReader
-    }
-    type Prepared = Shape;
-    type Writer = RowsFakeWriter;
-    type Filler = RowsFakeWriter;
-    type Answers = RowsFakeAnswers;
-    type AnswerWriter = RowsFakeWriter;
-    type Pieces<'t>
-        = core::iter::Empty<RowsFakeReader>
-    where
-        Self: 't;
-    type Validated = RowsFakeAnswers;
-    type DistinctKeys = core::iter::Empty<CellWord>;
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        shape.clone()
-    }
-    fn write(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        RowsFakeWriter
-    }
-    fn write_prefix(&mut self, _shape: &Self::Prepared, _source: &impl StoredRead) -> Self::Writer {
-        RowsFakeWriter
-    }
-    fn write_retained(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        RowsFakeWriter
-    }
-    fn write_filled(&mut self, _shape: &Self::Prepared) -> Self::Filler {
-        RowsFakeWriter
-    }
-    fn filled(&mut self, _fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(RowsFakeAnswers::default())
-    }
-    fn raw<'t>(&self, _slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        RowsFakeReader
-    }
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
-    fn bound(&self, _slot: &Self::Validated) -> Self::Table {
-        RowsFakeAnswers::default()
-    }
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
-        table
-    }
-    fn each_key(&self, _table: &Self::Table, _column: ColumnNumber) -> Self::DistinctKeys {
-        core::iter::empty()
-    }
-    fn same_rows(&self, _left: &Self::Table, _right: &Self::Table) -> PopulationEquality {
-        PopulationEquality::Same
-    }
-    fn release(&mut self, _table: Self::Table) {}
-    fn renumber(
-        &mut self,
-        packed: Self::Packed,
-        _files: FileRenumbering<'_>,
-        _words: WordRenumbering<'_>,
-    ) -> Self::Packed {
-        packed
-    }
-    fn population(
-        &mut self,
-        _shape: &Self::Prepared,
-        _pieces: &[&Self::Packed],
-    ) -> Result<Self::Table, TableError> {
-        Ok(RowsFakeAnswers::default())
-    }
-    fn write_answers(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {
-        RowsFakeWriter
-    }
-    fn pieces<'t>(
-        &self,
-        _table: &'t Self::Table,
-        _column: ColumnNumber,
-        _key: CellWord,
-    ) -> Self::Pieces<'t>
-    where
-        Self: 't,
-    {
-        core::iter::empty()
-    }
-    fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
-        KeyReach::EveryPiece
-    }
-}
-
-impl StoreFactory for RowsFakeStore {
-    type Store = Self;
-    fn worker(&self, _share: WorkerShare) -> Self::Store {
-        Self
-    }
-}
+use crate::domain::route::service_test::fake_store::{
+    Store as RowsFakeStore, TestTable as RowsFakeAnswers,
+};
 
 /// Worker scratch handle for `RowsFakeScan`.
 #[derive(Debug)]
@@ -506,8 +260,8 @@ impl CrossFile for RowsFakeCrossFile {
                 missing: RowsDummyMissing,
                 instruments: rec,
             });
-        let empty = ryo_programs::programs(
-            ryo_symbols::FrozenDictionary::default(),
+        let empty = programs(
+            FrozenDictionary::default(),
             ryo_symbols::TextId::from(0_u32),
             Vec::new(),
             Vec::new(),
@@ -567,12 +321,8 @@ impl LanguagePort for RowsFakeLanguage {
     }
 }
 
-/// Environment wiring the real kernel `LoadService`.
+/// Environment wiring `LowerService::logical` for rows test program preparation.
 struct RowsLoadEnv;
-
-impl SyntaxEnv for RowsLoadEnv {
-    type Instruments = Recorder;
-}
 
 impl LowerEnv for RowsLoadEnv {
     type Compare = CompareService<Recorder>;
@@ -585,23 +335,13 @@ impl LowerEnv for RowsLoadEnv {
     type Instruments = Recorder;
 }
 
-impl LoadEnv for RowsLoadEnv {
-    type Parse = ParseService<SyntaxService<Self>, Recorder>;
-    type Lower = LowerService<Self>;
-    type Prepare = PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>;
-    type Terms = TermsService;
-    type Instruments = Recorder;
-}
-
-/// Real kernel-backed `LoadPort` for `rows` tests.
+/// Self-contained `LoadPort` for `rows` tests using public `ryo_programs::programs(...)`.
 #[derive(Clone, Debug, Default)]
 struct RowsKernelLoad;
 
 impl LoadPort for RowsKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let rec = Recorder::default();
-        let syntax = SyntaxService::<RowsLoadEnv>::new(rec.clone());
-        let parse = ParseService::new(syntax, rec.clone());
         let lower = LowerService::<RowsLoadEnv>::new(LowerParts {
             compare: CompareService::new(rec.clone()),
             catalog: CatalogService,
@@ -614,44 +354,92 @@ impl LoadPort for RowsKernelLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-            rec.clone(),
+            rec,
         );
-        let loader = LoadService::<RowsLoadEnv>::new(parse, lower, prepare, TermsService, rec);
 
         let mut results = Vec::with_capacity(groups.groups.len());
         for group in groups.groups {
-            let per_pack: Vec<Vec<RuleSource<'_>>> = group
-                .packs
-                .iter()
-                .map(|pack| {
-                    pack.rules
-                        .iter()
-                        .map(|rule| RuleSource {
-                            rule: rule.rule,
-                            role: rule.role,
-                            text: rule.text,
-                            parameters: rule.parameters,
-                            observes: rule.observes,
-                            ordinal: rule.ordinal,
-                            tables: rule.tables,
-                        })
-                        .collect()
-                })
-                .collect();
-            let packs: Vec<PackSource<'_>> = group
-                .packs
-                .iter()
-                .zip(per_pack.iter())
-                .map(|(pack, rules)| PackSource {
-                    modules: pack.modules,
-                    rules: rules.as_slice(),
-                })
-                .collect();
-            results.push(loader.load(LoadRequest {
-                packs: packs.as_slice(),
-                hosted: group.hosted,
-                languages: group.languages,
-            }));
+            let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+            let _empty = dictionary.intern(TextBytes::from(&b""[..]));
+            let absent = dictionary.reserve(TextBytes::from(&b""[..]));
+            let mut planned_rules = Vec::new();
+            for pack in group.packs {
+                for rule in pack.rules {
+                    planned_rules.push(PlannedRule {
+                        rule: rule.ordinal,
+                        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                        emit: RuleEmit::Written(PlanEmit {
+                            step: StepNumber::from(0_usize),
+                            subject: EmitSubject::from("lines".to_owned()),
+                            key: vec![ColumnName::from("lines".to_owned())],
+                            subject_column: ColumnNumber::from(0_u32),
+                        }),
+                        cut: RuleCut::FileLocal,
+                        slice: RuleSlice::Unsliced,
+                        scopes: vec![StepScope::PerFile],
+                    });
+                }
+            }
+            let plan = Plan {
+                indices: planned_rules
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, planned)| (planned.rule, Count::from(ix)))
+                    .collect(),
+                relations: vec![PlanRelation {
+                    name: RelationName::from("filesystem.line-count".to_owned()),
+                    source: RelationSource::Catalog(Relation::FilesystemLineCount),
+                    shape: Shape::from(vec![ShapeColumn {
+                        name: ColumnName::from("lines".to_owned()),
+                        kind: CellKind::Number,
+                    }]),
+                }],
+                rules: planned_rules,
+                unplanned: Vec::new(),
+            };
+            let mut entries = Vec::with_capacity(plan.rules.len());
+            for planned in &plan.rules {
+                let worker = [WorkerRule {
+                    rule: planned.rule,
+                    given: Vec::new(),
+                    binding: BindingNumber(Count::from(0_usize)),
+                    slice: BindingSlice::Ordinary,
+                }];
+                let prepared = lower.logical(&plan, &worker, |logical, _| {
+                    prepare
+                        .prepare(logical, &[], &mut dictionary)
+                        .expect("rows fixture program must prepare")
+                });
+                entries.push(LoadEntry {
+                    rule: planned.rule,
+                    result: Ok(AdmittedRule {
+                        plan: prepared,
+                        bases: Box::new([]),
+                        hosted: Box::new([]),
+                        admission: Admission {
+                            file_cells: HostFiles::Unkeyed,
+                            sliced_host: HostSlicing::Unsliced,
+                            file_inventory: InventoryNeed::Unneeded,
+                            layout: LayoutUse::Unproved,
+                        },
+                        coverage: vec![(
+                            BindingSlice::Ordinary,
+                            RuleCoverage {
+                                emit: StepScope::PerFile,
+                                frontiers: Box::new([]),
+                                reads: Box::new([]),
+                                negative_file: Box::new([]),
+                                negative_project: Box::new([]),
+                            },
+                        )],
+                    }),
+                });
+            }
+            let frozen = ryo_symbols::intern::service::freeze(dictionary);
+            results.push(LoadedRules {
+                programs: programs(frozen, absent, vec![plan], entries),
+                refused: Vec::new(),
+            });
         }
         results
     }
@@ -704,7 +492,7 @@ impl MemoryPort for SequenceMemory {
 }
 
 /// Shared synchronized queue of scripted heading answers.
-type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, HeadingError>>>>;
+type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, QueryHeadingsError>>>>;
 
 /// Scripted `QueryHeadingsPort` answering a queue of per-query results.
 #[derive(Clone, Debug)]
@@ -715,7 +503,7 @@ struct SequenceHeadings {
 
 impl SequenceHeadings {
     /// Builds a headings double with one answer per query in order.
-    fn new(answers: Vec<Result<Vec<Heading>, HeadingError>>) -> Self {
+    fn new(answers: Vec<Result<Vec<Heading>, QueryHeadingsError>>) -> Self {
         Self {
             answers: Arc::new(Mutex::new(answers.into())),
         }
@@ -723,7 +511,7 @@ impl SequenceHeadings {
 }
 
 impl QueryHeadingsPort for SequenceHeadings {
-    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, HeadingError> {
+    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         self.answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -742,7 +530,7 @@ impl RowsEnv for TestRowsEnv {
     type Load = RowsKernelLoad;
     type Corpus = CorpusFake;
     type PathGlobs = PathGlobsFake;
-    type KeptRun = KeptRunFake;
+    type Cache = CacheFake;
     type SessionReport = SessionReportFake;
     type Refusal = RefusalFake;
     type Scheduler = SchedulerFake;
@@ -769,9 +557,9 @@ fn build_rows(
     let corpus_files: Vec<CorpusFile> = files
         .into_iter()
         .map(|name| CorpusFile {
-            executable: ExecutablePermission::PosixNotExecutable,
+            executable: FileExecutable::PosixNotExecutable,
             path: FilePath::from(name.to_owned()),
-            bytes: FileBytes::from(b"content".as_slice()),
+            bytes: OwnedFileBytes::from(b"content".as_slice()),
         })
         .collect();
     RowsUseCaseImpl::<TestRowsEnv>::new(
@@ -782,7 +570,7 @@ fn build_rows(
             load: RowsKernelLoad,
             corpus: CorpusFake::from_files(corpus_files),
             path_globs: PathGlobsFake,
-            kept_run: KeptRunFake::new(),
+            cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
@@ -843,7 +631,7 @@ fn rows_projects_unioned_headings_truncates_at_limit_and_fills_missing_cells() {
     );
     assert_eq!(
         report.rows.first().and_then(|row| row.cells.get(1_usize)),
-        Some(&Slot::Value(Cell::Number(1_i64))),
+        Some(&Slot::Value(Cell::Number(CellNumber::from(1_i64)))),
         "present numeric cell is preserved"
     );
 }
@@ -886,7 +674,7 @@ fn refused_second_query_is_numbered_from_one_before_memory_probe() {
     let budget_calls = Arc::clone(&memory.budget_calls);
     let headings = SequenceHeadings::new(vec![
         Ok(vec![Heading::from("line_count")]),
-        Err(HeadingError::Refused {
+        Err(QueryHeadingsError::Refused {
             reason: Message::from("bad column"),
         }),
     ]);
@@ -898,7 +686,7 @@ fn refused_second_query_is_numbered_from_one_before_memory_probe() {
     });
     assert_eq!(
         result,
-        Err(RunError::Query {
+        Err(RowsError::Query {
             reason: Message::from("rule `2`: bad column"),
         }),
         "second refused query must be numbered from 1"
@@ -926,7 +714,7 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
     assert!(
         matches!(
             err_before,
-            Err(RunError::MemoryBudgetExceeded {
+            Err(RowsError::MemoryBudgetExceeded {
                 used: MemoryBytes(900_u64),
                 budget: MemoryBytes(500_u64),
                 ..
@@ -952,7 +740,7 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
     assert!(
         matches!(
             err_after,
-            Err(RunError::MemoryBudgetExceeded {
+            Err(RowsError::MemoryBudgetExceeded {
                 used: MemoryBytes(750_u64),
                 budget: MemoryBytes(500_u64),
                 ..
@@ -980,12 +768,12 @@ fn memory_probe_failure_maps_to_io_memory() {
     assert!(
         matches!(
             mem_err,
-            Err(RunError::Io {
+            Err(RowsError::Io {
                 what: Port::Memory,
                 ..
             })
         ),
-        "memory failure must map to RunError::Io(Port::Memory)"
+        "memory failure must map to RowsError::Io(Port::Memory)"
     );
 }
 
@@ -1003,49 +791,49 @@ fn pipeline_errors_map_to_all_seven_run_error_variants() {
     };
 
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::Rule {
                 id: id.clone(),
                 error: refused,
             },
             QueryPlurality::One
         ),
-        RunError::Query {
+        RowsError::Query {
             reason: Message::from("bad syntax"),
         },
         "single-query rule refusal omits rule prefix"
     );
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::MissingParameter { id: id.clone() },
             QueryPlurality::Several
         ),
-        RunError::Query {
+        RowsError::Query {
             reason: Message::from("rule `1`: missing parameter"),
         },
         "multi-query missing parameter includes rule prefix"
     );
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::Execution {
                 reason: Message::from("boom"),
             },
             QueryPlurality::One
         ),
-        RunError::Evaluate {
+        RowsError::Evaluate {
             reason: Message::from("boom"),
         },
         "execution maps to Evaluate"
     );
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::Io {
                 what: Port::Corpus,
                 reason: ReadFailure::from("denied".to_owned()),
             },
             QueryPlurality::One
         ),
-        RunError::Io {
+        RowsError::Io {
             what: Port::Corpus,
             reason: ReadFailure::from("denied".to_owned()),
         },
@@ -1057,33 +845,33 @@ fn pipeline_errors_map_to_all_seven_run_error_variants() {
 fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
     let id = RuleId::try_from(WrittenText::from("1".to_owned())).expect("rule id must be valid");
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::PathNotText {
                 path: PathBuf::from("/bad"),
             },
             QueryPlurality::One
         ),
-        RunError::PathNotText {
+        RowsError::PathNotText {
             path: PathBuf::from("/bad"),
         },
         "PathNotText stays PathNotText"
     );
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::TooLarge {
                 size: FileSize::from(10_u64),
                 budget: FileSize::from(5_u64),
             },
             QueryPlurality::One
         ),
-        RunError::TooLarge {
+        RowsError::TooLarge {
             size: FileSize::from(10_u64),
             budget: FileSize::from(5_u64),
         },
         "TooLarge stays TooLarge"
     );
     assert_eq!(
-        RunError::from_pipeline(
+        RowsError::from_pipeline(
             PipelineError::MemoryBudgetExceeded {
                 used: MemoryBytes::from(9_u64),
                 budget: MemoryBytes::from(4_u64),
@@ -1091,7 +879,7 @@ fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
             },
             QueryPlurality::One
         ),
-        RunError::MemoryBudgetExceeded {
+        RowsError::MemoryBudgetExceeded {
             used: MemoryBytes::from(9_u64),
             budget: MemoryBytes::from(4_u64),
             plans: vec![id],
@@ -1100,13 +888,13 @@ fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
     );
     assert!(
         matches!(
-            RunError::from_pipeline(
+            RowsError::from_pipeline(
                 PipelineError::SourceLanguage {
                     name: ryo_relations::LanguageName::from("missing".to_owned()),
                 },
                 QueryPlurality::One
             ),
-            RunError::Language { .. }
+            RowsError::Language { .. }
         ),
         "other admission errors map to Language"
     );

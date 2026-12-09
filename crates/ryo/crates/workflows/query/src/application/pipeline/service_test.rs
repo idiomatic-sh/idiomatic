@@ -1,14 +1,23 @@
-//! Behavioral proofs for [`super::service::PipelineService`] and bounded
-//! [`super::types::SessionCache`].
+//! Behavioral proofs for [`super::service::PipelineService`], bounded
+//! [`super::types::SessionCache`], and all [`super::errors::PipelineError`] variants.
 
 use super::constants::SESSION_CACHE;
+use super::errors::PipelineError;
 use super::service::{session_cache_get, session_cache_len, session_cache_put};
-use super::types::{SessionCache, Unreadable};
+use super::types::{Port, SessionCache, Unreadable};
+use crate::domain::admit::types::HostRowNumber;
 use crate::domain::answer_codec::types::DigestKey;
-use crate::outbound::corpus::types::ReadFailure;
+use crate::outbound::corpus::types::{FileSize, ReadFailure};
+use crate::outbound::memory::types::MemoryBytes;
+use crate::outbound::query_headings::types::Message;
+use ryo_engine::ProviderFault;
 use ryo_language::FilePath;
+use ryo_plan::{RuleId, WrittenText};
 use ryo_programs::programs;
+use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
 use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_table::Count;
+use std::path::PathBuf;
 
 /// Builds a distinct 16-byte digest key from a counter.
 fn key_for(ordinal: usize) -> DigestKey {
@@ -40,7 +49,7 @@ fn session_cache_enforces_fifo_cap_at_session_cache_limit() {
 
     assert_eq!(
         session_cache_len(&cache),
-        SESSION_CACHE,
+        Count::from(SESSION_CACHE),
         "SessionCache must never grow beyond SESSION_CACHE entries"
     );
     assert!(
@@ -61,7 +70,7 @@ fn session_cache_replaces_existing_key_without_growing() {
     session_cache_put(&cache, key, empty_programs());
     assert_eq!(
         session_cache_len(&cache),
-        1_usize,
+        Count::from(1_usize),
         "reinserting an existing key must refresh in place without duplicating"
     );
     assert!(
@@ -73,4 +82,84 @@ fn session_cache_replaces_existing_key_without_growing() {
         reason: ReadFailure::from("denied".to_owned()),
     };
     assert_eq!(record.path.as_ref(), "missing.txt");
+}
+
+#[test]
+fn pipeline_error_variants_format_and_match_exhaustively() {
+    let rule = RuleId::try_from(WrittenText::from("r1".to_owned())).expect("valid rule id");
+    let cases = [
+        PipelineError::DuplicateHostRelation {
+            name: HostRelationName::from("host_rel".to_owned()),
+        },
+        PipelineError::HostCellKind {
+            relation: HostRelationName::from("host_rel".to_owned()),
+            row: HostRowNumber::from(0_usize),
+            column: HostColumnName::from("col".to_owned()),
+            expected: HostKind::Text,
+        },
+        PipelineError::HostRowWidth {
+            relation: HostRelationName::from("host_rel".to_owned()),
+            row: HostRowNumber::from(0_usize),
+            expected: Count::from(2_usize),
+            given: Count::from(1_usize),
+        },
+        PipelineError::Io {
+            what: Port::Corpus,
+            reason: ReadFailure::from("io".to_owned()),
+        },
+        PipelineError::MemoryBudgetExceeded {
+            used: MemoryBytes::from(200_u64),
+            budget: MemoryBytes::from(100_u64),
+            plans: vec![rule.clone()],
+        },
+        PipelineError::ObservationBindings {
+            reason: Message::from("bad binding"),
+        },
+        PipelineError::ObservationExecution {
+            reason: Message::from("obs failed"),
+        },
+        PipelineError::PathNotText {
+            path: PathBuf::from("/non-utf8"),
+        },
+        PipelineError::ProjectPath {
+            path: FilePath::from("bad/path".to_owned()),
+        },
+        PipelineError::Provider {
+            provider: LanguageName::from("sample".to_owned()),
+            code: ProviderFault::SpanOutsideFile,
+        },
+        PipelineError::TooLarge {
+            size: FileSize::from(20_u64),
+            budget: FileSize::from(10_u64),
+        },
+        PipelineError::Unrunnable {
+            id: rule,
+            reason: Message::from("cannot run"),
+        },
+    ];
+
+    for err in cases {
+        let rendered = err.to_string();
+        assert!(!rendered.is_empty(), "error Display must be non-empty");
+        match err {
+            PipelineError::DuplicateHostRelation { .. }
+            | PipelineError::HostCellKind { .. }
+            | PipelineError::HostRowWidth { .. }
+            | PipelineError::Io { .. }
+            | PipelineError::MemoryBudgetExceeded { .. }
+            | PipelineError::ObservationBindings { .. }
+            | PipelineError::ObservationExecution { .. }
+            | PipelineError::PathNotText { .. }
+            | PipelineError::ProjectPath { .. }
+            | PipelineError::Provider { .. }
+            | PipelineError::TooLarge { .. }
+            | PipelineError::Unrunnable { .. } => {}
+            PipelineError::Execution { .. }
+            | PipelineError::MissingParameter { .. }
+            | PipelineError::Rule { .. }
+            | PipelineError::SourceLanguage { .. } => {
+                panic!("unexpected variant in exhaustiveness table");
+            }
+        }
+    }
 }

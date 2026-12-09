@@ -5,7 +5,8 @@ use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_EPOCH_COMPLETE, OUTCOME_FOUND, OUTCOME_MISSING,
     OUTCOME_REFUSED, POINT_QUERY, POINT_QUERY_ADMIT, POINT_QUERY_CROSS_FILE, POINT_QUERY_DECODE,
     POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT, POINT_QUERY_LOAD,
-    POINT_QUERY_READ, POINT_QUERY_ROUTE,
+    POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_LANGUAGE, PORT_MEMORY, PORT_SCHEDULER,
+    PORT_STORE,
 };
 use crate::domain::admit::types::{
     HostRelation, ObservationBinding, ParameterValue, QueryApplicability, SourceLanguage,
@@ -14,7 +15,7 @@ use crate::domain::answer_codec::types::DigestKey;
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
 use crate::domain::route::types::SourceText;
 use crate::outbound::corpus::types::{
-    CorpusListing, ExecutablePermission, ProjectAuthorityInputs, ReadFailure,
+    CorpusListing, FileExecutable, ProjectAuthorityInputs, ReadFailure,
 };
 use crate::outbound::path_globs::types::Glob;
 use core::fmt;
@@ -48,11 +49,11 @@ pub enum Port {
 impl fmt::Display for Port {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Corpus => f.write_str("corpus"),
-            Self::Language => f.write_str("language"),
-            Self::Memory => f.write_str("memory"),
-            Self::Scheduler => f.write_str("scheduler"),
-            Self::Store => f.write_str("store"),
+            Self::Corpus => f.write_str(PORT_CORPUS),
+            Self::Language => f.write_str(PORT_LANGUAGE),
+            Self::Memory => f.write_str(PORT_MEMORY),
+            Self::Scheduler => f.write_str(PORT_SCHEDULER),
+            Self::Store => f.write_str(PORT_STORE),
         }
     }
 }
@@ -65,7 +66,7 @@ pub struct CaseSource {
     /// Source file text.
     pub text: SourceText,
     /// Executable permission reported for this file.
-    pub executable: ExecutablePermission,
+    pub executable: FileExecutable,
 }
 
 /// Where a query request's source files come from.
@@ -114,7 +115,7 @@ pub struct Unread {
 
 /// One query execution request over a repository corpus.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryRequest {
+pub struct CorpusQueryRequest {
     /// Independent authority and inventory for closed readers.
     pub project_inputs: ProjectAuthorityInputs,
     /// Supplied path kinds and completeness for given inventories.

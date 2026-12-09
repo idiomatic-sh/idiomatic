@@ -8,6 +8,7 @@ use super::types::WorkersAsked;
 use instrumentation::Instruments;
 
 pub use super::adapters::rayon_over::connection::PoolConnection;
+pub use super::adapters::rayon_over::connection::SharedPoolConnection;
 
 /// Builds a Rayon-backed scheduler owning its own thread pool sized once from `workers`.
 #[must_use = "use the returned Rayon scheduler adapter as a SchedulerPort"]

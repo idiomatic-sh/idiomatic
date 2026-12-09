@@ -1,6 +1,9 @@
 //! Pure overlay merging, deterministic shard weighting and bin packing, and `HostTables` fills.
 
-use super::types::{MergedOverlay, OverlayEntry, RequestHosts, RouteFile, Shard};
+use super::types::{
+    BindingCount, ByteLength, FileIndex, MergedOverlay, OverlayEntry, RequestHosts, RouteFile,
+    Shard, ShardBudget, ShardWeight,
+};
 use crate::domain::admit::types::{HostCell, HostRelation};
 use ryo_engine::{FileRefusal, HostTables};
 use ryo_language::{FilePath, ToolMessage};
@@ -12,18 +15,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Computes the scheduling weight of one file version:
 /// `max(length, 1).saturating_mul(max(distinct_bindings, 1))`.
-#[must_use]
-pub fn file_weight(length: u64, distinct_bindings: usize) -> u64 {
-    let clamped_len = length.max(1_u64);
-    let clamped_bindings = u64::try_from(distinct_bindings.max(1_usize)).unwrap_or(u64::MAX);
-    clamped_len.saturating_mul(clamped_bindings)
+#[must_use = "use the computed file weight to order and balance worker shards"]
+pub fn file_weight(length: ByteLength, distinct_bindings: BindingCount) -> ShardWeight {
+    let clamped_len = length.0.max(1_u64);
+    let clamped_bindings = u64::try_from(distinct_bindings.0.max(1_usize)).unwrap_or(u64::MAX);
+    ShardWeight::from(clamped_len.saturating_mul(clamped_bindings))
 }
 
 /// Merges base inventory paths with `given_sources` followed by `beside` overlays.
 ///
 /// Existing paths stay in place; overlay-only paths are appended in first-seen order; when
 /// multiple overlays target the same path, the last entry wins.
-#[must_use]
+#[must_use = "use the merged overlay paths and effective entries for file routing"]
 pub fn merge_overlays(
     base_paths: &[FilePath],
     given_sources: &[OverlayEntry],
@@ -34,24 +37,24 @@ pub fn merge_overlays(
     let mut effective: BTreeMap<FilePath, OverlayEntry> = BTreeMap::new();
 
     for entry in given_sources.iter().chain(beside.iter()) {
-        if seen.insert(entry.path.clone()) {
-            paths.push(entry.path.clone());
+        if seen.insert(entry.overlay_path.clone()) {
+            paths.push(entry.overlay_path.clone());
         }
-        let _prev = effective.insert(entry.path.clone(), entry.clone());
+        let _prev = effective.insert(entry.overlay_path.clone(), entry.clone());
     }
 
     MergedOverlay { paths, effective }
 }
 
-/// Packs `files` into at most `worker_count.max(1)` non-empty shards using descending weight order
+/// Packs `files` into at most `budget.max(1)` non-empty shards using descending weight order
 /// (with original `index` as tie-breaker) and least-loaded bin assignment.
-#[must_use]
-pub fn pack_shards(files: &[RouteFile], worker_count: usize) -> Vec<Shard> {
+#[must_use = "dispatch the packed shards across the scheduler"]
+pub fn pack_shards(files: &[RouteFile], budget: ShardBudget) -> Vec<Shard> {
     if files.is_empty() {
         return Vec::new();
     }
-    let bucket_count = worker_count.max(1_usize).min(files.len());
-    let mut weighted: Vec<(u64, usize)> = files
+    let bucket_count = budget.0.max(1_usize).min(files.len());
+    let mut weighted: Vec<(ShardWeight, FileIndex)> = files
         .iter()
         .map(|file| (file_weight(file.length, file.distinct_bindings), file.index))
         .collect();
@@ -60,7 +63,7 @@ pub fn pack_shards(files: &[RouteFile], worker_count: usize) -> Vec<Shard> {
     let mut shards: Vec<Shard> = vec![Shard::default(); bucket_count];
     for (weight, file_index) in weighted {
         let mut target_idx = 0_usize;
-        let mut min_weight = u64::MAX;
+        let mut min_weight = ShardWeight::from(u64::MAX);
         for (idx, shard) in shards.iter().enumerate() {
             if shard.total_weight < min_weight {
                 min_weight = shard.total_weight;
@@ -69,7 +72,7 @@ pub fn pack_shards(files: &[RouteFile], worker_count: usize) -> Vec<Shard> {
         }
         if let Some(shard) = shards.get_mut(target_idx) {
             shard.files.push(file_index);
-            shard.total_weight = shard.total_weight.saturating_add(weight);
+            shard.total_weight = ShardWeight::from(shard.total_weight.0.saturating_add(weight.0));
         }
     }
 
@@ -78,8 +81,8 @@ pub fn pack_shards(files: &[RouteFile], worker_count: usize) -> Vec<Shard> {
 }
 
 /// Converts a [`HostKind`] to the corresponding engine [`CellKind`].
-#[must_use]
-pub const fn host_kind_to_cell_kind(kind: HostKind) -> CellKind {
+#[must_use = "use the mapped CellKind when building hosted table shapes"]
+const fn host_kind_to_cell_kind(kind: HostKind) -> CellKind {
     match kind {
         HostKind::File => CellKind::File,
         HostKind::Number => CellKind::Number,
@@ -88,7 +91,7 @@ pub const fn host_kind_to_cell_kind(kind: HostKind) -> CellKind {
 }
 
 /// Builds a [`RequestHosts`] value with precomputed shapes from validated relations and file IDs.
-#[must_use]
+#[must_use = "pass the constructed RequestHosts into ScanInputs"]
 pub fn build_request_hosts(
     relations: Vec<HostRelation>,
     path_index: BTreeMap<FilePath, FileId>,

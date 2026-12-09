@@ -3,7 +3,7 @@
 use super::{Behavior, bdd_rows_run, line_count_query};
 use cucumber::{given, then, when};
 use ryo_query::{
-    Heading, HeadingError, MemoryBytes, MemoryError, Message, Port, RowLimit, RunError,
+    Heading, MemoryBytes, MemoryError, Message, Port, QueryHeadingsError, RowLimit, RowsError,
     outbound::memory::types::MemoryFailure,
 };
 use ryo_table::RowCount;
@@ -13,8 +13,8 @@ use ryo_table::RowCount;
 fn within_budget(world: &mut Behavior) {
     world.rows_files = vec!["a.txt".to_owned()];
     world.rows_per_file = 3_usize;
-    world.rows_budget = Ok(MemoryBytes::from(1000_u64));
-    world.rows_resident = Ok(MemoryBytes::from(200_u64));
+    world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
+    world.rows_resident = Some(Ok(MemoryBytes::from(200_u64)));
     world.rows_queries = line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
@@ -24,8 +24,8 @@ fn within_budget(world: &mut Behavior) {
 fn over_budget(world: &mut Behavior) {
     world.rows_files = vec!["a.txt".to_owned()];
     world.rows_per_file = 1_usize;
-    world.rows_budget = Ok(MemoryBytes::from(500_u64));
-    world.rows_resident = Ok(MemoryBytes::from(900_u64));
+    world.rows_budget = Some(Ok(MemoryBytes::from(500_u64)));
+    world.rows_resident = Some(Ok(MemoryBytes::from(900_u64)));
     world.rows_queries = line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
@@ -35,15 +35,15 @@ fn over_budget(world: &mut Behavior) {
 fn second_refused(world: &mut Behavior) {
     world.rows_files = vec!["a.txt".to_owned()];
     world.rows_per_file = 1_usize;
-    world.rows_budget = Ok(MemoryBytes::from(1000_u64));
-    world.rows_resident = Ok(MemoryBytes::from(100_u64));
+    world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
+    world.rows_resident = Some(Ok(MemoryBytes::from(100_u64)));
     world.rows_queries = line_count_query()
         .into_iter()
         .chain(line_count_query())
         .collect();
     world.rows_headings = vec![
         Ok(vec![Heading::from("line_count")]),
-        Err(HeadingError::Refused {
+        Err(QueryHeadingsError::Refused {
             reason: Message::from("invalid projection"),
         }),
     ];
@@ -54,8 +54,8 @@ fn second_refused(world: &mut Behavior) {
 fn zero_files(world: &mut Behavior) {
     world.rows_files = Vec::new();
     world.rows_per_file = 0_usize;
-    world.rows_budget = Ok(MemoryBytes::from(1000_u64));
-    world.rows_resident = Ok(MemoryBytes::from(100_u64));
+    world.rows_budget = Some(Ok(MemoryBytes::from(1000_u64)));
+    world.rows_resident = Some(Ok(MemoryBytes::from(100_u64)));
     world.rows_queries = line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
@@ -65,10 +65,10 @@ fn zero_files(world: &mut Behavior) {
 fn unreadable_memory(world: &mut Behavior) {
     world.rows_files = vec!["a.txt".to_owned()];
     world.rows_per_file = 1_usize;
-    world.rows_budget = Err(MemoryError::Unreadable {
+    world.rows_budget = Some(Err(MemoryError::Unreadable {
         reason: MemoryFailure::from("mem probe failed".to_owned()),
-    });
-    world.rows_resident = Ok(MemoryBytes::from(0_u64));
+    }));
+    world.rows_resident = Some(Ok(MemoryBytes::from(0_u64)));
     world.rows_queries = line_count_query().into_iter().collect();
     world.rows_headings = vec![Ok(vec![Heading::from("line_count")])];
 }
@@ -91,13 +91,13 @@ fn check_totals(world: &mut Behavior, total: usize, shown: usize) {
     }
 }
 
-/// Verifies `RunError::MemoryBudgetExceeded`.
+/// Verifies `RowsError::MemoryBudgetExceeded`.
 #[then(expr = "rows fails with MemoryBudgetExceeded")]
 fn check_over_budget(world: &mut Behavior) {
     assert!(
         matches!(
             world.rows_result,
-            Some(Err(RunError::MemoryBudgetExceeded { .. }))
+            Some(Err(RowsError::MemoryBudgetExceeded { .. }))
         ),
         "rows must fail with MemoryBudgetExceeded"
     );
@@ -108,7 +108,7 @@ fn check_over_budget(world: &mut Behavior) {
 fn check_rule_two_refusal(world: &mut Behavior) {
     assert_eq!(
         world.rows_result,
-        Some(Err(RunError::Query {
+        Some(Err(RowsError::Query {
             reason: Message::from("rule `2`: invalid projection"),
         })),
         "second refused query must name rule 2"
@@ -138,17 +138,17 @@ fn check_zero_row_headings(world: &mut Behavior) {
     }
 }
 
-/// Verifies `RunError::Io` naming `Port::Memory`.
+/// Verifies `RowsError::Io` naming `Port::Memory`.
 #[then(expr = "rows fails with RunError Io for Memory")]
 fn check_memory_io(world: &mut Behavior) {
     assert!(
         matches!(
             world.rows_result,
-            Some(Err(RunError::Io {
+            Some(Err(RowsError::Io {
                 what: Port::Memory,
                 ..
             }))
         ),
-        "memory failure must map to RunError::Io(Port::Memory)"
+        "memory failure must map to RowsError::Io(Port::Memory)"
     );
 }

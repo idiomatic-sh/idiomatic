@@ -3,14 +3,15 @@
 use super::adapter::{CorpusIgnoreAdapter, read_is_stable};
 use super::constants::OBSERVED_ENTRIES_CACHE;
 use super::types::ObservedEntriesCache;
+use super::types::ReadStability;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::ignore as ignore_factory;
 use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusPort as _;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission,
-    FileBytes, FileOrigin, FileSize, FileStat, OriginatingRoot, OwnedCorpusEntry, PathList,
+    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
+    FileOrigin, FileSize, FileStat, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, PathList,
     RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
@@ -92,9 +93,9 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let overlay_path = FilePath::from(String::from("given/only.rs"));
     let beside = vec![CorpusFile {
-        executable: ExecutablePermission::PosixExecutable,
+        executable: FileExecutable::PosixExecutable,
         path: overlay_path.clone(),
-        bytes: FileBytes::from(b"overlay bytes".as_slice()),
+        bytes: OwnedFileBytes::from(b"overlay bytes".as_slice()),
     }];
     let adapter =
         CorpusIgnoreAdapter::new(root, beside, SkippedDirectories::default(), NoopInstruments);
@@ -104,13 +105,13 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
         .expect("overlay read succeeds");
     assert_eq!(read.bytes.as_ref(), b"overlay bytes");
     assert_eq!(read.stamp.origin, FileOrigin::Given);
-    assert_eq!(read.stamp.executable, ExecutablePermission::PosixExecutable);
+    assert_eq!(read.stamp.executable, FileExecutable::PosixExecutable);
 
     let stat = adapter.stat(&overlay_path).expect("overlay stat succeeds");
     assert!(matches!(stat, FileStat::Found(entry) if entry.stamp.origin == FileOrigin::Given));
     assert_eq!(
         adapter.executable(&overlay_path),
-        Ok(ExecutablePermission::PosixExecutable)
+        Ok(FileExecutable::PosixExecutable)
     );
     assert_eq!(
         adapter.observe_entry(Path::new("given/only.rs")),
@@ -143,13 +144,16 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     let stale_stamp = Stamp {
         origin: FileOrigin::Given,
         size: FileSize::from(999_u64),
-        executable: ExecutablePermission::Unknown,
+        executable: FileExecutable::Unknown,
     };
     let stale_entry = StampedEntry {
         path: one_path.clone(),
         stamp: stale_stamp,
     };
-    assert!(!read_is_stable(11_u64, &stale_stamp, None));
+    assert_eq!(
+        read_is_stable(FileSize::from(11_u64), &stale_stamp, None),
+        ReadStability::Changed
+    );
     let unstable = adapter
         .read(CorpusEntry::Stamped(&stale_entry))
         .expect_err("mismatched stamp must yield Unstable");

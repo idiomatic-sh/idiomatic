@@ -1,5 +1,8 @@
 //! Stable measuring point, count, and outcome literals for the `spread` application service.
 
+/// Upper bound on cross-file shard fan-out submitted to `SchedulerPort::spread`.
+pub(super) const MAX_CROSS_FILE_SHARDS: usize = 64_usize;
+
 /// Measuring point covering one cross-file shard spread.
 pub(super) const POINT_SPREAD_CROSS_FILE: &[u8] = b"query.spread.cross_file";
 

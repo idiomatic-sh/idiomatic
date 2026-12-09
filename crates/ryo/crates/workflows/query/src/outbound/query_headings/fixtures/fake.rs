@@ -1,6 +1,6 @@
 //! In-memory fake of the `query_headings` port for core unit tests.
 
-use super::super::errors::HeadingError;
+use super::super::errors::QueryHeadingsError;
 use super::super::interface::QueryHeadingsPort;
 use super::super::types::Heading;
 use ryo_ryoql::RyoQlQuery;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Clone, Debug)]
 pub(crate) struct QueryHeadingsFake {
     /// Configured answer returned for every `headings` call.
-    answer: Result<Vec<Heading>, HeadingError>,
+    answer: Result<Vec<Heading>, QueryHeadingsError>,
     /// Number of invocations observed.
     calls: Arc<Mutex<usize>>,
 }
@@ -24,7 +24,7 @@ impl QueryHeadingsFake {
 
     /// Creates a fake answering `answer` on every `headings` call.
     #[must_use = "use configured QueryHeadingsFake in unit tests"]
-    pub(crate) fn answering(answer: Result<Vec<Heading>, HeadingError>) -> Self {
+    pub(crate) fn answering(answer: Result<Vec<Heading>, QueryHeadingsError>) -> Self {
         Self {
             answer,
             calls: Arc::new(Mutex::new(0_usize)),
@@ -39,7 +39,7 @@ impl QueryHeadingsFake {
 }
 
 impl QueryHeadingsPort for QueryHeadingsFake {
-    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, HeadingError> {
+    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let mut count = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         *count += 1_usize;
         drop(count);

@@ -4,11 +4,35 @@ use super::constants::{
     COUNT_GLOBS_IN, COUNT_PATHS_IN, COUNT_SELECTED_OUT, OUTCOME_BAD_GLOB, OUTCOME_OK,
     POINT_PATH_GLOBS_COMPILE, POINT_PATH_GLOBS_PARSE, POINT_PATH_GLOBS_SELECT,
 };
-use crate::outbound::corpus::types::ListedNumber;
 use core::fmt;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
+
+/// Zero-based index into a sorted path slice returned by [`super::interface::PathGlobsPort::select`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobPathOrdinal(pub u32);
+
+impl From<u32> for GlobPathOrdinal {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<GlobPathOrdinal> for u32 {
+    #[inline]
+    fn from(value: GlobPathOrdinal) -> Self {
+        value.0
+    }
+}
+
+impl From<GlobPathOrdinal> for usize {
+    #[inline]
+    fn from(value: GlobPathOrdinal) -> Self {
+        usize::try_from(value.0).unwrap_or(usize::MAX)
+    }
+}
 
 /// Unvalidated glob pattern text supplied by a caller before conversion via `TryFrom<GlobSchema>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -106,11 +130,11 @@ impl fmt::Display for GlobRefusal {
 
 /// Ordered list of file ordinals selected by a glob filter evaluation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SelectedFiles(pub Vec<ListedNumber>);
+pub struct SelectedFiles(pub Vec<GlobPathOrdinal>);
 
 /// Reusable set of selected file ordinals retained for a rule or request selection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SelectionSet(pub Vec<ListedNumber>);
+pub struct SelectionSet(pub Vec<GlobPathOrdinal>);
 
 /// Closed vocabulary of `path_globs` measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -1,0 +1,28 @@
+query.query	cold	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagster_lines:Value(Number(CellNumber(4))):1,dagster_lines:Value(Number(CellNumber(5))):1
+query.query	cold_scans=3
+query.query	warm	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagster_lines:Value(Number(CellNumber(4))):1,dagster_lines:Value(Number(CellNumber(5))):1
+query.query	warm_scans=0
+query.rows	rows=2	columns=2
+query.budget	bytes=443	within_ok=true	exceeded_err=true
+query.pipeline	ok	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagster_lines:Value(Number(CellNumber(4))):1,dagster_lines:Value(Number(CellNumber(5))):1
+query.spread	files=3	answers=0
+query.admit	hosted=1	groups=1	lang=Recognized	ordinals=1	const=Number(Whole(WholeNumber(3)))	disp=ConsultRefusalPort { fallback: DiagnosticText("no reader declares file relation broken") }
+query.answer_codec	bytes=323	roundtrip=true	key_head=0e90	fk=75
+query.decode	emitted=3	projected=2	cols=3	skipped=1
+query.route	merged=4	shards=2	weight=443	hosts=0
+query.load	groups=1	refused=0
+query.memory	budget_pos=true	resident_pos=true
+query.path_globs	matched=3	ordinals=0,1,2
+query.query_headings	queries=1	headings=0
+query.refusal	unspanned=true
+query.cache.discard	scopes=0
+query.cache.file	scopes=1	files=3
+query.cache.memory	scopes=1	files=3
+query.corpus.ignore	root_ok=true	files=3	bytes=443	stats=3	exec=0	present=3	observed=3	missing_nonempty=true	expected_files=3
+query.corpus.memory	root_usable=true	files=3	bytes=443	stats=3	exec=0	present=3	observed=0	missing_nonempty=true
+query.scheduler.rayon	owner_jobs=3	outputs=3	bytes=443
+query.scheduler.rayon_over	owner_jobs=3	outputs=3	bytes=443
+query.scheduler.sequential	owner_jobs=3	outputs=3	bytes=443
+query.session_report.check_session_line	lines=2	has_live=true
+query.session_report.node_counters_event	requests=1	files=3
+query.session_report.off	requests=1	files=3

@@ -1,6 +1,6 @@
 //! Contract and error-variant proofs for [`QueryHeadingsFake`].
 
-use super::super::super::errors::HeadingError;
+use super::super::super::errors::QueryHeadingsError;
 use super::super::super::interface::QueryHeadingsPort as _;
 use super::super::super::types::{Heading, Message};
 use super::super::contract::check;
@@ -28,24 +28,24 @@ fn passes_contract_and_matches_all_heading_error_variants() {
     assert_eq!(resolved[0].as_ref(), "id");
     assert_eq!(resolved[1].to_string(), "kind");
 
-    let blank_fake = QueryHeadingsFake::answering(Err(HeadingError::BlankQuery));
+    let blank_fake = QueryHeadingsFake::answering(Err(QueryHeadingsError::BlankQuery));
     let blank_err = blank_fake
         .headings(&query)
         .expect_err("blank error returned");
-    assert!(matches!(blank_err, HeadingError::BlankQuery));
+    assert!(matches!(blank_err, QueryHeadingsError::BlankQuery));
 
     let msg = Message::from("unknown relation");
     assert_eq!(msg.as_ref(), "unknown relation");
     assert_eq!(msg.to_string(), "unknown relation");
 
-    let refused_fake = QueryHeadingsFake::answering(Err(HeadingError::Refused {
+    let refused_fake = QueryHeadingsFake::answering(Err(QueryHeadingsError::Refused {
         reason: msg.clone(),
     }));
     let refused_err = refused_fake
         .headings(&query)
         .expect_err("refused error returned");
     assert!(
-        matches!(&refused_err, HeadingError::Refused { reason } if reason == &msg),
-        "expected HeadingError::Refused, got {refused_err:?}"
+        matches!(&refused_err, QueryHeadingsError::Refused { reason } if reason == &msg),
+        "expected QueryHeadingsError::Refused, got {refused_err:?}"
     );
 }

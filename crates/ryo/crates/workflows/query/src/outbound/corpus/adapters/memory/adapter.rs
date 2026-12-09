@@ -1,13 +1,13 @@
 //! In-memory `CorpusPort` adapter over caller-supplied files and `GivenProjectInventory`.
 
-use super::constants::{CANONICAL_SEPARATOR, UNKNOWN_OBSERVATIONS};
-use super::types::UnknownObservations;
+use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, UNKNOWN_OBSERVATIONS};
+use super::types::{PrefixRelation, UnknownObservations};
 use crate::outbound::corpus::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, ExecutablePermission, FileOrigin, FileSize, FileStat, FileVersion,
+    CorpusOutcome, CorpusPoint, FileExecutable, FileOrigin, FileSize, FileStat, FileVersion,
     OriginatingRoot, OwnedCorpusEntry, ReadFailure, ReadOutcome, RootState, Stamp, StampedEntry,
     StatOutcome,
 };
@@ -59,29 +59,40 @@ fn given_stamp(file: &CorpusFile) -> Stamp {
 }
 
 /// Normalizes a UTF-8 relative path to canonical `/`-separated text without trailing slash.
-fn normalize_lookup_path(raw: &str) -> String {
+fn normalize_lookup_path(raw: &Path) -> Option<FilePath> {
+    let text = raw.to_str()?;
     let normalized = if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
-        raw.to_owned()
+        text.to_owned()
     } else {
-        raw.replace(MAIN_SEPARATOR, "/")
+        text.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR)
     };
-    normalized.trim_end_matches(CANONICAL_SEPARATOR).to_owned()
+    Some(FilePath::from(
+        normalized.trim_end_matches(CANONICAL_SEPARATOR).to_owned(),
+    ))
 }
 
-/// Returns true if `candidate` lies strictly beneath `dir_prefix`.
-fn is_directory_prefix(dir_prefix: &str, candidate: &str) -> bool {
-    if dir_prefix.is_empty() {
-        return !candidate.is_empty();
+/// Returns whether `candidate` lies strictly beneath `dir_prefix`.
+fn is_directory_prefix(dir_prefix: &FilePath, candidate: &FilePath) -> PrefixRelation {
+    let prefix = dir_prefix.as_ref();
+    let raw_candidate = candidate.as_ref();
+    let inside = if prefix.is_empty() {
+        !raw_candidate.is_empty()
+    } else {
+        raw_candidate
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with(CANONICAL_SEPARATOR))
+    };
+    if inside {
+        PrefixRelation::Inside
+    } else {
+        PrefixRelation::Outside
     }
-    candidate
-        .strip_prefix(dir_prefix)
-        .is_some_and(|tail| tail.starts_with(CANONICAL_SEPARATOR))
 }
 
 /// Maps an [`ObservedEntryState`] to its closed [`CorpusOutcome`] label.
 const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
     match state {
-        ObservedEntryState::File => CorpusOutcome::File,
+        ObservedEntryState::File => CorpusOutcome::RegularFile,
         ObservedEntryState::Directory => CorpusOutcome::Directory,
         ObservedEntryState::Other => CorpusOutcome::Other,
         ObservedEntryState::Missing => CorpusOutcome::Missing,
@@ -93,15 +104,14 @@ const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
 fn resolve_memory_observation(
     files: &[CorpusFile],
     inventory: &GivenProjectInventory,
-    normalized: &str,
+    normalized: &FilePath,
 ) -> ObservedEntryState {
     let mut file_dir_prefix = false;
     for file in files {
-        let candidate = file.path.as_ref();
-        if candidate == normalized {
+        if &file.path == normalized {
             return ObservedEntryState::File;
         }
-        if is_directory_prefix(normalized, candidate) {
+        if is_directory_prefix(normalized, &file.path) == PrefixRelation::Inside {
             file_dir_prefix = true;
         }
     }
@@ -111,14 +121,13 @@ fn resolve_memory_observation(
 
     let mut inv_dir_prefix = false;
     for entry in &inventory.entries {
-        let candidate = entry.path.as_ref();
-        if candidate == normalized {
+        if &entry.path == normalized {
             return entry.state;
         }
         if matches!(
             entry.state,
             ObservedEntryState::File | ObservedEntryState::Directory | ObservedEntryState::Other
-        ) && is_directory_prefix(normalized, candidate)
+        ) && is_directory_prefix(normalized, &entry.path) == PrefixRelation::Inside
         {
             inv_dir_prefix = true;
         }
@@ -253,7 +262,7 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
         Ok(file_stat)
     }
 
-    fn executable(&self, path: &FilePath) -> Result<ExecutablePermission, ReadFailure> {
+    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
         let start = self.instruments.enter(CorpusPoint::Executable.into());
         let result = match self.files.iter().find(|file| file.path == *path) {
             Some(file) => Ok(file.executable),
@@ -271,9 +280,8 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
 
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
-        let state = match path.to_str() {
-            Some(text) => {
-                let normalized = normalize_lookup_path(text);
+        let state = match normalize_lookup_path(path) {
+            Some(normalized) => {
                 resolve_memory_observation(&self.files, &self.project_inventory, &normalized)
             }
             None => ObservedEntryState::Unknown,

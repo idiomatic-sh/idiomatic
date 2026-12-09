@@ -1,12 +1,13 @@
 //! Contract and scan-equality tests for [`PathGlobsGlobsetAdapter`].
 
 use super::adapter::PathGlobsGlobsetAdapter;
-use crate::outbound::corpus::types::ListedNumber;
 use crate::outbound::path_globs::factory::globset as globset_factory;
 use crate::outbound::path_globs::fixtures::contract::check;
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
 use crate::outbound::path_globs::interface::PathGlobsPort as _;
-use crate::outbound::path_globs::types::{Glob, GlobSchema, SelectedFiles, SelectionSet};
+use crate::outbound::path_globs::types::{
+    Glob, GlobPathOrdinal, GlobSchema, SelectedFiles, SelectionSet,
+};
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::recording::Recorder;
 use ryo_language::FilePath;
@@ -21,7 +22,7 @@ fn reference_scan(
     paths: &[FilePath],
     include_groups: &[&[&str]],
     excludes: &[&str],
-) -> Vec<ListedNumber> {
+) -> Vec<GlobPathOrdinal> {
     let build_set = |patterns: &[&str]| {
         let mut builder = GlobSetBuilder::new();
         for pattern in patterns {
@@ -48,7 +49,7 @@ fn reference_scan(
                 .all(|(empty, set)| *empty || set.is_match(path.as_ref()))
                 && !exc_set.is_match(path.as_ref())
         })
-        .map(|(idx, _)| ListedNumber::from(u32::try_from(idx).expect("fits u32")))
+        .map(|(idx, _)| GlobPathOrdinal::from(u32::try_from(idx).expect("fits u32")))
         .collect()
 }
 

@@ -17,3 +17,10 @@ pub(super) const OUTCOME_OK: &[u8] = b"ok";
 
 /// Outcome recorded when `rows` refused or failed the run.
 pub(super) const OUTCOME_REFUSED: &[u8] = b"refused";
+
+/// Diagnostic wording for a missing query parameter on a single-query `rows` call.
+pub(super) const MISSING_PARAMETER_MESSAGE: &str = "missing parameter";
+
+/// Diagnostic wording when the pipeline returns an empty answer vector for a rows request.
+pub(super) const EMPTY_PIPELINE_RESULT_MESSAGE: &str =
+    "pipeline returned no result for rows request";

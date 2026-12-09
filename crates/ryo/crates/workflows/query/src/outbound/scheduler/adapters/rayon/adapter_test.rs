@@ -6,7 +6,7 @@ use crate::outbound::scheduler::factory::rayon as rayon_factory;
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerPort as _;
-use crate::outbound::scheduler::types::{SchedulerFailure, WorkerCount, WorkersAsked};
+use crate::outbound::scheduler::types::{SchedulerFailure, WorkersAsked};
 use instrumentation::recording::Recorder;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread;
@@ -14,11 +14,9 @@ use std::thread;
 #[test]
 fn passes_contract() {
     let adapter = SchedulerRayonAdapter::new(WorkersAsked::from(2_u32), NoopInstruments);
-    assert_eq!(adapter.workers(), WorkerCount::from(2_u32));
     check(&adapter);
 
     let via_factory = rayon_factory(WorkersAsked::from(1_u32), NoopInstruments);
-    assert_eq!(via_factory.workers(), WorkerCount::from(1_u32));
     check(&via_factory);
 }
 
@@ -81,7 +79,6 @@ fn refused_pool_and_panicking_job_preserve_contract() {
         },
         NoopInstruments,
     );
-    assert_eq!(refused.workers(), WorkerCount::from(0_u32));
     assert!(matches!(
         refused.spread(vec![1_u32], |_idx, val| val),
         Err(SchedulerError::Unavailable { .. })

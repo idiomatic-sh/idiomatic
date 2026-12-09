@@ -1,4 +1,4 @@
-Feature: query a round of requests
+Feature: query
 
   @succeeds
   Scenario: valid query emits expected rows

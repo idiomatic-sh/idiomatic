@@ -2,8 +2,7 @@
 
 use super::super::errors::PathGlobsError;
 use super::super::interface::PathGlobsPort;
-use super::super::types::{Glob, GlobRefusal, GlobSchema};
-use crate::outbound::corpus::types::ListedNumber;
+use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobRefusal, GlobSchema};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::FilePath;
 
@@ -160,7 +159,7 @@ impl PathGlobsPort for PathGlobsFake {
         paths: &[FilePath],
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<ListedNumber>,
+        out: &mut Vec<GlobPathOrdinal>,
     ) {
         out.clear();
         for (index, path) in paths.iter().enumerate() {
@@ -173,7 +172,7 @@ impl PathGlobsPort for PathGlobsFake {
                 && !excluded
                 && let Ok(ordinal) = u32::try_from(index)
             {
-                out.push(ListedNumber::from(ordinal));
+                out.push(GlobPathOrdinal::from(ordinal));
             }
         }
     }

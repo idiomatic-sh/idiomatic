@@ -1,0 +1,7 @@
+MODE	refusal
+GLOB	**/*.rs
+RULE	ruff_lines	filesystem.line-count
+RULE	ruff_broken	???
+FILE	crates/ruff_python_parser/src/parser/expression.rs	7	fn parse_expression() {}
+FILE	crates/ruff_linter/src/checkers/ast/analyze/statement.rs	5	fn analyze_statement() {}
+FILE	crates/ruff_python_ast/src/nodes.rs	3	struct Expr {}

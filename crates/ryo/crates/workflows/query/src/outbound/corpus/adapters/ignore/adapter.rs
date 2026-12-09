@@ -1,18 +1,19 @@
 //! Disk-backed `CorpusPort` adapter using `ignore::WalkBuilder` and single-`fstat` reads.
 
 use super::constants::{
-    CANONICAL_SEPARATOR, EXACT_SKIP_PREFIX, GIT_DIRECTORY, OBSERVED_ENTRIES_CACHE,
+    CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
+    OBSERVED_ENTRIES_CACHE,
 };
-use super::types::ObservedEntriesCache;
+use super::types::{DescentDecision, ObservedEntriesCache, ReadStability};
 use crate::outbound::corpus::constants::{CANNOT_READ_FILE, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, ExecutablePermission, FileBytes,
-    FileIdentity, FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds,
-    OriginatingRoot, OwnedCorpusEntry, ReadFailure, ReadOutcome, RootState, SkippedDirectories,
-    Stamp, StampedEntry, StatOutcome,
+    CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin,
+    FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, OriginatingRoot, OwnedCorpusEntry,
+    OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories, Stamp, StampedEntry,
+    StatOutcome,
 };
 use ignore::{WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -63,7 +64,7 @@ fn normalize_relative_path(relative: &Path) -> FilePath {
     if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
         FilePath::from(raw.into_owned())
     } else {
-        FilePath::from(raw.replace(MAIN_SEPARATOR, "/"))
+        FilePath::from(raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR))
     }
 }
 
@@ -146,21 +147,21 @@ fn disk_mode(_meta: &Metadata) -> DiskMode {
 
 /// Extracts POSIX executable permission state on Unix hosts.
 #[cfg(unix)]
-fn executable_permission(meta: &Metadata) -> ExecutablePermission {
+fn executable_permission(meta: &Metadata) -> FileExecutable {
     use super::constants::POSIX_EXEC_MASK;
     use std::os::unix::fs::PermissionsExt as _;
 
     if meta.permissions().mode() & POSIX_EXEC_MASK != 0_u32 {
-        ExecutablePermission::PosixExecutable
+        FileExecutable::PosixExecutable
     } else {
-        ExecutablePermission::PosixNotExecutable
+        FileExecutable::PosixNotExecutable
     }
 }
 
 /// Reports unsupported executable permission on non-Unix hosts.
 #[cfg(not(unix))]
-fn executable_permission(_meta: &Metadata) -> ExecutablePermission {
-    ExecutablePermission::Unsupported
+fn executable_permission(_meta: &Metadata) -> FileExecutable {
+    FileExecutable::Unsupported
 }
 
 /// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot.
@@ -178,16 +179,20 @@ fn disk_stamp(meta: &Metadata) -> Stamp {
 }
 
 /// Returns whether `entry` is excluded by the `.git` rule or `skipped`.
-fn should_descend(entry: &ignore::DirEntry, base: &Path, skipped: &SkippedDirectories) -> bool {
+fn should_descend(
+    entry: &ignore::DirEntry,
+    base: &Path,
+    skipped: &SkippedDirectories,
+) -> DescentDecision {
     let name = entry.file_name();
     if name == GIT_DIRECTORY {
-        return false;
+        return DescentDecision::Skip;
     }
     if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
-        return true;
+        return DescentDecision::Descend;
     }
     let below = entry.path().strip_prefix(base);
-    !skipped.0.iter().any(|skip| {
+    let excluded = skipped.0.iter().any(|skip| {
         let raw = skip.as_ref();
         match raw.strip_prefix(EXACT_SKIP_PREFIX) {
             Some(exact) => below
@@ -195,7 +200,12 @@ fn should_descend(entry: &ignore::DirEntry, base: &Path, skipped: &SkippedDirect
                 .is_ok_and(|relative| *relative == Path::new(exact)),
             None => name == raw,
         }
-    })
+    });
+    if excluded {
+        DescentDecision::Skip
+    } else {
+        DescentDecision::Descend
+    }
 }
 
 /// Walks `root` in parallel, skipping `.git` and `skipped`, returning deterministically sorted entries.
@@ -228,7 +238,9 @@ fn walk_root(
         .hidden(false)
         .require_git(false)
         .git_global(false)
-        .filter_entry(move |entry| should_descend(entry, &base, &skipped_owned));
+        .filter_entry(move |entry| {
+            should_descend(entry, &base, &skipped_owned) == DescentDecision::Descend
+        });
 
     builder.build_parallel().run(|| {
         let tx = sender.clone();
@@ -282,16 +294,16 @@ fn walk_root(
 
 /// Checks whether an `fstat` stamp and observed byte length agree with the entry being read.
 pub(super) fn read_is_stable(
-    observed_bytes: u64,
+    observed_bytes: FileSize,
     after_stamp: &Stamp,
     expected_stamp: Option<&Stamp>,
-) -> bool {
-    if observed_bytes != u64::from(after_stamp.size) {
-        return false;
+) -> ReadStability {
+    if observed_bytes != after_stamp.size {
+        return ReadStability::Changed;
     }
     match expected_stamp {
-        Some(expected) => expected == after_stamp,
-        None => true,
+        Some(expected) if expected != after_stamp => ReadStability::Changed,
+        Some(_) | None => ReadStability::Stable,
     }
 }
 
@@ -311,7 +323,7 @@ fn overlay_inputs(beside: &[CorpusFile]) -> Vec<CorpusInput> {
 /// Maps an [`ObservedEntryState`] to its closed [`CorpusOutcome`] label.
 const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
     match state {
-        ObservedEntryState::File => CorpusOutcome::File,
+        ObservedEntryState::File => CorpusOutcome::RegularFile,
         ObservedEntryState::Directory => CorpusOutcome::Directory,
         ObservedEntryState::Other => CorpusOutcome::Other,
         ObservedEntryState::Missing => CorpusOutcome::Missing,
@@ -368,11 +380,12 @@ fn read_disk_file(
     })?;
     let stamp = disk_stamp(&meta);
     let observed_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if !read_is_stable(observed_len, &stamp, expected_stamp) {
+    if read_is_stable(FileSize::from(observed_len), &stamp, expected_stamp) != ReadStability::Stable
+    {
         return Err(CorpusError::Unstable { path: path.clone() });
     }
     Ok(FileVersion {
-        bytes: FileBytes::from(bytes),
+        bytes: OwnedFileBytes::from(bytes),
         stamp,
     })
 }
@@ -545,7 +558,7 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
         result
     }
 
-    fn executable(&self, path: &FilePath) -> Result<ExecutablePermission, ReadFailure> {
+    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
         let start = self.instruments.enter(CorpusPoint::Executable.into());
         let result = if let Some(given) = self.beside.iter().find(|given| given.path == *path) {
             Ok(given.executable)

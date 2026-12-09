@@ -4,9 +4,11 @@ use super::constants::{
     CACHE_EMPTY_OUTCOME, CACHE_KEEP_ENCODE_POINT, CACHE_KEEP_IO_POINT, CACHE_KEEP_POINT,
     CACHE_LOADED_OUTCOME, CACHE_READ_DECODE_POINT, CACHE_READ_IO_POINT, CACHE_READ_POINT,
     CACHE_REFUSED_OUTCOME, CACHE_SCOPES_COUNT, CACHE_UNCHANGED_OUTCOME, CACHE_WRITTEN_OUTCOME,
-    KEPT_KEY_BYTES,
+    KEPT_KEY_BYTES, RECORD_TRUNCATED_MESSAGE,
 };
-use instrumentation::{CountName, OutcomeName, PointName};
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::path::{Path, PathBuf};
@@ -138,6 +140,12 @@ impl From<RecordOffset> for usize {
 /// Signal that a record ended before a requested field could be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordTruncated;
+
+impl Display for RecordTruncated {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(RECORD_TRUNCATED_MESSAGE)
+    }
+}
 
 /// Accumulator buffer for length-prefixed key fields prior to hashing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -309,10 +317,26 @@ pub enum CacheBuild {
 /// Configuration specifying where the file cache lives and which build owns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CacheLocation {
-    /// Directory hosting `.ryo_cache/findings.bin`.
+    /// Directory hosting `findings.bin`.
     pub directory: CacheDirectory,
     /// Build identity policy gating reuse across binaries.
     pub build: CacheBuild,
+}
+
+/// Positional index identifying a request slot within a runnable batch.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScopeIndex(pub usize);
+
+impl From<usize> for ScopeIndex {
+    fn from(index: usize) -> Self {
+        Self(index)
+    }
+}
+
+impl From<ScopeIndex> for usize {
+    fn from(index: ScopeIndex) -> Self {
+        index.0
+    }
 }
 
 /// Measuring points recorded by `cache` port adapters.
@@ -335,12 +359,12 @@ pub(crate) enum CachePoint {
 impl From<CachePoint> for PointName {
     fn from(point: CachePoint) -> Self {
         match point {
-            CachePoint::Read => CACHE_READ_POINT,
-            CachePoint::ReadIo => CACHE_READ_IO_POINT,
-            CachePoint::ReadDecode => CACHE_READ_DECODE_POINT,
-            CachePoint::Keep => CACHE_KEEP_POINT,
-            CachePoint::KeepEncode => CACHE_KEEP_ENCODE_POINT,
-            CachePoint::KeepIo => CACHE_KEEP_IO_POINT,
+            CachePoint::Read => const { point_literal(CACHE_READ_POINT) },
+            CachePoint::ReadIo => const { point_literal(CACHE_READ_IO_POINT) },
+            CachePoint::ReadDecode => const { point_literal(CACHE_READ_DECODE_POINT) },
+            CachePoint::Keep => const { point_literal(CACHE_KEEP_POINT) },
+            CachePoint::KeepEncode => const { point_literal(CACHE_KEEP_ENCODE_POINT) },
+            CachePoint::KeepIo => const { point_literal(CACHE_KEEP_IO_POINT) },
         }
     }
 }
@@ -355,7 +379,7 @@ pub(crate) enum CacheCount {
 impl From<CacheCount> for CountName {
     fn from(count: CacheCount) -> Self {
         match count {
-            CacheCount::Scopes => CACHE_SCOPES_COUNT,
+            CacheCount::Scopes => const { count_literal(CACHE_SCOPES_COUNT) },
         }
     }
 }
@@ -378,11 +402,11 @@ pub(crate) enum CacheOutcome {
 impl From<CacheOutcome> for OutcomeName {
     fn from(outcome: CacheOutcome) -> Self {
         match outcome {
-            CacheOutcome::Loaded => CACHE_LOADED_OUTCOME,
-            CacheOutcome::Empty => CACHE_EMPTY_OUTCOME,
-            CacheOutcome::Written => CACHE_WRITTEN_OUTCOME,
-            CacheOutcome::Unchanged => CACHE_UNCHANGED_OUTCOME,
-            CacheOutcome::Refused => CACHE_REFUSED_OUTCOME,
+            CacheOutcome::Loaded => const { outcome_literal(CACHE_LOADED_OUTCOME) },
+            CacheOutcome::Empty => const { outcome_literal(CACHE_EMPTY_OUTCOME) },
+            CacheOutcome::Written => const { outcome_literal(CACHE_WRITTEN_OUTCOME) },
+            CacheOutcome::Unchanged => const { outcome_literal(CACHE_UNCHANGED_OUTCOME) },
+            CacheOutcome::Refused => const { outcome_literal(CACHE_REFUSED_OUTCOME) },
         }
     }
 }

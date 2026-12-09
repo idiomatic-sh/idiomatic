@@ -168,6 +168,15 @@ impl From<SchedulerPoint> for PointName {
     }
 }
 
+/// Counts emitted when leaving a `scheduler.spread` span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpreadCounts {
+    /// Jobs supplied to the spread batch.
+    pub(crate) jobs: JobCount,
+    /// Effective worker count executing the batch.
+    pub(crate) workers: WorkerCount,
+}
+
 /// Closed vocabulary of `scheduler` measurement count names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SchedulerCount {

@@ -3,12 +3,13 @@
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
 };
-use crate::application::pipeline::types::Unread;
+use crate::application::pipeline::types::{CorpusQueryRequest, Unread};
 use crate::domain::decode::types::{RowLimit, TabularRow};
 use crate::outbound::query_headings::types::Heading;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
+use ryo_plan::RuleId;
 use ryo_ryoql::RyoQlQuery;
 use ryo_table::RowCount;
 use std::path::PathBuf;
@@ -38,6 +39,14 @@ pub struct RunReport {
     pub total: RowCount,
     /// Rows retained in `rows`, at most `limit`.
     pub shown: RowCount,
+}
+
+/// Planned single-batch [`CorpusQueryRequest`] and assigned 1-based [`RuleId`]s for `rows`.
+pub(super) struct PlannedRowsRequest {
+    /// Ordered rule identifiers matching the supplied queries.
+    pub(super) rule_ids: Vec<RuleId>,
+    /// Pipeline query request constructed for the batch.
+    pub(super) query_request: CorpusQueryRequest,
 }
 
 /// Closed vocabulary of `rows` measuring points mapped to `instrumentation::PointName`.

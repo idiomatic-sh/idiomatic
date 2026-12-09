@@ -1,7 +1,10 @@
 //! Unit tests for file routing, overlay merging, shard packing, and pure `HostTables`.
 
 use super::service::{build_request_hosts, file_weight, merge_overlays, pack_shards};
-use super::types::{OverlayEntry, RouteFile, SourceText};
+use super::types::{
+    BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, ShardWeight,
+    SourceText,
+};
 use crate::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow, HostText};
 use ryo_engine::{ExecutablePermission, HostTables as _};
 use ryo_language::FilePath;
@@ -9,37 +12,31 @@ use ryo_operators::HostedNumber;
 use ryo_relations::{FileId, HostColumnName, HostKind, HostRelationName, HostedColumn};
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::intern::service::layer;
-use ryo_table::{CellWord, TableFill};
+use ryo_table::CellWord;
 use std::collections::BTreeMap;
 
-/// Minimal sink capturing filled columns for unit verification.
-#[derive(Default)]
-struct CaptureSink {
-    /// Captured column buffers in order.
-    columns: Vec<Vec<CellWord>>,
-}
+#[cfg(test)]
+#[path = "../../../tests/support/tables/fake.rs"]
+pub(crate) mod fake_store;
 
-impl TableFill for CaptureSink {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
-    }
-
-    fn column(&mut self, cells: Vec<CellWord>) {
-        self.columns.push(cells);
-    }
-}
+/// Type alias reusing the shared test table writer to capture filled columns.
+type CaptureSink = fake_store::TestWriter;
 
 #[test]
 fn file_weight_clamps_zeros_and_saturates_overflow() {
-    assert_eq!(file_weight(0_u64, 0_usize), 1_u64, "zeros clamp to one");
     assert_eq!(
-        file_weight(100_u64, 3_usize),
-        300_u64,
+        file_weight(ByteLength::from(0_u64), BindingCount::from(0_usize)),
+        ShardWeight::from(1_u64),
+        "zeros clamp to one"
+    );
+    assert_eq!(
+        file_weight(ByteLength::from(100_u64), BindingCount::from(3_usize)),
+        ShardWeight::from(300_u64),
         "length times distinct bindings"
     );
     assert_eq!(
-        file_weight(u64::MAX, 2_usize),
-        u64::MAX,
+        file_weight(ByteLength::from(u64::MAX), BindingCount::from(2_usize)),
+        ShardWeight::from(u64::MAX),
         "multiplication saturates cleanly"
     );
 }
@@ -52,20 +49,20 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
     ];
     let given = vec![
         OverlayEntry {
-            path: FilePath::from("b.txt".to_owned()),
-            text: SourceText::from("v1"),
-            executable: ExecutablePermission::NotExecutable,
+            overlay_path: FilePath::from("b.txt".to_owned()),
+            source: SourceText::from("v1"),
+            permission: ExecutablePermission::NotExecutable,
         },
         OverlayEntry {
-            path: FilePath::from("c.txt".to_owned()),
-            text: SourceText::from("c1"),
-            executable: ExecutablePermission::NotExecutable,
+            overlay_path: FilePath::from("c.txt".to_owned()),
+            source: SourceText::from("c1"),
+            permission: ExecutablePermission::NotExecutable,
         },
     ];
     let beside = vec![OverlayEntry {
-        path: FilePath::from("b.txt".to_owned()),
-        text: SourceText::from("v2"),
-        executable: ExecutablePermission::Executable,
+        overlay_path: FilePath::from("b.txt".to_owned()),
+        source: SourceText::from("v2"),
+        permission: ExecutablePermission::Executable,
     }];
 
     let merged = merge_overlays(&base, &given, &beside);
@@ -82,7 +79,7 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
         merged
             .effective
             .get(&FilePath::from("b.txt".to_owned()))
-            .map(|entry| (&entry.text, entry.executable)),
+            .map(|entry| (&entry.source, entry.permission)),
         Some((&SourceText::from("v2"), ExecutablePermission::Executable)),
         "beside overlay overrides earlier given overlay"
     );
@@ -92,40 +89,46 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
 fn packs_shards_by_descending_weight_into_least_loaded_bins() {
     let files = vec![
         RouteFile {
-            index: 0_usize,
-            length: 10_u64,
-            distinct_bindings: 1_usize,
+            index: FileIndex::from(0_usize),
+            length: ByteLength::from(10_u64),
+            distinct_bindings: BindingCount::from(1_usize),
         },
         RouteFile {
-            index: 1_usize,
-            length: 50_u64,
-            distinct_bindings: 1_usize,
+            index: FileIndex::from(1_usize),
+            length: ByteLength::from(50_u64),
+            distinct_bindings: BindingCount::from(1_usize),
         },
         RouteFile {
-            index: 2_usize,
-            length: 40_u64,
-            distinct_bindings: 1_usize,
+            index: FileIndex::from(2_usize),
+            length: ByteLength::from(40_u64),
+            distinct_bindings: BindingCount::from(1_usize),
         },
         RouteFile {
-            index: 3_usize,
-            length: 30_u64,
-            distinct_bindings: 1_usize,
+            index: FileIndex::from(3_usize),
+            length: ByteLength::from(30_u64),
+            distinct_bindings: BindingCount::from(1_usize),
         },
     ];
-    let shards = pack_shards(&files, 2_usize);
+    let shards = pack_shards(&files, ShardBudget::from(2_usize));
     assert_eq!(shards.len(), 2_usize, "two workers produce two shards");
     assert_eq!(
         shards
             .first()
             .map(|shard| (&shard.files, shard.total_weight)),
-        Some((&vec![1_usize, 0_usize], 60_u64)),
+        Some((
+            &vec![FileIndex::from(1_usize), FileIndex::from(0_usize)],
+            ShardWeight::from(60_u64)
+        )),
         "heaviest item plus smallest item balance bin 0"
     );
     assert_eq!(
         shards
             .get(1_usize)
             .map(|shard| (&shard.files, shard.total_weight)),
-        Some((&vec![2_usize, 3_usize], 70_u64)),
+        Some((
+            &vec![FileIndex::from(2_usize), FileIndex::from(3_usize)],
+            ShardWeight::from(70_u64)
+        )),
         "second and third heaviest balance bin 1"
     );
 }

@@ -3,12 +3,14 @@
 use super::errors::AdmitError;
 use super::service::{
     assign_rule_ordinals, classify_rule_refusal, parameter_value_to_constant,
-    partition_compatible_groups, resolve_observations, validate_host_relations,
+    partition_compatible_groups, resolve_observations, resolve_source_language,
+    validate_host_relations,
 };
 use super::types::{
     AdmittedRuleSpec, FlagState, HostCell, HostNumber, HostRelation, HostRow, HostRowNumber,
     HostText, ObservationBinding, ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable,
     ParameterText, ParameterValue, ProducerSelection, QueryApplicability, RefusalDisposition,
+    SlotHosted, SlotIndex, SourceLanguage,
 };
 use ryo_language::FilePath;
 use ryo_operators::{PlanConstant, PlanNumber, WholeNumber};
@@ -140,19 +142,28 @@ fn partitions_compatible_groups_in_first_occurrence_order() {
     .unwrap_or_default();
 
     let groups = partition_compatible_groups(&[
-        (0_usize, shape_a.clone()),
-        (1_usize, shape_b),
-        (2_usize, shape_a),
+        SlotHosted {
+            slot: SlotIndex::from(0_usize),
+            hosted: shape_a.clone(),
+        },
+        SlotHosted {
+            slot: SlotIndex::from(1_usize),
+            hosted: shape_b,
+        },
+        SlotHosted {
+            slot: SlotIndex::from(2_usize),
+            hosted: shape_a,
+        },
     ]);
     assert_eq!(groups.len(), 2_usize, "distinct shapes form two groups");
     assert_eq!(
         groups.first().map(|grp| grp.slots.clone()),
-        Some(vec![0_usize, 2_usize]),
+        Some(vec![SlotIndex::from(0_usize), SlotIndex::from(2_usize)]),
         "first group retains slots 0 and 2 in order"
     );
     assert_eq!(
         groups.get(1_usize).map(|grp| grp.slots.clone()),
-        Some(vec![1_usize]),
+        Some(vec![SlotIndex::from(1_usize)]),
         "second group retains slot 1"
     );
 }
@@ -228,5 +239,14 @@ fn converts_parameter_values_and_classifies_refusals() {
             RefusalDisposition::UnknownKind { .. }
         ),
         "unknown kind must map directly to UnknownKind disposition"
+    );
+
+    let missing_lang = resolve_source_language(
+        &SourceLanguage::Named(ryo_relations::LanguageName::from("missing".to_owned())),
+        &[],
+    );
+    assert!(
+        matches!(missing_lang, Err(AdmitError::SourceLanguage { .. })),
+        "unlinked named source language must return AdmitError::SourceLanguage"
     );
 }

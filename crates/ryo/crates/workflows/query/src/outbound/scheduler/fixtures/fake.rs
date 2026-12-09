@@ -34,10 +34,6 @@ impl SchedulerFake {
 }
 
 impl SchedulerPort for SchedulerFake {
-    fn workers(&self) -> WorkerCount {
-        self.workers
-    }
-
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -86,10 +82,6 @@ impl FailingSchedulerFake {
 }
 
 impl SchedulerPort for FailingSchedulerFake {
-    fn workers(&self) -> WorkerCount {
-        WorkerCount::from(0_u32)
-    }
-
     fn spread<J, T, F>(&self, _jobs: Vec<J>, _work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

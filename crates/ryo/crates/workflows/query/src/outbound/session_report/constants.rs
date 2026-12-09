@@ -11,3 +11,6 @@ pub(crate) const OUTCOME_RECORDED: &[u8] = b"recorded";
 
 /// Outcome name when the `node_counters_event` adapter emits a tracing event.
 pub(crate) const OUTCOME_EMITTED: &[u8] = b"emitted";
+
+/// Event message emitted on `ryo::node_counters`.
+pub(crate) const NODE_COUNTERS_EVENT_MESSAGE: &str = "run";

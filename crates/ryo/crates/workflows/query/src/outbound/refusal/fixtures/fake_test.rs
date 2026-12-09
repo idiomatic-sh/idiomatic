@@ -1,7 +1,7 @@
 //! Contract and scripted-spanned proofs for [`RefusalFake`].
 
 use super::super::super::interface::RefusalPort as _;
-use super::super::super::types::{Refusal, RefusalMessage};
+use super::super::super::types::{Refusal, RefusalText};
 use super::super::contract::check;
 use super::RefusalFake;
 use ryo_ryoql::{
@@ -15,7 +15,7 @@ fn passes_contract_and_returns_spanned_when_configured() {
     check(&unspanned);
     assert_eq!(unspanned.calls(), 2_usize);
 
-    let message = RefusalMessage::from("unknown relation");
+    let message = RefusalText::from("unknown relation");
     assert_eq!(message.as_ref(), "unknown relation");
     assert_eq!(message.to_string(), "unknown relation");
 

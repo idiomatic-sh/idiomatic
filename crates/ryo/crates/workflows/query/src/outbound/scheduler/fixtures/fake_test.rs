@@ -15,7 +15,6 @@ fn passes_contract() {
 #[test]
 fn zero_workers_and_failing_fake_cover_every_error_variant() {
     let zero = SchedulerFake::with_workers(WorkerCount::from(0_u32));
-    assert_eq!(zero.workers(), WorkerCount::from(0_u32));
     let no_workers = zero
         .spread(vec![1_u32], |_number, value| value)
         .expect_err("zero workers returns NoWorkers");
@@ -26,7 +25,6 @@ fn zero_workers_and_failing_fake_cover_every_error_variant() {
     );
 
     let failing = FailingSchedulerFake::unavailable();
-    assert_eq!(failing.workers(), WorkerCount::from(0_u32));
     let unavailable = failing
         .on_owner(|| 1_u32)
         .expect_err("failing fake returns Unavailable");

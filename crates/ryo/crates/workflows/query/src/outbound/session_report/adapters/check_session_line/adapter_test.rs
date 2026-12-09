@@ -4,12 +4,11 @@ use super::adapter::SessionReportCheckSessionLineAdapter;
 use super::connection::CheckSessionLineConnection;
 use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
-use crate::outbound::corpus::types::ReadFailure;
 use crate::outbound::session_report::factory::check_session_line as check_session_line_factory;
 use crate::outbound::session_report::fixtures::contract::check;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use crate::outbound::session_report::interface::SessionReportPort as _;
-use crate::outbound::session_report::types::RoundTally;
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use instrumentation::recording::Recorder;
 use ryo_table::Count;
 use std::collections::BTreeMap;
@@ -41,7 +40,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         let mut reasons = BTreeMap::new();
         if round_index == TALLY_BUFFER + 9_usize {
             let _: Option<Count> = reasons.insert(
-                ReadFailure::from(String::from("permission denied")),
+                SessionFailureReason::from(String::from("permission denied")),
                 Count::from(2_usize),
             );
         }
@@ -73,7 +72,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
     }
 
     assert_eq!(
-        connection.buffered_len(),
+        usize::from(connection.buffered_len()),
         TALLY_BUFFER,
         "TallyBuffer must never retain more than TALLY_BUFFER snapshots"
     );

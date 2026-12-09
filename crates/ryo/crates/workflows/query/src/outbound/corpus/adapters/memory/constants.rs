@@ -5,3 +5,6 @@ pub(super) const UNKNOWN_OBSERVATIONS: usize = 65_536_usize;
 
 /// Canonical separator used for prefix matching in in-memory paths.
 pub(super) const CANONICAL_SEPARATOR: char = '/';
+
+/// Canonical separator string used when normalizing platform paths.
+pub(super) const CANONICAL_SEPARATOR_STR: &str = "/";

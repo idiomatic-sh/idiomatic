@@ -1,20 +1,25 @@
-//! On-disk `cache` port adapter persisting findings atomically in `.ryo_cache/findings.bin`.
+//! On-disk `cache` port adapter persisting findings atomically in `findings.bin`.
 
+use super::schemas::{decode_file_bytes, encode_file_bytes};
 use super::types::WriteOutcome;
-use super::writer::{read_file_store, resolve_build, write_file_store};
+use super::writer::{
+    ensure_cache_dir, merge_kept, persist_atomic, read_existing_bytes, read_raw_file,
+    resolve_build, validate_directory_readable,
+};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CachePort;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePoint, Kept,
+    RecordBytes,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 
-/// File-backed [`CachePort`] adapter storing findings under `.ryo_cache/findings.bin`.
+/// File-backed [`CachePort`] adapter storing findings under `findings.bin`.
 #[derive(Debug)]
 pub(crate) struct CacheFileAdapter<I> {
-    /// Root directory containing `.ryo_cache/findings.bin`.
+    /// Directory containing `findings.bin`.
     directory: CacheDirectory,
     /// Build identity resolved once at construction time.
     build: Result<BuildIdentity, CacheError>,
@@ -35,6 +40,58 @@ impl<I> CacheFileAdapter<I> {
     }
 }
 
+impl<I: Instruments> CacheFileAdapter<I> {
+    /// Reads and decodes `findings.bin` inside `self.directory` under `build`.
+    fn read_store(&self, build: &BuildIdentity) -> Result<Kept, CacheError> {
+        validate_directory_readable(&self.directory)?;
+        let io_start = self.instruments.enter(PointName::from(CachePoint::ReadIo));
+        let raw_result = read_raw_file(&self.directory);
+        self.instruments.leave(io_start, &[]);
+        let Some(raw_bytes) = raw_result? else {
+            return Ok(Kept::default());
+        };
+        let decode_start = self
+            .instruments
+            .enter(PointName::from(CachePoint::ReadDecode));
+        let decoded = decode_file_bytes(RecordBytes(raw_bytes.as_ref()), build).unwrap_or_default();
+        self.instruments.leave(decode_start, &[]);
+        Ok(decoded)
+    }
+
+    /// Merges `updates` into any valid on-disk snapshot and atomically replaces `findings.bin`.
+    fn write_store(
+        &self,
+        build: &BuildIdentity,
+        updates: &Kept,
+    ) -> Result<WriteOutcome, CacheError> {
+        ensure_cache_dir(&self.directory)?;
+        let existing_raw = read_existing_bytes(&self.directory);
+        let mut merged = match existing_raw.as_ref() {
+            Some(bytes) => {
+                decode_file_bytes(RecordBytes(bytes.as_ref()), build).unwrap_or_default()
+            }
+            None => Kept::default(),
+        };
+        merge_kept(&mut merged, updates);
+
+        let encode_start = self
+            .instruments
+            .enter(PointName::from(CachePoint::KeepEncode));
+        let encoded = encode_file_bytes(build, &merged);
+        self.instruments.leave(encode_start, &[]);
+
+        if existing_raw.as_ref().map(AsRef::as_ref) == Some(encoded.as_ref()) {
+            return Ok(WriteOutcome::Unchanged);
+        }
+
+        let io_start = self.instruments.enter(PointName::from(CachePoint::KeepIo));
+        let write_result = persist_atomic(&self.directory, RecordBytes(encoded.as_ref()));
+        self.instruments.leave(io_start, &[]);
+        write_result?;
+        Ok(WriteOutcome::Written)
+    }
+}
+
 impl<I: Instruments> CachePort for CacheFileAdapter<I> {
     fn read(&self) -> Result<Kept, CacheError> {
         let point = PointName::from(CachePoint::Read);
@@ -48,7 +105,7 @@ impl<I: Instruments> CachePort for CacheFileAdapter<I> {
                 return Err(err.clone());
             }
         };
-        let result = read_file_store(&self.directory, build, &self.instruments);
+        let result = self.read_store(build);
         if let Ok(kept) = &result {
             let outcome = if kept.scopes.is_empty() {
                 CacheOutcome::Empty
@@ -81,7 +138,7 @@ impl<I: Instruments> CachePort for CacheFileAdapter<I> {
                 return Err(err.clone());
             }
         };
-        let result = write_file_store(&self.directory, build, updates, &self.instruments);
+        let result = self.write_store(build, updates);
         match &result {
             Ok(WriteOutcome::Written) => {
                 self.instruments

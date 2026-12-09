@@ -2,7 +2,7 @@
 
 use super::errors::CorpusError;
 use super::types::{
-    CorpusEntry, CorpusInventory, CorpusListing, ExecutablePermission, FileStat, FileVersion,
+    CorpusEntry, CorpusInventory, CorpusListing, FileExecutable, FileStat, FileVersion,
     OriginatingRoot, ReadFailure, RootState,
 };
 use ryo_language::{FilePath, ObservedEntryState};
@@ -48,7 +48,7 @@ pub trait CorpusPort: Send + Sync {
     /// # Errors
     ///
     /// Returns [`ReadFailure`] when the file or its metadata cannot be read.
-    fn executable(&self, path: &FilePath) -> Result<ExecutablePermission, ReadFailure>;
+    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure>;
 
     /// Observes whether `path` is a file, directory, other entry, missing, or unknown for project
     /// lookups, memoized per corpus value.

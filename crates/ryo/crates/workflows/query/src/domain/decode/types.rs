@@ -9,6 +9,123 @@ use ryo_relations::NodeId;
 use ryo_table::{ByteSpan, ColumnName, RowCount};
 use ryo_tree::Place;
 
+/// Decoded UTF-8 symbol or text value inside [`Cell::Symbol`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CellSymbol(pub Box<str>);
+
+impl From<String> for CellSymbol {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for CellSymbol {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Box::<str>::from(value))
+    }
+}
+
+impl AsRef<str> for CellSymbol {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Display for CellSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_ref())
+    }
+}
+
+/// Decoded signed 64-bit integer value inside [`Cell::Number`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CellNumber(pub i64);
+
+impl From<i64> for CellNumber {
+    #[inline]
+    fn from(value: i64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<CellNumber> for i64 {
+    #[inline]
+    fn from(value: CellNumber) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for CellNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Diagnostic explanation carried by [`SkipReason::Other`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SkipDetail(pub Box<str>);
+
+impl From<String> for SkipDetail {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for SkipDetail {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Box::<str>::from(value))
+    }
+}
+
+impl AsRef<str> for SkipDetail {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Display for SkipDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_ref())
+    }
+}
+
+/// Partial-read explanation carried by [`Unknown`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnknownExplanation(pub Box<str>);
+
+impl From<String> for UnknownExplanation {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for UnknownExplanation {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Box::<str>::from(value))
+    }
+}
+
+impl AsRef<str> for UnknownExplanation {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Display for UnknownExplanation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_ref())
+    }
+}
+
 /// One decoded non-null cell value inside an emitted row or tabular cell.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cell {
@@ -19,9 +136,9 @@ pub enum Cell {
     /// Byte span in a source file.
     Span(ByteSpan),
     /// Decoded UTF-8 symbol or text value.
-    Symbol(String),
+    Symbol(CellSymbol),
     /// Signed 64-bit integer.
-    Number(i64),
+    Number(CellNumber),
     /// Boolean flag state.
     Flag(FlagState),
 }
@@ -32,7 +149,7 @@ impl fmt::Display for Cell {
             Self::File(path) => f.write_str(path.as_ref()),
             Self::Node(node) => write!(f, "{}", u64::from(*node)),
             Self::Span(span) => write!(f, "{}..{}", u32::from(span.start), u32::from(span.end)),
-            Self::Symbol(text) => f.write_str(text.as_str()),
+            Self::Symbol(text) => f.write_str(text.as_ref()),
             Self::Number(number) => write!(f, "{number}"),
             Self::Flag(flag) => write!(f, "{flag}"),
         }
@@ -87,7 +204,7 @@ pub enum SkipReason {
     /// Glob include/exclude selection omitted the file.
     ExcludedByGlob,
     /// Other diagnostic skip explanation.
-    Other(String),
+    Other(SkipDetail),
 }
 
 /// Record of a rule skipped on a file.
@@ -109,7 +226,7 @@ pub struct Unknown {
     /// Repository-relative file path (or empty path for repository scope).
     pub path: FilePath,
     /// Partial-read explanation.
-    pub reason: String,
+    pub explanation: UnknownExplanation,
 }
 
 /// Maximum number of rows retained in a tabular `rows` report.
@@ -155,9 +272,9 @@ pub struct TabularRow {
 
 /// Finished tabular projection produced from decoded emitted rows and checked headings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectedTable {
+pub struct ProjectedRows {
     /// Ordered column headings (`[rule,] <unioned headings...>, line, column`).
-    pub columns: Vec<String>,
+    pub columns: Vec<ColumnName>,
     /// Retained rows capped at `limit`.
     pub rows: Vec<TabularRow>,
     /// Total rows emitted before truncation.
@@ -171,7 +288,7 @@ pub struct ProjectedTable {
 pub struct DecodedAnswer {
     /// Decoded emitted rows.
     pub rows: Vec<EmittedRow>,
-    /// Skipped file entries.
+    /// Skipped rule/file entries.
     pub skipped: Vec<Skipped>,
     /// Partial-evidence unknowns.
     pub unknowns: Vec<Unknown>,

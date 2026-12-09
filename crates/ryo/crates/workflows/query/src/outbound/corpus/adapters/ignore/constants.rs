@@ -19,3 +19,6 @@ pub(super) const POSIX_EXEC_MASK: u32 = 0o111_u32;
 
 /// Canonical separator used in repository-relative `FilePath` values.
 pub(super) const CANONICAL_SEPARATOR: char = '/';
+
+/// Canonical separator string used when normalizing platform paths.
+pub(super) const CANONICAL_SEPARATOR_STR: &str = "/";

@@ -5,11 +5,6 @@ use super::super::types::Spread;
 
 /// Runs the shared `SchedulerPort` contract against any healthy implementation.
 pub(crate) fn check(adapter: &impl SchedulerPort) {
-    assert!(
-        u32::from(adapter.workers()) >= 1_u32,
-        "healthy scheduler must report at least one worker"
-    );
-
     let empty: Spread<u32> = adapter
         .spread(Vec::<u32>::new(), |_number, value| value)
         .expect("empty job batch succeeds");

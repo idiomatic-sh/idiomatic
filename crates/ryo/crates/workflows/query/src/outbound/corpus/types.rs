@@ -194,7 +194,7 @@ pub enum DiskMode {
 
 /// Whether a file is executable for the `filesystem.executable` relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ExecutablePermission {
+pub enum FileExecutable {
     /// A POSIX file with at least one execute bit set.
     PosixExecutable,
     /// A POSIX file with no execute bit set.
@@ -240,7 +240,7 @@ pub struct Stamp {
     /// Observed size in bytes.
     pub size: FileSize,
     /// Observed executable permission state.
-    pub executable: ExecutablePermission,
+    pub executable: FileExecutable,
 }
 
 /// A repository-relative path paired with its observed stamp.
@@ -258,35 +258,35 @@ pub struct StampedEntry {
 /// smart pointers directly:
 ///
 /// ```compile_fail
-/// use ryo_query::outbound::corpus::types::FileBytes;
-/// let bytes = FileBytes::from(vec![1_u8, 2_u8]);
+/// use ryo_query::outbound::corpus::types::OwnedFileBytes;
+/// let bytes = OwnedFileBytes::from(vec![1_u8, 2_u8]);
 /// let _ = &bytes.0;
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct FileBytes(Arc<[u8]>);
+pub struct OwnedFileBytes(Arc<[u8]>);
 
-impl From<Vec<u8>> for FileBytes {
+impl From<Vec<u8>> for OwnedFileBytes {
     #[inline]
     fn from(value: Vec<u8>) -> Self {
         Self(Arc::from(value))
     }
 }
 
-impl From<&[u8]> for FileBytes {
+impl From<&[u8]> for OwnedFileBytes {
     #[inline]
     fn from(value: &[u8]) -> Self {
         Self(Arc::from(value))
     }
 }
 
-impl From<Bytes> for FileBytes {
+impl From<Bytes> for OwnedFileBytes {
     #[inline]
     fn from(value: Bytes) -> Self {
         Self(Arc::from(Vec::from(value)))
     }
 }
 
-impl AsRef<[u8]> for FileBytes {
+impl AsRef<[u8]> for OwnedFileBytes {
     #[inline]
     fn as_ref(&self) -> &[u8] {
         self.0.as_ref()
@@ -331,11 +331,11 @@ impl AsRef<[FilePath]> for PathList {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CorpusFile {
     /// Executable permission reported by the caller.
-    pub executable: ExecutablePermission,
+    pub executable: FileExecutable,
     /// Repository-relative path.
     pub path: FilePath,
     /// Shared file bytes.
-    pub bytes: FileBytes,
+    pub bytes: OwnedFileBytes,
 }
 
 /// Directory exclusions supplied by the edge for walked inventories.
@@ -418,7 +418,7 @@ pub enum CorpusInventory {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileVersion {
     /// Shared bytes, never copied on clone.
-    pub bytes: FileBytes,
+    pub bytes: OwnedFileBytes,
     /// Observed stamp when read.
     pub stamp: Stamp,
 }
@@ -619,7 +619,7 @@ pub(crate) enum CorpusOutcome {
     /// Root is unavailable.
     Unavailable,
     /// Observed a regular file.
-    File,
+    RegularFile,
     /// Observed a directory.
     Directory,
     /// Observed another filesystem kind.
@@ -642,7 +642,7 @@ impl From<CorpusOutcome> for OutcomeName {
             CorpusOutcome::Usable => const { outcome_literal(OUTCOME_USABLE) },
             CorpusOutcome::NotADirectory => const { outcome_literal(OUTCOME_NOT_A_DIRECTORY) },
             CorpusOutcome::Unavailable => const { outcome_literal(OUTCOME_UNAVAILABLE) },
-            CorpusOutcome::File => const { outcome_literal(OUTCOME_FILE) },
+            CorpusOutcome::RegularFile => const { outcome_literal(OUTCOME_FILE) },
             CorpusOutcome::Directory => const { outcome_literal(OUTCOME_DIRECTORY) },
             CorpusOutcome::Other => const { outcome_literal(OUTCOME_OTHER) },
             CorpusOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },

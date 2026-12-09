@@ -1,7 +1,9 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
 
 use super::service::{decode_answers, project_rows};
-use super::types::{Cell, EmittedColumn, EmittedRow, QueryPlurality, RowKey, RowLimit, Slot};
+use super::types::{
+    Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, QueryPlurality, RowKey, RowLimit, Slot,
+};
 use crate::domain::admit::types::FlagState;
 use ryo_engine::AnswerWords;
 use ryo_operators::StepNumber;
@@ -16,8 +18,8 @@ use ryo_tree::{Line, LineColumn, Place};
 struct MockAnswers {
     /// Column kinds including trailing line and column.
     kinds: Vec<CellKind>,
-    /// Row cell matrices.
-    rows: Vec<Vec<CellWord>>,
+    /// Row raw cell values converted to [`CellWord`] on read.
+    rows: Vec<Vec<u64>>,
 }
 
 impl StoredRead for MockAnswers {
@@ -41,7 +43,7 @@ impl StoredRead for MockAnswers {
             .get(row_idx)
             .and_then(|cells| cells.get(col_idx))
             .copied()
-            .unwrap_or_else(|| CellWord::from(u64::MAX))
+            .map_or_else(|| CellWord::from(u64::MAX), CellWord::from)
     }
 }
 
@@ -82,20 +84,8 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
             CellKind::Number,
         ],
         rows: vec![
-            vec![
-                CellWord::from((-7_i64).cast_unsigned()),
-                CellWord::from(1_u64),
-                CellWord::from(span_word),
-                CellWord::from(4_u64),
-                CellWord::from(9_u64),
-            ],
-            vec![
-                CellWord::from(u64::MAX),
-                CellWord::from(0_u64),
-                CellWord::from(u64::MAX),
-                CellWord::from(0_u64),
-                CellWord::from(0_u64),
-            ],
+            vec![(-7_i64).cast_unsigned(), 1_u64, span_word, 4_u64, 9_u64],
+            vec![u64::MAX, 0_u64, u64::MAX, 0_u64, 0_u64],
         ],
     };
 
@@ -104,7 +94,7 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
     assert_eq!(
         decoded.first().map(|row| (&row.subject, row.place)),
         Some((
-            &Slot::Value(Cell::Number(-7_i64)),
+            &Slot::Value(Cell::Number(CellNumber::from(-7_i64))),
             Place::At {
                 line: Line::from(4_u32),
                 column: LineColumn::from(9_u32),
@@ -141,8 +131,14 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
 #[test]
 fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     let headings = vec![
-        vec!["path".to_owned(), "kind".to_owned()],
-        vec!["kind".to_owned(), "name".to_owned()],
+        vec![
+            ColumnName::from("path".to_owned()),
+            ColumnName::from("kind".to_owned()),
+        ],
+        vec![
+            ColumnName::from("kind".to_owned()),
+            ColumnName::from("name".to_owned()),
+        ],
     ];
     let emitted = vec![
         EmittedRow {
@@ -156,11 +152,11 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
             columns: vec![
                 EmittedColumn {
                     name: ColumnName::from("path".to_owned()),
-                    value: Slot::Value(Cell::Symbol("a.txt".to_owned())),
+                    value: Slot::Value(Cell::Symbol(CellSymbol::from("a.txt"))),
                 },
                 EmittedColumn {
                     name: ColumnName::from("kind".to_owned()),
-                    value: Slot::Value(Cell::Symbol("decl".to_owned())),
+                    value: Slot::Value(Cell::Symbol(CellSymbol::from("decl"))),
                 },
             ],
         },
@@ -171,7 +167,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
             place: Place::Missing,
             columns: vec![EmittedColumn {
                 name: ColumnName::from("name".to_owned()),
-                value: Slot::Value(Cell::Symbol("foo".to_owned())),
+                value: Slot::Value(Cell::Symbol(CellSymbol::from("foo"))),
             }],
         },
     ];
@@ -185,12 +181,12 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     assert_eq!(
         table.columns,
         vec![
-            "rule".to_owned(),
-            "path".to_owned(),
-            "kind".to_owned(),
-            "name".to_owned(),
-            "line".to_owned(),
-            "column".to_owned(),
+            ColumnName::from("rule".to_owned()),
+            ColumnName::from("path".to_owned()),
+            ColumnName::from("kind".to_owned()),
+            ColumnName::from("name".to_owned()),
+            ColumnName::from("line".to_owned()),
+            ColumnName::from("column".to_owned()),
         ],
         "several queries prefix rule, union headings once in order, and append line/column"
     );
@@ -203,25 +199,29 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     assert_eq!(
         table.rows.first().map(|row| &row.cells),
         Some(&vec![
-            Slot::Value(Cell::Symbol("1".to_owned())),
-            Slot::Value(Cell::Symbol("a.txt".to_owned())),
-            Slot::Value(Cell::Symbol("decl".to_owned())),
+            Slot::Value(Cell::Symbol(CellSymbol::from("1"))),
+            Slot::Value(Cell::Symbol(CellSymbol::from("a.txt"))),
+            Slot::Value(Cell::Symbol(CellSymbol::from("decl"))),
             Slot::Nothing,
-            Slot::Value(Cell::Number(2_i64)),
-            Slot::Value(Cell::Number(5_i64)),
+            Slot::Value(Cell::Number(CellNumber::from(2_i64))),
+            Slot::Value(Cell::Number(CellNumber::from(5_i64))),
         ]),
         "missing name cell fills with Slot::Nothing"
     );
 
     let empty_one = project_rows(
-        &[vec!["path".to_owned()]],
+        &[vec![ColumnName::from("path".to_owned())]],
         &[],
         RowLimit::default(),
         QueryPlurality::One,
     );
     assert_eq!(
         empty_one.columns,
-        vec!["path".to_owned(), "line".to_owned(), "column".to_owned()],
+        vec![
+            ColumnName::from("path".to_owned()),
+            ColumnName::from("line".to_owned()),
+            ColumnName::from("column".to_owned()),
+        ],
         "single zero-row query retains headings without rule column"
     );
 }

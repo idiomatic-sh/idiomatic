@@ -1,6 +1,6 @@
 //! Contract for the `rows` inbound use case.
 
-use super::errors::RunError;
+use super::errors::RowsError;
 use super::types::{RunReport, RunRequest};
 
 /// Executes queries over a repository root under a resident-memory budget and returns a finished
@@ -11,7 +11,7 @@ pub trait RowsUseCase: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`RunError`] on non-text root paths, refused queries, corpus or memory I/O errors,
+    /// Returns [`RowsError`] on non-text root paths, refused queries, corpus or memory I/O errors,
     /// budget violations before or after execution, or evaluation failures.
-    fn rows(&self, request: RunRequest) -> Result<RunReport, RunError>;
+    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError>;
 }

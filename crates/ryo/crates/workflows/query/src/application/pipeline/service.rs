@@ -1,11 +1,16 @@
+// ignore: idiomatic.arch/file-length - Nine-step query execution pipeline owns all inherent &self orchestration methods and PipelineService collaborators in one nu-hex service module (clippy::multiple_inherent_impl forbids splitting inherent impls across files).
+
 //! Nine-step query execution pipeline (`PipelineService<E>`) owning bounded `SessionCache`,
 //! `OverlayProject`, `PhysicalProject`, and full scan/cross-file/cache orchestration.
 
-use super::constants::SESSION_CACHE;
+use super::constants::{
+    CROSS_FILE_FAILED_MESSAGE, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE,
+    MISSING_SOURCE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE,
+};
 use super::errors::PipelineError;
 use super::types::{
-    CachedAdmission, CaseSource, Corpus, QueryCount, QueryOutcome, QueryPoint, QueryReport,
-    QueryRequest, SessionCache, Unread,
+    CachedAdmission, CaseSource, Corpus, CorpusQueryRequest, QueryCount, QueryOutcome, QueryPoint,
+    QueryReport, SessionCache, Unread,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
@@ -14,36 +19,41 @@ use crate::domain::admit::service::{
     validate_host_relations,
 };
 use crate::domain::admit::types::{
-    AdmittedRuleSpec, QueryApplicability, RefusalDisposition, ResolvedSourceLanguage,
-    SourceLanguage,
+    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, QueryApplicability, RefusalDisposition,
+    ResolvedSourceLanguage, SlotHosted, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::service::{
     decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
 };
 use crate::domain::answer_codec::types::{
-    ContentDigest, DigestKey, FileKeySeed, ScopeKeySeed, ScopePayload, UnreadRecord,
+    ContentDigest, DigestKey, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits,
+    ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed, SeedText, UnreadRecord,
 };
-use crate::domain::decode::service::{decode_cross_file_answer, decode_rule_answer};
+use crate::domain::decode::service::{
+    append_cross_file_extras, decode_empty_answer, decode_rows_answer, decode_syntax_rejected,
+};
 use crate::domain::route::service::{build_request_hosts, merge_overlays, pack_shards};
-use crate::domain::route::types::{OverlayEntry, RequestHosts, RouteFile};
-use crate::outbound::cache::types::{KeptKey, KeptRecord, KeptScope};
+use crate::domain::route::types::{
+    BindingCount, ByteLength, FileIndex, OverlayEntry, RequestHosts, RouteFile, Shard, ShardBudget,
+};
+use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusInput, CorpusInventory, DiskMode, ExecutablePermission, FileOrigin,
-    ListedNumber, OwnedCorpusEntry, ReadFailure, RepositorySource, RootState,
+    CorpusEntry, CorpusInput, CorpusInventory, DiskMode, FileExecutable, FileOrigin,
+    OwnedCorpusEntry, ReadFailure, RepositorySource, RootState,
 };
-use crate::outbound::kept_run::interface::{KeptCall as _, KeptRunPort};
-use crate::outbound::kept_run::types::{KeptLookup, ScopeChange, ScopeIndex};
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
 use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::types::GlobPathOrdinal;
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::interface::RefusalPort;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::interface::SchedulerPort;
 use crate::outbound::session_report::interface::SessionReportPort;
-use crate::outbound::session_report::types::RoundTally;
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -55,8 +65,8 @@ use ryo_engine::{
     FileLanguage, FileRead, Handover, Handovers, HostSource, InputReadFailure, JobRules,
     ManifestRole, Numbering, Offered, ProjectAuthority, ProjectInputs, ProjectNotes,
     ProjectPopulation, ProjectRoot, RelationOffer, RequestFile, RequestPlace, RowKeeping,
-    RuleOutcome, Scan, ScanBinding, ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad,
-    ScanTarget, ScanWorkers, ScreenLanguage, ScreenRequirements, Selection, SyntaxGate,
+    RuleAnswer, RuleOutcome, Scan, ScanBinding, ScanCounters, ScanFile, ScanInputs, ScanLanguage,
+    ScanLoad, ScanTarget, ScanWorkers, ScreenLanguage, ScreenRequirements, Selection, SyntaxGate,
     TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
@@ -67,11 +77,11 @@ use ryo_language::{
 };
 use ryo_operators::{PlanNodeId, RuleOrdinal, StepScope};
 use ryo_plan::{BindingSlice, ContextObservation, DeclaredShape, RuleCut, RuleId, RuleRole};
-use ryo_programs::load::service::{
-    absent_word, coverage as program_coverage, cut as program_cut, emit as program_emit,
-    hosted as program_hosted, plan as program_plan, symbols as program_symbols,
+use ryo_programs::{
+    LinkedLanguage, Parameter, Programs, RelationSupply, Supply, absent_word,
+    coverage as program_coverage, hosted as program_hosted, program_cut, program_emit,
+    program_plan, symbols as program_symbols,
 };
-use ryo_programs::{LinkedLanguage, Parameter, Programs, RelationSupply, Supply};
 use ryo_relations::{
     Catalog as _, CatalogService, FieldWord, FileId, FixedName, HostedRelation, KindVocabulary,
     KindWord, RelationName,
@@ -110,8 +120,8 @@ pub trait PipelineEnv: Send + Sync {
     type Corpus: CorpusPort;
     /// Path glob compiler and matcher port.
     type PathGlobs: PathGlobsPort;
-    /// Persistent kept-run reuse port.
-    type KeptRun: KeptRunPort;
+    /// Persistent cross-run findings cache port.
+    type Cache: CachePort;
     /// Round measurement tally sink port.
     type SessionReport: SessionReportPort;
     /// Refused-query span attribution port.
@@ -137,7 +147,7 @@ pub struct PipelineParts<E: PipelineEnv> {
     /// Path glob matcher.
     pub path_globs: E::PathGlobs,
     /// Cross-run cache port.
-    pub kept_run: E::KeptRun,
+    pub cache: E::Cache,
     /// Per-round tally reporter.
     pub session_report: E::SessionReport,
     /// Refused-query attribution port.
@@ -179,6 +189,35 @@ where
     }
 }
 
+/// Whether physical disk observation via `CorpusPort` is allowed for a request slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiskAccess {
+    /// Request reads from disk through `CorpusPort`.
+    Permitted,
+    /// Request is backed exclusively by in-memory `Given` sources.
+    GivenOnly,
+}
+
+/// Distinguishes missing files from unreadable/unstable/oversized files on a failed read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadFailureKind {
+    /// File was absent when read.
+    Missing,
+    /// File existed or could not be read cleanly.
+    Unreadable,
+}
+
+/// Recorded failure state for an unread effective file version.
+struct HeldReadFailure {
+    /// Classification separating missing files from other read failures.
+    kind: ReadFailureKind,
+    /// Engine-compatible failure wording.
+    reason: InputReadFailure,
+}
+
+/// Owned file bytes retained across cache key derivation, scan, and cross-file execution.
+struct HeldBytes(Vec<u8>);
+
 /// File-project bridge answering overlay and supplied evidence before consulting `CorpusPort`.
 struct OverlayProject<'a, C> {
     /// Paths supplied via `given_sources` or `beside` overlays.
@@ -190,7 +229,7 @@ struct OverlayProject<'a, C> {
     /// Search scope declared on the request.
     search_scope: &'a ProjectSearchScope,
     /// Whether physical disk observation is permitted after overlay checks.
-    consult_corpus: bool,
+    disk_access: DiskAccess,
 }
 
 impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
@@ -217,7 +256,7 @@ impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
                 return found.state;
             }
         }
-        if self.consult_corpus {
+        if self.disk_access == DiskAccess::Permitted {
             self.corpus.observe_entry(path)
         } else if self.given_inventory.completeness
             == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
@@ -276,11 +315,11 @@ impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
 /// Prepared language metadata derived once from linked connections for a batch.
 struct PreparedLanguage {
     /// Provider name.
-    name: String,
+    name: SeedText,
     /// Provider build identifier.
-    build: String,
+    build: SeedText,
     /// Parser configuration identity.
-    config: String,
+    config: SeedText,
     /// Load-time linked language facts.
     linked: LinkedLanguage,
     /// Static kind spellings for screening.
@@ -294,9 +333,9 @@ struct PreparedLanguage {
 /// Per-request state collected during step 1 (inventory and overlay resolution).
 struct ListedSlot {
     /// Original request slot index.
-    slot: usize,
+    slot: ScopeIndex,
     /// Original request moved into execution.
-    request: QueryRequest,
+    request: CorpusQueryRequest,
     /// Validated UTF-8 root path.
     root: RootPath,
     /// Effective ordered paths after overlay merge.
@@ -304,7 +343,7 @@ struct ListedSlot {
     /// Overlay files keyed by path (last writer wins).
     overlays: BTreeMap<FilePath, OverlayEntry>,
     /// Whether files may be read from disk via `CorpusPort`.
-    is_disk: bool,
+    disk_access: DiskAccess,
     /// Unread files reported during walk inventory.
     walk_unread: Vec<Unread>,
     /// Stamped entries from disk walk when available.
@@ -316,17 +355,33 @@ struct HeldFile {
     /// Repository-relative path.
     path: FilePath,
     /// Optional bytes when successfully read.
-    bytes: Option<Vec<u8>>,
-    /// Failure text if reading failed.
-    failure: Option<(bool, InputReadFailure)>,
+    bytes: Option<HeldBytes>,
+    /// Failure record if reading failed.
+    failure: Option<HeldReadFailure>,
     /// Effective executable permission for the engine.
     executable: EngineExecutable,
     /// Native mode bits for cache key derivation.
-    mode_bits: u32,
+    mode_bits: FileModeBits,
     /// Executable tag (`0` = no, `1` = yes, `2` = unknown/unsupported).
-    executable_tag: u8,
-    /// BLAKE3 digest of bytes (empty slice digest if absent).
+    executable_tag: ExecutableFlagTag,
+    /// Content digest of bytes (empty slice digest if absent).
     content: ContentDigest,
+}
+
+/// Compiled include and exclude globs for one rule.
+struct RuleGlobs<G> {
+    /// Rule-level include globs.
+    include: G,
+    /// Rule-level exclude globs.
+    exclude: G,
+}
+
+/// Compiled request-level and per-rule globs for one admitted slot.
+struct CompiledSlotGlobs<G> {
+    /// Request-level include glob filter.
+    request: G,
+    /// Per-rule include and exclude glob filters.
+    rules: Vec<RuleGlobs<G>>,
 }
 
 /// Admitted runnable slot ready for cache lookup, rule loading, and scanning.
@@ -344,10 +399,10 @@ struct AdmittedSlot<G> {
     /// Compiled request-level include glob filter.
     request_globs: G,
     /// Compiled per-rule include and exclude filters.
-    rule_globs: Vec<(G, G)>,
+    rule_globs: Vec<RuleGlobs<G>>,
     /// Retained effective file versions for this slot.
     files: Vec<HeldFile>,
-    /// Derived scope key for `KeptRunPort`.
+    /// Derived scope key for `CachePort`.
     scope_key: KeptKey,
 }
 
@@ -359,31 +414,130 @@ struct LoadedGroupState {
     requirements: ScreenRequirements,
 }
 
-/// Converts an outbound [`ExecutablePermission`] into the engine's binary permission flag.
-const fn to_engine_executable(permission: ExecutablePermission) -> EngineExecutable {
+/// Pair of request slot index and its computed query answer or error.
+struct SlotAnswer {
+    /// Original request slot index.
+    slot: ScopeIndex,
+    /// Completed report or pipeline error.
+    answer: Result<QueryReport, PipelineError>,
+}
+
+/// Output of steps 2 through 8 returned from `SchedulerPort::on_owner`.
+struct RunnableBatchOutput {
+    /// Answers for every runnable slot.
+    answers: Vec<SlotAnswer>,
+    /// Aggregated scan and admission counters.
+    counters: BatchCounters,
+}
+
+/// One pending slot awaiting `LoadPort::load` paired with its session cache key.
+#[derive(Clone, Copy)]
+struct PendingAdmission {
+    /// Zero-based index inside the pending slot slice.
+    pending_index: SlotIndex,
+    /// Deterministic admission cache key.
+    cache_key: DigestKey,
+}
+
+/// Result of resolving cached admissions and loading missing rule groups.
+struct LoadedPendingGroups {
+    /// Resident programs per pending slot index.
+    loaded: Vec<Option<LoadedGroupState>>,
+    /// Load-time refusals keyed by pending slot index.
+    refusals: BTreeMap<SlotIndex, PipelineError>,
+}
+
+/// Selected file indices for one rule after evaluating request and rule globs.
+struct SelectedRuleFiles {
+    /// File indices visible to the rule.
+    files: BTreeSet<FileIndex>,
+}
+
+/// Per-file enabled rules paired with packed worker shards.
+struct RoutedShards {
+    /// Enabled rule bindings for each file ordinal.
+    enabled_per_file: Vec<Vec<EnabledRule>>,
+    /// Deterministic weighted worker shards.
+    shards: Vec<Shard>,
+}
+
+/// Unpacked inventory paths, walk unreadables, and stamped entries.
+struct ExtractedInventory {
+    /// Base repository paths in walk or listed order.
+    paths: Vec<FilePath>,
+    /// Files reported unread during inventory collection.
+    unread: Vec<Unread>,
+    /// Stamped entries indexed by path.
+    entries: BTreeMap<FilePath, OwnedCorpusEntry>,
+}
+
+/// Final ordered results and successful report count produced by step 9.
+struct FinalizedBatch {
+    /// Results in original request order.
+    results: Vec<Result<QueryReport, PipelineError>>,
+    /// Count of successful reports.
+    ok_reports: Count,
+}
+
+/// Owned rule packs paired with their validated host declarations for one load group.
+struct OwnedRuleGroup<'a> {
+    /// Distinct module-catalog packs inside this group.
+    packs: Vec<OwnedRulePack>,
+    /// Validated host relation declarations shared by the group.
+    hosted: &'a [HostedRelation],
+}
+
+/// Per-file rule outcomes emitted by a scan worker.
+struct FileOutcomes<S: ryo_table::Tables> {
+    /// Zero-based file ordinal within the slot.
+    file_index: FileIndex,
+    /// Rule outcomes produced for this file.
+    outcomes: Vec<RuleOutcome<S>>,
+}
+
+/// Aggregated outcomes and worker handovers produced by parallel scan shards.
+struct ScanShardOutputs<S: ryo_table::Tables> {
+    /// All per-file outcomes sorted by file index.
+    file_outcomes: Vec<FileOutcomes<S>>,
+    /// Sealed worker handovers for cross-file evaluation.
+    handovers: Vec<Handover<S>>,
+}
+
+/// Output of one worker shard: file outcomes, sealed handover, and scan counters.
+struct ShardWorkerResult<S: ryo_table::Tables> {
+    /// Per-file outcomes collected by this worker.
+    file_outcomes: Vec<FileOutcomes<S>>,
+    /// Sealed worker handover.
+    handover: Handover<S>,
+    /// Accumulated scan counters for this shard.
+    counters: ScanCounters,
+}
+
+/// Converts an outbound [`FileExecutable`] into the engine's binary permission flag.
+const fn to_engine_executable(permission: FileExecutable) -> EngineExecutable {
     match permission {
-        ExecutablePermission::PosixExecutable => EngineExecutable::Executable,
-        ExecutablePermission::PosixNotExecutable
-        | ExecutablePermission::Unknown
-        | ExecutablePermission::Unsupported => EngineExecutable::NotExecutable,
+        FileExecutable::PosixExecutable => EngineExecutable::Executable,
+        FileExecutable::PosixNotExecutable
+        | FileExecutable::Unknown
+        | FileExecutable::Unsupported => EngineExecutable::NotExecutable,
     }
 }
 
-/// Converts an outbound [`ExecutablePermission`] to its cache-key discriminant byte.
-const fn executable_tag(permission: ExecutablePermission) -> u8 {
+/// Converts an outbound [`FileExecutable`] to its cache-key discriminant tag.
+const fn executable_tag(permission: FileExecutable) -> ExecutableFlagTag {
     match permission {
-        ExecutablePermission::PosixNotExecutable => 0_u8,
-        ExecutablePermission::PosixExecutable => 1_u8,
-        ExecutablePermission::Unknown | ExecutablePermission::Unsupported => 2_u8,
+        FileExecutable::PosixNotExecutable => ExecutableFlagTag(0_u8),
+        FileExecutable::PosixExecutable => ExecutableFlagTag(1_u8),
+        FileExecutable::Unknown | FileExecutable::Unsupported => ExecutableFlagTag(2_u8),
     }
 }
 
 /// Converts a [`CaseSource`] into a pure domain [`OverlayEntry`].
 fn case_to_overlay(source: &CaseSource) -> OverlayEntry {
     OverlayEntry {
-        path: source.path.clone(),
-        text: source.text.clone(),
-        executable: to_engine_executable(source.executable),
+        overlay_path: source.path.clone(),
+        source: source.text.clone(),
+        permission: to_engine_executable(source.executable),
     }
 }
 
@@ -443,13 +597,15 @@ pub(crate) fn session_cache_put(cache: &SessionCache, key: DigestKey, programs: 
 
 /// Returns the current number of entries held in [`SessionCache`].
 #[cfg(test)]
-pub(crate) fn session_cache_len(cache: &SessionCache) -> usize {
-    cache
-        .state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entries
-        .len()
+pub(crate) fn session_cache_len(cache: &SessionCache) -> Count {
+    Count::from(
+        cache
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .len(),
+    )
 }
 
 /// Computes a deterministic digest over a [`QueryModuleCatalog`]'s ordered source contents.
@@ -465,7 +621,7 @@ fn catalog_digest(catalog: &QueryModuleCatalog) -> ContentDigest {
         buf.extend_from_slice(&text_len.to_le_bytes());
         buf.extend_from_slice(text_str.as_bytes());
     }
-    digest_bytes(&buf)
+    digest_bytes(EncodedSlice(&buf))
 }
 
 /// Computes a deterministic digest for a rule's parameter bindings and applicability.
@@ -487,13 +643,13 @@ fn rule_params_digest(spec: &AdmittedRuleSpec) -> ContentDigest {
     }
     for pat in &spec.include_patterns {
         buf.push(1_u8);
-        buf.extend_from_slice(pat.as_bytes());
+        buf.extend_from_slice(pat.as_ref().as_bytes());
     }
     for pat in &spec.exclude_patterns {
         buf.push(2_u8);
-        buf.extend_from_slice(pat.as_bytes());
+        buf.extend_from_slice(pat.as_ref().as_bytes());
     }
-    digest_bytes(&buf)
+    digest_bytes(EncodedSlice(&buf))
 }
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
@@ -569,9 +725,9 @@ fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLanguage
             .collect();
         let config_str: &str = walk.configuration_identity().into();
         prepared.push(PreparedLanguage {
-            name: connection.name().as_ref().to_owned(),
-            build: connection.build().as_ref().to_owned(),
-            config: config_str.to_owned(),
+            name: SeedText::from(connection.name().as_ref()),
+            build: SeedText::from(connection.build().as_ref()),
+            config: SeedText::from(config_str),
             linked: LinkedLanguage {
                 vocabulary: kinds_vocab,
                 supplies,
@@ -593,22 +749,25 @@ fn group_admission_key(
 ) -> DigestKey {
     let mut seed = ScopeKeySeed::default();
     for lang in languages {
-        seed.languages
-            .push((lang.name.clone(), lang.build.clone(), lang.config.clone()));
+        seed.languages.push(ScopeLanguageSeed {
+            name: lang.name.clone(),
+            build: lang.build.clone(),
+            configuration: lang.config.clone(),
+        });
     }
     for rel in hosted {
-        seed.globs.push(format!("{rel:?}"));
+        seed.globs.push(SeedText::from(format!("{rel:?}")));
     }
     for spec in specs {
         let root_id: &str = query_source_id_text(query_root_id(&spec.query)).into();
         let root_text: &str = query_root(&spec.query).into();
-        seed.rules.push((
-            spec.id.to_string(),
-            root_id.to_owned(),
-            root_text.to_owned(),
-            catalog_digest(query_modules(&spec.query)),
-            rule_params_digest(spec),
-        ));
+        seed.rules.push(ScopeRuleSeed {
+            id: SeedText::from(spec.id.to_string()),
+            root_id: SeedText::from(root_id),
+            root_text: SeedText::from(root_text),
+            module_digest: catalog_digest(query_modules(&spec.query)),
+            params_digest: rule_params_digest(spec),
+        });
     }
     derive_scope_key(&seed)
 }
@@ -638,32 +797,32 @@ fn file_language_for(
 /// Converts a decoded [`ScopePayload`] back into a [`QueryReport`].
 fn payload_to_report(payload: ScopePayload) -> QueryReport {
     QueryReport {
-        rows: payload.rows,
+        rows: payload.emitted_rows,
         unread: payload
-            .unread
+            .unread_files
             .into_iter()
             .map(|entry| Unread {
                 path: entry.path,
-                reason: ReadFailure::from(entry.reason),
+                reason: ReadFailure::from(String::from(entry.failure)),
             })
             .collect(),
-        unknowns: payload.unknowns,
-        skipped: payload.skipped,
+        unknowns: payload.partial_unknowns,
+        skipped: payload.skipped_rules,
     }
 }
 
 /// Converts a completed [`QueryReport`] into a [`ScopePayload`] for cache publication.
 fn report_to_payload(report: &QueryReport) -> ScopePayload {
     ScopePayload {
-        rows: report.rows.clone(),
-        skipped: report.skipped.clone(),
-        unknowns: report.unknowns.clone(),
-        unread: report
+        emitted_rows: report.rows.clone(),
+        skipped_rules: report.skipped.clone(),
+        partial_unknowns: report.unknowns.clone(),
+        unread_files: report
             .unread
             .iter()
             .map(|entry| UnreadRecord {
                 path: entry.path.clone(),
-                reason: entry.reason.as_ref().to_owned(),
+                failure: SeedText::from(entry.reason.as_ref()),
             })
             .collect(),
     }
@@ -680,9 +839,12 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Executes one batch of [`QueryRequest`]s through the nine-step pipeline, returning one
+    /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline, returning one
     /// `Result<QueryReport, PipelineError>` per request in original request order.
-    pub fn execute(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, PipelineError>> {
+    pub fn execute(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+    ) -> Vec<Result<QueryReport, PipelineError>> {
         if requests.is_empty() {
             return Vec::new();
         }
@@ -711,11 +873,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                 .scheduler
                 .on_owner(|| self.run_runnable_batch(listed_slots))
             {
-                Ok((slot_answers, round_counters)) => {
-                    apply_round_counters(&mut tally, &round_counters);
-                    for (slot, answer) in slot_answers {
-                        if let Some(cell) = results.get_mut(slot) {
-                            *cell = Some(answer);
+                Ok(batch_output) => {
+                    apply_round_counters(&mut tally, &batch_output.counters);
+                    for item in batch_output.answers {
+                        if let Some(cell) = results.get_mut(usize::from(item.slot)) {
+                            *cell = Some(item.answer);
                         }
                     }
                 }
@@ -733,7 +895,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
 
         // Step 9: Finalize ordered outputs, emit RoundTally and EPOCH_COMPLETE.
-        let (final_results, ok_reports) = finalize_batch_results(results, &mut tally);
+        let finalized = finalize_batch_results(results, &mut tally);
         self.parts.session_report.round(&tally);
         self.parts
             .instruments
@@ -745,19 +907,21 @@ impl<E: PipelineEnv> PipelineService<E> {
             },
             MeasurementCount {
                 name: CountName::from(QueryCount::RowsOut),
-                value: CountAmount::from(u64::try_from(ok_reports).unwrap_or(u64::MAX)),
+                value: CountAmount::from(
+                    u64::try_from(usize::from(finalized.ok_reports)).unwrap_or(u64::MAX),
+                ),
             },
         ];
         self.parts.instruments.leave(batch_start, &counts);
 
-        final_results
+        finalized.results
     }
 
     /// Walks or merges each request's inventory on the calling thread, recording immediate
     /// per-slot errors into `results`.
     fn collect_listed_slots(
         &self,
-        requests: Vec<QueryRequest>,
+        requests: Vec<CorpusQueryRequest>,
         results: &mut [Option<Result<QueryReport, PipelineError>>],
     ) -> Vec<ListedSlot> {
         let mut listed_slots = Vec::with_capacity(requests.len());
@@ -778,29 +942,29 @@ impl<E: PipelineEnv> PipelineService<E> {
                         sources.iter().map(case_to_overlay).collect();
                     let merged = merge_overlays(&[], &given_entries, &beside_entries);
                     listed_slots.push(ListedSlot {
-                        slot,
+                        slot: ScopeIndex::from(slot),
                         request,
                         root,
                         paths: merged.paths,
                         overlays: merged.effective,
-                        is_disk: false,
+                        disk_access: DiskAccess::GivenOnly,
                         walk_unread: Vec::new(),
                         walk_entries: BTreeMap::new(),
                     });
                 }
                 Corpus::Disk(listing) => match self.parts.corpus.inventory(listing.clone()) {
                     Ok(inventory) => {
-                        let (base_paths, walk_unread, walk_entries) = extract_inventory(inventory);
-                        let merged = merge_overlays(&base_paths, &[], &beside_entries);
+                        let extracted = extract_inventory(inventory);
+                        let merged = merge_overlays(&extracted.paths, &[], &beside_entries);
                         listed_slots.push(ListedSlot {
-                            slot,
+                            slot: ScopeIndex::from(slot),
                             request,
                             root,
                             paths: merged.paths,
                             overlays: merged.effective,
-                            is_disk: true,
-                            walk_unread,
-                            walk_entries,
+                            disk_access: DiskAccess::Permitted,
+                            walk_unread: extracted.unread,
+                            walk_entries: extracted.entries,
                         });
                     }
                     Err(err) => {
@@ -818,10 +982,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     }
 
     /// Runs steps 2 through 8 on the scheduler's owner thread for the runnable subset.
-    fn run_runnable_batch(
-        &self,
-        listed_slots: Vec<ListedSlot>,
-    ) -> (Vec<SlotAnswer>, BatchCounters) {
+    fn run_runnable_batch(&self, listed_slots: Vec<ListedSlot>) -> RunnableBatchOutput {
         let connections = self.parts.language.connections();
         let prepared_languages = prepare_languages(connections);
         let mut counters = BatchCounters::default();
@@ -834,42 +995,47 @@ impl<E: PipelineEnv> PipelineService<E> {
             let slot_idx = slot_data.slot;
             match self.admit_slot(slot_data, connections, &prepared_languages, &mut counters) {
                 Ok(ready) => admitted.push(ready),
-                Err(err) => answers.push((slot_idx, Err(err))),
+                Err(err) => answers.push(SlotAnswer {
+                    slot: slot_idx,
+                    answer: Err(err),
+                }),
             }
         }
 
         if admitted.is_empty() {
-            return (answers, counters);
+            return RunnableBatchOutput { answers, counters };
         }
 
-        // Step 2b: Open kept-run snapshot once for all admitted runnable slots.
-        let Some((kept_call, pending)) = self.lookup_kept_slots(admitted, &mut answers) else {
-            return (answers, counters);
+        // Step 2b: Open cross-run cache snapshot once for all admitted runnable slots.
+        let Some(pending) = self.lookup_kept_slots(admitted, &mut answers) else {
+            return RunnableBatchOutput { answers, counters };
         };
 
         if pending.is_empty() {
-            let _keep_ignored = self.parts.kept_run.keep(kept_call, |_changes| {});
-            return (answers, counters);
+            return RunnableBatchOutput { answers, counters };
         }
 
         // Steps 3..7: Load missing compatible groups, route shards, scan, cross-file, decode.
-        let mut pending_changes: Vec<ScopeChange> = Vec::new();
+        let mut pending_entries: Vec<KeptEntry> = Vec::new();
         let computed = self.execute_pending_slots(
             &pending,
             connections,
             &prepared_languages,
             &mut counters,
-            &mut pending_changes,
+            &mut pending_entries,
         );
         answers.extend(computed);
 
         // Step 8: Publish changed scopes once; publication failures never discard computed answers.
         let keep_point = PointName::from(QueryPoint::Keep);
         let keep_start = self.parts.instruments.enter(keep_point);
-        let change_count = pending_changes.len();
-        let _publish_result = self.parts.kept_run.keep(kept_call, |out| {
-            out.append(&mut pending_changes);
-        });
+        let change_count = pending_entries.len();
+        if !pending_entries.is_empty() {
+            let updates = Kept {
+                scopes: pending_entries,
+            };
+            let _publish_result = self.parts.cache.keep(&updates);
+        }
         self.parts.instruments.leave(
             keep_start,
             &[MeasurementCount {
@@ -878,20 +1044,20 @@ impl<E: PipelineEnv> PipelineService<E> {
             }],
         );
 
-        (answers, counters)
+        RunnableBatchOutput { answers, counters }
     }
 
-    /// Opens the kept-run snapshot once, serves any cached hits into `answers`, and returns the
-    /// live call handle together with remaining cache-miss slots.
+    /// Reads the findings cache once, serves any cached hits into `answers`, and returns the
+    /// remaining cache-miss slots.
     fn lookup_kept_slots(
         &self,
         admitted: Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>>,
         answers: &mut Vec<SlotAnswer>,
-    ) -> Option<KeptLookupPending<'_, E>> {
+    ) -> Option<Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>>> {
         let kept_point = PointName::from(QueryPoint::Kept);
         let kept_start = self.parts.instruments.enter(kept_point);
-        let kept_call = match self.parts.kept_run.lookup() {
-            Ok(call) => call,
+        let snapshot = match self.parts.cache.read() {
+            Ok(kept) => kept,
             Err(cache_err) => {
                 self.parts
                     .instruments
@@ -899,12 +1065,12 @@ impl<E: PipelineEnv> PipelineService<E> {
                 self.parts.instruments.leave(kept_start, &[]);
                 let msg = Message::from(cache_err.to_string());
                 for item in admitted {
-                    answers.push((
-                        item.listed.slot,
-                        Err(PipelineError::Execution {
+                    answers.push(SlotAnswer {
+                        slot: item.listed.slot,
+                        answer: Err(PipelineError::Execution {
                             reason: msg.clone(),
                         }),
-                    ));
+                    });
                 }
                 return None;
             }
@@ -913,18 +1079,24 @@ impl<E: PipelineEnv> PipelineService<E> {
         let mut pending = Vec::new();
         let mut cache_hits = 0_usize;
         for item in admitted {
-            let hit = match kept_call.find(&item.scope_key) {
-                KeptLookup::Hit(record) => decode_payload(record.as_ref()).ok(),
-                KeptLookup::Miss => None,
-            };
-            if let Some(payload) = hit {
+            let cached_entry = snapshot
+                .scopes
+                .iter()
+                .rev()
+                .find(|entry| entry.key == item.scope_key);
+            if let Some(entry) = cached_entry
+                && let Ok(payload) = decode_payload(EncodedSlice(entry.scope.whole.as_ref()))
+            {
                 cache_hits = cache_hits.saturating_add(1_usize);
                 self.parts
                     .instruments
                     .outcome(kept_point, OutcomeName::from(QueryOutcome::Found));
                 let mut report = payload_to_report(payload);
                 merge_walk_unread(&mut report, &item.listed.walk_unread);
-                answers.push((item.listed.slot, Ok(report)));
+                answers.push(SlotAnswer {
+                    slot: item.listed.slot,
+                    answer: Ok(report),
+                });
             } else {
                 self.parts
                     .instruments
@@ -939,11 +1111,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                 value: CountAmount::from(u64::try_from(cache_hits).unwrap_or(u64::MAX)),
             }],
         );
-        Some((kept_call, pending))
+        Some(pending)
     }
 
     /// Admits one listed slot: validates language, host relations, observations, globs, and reads
-    /// its effective file versions once to compute its BLAKE3 scope key.
+    /// its effective file versions once to compute its deterministic scope key.
     fn admit_slot(
         &self,
         listed: ListedSlot,
@@ -954,31 +1126,52 @@ impl<E: PipelineEnv> PipelineService<E> {
         let admit_point = PointName::from(QueryPoint::Admit);
         let admit_start = self.parts.instruments.enter(admit_point);
 
-        let source_language = resolve_source_language(&listed.request.source_language, connections)
-            .map_err(|err| {
+        let source_language =
+            match resolve_source_language(&listed.request.source_language, connections) {
+                Ok(lang) => lang,
+                Err(err) => {
+                    self.parts
+                        .instruments
+                        .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                    self.parts.instruments.leave(admit_start, &[]);
+                    return Err(admit_to_pipeline_error(err));
+                }
+            };
+
+        let hosted = match validate_host_relations(&listed.request.hosted) {
+            Ok(rels) => rels,
+            Err(err) => {
                 self.parts
                     .instruments
                     .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
-                admit_to_pipeline_error(err)
-            })?;
-
-        let hosted = validate_host_relations(&listed.request.hosted).map_err(|err| {
-            self.parts
-                .instruments
-                .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
-            admit_to_pipeline_error(err)
-        })?;
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(admit_to_pipeline_error(err));
+            }
+        };
 
         let specs = build_admitted_specs(&listed.request);
         let ordinals = assign_rule_ordinals(&specs);
-        let observations = resolve_observations(&specs, &ordinals).map_err(|err| {
-            self.parts
-                .instruments
-                .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
-            admit_to_pipeline_error(err)
-        })?;
+        let observations = match resolve_observations(&specs, &ordinals) {
+            Ok(obs) => obs,
+            Err(err) => {
+                self.parts
+                    .instruments
+                    .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(admit_to_pipeline_error(err));
+            }
+        };
 
-        let (request_globs, rule_globs) = self.compile_slot_globs(&listed.request)?;
+        let compiled_globs = match self.compile_slot_globs(&listed.request) {
+            Ok(globs) => globs,
+            Err(err) => {
+                self.parts
+                    .instruments
+                    .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(err);
+            }
+        };
 
         let mut files = Vec::with_capacity(listed.paths.len());
         let mut file_seeds = Vec::with_capacity(listed.paths.len());
@@ -986,8 +1179,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             let held = self.read_effective_file(path, &listed, counters);
             file_seeds.push(FileKeySeed {
                 path: held.path.clone(),
-                mode_bits: held.mode_bits,
-                executable_tag: held.executable_tag,
+                mode: held.mode_bits,
+                executable: held.executable_tag,
                 content: held.content,
             });
             files.push(held);
@@ -1008,8 +1201,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             hosted,
             specs,
             observations,
-            request_globs,
-            rule_globs,
+            request_globs: compiled_globs.request,
+            rule_globs: compiled_globs.rules,
             files,
             scope_key,
         })
@@ -1018,37 +1211,46 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Compiles request-level and per-rule include/exclude globs via `PathGlobsPort`.
     fn compile_slot_globs(
         &self,
-        request: &QueryRequest,
+        request: &CorpusQueryRequest,
     ) -> Result<CompiledSlotGlobs<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
         let globs_point = PointName::from(QueryPoint::Globs);
         let globs_start = self.parts.instruments.enter(globs_point);
-        let request_globs = self
-            .parts
-            .path_globs
-            .compile(&request.files)
-            .map_err(|err| PipelineError::Execution {
-                reason: Message::from(err.to_string()),
-            })?;
-        let mut rule_globs = Vec::with_capacity(request.rules.len());
+        let request_globs = match self.parts.path_globs.compile(&request.files) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                self.parts.instruments.leave(globs_start, &[]);
+                return Err(PipelineError::Execution {
+                    reason: Message::from(err.to_string()),
+                });
+            }
+        };
+        let mut rules = Vec::with_capacity(request.rules.len());
         for named in request.rules.values() {
-            let inc = self
-                .parts
-                .path_globs
-                .compile(&named.include)
-                .map_err(|err| PipelineError::Execution {
-                    reason: Message::from(err.to_string()),
-                })?;
-            let exc = self
-                .parts
-                .path_globs
-                .compile(&named.exclude)
-                .map_err(|err| PipelineError::Execution {
-                    reason: Message::from(err.to_string()),
-                })?;
-            rule_globs.push((inc, exc));
+            let include = match self.parts.path_globs.compile(&named.include) {
+                Ok(compiled) => compiled,
+                Err(err) => {
+                    self.parts.instruments.leave(globs_start, &[]);
+                    return Err(PipelineError::Execution {
+                        reason: Message::from(err.to_string()),
+                    });
+                }
+            };
+            let exclude = match self.parts.path_globs.compile(&named.exclude) {
+                Ok(compiled) => compiled,
+                Err(err) => {
+                    self.parts.instruments.leave(globs_start, &[]);
+                    return Err(PipelineError::Execution {
+                        reason: Message::from(err.to_string()),
+                    });
+                }
+            };
+            rules.push(RuleGlobs { include, exclude });
         }
         self.parts.instruments.leave(globs_start, &[]);
-        Ok((request_globs, rule_globs))
+        Ok(CompiledSlotGlobs {
+            request: request_globs,
+            rules,
+        })
     }
 
     /// Reads one effective file version from overlay or `CorpusPort` once and digests its bytes.
@@ -1059,32 +1261,35 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters: &mut BatchCounters,
     ) -> HeldFile {
         if let Some(overlay) = listed.overlays.get(path) {
-            let bytes = overlay.text.as_ref().as_bytes().to_vec();
-            let content = digest_bytes(&bytes);
-            let exec_tag = match overlay.executable {
-                EngineExecutable::Executable => 1_u8,
-                EngineExecutable::NotExecutable => 0_u8,
+            let bytes = overlay.source.as_ref().as_bytes().to_vec();
+            let content = digest_bytes(EncodedSlice(&bytes));
+            let exec_tag = match overlay.permission {
+                EngineExecutable::Executable => ExecutableFlagTag(1_u8),
+                EngineExecutable::NotExecutable => ExecutableFlagTag(0_u8),
             };
             return HeldFile {
                 path: path.clone(),
-                bytes: Some(bytes),
+                bytes: Some(HeldBytes(bytes)),
                 failure: None,
-                executable: overlay.executable,
-                mode_bits: 0_u32,
+                executable: overlay.permission,
+                mode_bits: FileModeBits(0_u32),
                 executable_tag: exec_tag,
                 content,
             };
         }
 
-        if !listed.is_disk {
+        if listed.disk_access == DiskAccess::GivenOnly {
             return HeldFile {
                 path: path.clone(),
                 bytes: None,
-                failure: Some((true, InputReadFailure::from("missing source".to_owned()))),
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Missing,
+                    reason: InputReadFailure::from(MISSING_SOURCE_MESSAGE.to_owned()),
+                }),
                 executable: EngineExecutable::NotExecutable,
-                mode_bits: 0_u32,
-                executable_tag: 2_u8,
-                content: digest_bytes(&[]),
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: digest_bytes(EncodedSlice(&[])),
             };
         }
 
@@ -1096,26 +1301,26 @@ impl<E: PipelineEnv> PipelineService<E> {
             .map_or(CorpusEntry::Listed(path), CorpusEntry::from);
         let read_res = self.parts.corpus.read(entry_ref);
         self.parts.instruments.leave(read_start, &[]);
-        counters.reads = counters.reads.saturating_add(1_usize);
+        counters.reads = Count::from(usize::from(counters.reads).saturating_add(1_usize));
 
         match read_res {
             Ok(version) => {
                 let bytes = version.bytes.as_ref().to_vec();
-                let content = digest_bytes(&bytes);
+                let content = digest_bytes(EncodedSlice(&bytes));
                 let mode_bits = match version.stamp.origin {
                     FileOrigin::Disk {
                         mode: DiskMode::Posix(bits),
                         ..
-                    } => u32::from(bits),
+                    } => FileModeBits(u32::from(bits)),
                     FileOrigin::Disk {
                         mode: DiskMode::Unsupported,
                         ..
                     }
-                    | FileOrigin::Given => 0_u32,
+                    | FileOrigin::Given => FileModeBits(0_u32),
                 };
                 HeldFile {
                     path: path.clone(),
-                    bytes: Some(bytes),
+                    bytes: Some(HeldBytes(bytes)),
                     failure: None,
                     executable: to_engine_executable(version.stamp.executable),
                     mode_bits,
@@ -1126,11 +1331,14 @@ impl<E: PipelineEnv> PipelineService<E> {
             Err(CorpusError::Missing { reason, .. }) => HeldFile {
                 path: path.clone(),
                 bytes: None,
-                failure: Some((true, InputReadFailure::from(reason))),
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Missing,
+                    reason: InputReadFailure::from(reason),
+                }),
                 executable: EngineExecutable::NotExecutable,
-                mode_bits: 0_u32,
-                executable_tag: 2_u8,
-                content: digest_bytes(&[]),
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: digest_bytes(EncodedSlice(&[])),
             },
             Err(
                 err @ (CorpusError::Unreadable { .. }
@@ -1139,50 +1347,62 @@ impl<E: PipelineEnv> PipelineService<E> {
             ) => HeldFile {
                 path: path.clone(),
                 bytes: None,
-                failure: Some((false, InputReadFailure::from(err.to_string()))),
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Unreadable,
+                    reason: InputReadFailure::from(err.to_string()),
+                }),
                 executable: EngineExecutable::NotExecutable,
-                mode_bits: 0_u32,
-                executable_tag: 2_u8,
-                content: digest_bytes(&[]),
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: digest_bytes(EncodedSlice(&[])),
             },
         }
     }
 
     /// Loads missing compatible rule groups once, executes scan and cross-file phases, decodes
-    /// reports, and emits [`ScopeChange`] updates for publication.
+    /// reports, and emits [`KeptEntry`] updates for cache publication.
     fn execute_pending_slots(
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
         connections: &[LanguageConnection],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
-        changes: &mut Vec<ScopeChange>,
+        entries: &mut Vec<KeptEntry>,
     ) -> Vec<SlotAnswer> {
-        let (loaded_per_pending, mut load_refusals) =
-            self.load_pending_groups(pending, prepared_languages);
+        let mut loaded_groups = self.load_pending_groups(pending, prepared_languages);
         let mut results: Vec<SlotAnswer> = Vec::with_capacity(pending.len());
 
         // Steps 4..7: Run each surviving pending slot through routing, scanning, cross-file, decode.
         for (pending_idx, slot) in pending.iter().enumerate() {
-            if let Some(refusal) = load_refusals.remove(&pending_idx) {
-                results.push((slot.listed.slot, Err(refusal)));
+            let pending_key = SlotIndex::from(pending_idx);
+            if let Some(refusal) = loaded_groups.refusals.remove(&pending_key) {
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(refusal),
+                });
                 continue;
             }
             if slot.specs.is_empty() {
                 let mut report = QueryReport::default();
                 merge_walk_unread(&mut report, &slot.listed.walk_unread);
-                push_scope_change(slot, &report, changes);
-                results.push((slot.listed.slot, Ok(report)));
+                push_kept_entry(slot, &report, entries);
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Ok(report),
+                });
                 continue;
             }
-            let Some(loaded_state) = loaded_per_pending.get(pending_idx).and_then(Option::as_ref)
+            let Some(loaded_state) = loaded_groups
+                .loaded
+                .get(pending_idx)
+                .and_then(Option::as_ref)
             else {
-                results.push((
-                    slot.listed.slot,
-                    Err(PipelineError::Execution {
-                        reason: Message::from("missing loaded programs for runnable slot"),
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(PipelineError::Execution {
+                        reason: Message::from(MISSING_PROGRAMS_MESSAGE),
                     }),
-                ));
+                });
                 continue;
             };
 
@@ -1195,10 +1415,16 @@ impl<E: PipelineEnv> PipelineService<E> {
             ) {
                 Ok(mut report) => {
                     merge_walk_unread(&mut report, &slot.listed.walk_unread);
-                    push_scope_change(slot, &report, changes);
-                    results.push((slot.listed.slot, Ok(report)));
+                    push_kept_entry(slot, &report, entries);
+                    results.push(SlotAnswer {
+                        slot: slot.listed.slot,
+                        answer: Ok(report),
+                    });
                 }
-                Err(err) => results.push((slot.listed.slot, Err(err))),
+                Err(err) => results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(err),
+                }),
             }
         }
 
@@ -1210,14 +1436,14 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
         prepared_languages: &[PreparedLanguage],
-    ) -> (
-        Vec<Option<LoadedGroupState>>,
-        BTreeMap<usize, PipelineError>,
-    ) {
-        let slot_hosted: Vec<(usize, Vec<HostedRelation>)> = pending
+    ) -> LoadedPendingGroups {
+        let slot_hosted: Vec<SlotHosted> = pending
             .iter()
             .enumerate()
-            .map(|(idx, slot)| (idx, slot.hosted.clone()))
+            .map(|(idx, slot)| SlotHosted {
+                slot: SlotIndex::from(idx),
+                hosted: slot.hosted.clone(),
+            })
             .collect();
         let groups = partition_compatible_groups(&slot_hosted);
         let linked_languages: Vec<LinkedLanguage> = prepared_languages
@@ -1229,7 +1455,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             core::iter::repeat_with(|| None)
                 .take(pending.len())
                 .collect();
-        let mut missing_indices: Vec<(usize, DigestKey)> = Vec::new();
+        let mut missing_indices: Vec<PendingAdmission> = Vec::new();
 
         for (pending_idx, slot) in pending.iter().enumerate() {
             if slot.specs.is_empty() {
@@ -1244,29 +1470,37 @@ impl<E: PipelineEnv> PipelineService<E> {
                     });
                 }
             } else {
-                missing_indices.push((pending_idx, key));
+                missing_indices.push(PendingAdmission {
+                    pending_index: SlotIndex::from(pending_idx),
+                    cache_key: key,
+                });
             }
         }
 
         let ordered_missing = order_missing_by_groups(&groups, &missing_indices);
-        let mut load_refusals: BTreeMap<usize, PipelineError> = BTreeMap::new();
+        let mut load_refusals: BTreeMap<SlotIndex, PipelineError> = BTreeMap::new();
         if !ordered_missing.is_empty() {
             let load_point = PointName::from(QueryPoint::Load);
             let load_start = self.parts.instruments.enter(load_point);
             let loaded_batch =
                 self.load_missing_slots(pending, &ordered_missing, &linked_languages);
             let loaded_count = loaded_batch.len();
-            for ((pending_idx, cache_key), loaded) in ordered_missing.iter().zip(loaded_batch) {
-                if let Some(slot) = pending.get(*pending_idx) {
+            for (admission, loaded) in ordered_missing.iter().zip(loaded_batch) {
+                let pending_idx = usize::from(admission.pending_index);
+                if let Some(slot) = pending.get(pending_idx) {
                     if let Some(first_refusal) = loaded.refused.first() {
                         self.parts
                             .instruments
                             .outcome(load_point, OutcomeName::from(QueryOutcome::Refused));
                         let err = self.map_rule_refusal(slot, first_refusal);
-                        let _prev = load_refusals.insert(*pending_idx, err);
+                        let _prev = load_refusals.insert(admission.pending_index, err);
                     } else {
-                        session_cache_put(&self.session, *cache_key, loaded.programs.clone());
-                        if let Some(cell) = loaded_per_pending.get_mut(*pending_idx) {
+                        session_cache_put(
+                            &self.session,
+                            admission.cache_key,
+                            loaded.programs.clone(),
+                        );
+                        if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
                             *cell = Some(LoadedGroupState {
                                 programs: loaded.programs,
                                 requirements: ScreenRequirements::default(),
@@ -1284,22 +1518,26 @@ impl<E: PipelineEnv> PipelineService<E> {
             );
         }
 
-        (loaded_per_pending, load_refusals)
+        LoadedPendingGroups {
+            loaded: loaded_per_pending,
+            refusals: load_refusals,
+        }
     }
 
     /// Invokes `LoadPort::load` once with all missing slots in first-occurrence order.
     fn load_missing_slots(
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
-        ordered_missing: &[(usize, DigestKey)],
+        ordered_missing: &[PendingAdmission],
         linked_languages: &[LinkedLanguage],
     ) -> Vec<ryo_programs::LoadedRules> {
         let owned_groups = build_owned_rule_groups(pending, ordered_missing);
 
         let per_group_pack_rules: Vec<Vec<Vec<LoadRule<'_>>>> = owned_groups
             .iter()
-            .map(|(packs, _)| {
-                packs
+            .map(|group| {
+                group
+                    .packs
                     .iter()
                     .map(|pack| {
                         (0_usize..pack.ids.len())
@@ -1323,8 +1561,9 @@ impl<E: PipelineEnv> PipelineService<E> {
         let per_group_packs: Vec<Vec<LoadPack<'_>>> = owned_groups
             .iter()
             .zip(per_group_pack_rules.iter())
-            .map(|((packs, _), rules_by_pack)| {
-                packs
+            .map(|(group, rules_by_pack)| {
+                group
+                    .packs
                     .iter()
                     .zip(rules_by_pack.iter())
                     .map(|(pack, rules)| LoadPack {
@@ -1338,9 +1577,9 @@ impl<E: PipelineEnv> PipelineService<E> {
         let groups: Vec<LoadGroup<'_>> = owned_groups
             .iter()
             .zip(per_group_packs.iter())
-            .map(|((_, hosted), packs)| LoadGroup {
+            .map(|(group, packs)| LoadGroup {
                 packs: packs.as_slice(),
-                hosted,
+                hosted: group.hosted,
                 languages: linked_languages,
             })
             .collect();
@@ -1369,7 +1608,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             },
             RefusalDisposition::UnknownKind { reason } => PipelineError::Unrunnable {
                 id: spec.id.clone(),
-                reason: Message::from(reason),
+                reason: Message::from(String::from(reason)),
             },
             RefusalDisposition::ConsultRefusalPort { fallback } => {
                 match self.parts.refusal.refusal(&spec.query, &slot.hosted) {
@@ -1379,7 +1618,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                     },
                     Refusal::Unspanned => PipelineError::Unrunnable {
                         id: spec.id.clone(),
-                        reason: Message::from(fallback),
+                        reason: Message::from(String::from(fallback)),
                     },
                 }
             }
@@ -1397,14 +1636,14 @@ impl<E: PipelineEnv> PipelineService<E> {
     ) -> Result<QueryReport, PipelineError> {
         let rule_count = slot.specs.len();
         let file_count = slot.files.len();
-        counters.programs = counters.programs.saturating_add(1_usize);
-        counters.bindings = counters.bindings.saturating_add(rule_count);
-        counters.sources = counters.sources.saturating_add(file_count);
+        counters.programs = Count::from(usize::from(counters.programs).saturating_add(1_usize));
+        counters.bindings = Count::from(usize::from(counters.bindings).saturating_add(rule_count));
+        counters.sources = Count::from(usize::from(counters.sources).saturating_add(file_count));
 
         let sorted_paths: Vec<FilePath> = slot.files.iter().map(|file| file.path.clone()).collect();
         let selected_per_rule = self.select_rule_files(slot, &sorted_paths);
         let plan = build_slot_plan(slot, &loaded.programs);
-        let (enabled_per_file, shards) = self.route_slot_shards(slot, &selected_per_rule);
+        let routed = self.route_slot_shards(slot, &selected_per_rule);
 
         let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
         let overlay_project = OverlayProject {
@@ -1412,7 +1651,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             given_inventory: &slot.listed.request.given_project_inventory,
             corpus: &self.parts.corpus,
             search_scope: &slot.listed.request.project_search_scope,
-            consult_corpus: slot.listed.is_disk,
+            disk_access: slot.listed.disk_access,
         };
         let physical_project = PhysicalProject {
             corpus: &self.parts.corpus,
@@ -1442,11 +1681,11 @@ impl<E: PipelineEnv> PipelineService<E> {
             plan: &plan,
             connections,
             prepared_languages,
-            enabled_per_file: &enabled_per_file,
+            enabled_per_file: &routed.enabled_per_file,
             overlay_project: &overlay_project,
             project_tables: &project_tables,
         };
-        let (all_file_outcomes, handovers) = self.run_scan_shards(&scan_ctx, shards, counters)?;
+        let shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
 
         let closed_answers_list = if plan.closed_rules.is_empty() {
             Vec::new()
@@ -1460,13 +1699,13 @@ impl<E: PipelineEnv> PipelineService<E> {
                 project_authority,
                 root_check,
             };
-            self.run_cross_file_phase(cf_ctx, handovers)?
+            self.run_cross_file_phase(cf_ctx, shard_outputs.handovers)?
         };
 
         self.decode_slot_report(
             slot,
             &loaded.programs,
-            &all_file_outcomes,
+            &shard_outputs.file_outcomes,
             &closed_answers_list,
         )
     }
@@ -1476,19 +1715,24 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         sorted_paths: &[FilePath],
-    ) -> Vec<BTreeSet<usize>> {
+    ) -> Vec<SelectedRuleFiles> {
         let mut selected_per_rule = Vec::with_capacity(slot.specs.len());
-        let mut tmp_selected: Vec<ListedNumber> = Vec::new();
-        for (rule_inc, rule_exc) in &slot.rule_globs {
-            let includes = [&slot.request_globs, rule_inc];
-            self.parts
-                .path_globs
-                .select(sorted_paths, &includes, rule_exc, &mut tmp_selected);
-            let set: BTreeSet<usize> = tmp_selected
-                .iter()
-                .filter_map(|num| usize::try_from(u32::from(*num)).ok())
-                .collect();
-            selected_per_rule.push(set);
+        let mut tmp_selected: Vec<GlobPathOrdinal> = Vec::new();
+        for rule_glob in &slot.rule_globs {
+            let includes = [&slot.request_globs, &rule_glob.include];
+            self.parts.path_globs.select(
+                sorted_paths,
+                &includes,
+                &rule_glob.exclude,
+                &mut tmp_selected,
+            );
+            let mut files: BTreeSet<FileIndex> = BTreeSet::new();
+            for num in &tmp_selected {
+                if let Ok(idx) = usize::try_from(u32::from(*num)) {
+                    let _inserted = files.insert(FileIndex::from(idx));
+                }
+            }
+            selected_per_rule.push(SelectedRuleFiles { files });
         }
         selected_per_rule
     }
@@ -1497,11 +1741,8 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn route_slot_shards(
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
-        selected_per_rule: &[BTreeSet<usize>],
-    ) -> (
-        Vec<Vec<EnabledRule>>,
-        Vec<crate::domain::route::types::Shard>,
-    ) {
+        selected_per_rule: &[SelectedRuleFiles],
+    ) -> RoutedShards {
         let route_point = PointName::from(QueryPoint::Route);
         let route_start = self.parts.instruments.enter(route_point);
         let file_count = slot.files.len();
@@ -1509,9 +1750,10 @@ impl<E: PipelineEnv> PipelineService<E> {
         let mut enabled_per_file: Vec<Vec<EnabledRule>> = Vec::with_capacity(file_count);
 
         for (file_idx, file) in slot.files.iter().enumerate() {
+            let file_key = FileIndex::from(file_idx);
             let mut enabled = Vec::new();
             for (rule_idx, selected) in selected_per_rule.iter().enumerate() {
-                if selected.contains(&file_idx) {
+                if selected.files.contains(&file_key) {
                     let gate = match slot.specs.get(rule_idx).map(|spec| spec.applicability) {
                         Some(QueryApplicability::AcceptedSyntax) => SyntaxGate::AcceptedOnly,
                         Some(QueryApplicability::Always) | None => SyntaxGate::AnySyntax,
@@ -1527,19 +1769,16 @@ impl<E: PipelineEnv> PipelineService<E> {
             let length = file
                 .bytes
                 .as_ref()
-                .map_or(0_u64, |buf| u64::try_from(buf.len()).unwrap_or(u64::MAX));
+                .map_or(0_u64, |buf| u64::try_from(buf.0.len()).unwrap_or(u64::MAX));
             route_files.push(RouteFile {
-                index: file_idx,
-                length,
-                distinct_bindings: enabled.len(),
+                index: file_key,
+                length: ByteLength::from(length),
+                distinct_bindings: BindingCount::from(enabled.len()),
             });
             enabled_per_file.push(enabled);
         }
 
-        let workers = usize::try_from(u32::from(self.parts.scheduler.workers()))
-            .unwrap_or(1_usize)
-            .max(1_usize);
-        let shards = pack_shards(&route_files, workers);
+        let shards = pack_shards(&route_files, ShardBudget::from(MAX_SCAN_SHARDS));
         self.parts.instruments.leave(
             route_start,
             &[
@@ -1553,18 +1792,21 @@ impl<E: PipelineEnv> PipelineService<E> {
                 },
             ],
         );
-        (enabled_per_file, shards)
+        RoutedShards {
+            enabled_per_file,
+            shards,
+        }
     }
 
     /// Resolves the [`ProjectRoot`] check state for disk versus in-memory requests.
     fn resolve_root_check(&self, listed: &ListedSlot) -> ProjectRoot {
-        if !listed.is_disk {
+        if listed.disk_access == DiskAccess::GivenOnly {
             return ProjectRoot::Usable;
         }
         match self.parts.corpus.root() {
             RootState::Usable => ProjectRoot::Usable,
             RootState::NotADirectory => {
-                ProjectRoot::Refused(ToolMessage::from("root is not a directory".to_owned()))
+                ProjectRoot::Refused(ToolMessage::from(ROOT_NOT_DIR_MESSAGE.to_owned()))
             }
             RootState::Unavailable(reason) => {
                 ProjectRoot::Refused(ToolMessage::from(String::from(reason)))
@@ -1577,7 +1819,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn run_scan_shards(
         &self,
         ctx: &ScanRunContext<'_, E>,
-        shards: Vec<crate::domain::route::types::Shard>,
+        shards: Vec<Shard>,
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
@@ -1592,7 +1834,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 screen,
             })
             .collect();
-        let targets = build_scan_targets(ctx.connections.len(), &ctx.plan.all_places);
+        let targets = build_scan_targets(Count::from(ctx.connections.len()), &ctx.plan.all_places);
         let source_paths: Vec<SourcePath<'_>> = ctx
             .slot
             .files
@@ -1612,10 +1854,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             hosted: &ctx.plan.hosts,
         });
 
-        let workers = usize::try_from(u32::from(self.parts.scheduler.workers()))
-            .unwrap_or(1_usize)
-            .max(1_usize);
-        let active_workers = workers.min(shards.len().max(1_usize)).max(1_usize);
+        let active_workers = shards.len().max(1_usize);
         let worker_share = WorkerShare(Count::from(active_workers));
         let transfer_vocab: Vec<TransferVocabulary<'_>> = ctx
             .connections
@@ -1639,13 +1878,16 @@ impl<E: PipelineEnv> PipelineService<E> {
 
         let mut all_file_outcomes = Vec::new();
         let mut handovers = Vec::with_capacity(spread_result.values.len());
-        for (outcomes, handover, job_counters) in spread_result.values {
-            counters.merge_scan(job_counters);
-            all_file_outcomes.extend(outcomes);
-            handovers.push(handover);
+        for worker_res in spread_result.values {
+            counters.merge_scan(worker_res.counters);
+            all_file_outcomes.extend(worker_res.file_outcomes);
+            handovers.push(worker_res.handover);
         }
-        all_file_outcomes.sort_by_key(|(file_idx, _)| *file_idx);
-        Ok((all_file_outcomes, handovers))
+        all_file_outcomes.sort_by_key(|entry| entry.file_index);
+        Ok(ScanShardOutputs {
+            file_outcomes: all_file_outcomes,
+            handovers,
+        })
     }
 
     /// Executes one worker shard: opens per-worker scratch, scans assigned files, closes scratch,
@@ -1656,7 +1898,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         shared: &<E::Scan as ScanWorkers>::Shared<'_>,
         worker_share: WorkerShare,
         transfer_vocab: &[TransferVocabulary<'_>],
-        batch_shard: crate::domain::route::types::Shard,
+        batch_shard: Shard,
     ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
         let job_point = PointName::from(QueryPoint::Job);
         let job_start = self.parts.instruments.enter(job_point);
@@ -1671,11 +1913,12 @@ impl<E: PipelineEnv> PipelineService<E> {
             transfer_vocab,
         );
         let mut job_counters = ScanCounters::default();
-        let mut per_file_outcomes: FileOutcomeList<<E::CrossFile as CrossFile>::Store> =
+        let mut per_file_outcomes: Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>> =
             Vec::with_capacity(batch_shard.files.len());
         let mut file_answers = FileAnswers::default();
 
-        for file_idx in batch_shard.files {
+        for file_index in batch_shard.files {
+            let file_idx = usize::from(file_index);
             let Some(held) = ctx.slot.files.get(file_idx) else {
                 continue;
             };
@@ -1726,7 +1969,10 @@ impl<E: PipelineEnv> PipelineService<E> {
             drop(file_handover);
             accumulate_scan_counters(&mut job_counters, scan_res.counters);
             let taken = core::mem::take(&mut file_answers.rules);
-            per_file_outcomes.push((file_idx, taken));
+            per_file_outcomes.push(FileOutcomes {
+                file_index,
+                outcomes: taken,
+            });
         }
 
         scratch.close();
@@ -1740,7 +1986,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                 ),
             }],
         );
-        (per_file_outcomes, handover, job_counters)
+        ShardWorkerResult {
+            file_outcomes: per_file_outcomes,
+            handover,
+            counters: job_counters,
+        }
     }
 
     /// Evaluates cross-file rules across all worker handovers.
@@ -1791,7 +2041,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 reason: ReadFailure::from(String::from(message)),
             }),
             Err(CrossFileError::WorkersFailed) => Err(PipelineError::Execution {
-                reason: Message::from("cross-file workers failed"),
+                reason: Message::from(CROSS_FILE_FAILED_MESSAGE),
             }),
         }
     }
@@ -1801,7 +2051,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         programs: &Programs,
-        all_file_outcomes: &FileOutcomeList<<E::CrossFile as CrossFile>::Store>,
+        all_file_outcomes: &[FileOutcomes<<E::CrossFile as CrossFile>::Store>],
         closed_answers_list: &[ryo_engine::CrossFileAnswer<<E::CrossFile as CrossFile>::Store>],
     ) -> Result<QueryReport, PipelineError> {
         let decode_point = PointName::from(QueryPoint::Decode);
@@ -1809,20 +2059,20 @@ impl<E: PipelineEnv> PipelineService<E> {
         let mut report = QueryReport::default();
 
         for held in &slot.files {
-            if let Some((_missing, failure)) = &held.failure {
+            if let Some(failure) = &held.failure {
                 report.unread.push(Unread {
                     path: held.path.clone(),
-                    reason: ReadFailure::from(failure.clone()),
+                    reason: ReadFailure::from(failure.reason.clone()),
                 });
             }
         }
 
-        for (file_idx, outcomes) in all_file_outcomes {
+        for file_entry in all_file_outcomes {
             let file_path = slot
                 .files
-                .get(*file_idx)
+                .get(usize::from(file_entry.file_index))
                 .map_or_else(FilePath::default, |held| held.path.clone());
-            for outcome in outcomes {
+            for outcome in &file_entry.outcomes {
                 let rule_idx = usize::from(outcome.binding.0);
                 let Some(spec) = slot.specs.get(rule_idx) else {
                     continue;
@@ -1833,11 +2083,25 @@ impl<E: PipelineEnv> PipelineService<E> {
                 let emit_node =
                     PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
                 let shape = ryo_operators::prepare::service::shape(plan, emit_node);
-                let decoded =
-                    decode_rule_answer(&spec.id, &file_path, emit, shape, &outcome.answer)
-                        .map_err(|reason| PipelineError::Execution {
-                            reason: Message::from(reason),
-                        })?;
+                let decoded = match &outcome.answer {
+                    RuleAnswer::Empty { partial } => {
+                        decode_empty_answer(&spec.id, &file_path, partial)
+                    }
+                    RuleAnswer::Rows {
+                        rows,
+                        words,
+                        partial,
+                    } => {
+                        decode_rows_answer(&spec.id, &file_path, emit, shape, rows, words, partial)
+                    }
+                    RuleAnswer::SyntaxRejected => decode_syntax_rejected(&spec.id, &file_path),
+                    RuleAnswer::Refused(refusal) => {
+                        self.parts.instruments.leave(decode_start, &[]);
+                        return Err(PipelineError::Execution {
+                            reason: Message::from(refusal.to_string()),
+                        });
+                    }
+                };
                 report.rows.extend(decoded.rows);
                 report.skipped.extend(decoded.skipped);
                 report.unknowns.extend(decoded.unknowns);
@@ -1854,12 +2118,23 @@ impl<E: PipelineEnv> PipelineService<E> {
             let emit_node =
                 PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
             let shape = ryo_operators::prepare::service::shape(plan, emit_node);
-            let decoded =
-                decode_cross_file_answer(&spec.id, emit, shape, closed).map_err(|reason| {
-                    PipelineError::Execution {
-                        reason: Message::from(reason),
-                    }
-                })?;
+            let repo_path = FilePath::default();
+            let mut decoded = match &closed.answer {
+                RuleAnswer::Empty { partial } => decode_empty_answer(&spec.id, &repo_path, partial),
+                RuleAnswer::Rows {
+                    rows,
+                    words,
+                    partial,
+                } => decode_rows_answer(&spec.id, &repo_path, emit, shape, rows, words, partial),
+                RuleAnswer::SyntaxRejected => decode_syntax_rejected(&spec.id, &repo_path),
+                RuleAnswer::Refused(refusal) => {
+                    self.parts.instruments.leave(decode_start, &[]);
+                    return Err(PipelineError::Execution {
+                        reason: Message::from(refusal.to_string()),
+                    });
+                }
+            };
+            append_cross_file_extras(&spec.id, &closed.skipped, &closed.partial, &mut decoded);
             report.rows.extend(decoded.rows);
             report.skipped.extend(decoded.skipped);
             report.unknowns.extend(decoded.unknowns);
@@ -1880,76 +2155,85 @@ impl<E: PipelineEnv> PipelineService<E> {
 #[derive(Default)]
 struct BatchCounters {
     /// Distinct programs count.
-    programs: usize,
+    programs: Count,
     /// Distinct bindings count.
-    bindings: usize,
+    bindings: Count,
     /// Distinct sources count.
-    sources: usize,
+    sources: Count,
     /// Physical reads count.
-    reads: usize,
+    reads: Count,
     /// Lent files count.
-    files: usize,
+    files: Count,
     /// Skipped rule evaluations.
-    skipped: usize,
+    skipped: Count,
     /// Evaluated rules.
-    evaluated: usize,
+    evaluated: Count,
     /// Productive rules.
-    productive: usize,
+    productive: Count,
     /// Refused files.
-    refused_files: usize,
+    refused_files: Count,
     /// Certified pairs.
-    certified: usize,
+    certified: Count,
     /// Empty evaluations.
-    empty: usize,
+    empty: Count,
     /// Literal positions.
-    literal_positions: usize,
+    literal_positions: Count,
     /// Distinct pairs.
-    distinct_pairs: usize,
+    distinct_pairs: Count,
     /// Visit projects.
-    visit_projects: usize,
+    visit_projects: Count,
     /// Step runs.
-    step_runs: usize,
+    step_runs: Count,
     /// Nodes made.
-    nodes_made: usize,
+    nodes_made: Count,
 }
 
 impl BatchCounters {
     /// Merges one shard's [`ScanCounters`] into batch totals.
     fn merge_scan(&mut self, scan: ScanCounters) {
-        self.files = self.files.saturating_add(usize::from(scan.files_lent));
-        self.skipped = self
-            .skipped
-            .saturating_add(usize::try_from(u64::from(scan.skipped)).unwrap_or(usize::MAX));
-        self.evaluated = self
-            .evaluated
-            .saturating_add(usize::try_from(u64::from(scan.evaluated)).unwrap_or(usize::MAX));
-        self.productive = self
-            .productive
-            .saturating_add(usize::try_from(u64::from(scan.productive)).unwrap_or(usize::MAX));
-        self.refused_files = self
-            .refused_files
-            .saturating_add(usize::try_from(u64::from(scan.refused)).unwrap_or(usize::MAX));
-        self.certified = self
-            .certified
-            .saturating_add(usize::try_from(u64::from(scan.certified)).unwrap_or(usize::MAX));
-        self.empty = self
-            .empty
-            .saturating_add(usize::try_from(u64::from(scan.empty)).unwrap_or(usize::MAX));
-        self.literal_positions = self
-            .literal_positions
-            .saturating_add(usize::from(scan.literal_positions));
-        self.distinct_pairs = self
-            .distinct_pairs
-            .saturating_add(usize::from(scan.distinct_pairs));
-        self.visit_projects = self
-            .visit_projects
-            .saturating_add(usize::from(scan.visit_projects));
-        self.step_runs = self
-            .step_runs
-            .saturating_add(usize::try_from(u64::from(scan.step_runs)).unwrap_or(usize::MAX));
-        self.nodes_made = self
-            .nodes_made
-            .saturating_add(usize::try_from(u64::from(scan.nodes_made)).unwrap_or(usize::MAX));
+        self.files =
+            Count::from(usize::from(self.files).saturating_add(usize::from(scan.files_lent)));
+        self.skipped = Count::from(
+            usize::from(self.skipped)
+                .saturating_add(usize::try_from(u64::from(scan.skipped)).unwrap_or(usize::MAX)),
+        );
+        self.evaluated = Count::from(
+            usize::from(self.evaluated)
+                .saturating_add(usize::try_from(u64::from(scan.evaluated)).unwrap_or(usize::MAX)),
+        );
+        self.productive = Count::from(
+            usize::from(self.productive)
+                .saturating_add(usize::try_from(u64::from(scan.productive)).unwrap_or(usize::MAX)),
+        );
+        self.refused_files = Count::from(
+            usize::from(self.refused_files)
+                .saturating_add(usize::try_from(u64::from(scan.refused)).unwrap_or(usize::MAX)),
+        );
+        self.certified = Count::from(
+            usize::from(self.certified)
+                .saturating_add(usize::try_from(u64::from(scan.certified)).unwrap_or(usize::MAX)),
+        );
+        self.empty = Count::from(
+            usize::from(self.empty)
+                .saturating_add(usize::try_from(u64::from(scan.empty)).unwrap_or(usize::MAX)),
+        );
+        self.literal_positions = Count::from(
+            usize::from(self.literal_positions).saturating_add(usize::from(scan.literal_positions)),
+        );
+        self.distinct_pairs = Count::from(
+            usize::from(self.distinct_pairs).saturating_add(usize::from(scan.distinct_pairs)),
+        );
+        self.visit_projects = Count::from(
+            usize::from(self.visit_projects).saturating_add(usize::from(scan.visit_projects)),
+        );
+        self.step_runs = Count::from(
+            usize::from(self.step_runs)
+                .saturating_add(usize::try_from(u64::from(scan.step_runs)).unwrap_or(usize::MAX)),
+        );
+        self.nodes_made = Count::from(
+            usize::from(self.nodes_made)
+                .saturating_add(usize::try_from(u64::from(scan.nodes_made)).unwrap_or(usize::MAX)),
+        );
     }
 }
 
@@ -1983,32 +2267,26 @@ fn accumulate_scan_counters(total: &mut ScanCounters, delta: ScanCounters) {
 
 /// Transfers accumulated [`BatchCounters`] into a [`RoundTally`].
 fn apply_round_counters(tally: &mut RoundTally, counters: &BatchCounters) {
-    tally.programs = Count::from(counters.programs);
-    tally.bindings = Count::from(counters.bindings);
-    tally.sources = Count::from(counters.sources);
-    tally.reads = Count::from(counters.reads);
-    tally.files = Count::from(counters.files);
-    tally.skipped = Count::from(counters.skipped);
-    tally.evaluated = Count::from(counters.evaluated);
-    tally.productive = Count::from(counters.productive);
-    tally.refused_files = Count::from(counters.refused_files);
-    tally.certified = Count::from(counters.certified);
-    tally.empty = Count::from(counters.empty);
-    tally.literal_positions = Count::from(counters.literal_positions);
-    tally.distinct_pairs = Count::from(counters.distinct_pairs);
-    tally.visit_projects = Count::from(counters.visit_projects);
-    tally.step_runs = Count::from(counters.step_runs);
-    tally.nodes_made = Count::from(counters.nodes_made);
+    tally.programs = counters.programs;
+    tally.bindings = counters.bindings;
+    tally.sources = counters.sources;
+    tally.reads = counters.reads;
+    tally.files = counters.files;
+    tally.skipped = counters.skipped;
+    tally.evaluated = counters.evaluated;
+    tally.productive = counters.productive;
+    tally.refused_files = counters.refused_files;
+    tally.certified = counters.certified;
+    tally.empty = counters.empty;
+    tally.literal_positions = counters.literal_positions;
+    tally.distinct_pairs = counters.distinct_pairs;
+    tally.visit_projects = counters.visit_projects;
+    tally.step_runs = counters.step_runs;
+    tally.nodes_made = counters.nodes_made;
 }
 
 /// Extracts base paths, walk unreadables, and stamped entries from a [`CorpusInventory`].
-fn extract_inventory(
-    inventory: CorpusInventory,
-) -> (
-    Vec<FilePath>,
-    Vec<Unread>,
-    BTreeMap<FilePath, OwnedCorpusEntry>,
-) {
+fn extract_inventory(inventory: CorpusInventory) -> ExtractedInventory {
     match inventory {
         CorpusInventory::Listed { paths, overlay } => {
             let mut out_paths: Vec<FilePath> = paths.as_ref().to_vec();
@@ -2017,7 +2295,11 @@ fn extract_inventory(
             for item in overlay {
                 collect_corpus_input(item, &mut out_paths, &mut unread, &mut entries);
             }
-            (out_paths, unread, entries)
+            ExtractedInventory {
+                paths: out_paths,
+                unread,
+                entries,
+            }
         }
         CorpusInventory::Walked(items) => {
             let mut out_paths = Vec::with_capacity(items.len());
@@ -2026,7 +2308,11 @@ fn extract_inventory(
             for item in items {
                 collect_corpus_input(item, &mut out_paths, &mut unread, &mut entries);
             }
-            (out_paths, unread, entries)
+            ExtractedInventory {
+                paths: out_paths,
+                unread,
+                entries,
+            }
         }
     }
 }
@@ -2071,54 +2357,28 @@ fn merge_walk_unread(report: &mut QueryReport, walk_unread: &[Unread]) {
     }
 }
 
-/// Encodes one completed report into a [`ScopeChange`] queued for `KeptRunPort::keep`.
-fn push_scope_change<G>(
-    slot: &AdmittedSlot<G>,
-    report: &QueryReport,
-    changes: &mut Vec<ScopeChange>,
-) {
+/// Encodes one completed report into a [`KeptEntry`] queued for `CachePort::keep`.
+fn push_kept_entry<G>(slot: &AdmittedSlot<G>, report: &QueryReport, entries: &mut Vec<KeptEntry>) {
     let payload = report_to_payload(report);
-    let whole = KeptRecord::from(encode_payload(&payload));
+    let whole = KeptRecord::from(encode_payload(&payload).0);
     let mut files = BTreeMap::new();
     for held in &slot.files {
         let file_key = KeptKey::from(
             derive_file_key(&FileKeySeed {
                 path: held.path.clone(),
-                mode_bits: held.mode_bits,
-                executable_tag: held.executable_tag,
+                mode: held.mode_bits,
+                executable: held.executable_tag,
                 content: held.content,
             })
             .0,
         );
         let _prev = files.insert(file_key, KeptRecord::default());
     }
-    changes.push(ScopeChange {
-        index: ScopeIndex::from(slot.listed.slot),
+    entries.push(KeptEntry {
         key: slot.scope_key,
         scope: KeptScope { whole, files },
     });
 }
-
-/// Pair of request slot index and its computed query answer or error.
-type SlotAnswer = (usize, Result<QueryReport, PipelineError>);
-
-/// Compiled request-level and per-rule include/exclude glob pairs for one slot.
-type CompiledSlotGlobs<G> = (G, Vec<(G, G)>);
-
-/// Pending slots returned alongside an open kept-run call handle.
-type KeptLookupPending<'a, E> = (
-    <<E as PipelineEnv>::KeptRun as KeptRunPort>::Call<'a>,
-    Vec<AdmittedSlot<<<E as PipelineEnv>::PathGlobs as PathGlobsPort>::Compiled>>,
-);
-
-/// Ordered list of `(file_index, per_file_rule_outcomes)` emitted by scan workers.
-type FileOutcomeList<S> = Vec<(usize, Vec<RuleOutcome<S>>)>;
-
-/// Aggregated outcomes and worker handovers produced by parallel scan shards.
-type ScanShardOutputs<S> = (FileOutcomeList<S>, Vec<Handover<S>>);
-
-/// Output of one worker shard: file outcomes, sealed handover, and scan counters.
-type ShardWorkerResult<S> = (FileOutcomeList<S>, Handover<S>, ScanCounters);
 
 /// Owned rule-pack columns built before borrowing into [`LoadGroups`].
 struct OwnedRulePack {
@@ -2199,21 +2459,21 @@ where
 fn finalize_batch_results(
     results: Vec<Option<Result<QueryReport, PipelineError>>>,
     tally: &mut RoundTally,
-) -> (Vec<Result<QueryReport, PipelineError>>, usize) {
+) -> FinalizedBatch {
     let mut final_results = Vec::with_capacity(results.len());
     let mut refused_count = 0_usize;
     let mut ok_reports = 0_usize;
     for entry in results {
         let resolved = entry.unwrap_or_else(|| {
             Err(PipelineError::Execution {
-                reason: Message::from("request produced no result"),
+                reason: Message::from(MISSING_RESULT_MESSAGE),
             })
         });
         match &resolved {
             Ok(_) => ok_reports = ok_reports.saturating_add(1_usize),
             Err(err) => {
                 refused_count = refused_count.saturating_add(1_usize);
-                let key = ReadFailure::from(err.to_string());
+                let key = SessionFailureReason::from(err.to_string());
                 let prev = tally.reasons.get(&key).copied().unwrap_or_default();
                 let _old = tally
                     .reasons
@@ -2223,11 +2483,14 @@ fn finalize_batch_results(
         final_results.push(resolved);
     }
     tally.refused = Count::from(refused_count);
-    (final_results, ok_reports)
+    FinalizedBatch {
+        results: final_results,
+        ok_reports: Count::from(ok_reports),
+    }
 }
 
-/// Extracts [`AdmittedRuleSpec`] entries from a [`QueryRequest`] in rule-map order.
-fn build_admitted_specs(request: &QueryRequest) -> Vec<AdmittedRuleSpec> {
+/// Extracts [`AdmittedRuleSpec`] entries from a [`CorpusQueryRequest`] in rule-map order.
+fn build_admitted_specs(request: &CorpusQueryRequest) -> Vec<AdmittedRuleSpec> {
     request
         .rules
         .iter()
@@ -2240,18 +2503,18 @@ fn build_admitted_specs(request: &QueryRequest) -> Vec<AdmittedRuleSpec> {
             include_patterns: named
                 .include
                 .iter()
-                .map(|glob| glob.as_ref().to_owned())
+                .map(|glob| PatternSpelling::from(glob.as_ref()))
                 .collect(),
             exclude_patterns: named
                 .exclude
                 .iter()
-                .map(|glob| glob.as_ref().to_owned())
+                .map(|glob| PatternSpelling::from(glob.as_ref()))
                 .collect(),
         })
         .collect()
 }
 
-/// Derives the BLAKE3 [`KeptKey`] for one admitted slot.
+/// Derives the deterministic [`KeptKey`] for one admitted slot.
 fn compute_scope_key(
     listed: &ListedSlot,
     specs: &[AdmittedRuleSpec],
@@ -2262,32 +2525,36 @@ fn compute_scope_key(
     let scope_seed = ScopeKeySeed {
         languages: prepared_languages
             .iter()
-            .map(|lang| (lang.name.clone(), lang.build.clone(), lang.config.clone()))
+            .map(|lang| ScopeLanguageSeed {
+                name: lang.name.clone(),
+                build: lang.build.clone(),
+                configuration: lang.config.clone(),
+            })
             .collect(),
         source_language: match &listed.request.source_language {
-            SourceLanguage::Recognized => "recognized".to_owned(),
-            SourceLanguage::Named(name) => name.as_ref().to_owned(),
+            SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
+            SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
         },
-        root: listed.root.as_ref().to_owned(),
+        root: SeedText::from(listed.root.as_ref()),
         rules: specs
             .iter()
             .map(|spec| {
                 let root_id: &str = query_source_id_text(query_root_id(&spec.query)).into();
                 let root_text: &str = query_root(&spec.query).into();
-                (
-                    spec.id.to_string(),
-                    root_id.to_owned(),
-                    root_text.to_owned(),
-                    catalog_digest(query_modules(&spec.query)),
-                    rule_params_digest(spec),
-                )
+                ScopeRuleSeed {
+                    id: SeedText::from(spec.id.to_string()),
+                    root_id: SeedText::from(root_id),
+                    root_text: SeedText::from(root_text),
+                    module_digest: catalog_digest(query_modules(&spec.query)),
+                    params_digest: rule_params_digest(spec),
+                }
             })
             .collect(),
         globs: listed
             .request
             .files
             .iter()
-            .map(|glob| glob.as_ref().to_owned())
+            .map(|glob| SeedText::from(glob.as_ref()))
             .collect(),
         files: file_seeds,
     };
@@ -2296,17 +2563,17 @@ fn compute_scope_key(
 
 /// Orders missing admission entries in compatible-group first-occurrence order.
 fn order_missing_by_groups(
-    groups: &[crate::domain::admit::types::CompatibleGroup],
-    missing_indices: &[(usize, DigestKey)],
-) -> Vec<(usize, DigestKey)> {
+    groups: &[CompatibleGroup],
+    missing_indices: &[PendingAdmission],
+) -> Vec<PendingAdmission> {
     let mut ordered = Vec::with_capacity(missing_indices.len());
     for group in groups {
         for &pending_idx in &group.slots {
-            if let Some(&pair) = missing_indices
+            if let Some(&entry) = missing_indices
                 .iter()
-                .find(|(candidate, _)| *candidate == pending_idx)
+                .find(|candidate| candidate.pending_index == pending_idx)
             {
-                ordered.push(pair);
+                ordered.push(entry);
             }
         }
     }
@@ -2316,11 +2583,11 @@ fn order_missing_by_groups(
 /// Builds owned rule-pack groups for every missing pending slot in `ordered_missing`.
 fn build_owned_rule_groups<'a, G>(
     pending: &'a [AdmittedSlot<G>],
-    ordered_missing: &[(usize, DigestKey)],
-) -> Vec<(Vec<OwnedRulePack>, &'a [HostedRelation])> {
+    ordered_missing: &[PendingAdmission],
+) -> Vec<OwnedRuleGroup<'a>> {
     let mut owned_groups = Vec::with_capacity(ordered_missing.len());
-    for &(pending_idx, _) in ordered_missing {
-        let Some(slot) = pending.get(pending_idx) else {
+    for admission in ordered_missing {
+        let Some(slot) = pending.get(usize::from(admission.pending_index)) else {
             continue;
         };
         let mut packs: Vec<OwnedRulePack> = Vec::new();
@@ -2359,7 +2626,10 @@ fn build_owned_rule_groups<'a, G>(
                 });
             }
         }
-        owned_groups.push((packs, slot.hosted.as_slice()));
+        owned_groups.push(OwnedRuleGroup {
+            packs,
+            hosted: slot.hosted.as_slice(),
+        });
     }
     owned_groups
 }
@@ -2429,7 +2699,7 @@ fn resolve_project_authority(listed: &ListedSlot) -> ProjectAuthority<'_> {
         RepositorySource::Given => ProjectAuthority::Given,
         RepositorySource::Disk(dir) => ProjectAuthority::Disk(dir.as_path()),
         RepositorySource::FromCorpus => {
-            if listed.is_disk {
+            if listed.disk_access == DiskAccess::Permitted {
                 ProjectAuthority::Disk(listed.request.root.as_path())
             } else {
                 ProjectAuthority::Given
@@ -2458,13 +2728,14 @@ fn build_screen_languages<'a>(
 }
 
 /// Builds [`ScanTarget`] entries covering unclaimed files and every linked language.
-fn build_scan_targets(language_count: usize, all_places: &[BindingPlace]) -> Vec<ScanTarget<'_>> {
-    let mut targets = Vec::with_capacity(language_count.saturating_add(1_usize));
+fn build_scan_targets(language_count: Count, all_places: &[BindingPlace]) -> Vec<ScanTarget<'_>> {
+    let count = usize::from(language_count);
+    let mut targets = Vec::with_capacity(count.saturating_add(1_usize));
     targets.push(ScanTarget {
         language: FileLanguage::Unclaimed,
         bindings: all_places,
     });
-    for idx in 0_usize..language_count {
+    for idx in 0_usize..count {
         targets.push(ScanTarget {
             language: FileLanguage::Claimed(LanguageNumber::from(
                 u32::try_from(idx).unwrap_or(u32::MAX),
@@ -2479,11 +2750,23 @@ fn build_scan_targets(language_count: usize, all_places: &[BindingPlace]) -> Vec
 fn held_file_read(held: &HeldFile) -> FileRead<'_> {
     match (&held.bytes, &held.failure) {
         (Some(bytes), _) => FileRead::Available {
-            bytes: EngineFileBytes::from(bytes.as_slice()),
+            bytes: EngineFileBytes::from(bytes.0.as_slice()),
             executable: held.executable,
         },
-        (None, Some((true, fail))) => FileRead::Missing(fail),
-        (None, Some((false, fail))) => FileRead::Unreadable(fail),
+        (
+            None,
+            Some(HeldReadFailure {
+                kind: ReadFailureKind::Missing,
+                reason,
+            }),
+        ) => FileRead::Missing(reason),
+        (
+            None,
+            Some(HeldReadFailure {
+                kind: ReadFailureKind::Unreadable,
+                reason,
+            }),
+        ) => FileRead::Unreadable(reason),
         (None, None) => FileRead::Available {
             bytes: EngineFileBytes::from(&[][..]),
             executable: held.executable,
@@ -2502,16 +2785,29 @@ fn build_request_files(files: &[HeldFile]) -> Vec<RequestFile<'_>> {
                 (Some(bytes), _) => RequestFile::Read {
                     file: file_id,
                     path: SourcePath::from(held.path.as_ref()),
-                    bytes: EngineFileBytes::from(bytes.as_slice()),
+                    bytes: EngineFileBytes::from(bytes.0.as_slice()),
                 },
-                (None, Some((false, fail))) => RequestFile::Unread {
+                (
+                    None,
+                    Some(HeldReadFailure {
+                        kind: ReadFailureKind::Unreadable,
+                        reason,
+                    }),
+                ) => RequestFile::Unread {
                     file: file_id,
                     refused: ryo_language::Refused {
                         path: held.path.clone(),
-                        reason: ToolMessage::from(String::from(fail.clone())),
+                        reason: ToolMessage::from(String::from(reason.clone())),
                     },
                 },
-                (None, Some((true, _)) | None) => RequestFile::Absent {
+                (
+                    None,
+                    Some(HeldReadFailure {
+                        kind: ReadFailureKind::Missing,
+                        ..
+                    })
+                    | None,
+                ) => RequestFile::Absent {
                     file: file_id,
                     path: SourcePath::from(held.path.as_ref()),
                 },

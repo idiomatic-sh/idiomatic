@@ -1,6 +1,6 @@
 //! What the `query_headings` port asks when resolving ordered `query run` column headings.
 
-use super::errors::HeadingError;
+use super::errors::QueryHeadingsError;
 use super::types::Heading;
 use ryo_ryoql::RyoQlQuery;
 
@@ -10,7 +10,7 @@ pub trait QueryHeadingsPort: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`HeadingError::BlankQuery`] when the query is blank or [`HeadingError::Refused`]
+    /// Returns [`QueryHeadingsError::BlankQuery`] when the query is blank or [`QueryHeadingsError::Refused`]
     /// when validation refuses the query.
-    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, HeadingError>;
+    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError>;
 }

@@ -1,15 +1,17 @@
 //! The `rows` use case implementation, static collaborator environment, and ports bundle.
 
-use super::errors::RunError;
+use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
+use super::errors::RowsError;
 use super::interface::RowsUseCase;
-use super::service::{build_query_request, build_run_report, plurality_of, resolve_all_headings};
+use super::service::{build_query_request, build_run_report, plurality_of};
 use super::types::{RowsCount, RowsOutcome, RowsPoint, RunReport, RunRequest};
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use crate::application::pipeline::types::Port;
+use crate::domain::decode::types::QueryPlurality;
 use crate::domain::route::types::RequestHosts;
+use crate::outbound::cache::interface::CachePort;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::ReadFailure;
-use crate::outbound::kept_run::interface::KeptRunPort;
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::memory::interface::MemoryPort;
 use crate::outbound::memory::types::MemoryBytes;
@@ -26,7 +28,8 @@ use instrumentation::{
 use ryo_engine::{CrossFile, ProjectPopulation, Scan};
 use ryo_language::LanguagePort;
 use ryo_plan::RuleId;
-use ryo_table::PackTables;
+use ryo_ryoql::RyoQlQuery;
+use ryo_table::{ColumnName, PackTables};
 
 /// Static collaborator environment binding every port, engine service, memory probe, headings
 /// checker, and measurement kit for [`RowsUseCaseImpl`].
@@ -51,8 +54,8 @@ pub trait RowsEnv: Send + Sync {
     type Corpus: CorpusPort;
     /// Path glob matcher port.
     type PathGlobs: PathGlobsPort;
-    /// Cross-run cache port.
-    type KeptRun: KeptRunPort;
+    /// Cross-run findings cache port.
+    type Cache: CachePort;
     /// Per-round session tally sink port.
     type SessionReport: SessionReportPort;
     /// Refused-query span attribution port.
@@ -81,8 +84,8 @@ pub struct RowsPorts<E: RowsEnv> {
     pub corpus: E::Corpus,
     /// Path glob compiler and matcher port.
     pub path_globs: E::PathGlobs,
-    /// Cross-run cache port.
-    pub kept_run: E::KeptRun,
+    /// Cross-run findings cache port.
+    pub cache: E::Cache,
     /// Round measurement tally sink port.
     pub session_report: E::SessionReport,
     /// Refused-query attribution port.
@@ -109,7 +112,7 @@ impl<E: RowsEnv> PipelineEnv for RowsPorts<E> {
     type Load = E::Load;
     type Corpus = E::Corpus;
     type PathGlobs = E::PathGlobs;
-    type KeptRun = E::KeptRun;
+    type Cache = E::Cache;
     type SessionReport = E::SessionReport;
     type Refusal = E::Refusal;
     type Scheduler = E::Scheduler;
@@ -139,7 +142,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
             load: ports.load,
             corpus: ports.corpus,
             path_globs: ports.path_globs,
-            kept_run: ports.kept_run,
+            cache: ports.cache,
             session_report: ports.session_report,
             refusal: ports.refusal,
             scheduler: ports.scheduler,
@@ -153,19 +156,51 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
         }
     }
 
-    /// Probes resident memory against `budget`, returning [`RunError::MemoryBudgetExceeded`] if
-    /// over budget or [`RunError::Io`] on a memory probe failure.
-    fn check_memory_within(&self, budget: MemoryBytes, plans: &[RuleId]) -> Result<(), RunError> {
+    /// Resolves ordered projection headings for every query before any corpus walk or memory probe.
+    fn resolve_all_headings(
+        &self,
+        queries: &[RyoQlQuery],
+        plurality: QueryPlurality,
+    ) -> Result<Vec<Vec<ColumnName>>, RowsError> {
+        let mut collected = Vec::with_capacity(queries.len());
+        for (idx, query) in queries.iter().enumerate() {
+            let ordinal = idx.saturating_add(1_usize);
+            match self.headings.headings(query) {
+                Ok(headings) => {
+                    collected.push(
+                        headings
+                            .into_iter()
+                            .map(|heading| ColumnName::from(heading.as_ref().to_owned()))
+                            .collect(),
+                    );
+                }
+                Err(err) => {
+                    let reason = match plurality {
+                        QueryPlurality::One => Message::from(err.to_string()),
+                        QueryPlurality::Several => {
+                            Message::from(format!("rule `{ordinal}`: {err}"))
+                        }
+                    };
+                    return Err(RowsError::Query { reason });
+                }
+            }
+        }
+        Ok(collected)
+    }
+
+    /// Probes resident memory against `budget`, returning [`RowsError::MemoryBudgetExceeded`] if
+    /// over budget or [`RowsError::Io`] on a memory probe failure.
+    fn check_memory_within(&self, budget: MemoryBytes, plans: &[RuleId]) -> Result<(), RowsError> {
         let mem_point = PointName::from(RowsPoint::Memory);
         let mem_start = self.instruments.enter(mem_point);
         let probe = self.memory.resident_bytes();
         self.instruments.leave(mem_start, &[]);
-        let used = probe.map_err(|err| RunError::Io {
+        let used = probe.map_err(|err| RowsError::Io {
             what: Port::Memory,
             reason: ReadFailure::from(err.to_string()),
         })?;
         if used > budget {
-            return Err(RunError::MemoryBudgetExceeded {
+            return Err(RowsError::MemoryBudgetExceeded {
                 used,
                 budget,
                 plans: plans.to_vec(),
@@ -175,35 +210,35 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
     }
 
     /// Executes the full validated `rows` flow and returns the finished table or refusal.
-    fn run_rows(&self, request: RunRequest) -> Result<RunReport, RunError> {
+    fn run_rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         if request.root.to_str().is_none() {
-            return Err(RunError::PathNotText { path: request.root });
+            return Err(RowsError::PathNotText { path: request.root });
         }
 
-        let plurality = plurality_of(request.queries.len());
-        let heading_names = resolve_all_headings(&self.headings, &request.queries, plurality)?;
-        let (rule_ids, query_request) = build_query_request(&request);
+        let plurality = plurality_of(&request.queries);
+        let heading_names = self.resolve_all_headings(&request.queries, plurality)?;
+        let planned = build_query_request(&request);
 
         let mem_point = PointName::from(RowsPoint::Memory);
         let mem_start = self.instruments.enter(mem_point);
         let budget_res = self.memory.budget();
         self.instruments.leave(mem_start, &[]);
-        let budget = budget_res.map_err(|err| RunError::Io {
+        let budget = budget_res.map_err(|err| RowsError::Io {
             what: Port::Memory,
             reason: ReadFailure::from(err.to_string()),
         })?;
 
-        self.check_memory_within(budget, &rule_ids)?;
+        self.check_memory_within(budget, &planned.rule_ids)?;
 
-        let mut answers = self.pipeline.execute(vec![query_request]);
+        let mut answers = self.pipeline.execute(vec![planned.query_request]);
         let Some(first) = answers.pop() else {
-            return Err(RunError::Evaluate {
-                reason: Message::from("pipeline returned no result for rows request"),
+            return Err(RowsError::Evaluate {
+                reason: Message::from(EMPTY_PIPELINE_RESULT_MESSAGE),
             });
         };
-        let report = first.map_err(|err| RunError::from_pipeline(err, plurality))?;
+        let report = first.map_err(|err| RowsError::from_pipeline(err, plurality))?;
 
-        self.check_memory_within(budget, &rule_ids)?;
+        self.check_memory_within(budget, &planned.rule_ids)?;
 
         Ok(build_run_report(
             &heading_names,
@@ -222,7 +257,7 @@ impl<E: RowsEnv> fmt::Debug for RowsUseCaseImpl<E> {
 }
 
 impl<E: RowsEnv> RowsUseCase for RowsUseCaseImpl<E> {
-    fn rows(&self, request: RunRequest) -> Result<RunReport, RunError> {
+    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         let point = PointName::from(RowsPoint::Rows);
         let start = self.instruments.enter(point);
         let queries_in = u64::try_from(request.queries.len()).unwrap_or(u64::MAX);

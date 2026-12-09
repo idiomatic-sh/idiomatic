@@ -1,7 +1,7 @@
 //! Behavioral, atomic persistence, error, and instrumentation proofs for [`CacheFileAdapter`].
 
 use super::adapter::CacheFileAdapter;
-use super::constants::{CACHE_SUBDIR, FINDINGS_FILE};
+use super::constants::FINDINGS_FILE;
 use super::writer::{
     finish_key, finish_record, read_record_bytes, read_record_number, read_record_tag,
     running_build, write_key_field, write_record_bytes, write_record_number, write_record_tag,
@@ -20,7 +20,7 @@ use crate::outbound::cache::types::{
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
 use std::collections::BTreeMap;
-use std::fs::{create_dir_all, write};
+use std::fs::write;
 use tempfile::tempdir;
 
 /// Builds a scope entry keyed by `seed`.
@@ -138,7 +138,7 @@ fn corrupt_and_other_build_files_read_empty_and_unchanged_keep_is_noop() {
     assert!(has_point(CachePoint::KeepEncode));
 
     // Corrupt file cleanly reads empty.
-    let findings_path = dir.path().join(CACHE_SUBDIR).join(FINDINGS_FILE);
+    let findings_path = dir.path().join(FINDINGS_FILE);
     write(&findings_path, b"corrupt-bytes").expect("corrupt bytes written");
     assert_eq!(
         build_a.read().expect("corrupt store reads empty"),
@@ -178,23 +178,7 @@ fn reports_unreadable_unwritable_and_unidentified_errors() {
         "expected CacheError::Unwritable, got {write_err:?}"
     );
 
-    let sub_dir = tempdir().expect("sub tempdir created");
-    let cache_dir_as_file = sub_dir.path().join(CACHE_SUBDIR);
-    write(&cache_dir_as_file, b"blocked").expect("blocking file written");
-    let blocked_adapter = CacheFileAdapter::new(
-        CacheLocation {
-            directory: CacheDirectory(sub_dir.path().to_path_buf()),
-            build: CacheBuild::Explicit(BuildIdentity::from("build-err")),
-        },
-        NoopInstruments,
-    );
-    assert!(matches!(
-        blocked_adapter.read(),
-        Err(CacheError::Unreadable { .. })
-    ));
-
     let unid_dir = tempdir().expect("unid tempdir created");
-    create_dir_all(unid_dir.path().join(CACHE_SUBDIR)).expect("cache dir created");
     let unid_adapter = CacheFileAdapter::new(
         CacheLocation {
             directory: CacheDirectory(unid_dir.path().to_path_buf()),

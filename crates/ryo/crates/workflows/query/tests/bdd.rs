@@ -7,57 +7,60 @@
 
 use instrumentation::recording::Recorder;
 use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileError, CrossFileRun,
-    CrossFileSink, FileAnswers, Handover, Handovers, JobRules, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanWorkers, WorkerState,
+    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
+    CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
+    Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
+    RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanWorkers,
+    SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
     LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer, ProjectEntries,
-    ProjectSearchScope, ProjectToRead, SymbolTableService, UnknownReasons,
+    ProjectSearchScope, ProjectToRead, RootPath, SymbolTableService, ToolMessage, UnknownReasons,
 };
 use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
-    RunService, StopsService,
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerService, RuleId, WrittenText};
-use ryo_programs::load::service::{LoadEnv, LoadService};
-use ryo_programs::{Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
+    WrittenText,
+};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
+};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
-use ryo_query::outbound::cache::types::{KeptKey, KeptScope};
+use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptScope};
 use ryo_query::outbound::corpus::types::{
     CorpusEntry, CorpusInput, CorpusInventory, FileOrigin, FileSize, FileStat, FileVersion,
-    OriginatingRoot, OwnedCorpusEntry, RootState, Stamp, StampedEntry,
+    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, RootState, Stamp, StampedEntry,
 };
 use ryo_query::outbound::load::types::LoadGroups;
 use ryo_query::{
-    CacheError, CaseSource, ClosedInventory, Corpus, CorpusError, CorpusFile, CorpusListing,
-    CorpusPort, ExecutablePermission, Glob, Heading, HeadingError, JobNumber, KeptCall, KeptLookup,
-    KeptRunPort, ListedNumber, LoadPort, MemoryBytes, MemoryError, MemoryPort, NamedQuery,
-    PathGlobsError, PathGlobsPort, ProjectAuthorityInputs, QueryApplicability, QueryError,
-    QueryHeadingsPort, QueryReport, QueryRequest, ReadFailure, Refusal, RefusalPort,
-    RepositorySource, RequestHosts, RoundTally, RowLimit, RunError, RunReport, RunRequest,
-    SchedulerError, SchedulerPort, ScopeChange, SessionReportPort, SourceLanguage, SourceText,
-    Spread, WorkerCount,
+    CacheError, CachePort, CaseSource, ClosedInventory, Corpus, CorpusError, CorpusFile,
+    CorpusListing, CorpusPort, ExecutablePermission, Glob, GlobPathOrdinal, Heading, JobNumber,
+    LoadPort, MemoryBytes, MemoryError, MemoryPort, NamedQuery, PathGlobsError, PathGlobsPort,
+    ProjectAuthorityInputs, QueryApplicability, QueryError, QueryHeadingsError, QueryHeadingsPort,
+    QueryReport, QueryRequest, ReadFailure, Refusal, RefusalPort, RepositorySource, RequestHosts,
+    RoundTally, RowLimit, RowsError, RunReport, RunRequest, SchedulerError, SchedulerPort,
+    SessionReportPort, SourceLanguage, SourceText, Spread,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
+    CatalogService, DescriptionService, HostedRelation, KindVocabularies, Relation, RelationName,
+    RowWriter, TermsService,
 };
-use ryo_ryoql::parse::service::ParseService;
-use ryo_ryoql::syntax::service::{SyntaxEnv, SyntaxService};
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{
-    AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count,
-    FileRenumbering, KeyReach, MatchedRows, PackTables, PackedColumn, PopulationEquality, RowCount,
-    RowHit, RowNumber, Shape, StoreFactory, StoredRead, TableColumns, TableError, TableFill,
-    TableRead, TableWrite, Tables, WordMap, WordRenumbering, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
 use ryo_tree::LocateService;
 use std::collections::{BTreeMap, VecDeque};
@@ -82,7 +85,7 @@ enum BddScanMode {
 }
 
 /// Cucumber world shared across `query` and `rows` acceptance steps.
-#[derive(Debug, cucumber::World)]
+#[derive(Debug, Default, cucumber::World)]
 struct Behavior {
     /// Input requests for `query` scenarios.
     query_requests: Vec<QueryRequest>,
@@ -105,297 +108,25 @@ struct Behavior {
     /// Rows emitted per file in `rows` scenarios.
     rows_per_file: usize,
     /// Budget answer for `rows` scenarios.
-    rows_budget: Result<MemoryBytes, MemoryError>,
+    rows_budget: Option<Result<MemoryBytes, MemoryError>>,
     /// Resident-bytes answer for `rows` scenarios.
-    rows_resident: Result<MemoryBytes, MemoryError>,
+    rows_resident: Option<Result<MemoryBytes, MemoryError>>,
     /// Queries passed to `rows`.
     rows_queries: Vec<RyoQlQuery>,
     /// Headings answers scripted per query in `rows`.
-    rows_headings: Vec<Result<Vec<Heading>, HeadingError>>,
+    rows_headings: Vec<Result<Vec<Heading>, QueryHeadingsError>>,
     /// Display row limit for `rows`.
     rows_limit: RowLimit,
     /// Captured `rows` verdict.
-    rows_result: Option<Result<RunReport, RunError>>,
+    rows_result: Option<Result<RunReport, RowsError>>,
     /// Observed `MemoryPort::budget` calls during `rows`.
     rows_memory_budget_calls: usize,
 }
 
-impl Default for Behavior {
-    fn default() -> Self {
-        Self {
-            query_requests: Vec::new(),
-            query_results: Vec::new(),
-            kept_scopes: Arc::new(Mutex::new(BTreeMap::new())),
-            lookup_error: None,
-            spanned_refusal: None,
-            scan_mode: BddScanMode::EmitRows,
-            last_load_calls: 0_usize,
-            last_scan_calls: 0_usize,
-            rows_files: Vec::new(),
-            rows_per_file: 1_usize,
-            rows_budget: Ok(MemoryBytes::from(1000_u64)),
-            rows_resident: Ok(MemoryBytes::from(100_u64)),
-            rows_queries: Vec::new(),
-            rows_headings: Vec::new(),
-            rows_limit: RowLimit::default(),
-            rows_result: None,
-            rows_memory_budget_calls: 0_usize,
-        }
-    }
-}
+#[path = "support/tables/fake.rs"]
+mod fake_store;
 
-/// Compact in-memory `StoredRead` answer table for BDD execution.
-#[derive(Clone, Debug, Default)]
-struct BddAnswers {
-    /// Column kinds excluding trailing coordinates.
-    kinds: Vec<CellKind>,
-    /// Rows of `(payload_words, line, column)`.
-    rows: Vec<(Vec<CellWord>, u32, u32)>,
-}
-
-impl StoredRead for BddAnswers {
-    fn width(&self) -> Count {
-        Count::from(self.kinds.len().saturating_add(2_usize))
-    }
-    fn kind(&self, column: ColumnNumber) -> CellKind {
-        let idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        self.kinds.get(idx).copied().unwrap_or(CellKind::Number)
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(self.rows.len())
-    }
-    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
-        let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some((cells, line, col)) = self.rows.get(row_idx) else {
-            return CellWord::from(u64::MAX);
-        };
-        if let Some(&word) = cells.get(col_idx) {
-            return word;
-        }
-        if col_idx == cells.len() {
-            CellWord::from(u64::from(*line))
-        } else {
-            CellWord::from(u64::from(*col))
-        }
-    }
-}
-
-/// Minimal in-memory `Tables` double for BDD scenarios.
-#[derive(Clone, Debug, Default)]
-struct BddStore;
-
-/// Minimal column cursor.
-#[derive(Clone, Copy, Debug)]
-struct BddCursor;
-
-impl ColumnRead for BddCursor {
-    fn at(&self, _row: RowNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-/// Minimal table reader.
-#[derive(Clone, Copy, Debug)]
-struct BddReader;
-
-impl StoredRead for BddReader {
-    fn width(&self) -> Count {
-        Count::from(0_usize)
-    }
-    fn kind(&self, _column: ColumnNumber) -> CellKind {
-        CellKind::Number
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(0_usize)
-    }
-    fn cell(&self, _row: RowNumber, _column: ColumnNumber) -> CellWord {
-        CellWord::from(u64::MAX)
-    }
-}
-
-impl TableColumns for BddReader {
-    type Cursor<'c>
-        = BddCursor
-    where
-        Self: 'c;
-    fn column(&self, _column: ColumnNumber) -> Self::Cursor<'_> {
-        BddCursor
-    }
-}
-
-impl TableRead for BddReader {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, into: &mut Vec<RowNumber>) {
-        into.clear();
-    }
-    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
-        MatchedRows(&[])
-    }
-    fn find(
-        &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        RowHit::Miss
-    }
-}
-
-/// Minimal writer/filler.
-#[derive(Default)]
-struct BddWriter;
-
-impl TableFill for BddWriter {
-    fn take(&mut self) -> Vec<CellWord> {
-        Vec::new()
-    }
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-}
-
-impl TableWrite for BddWriter {
-    type Table = BddAnswers;
-    fn row(&mut self, _cells: &[CellWord]) {}
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-    fn gather(
-        &mut self,
-        _from: &impl TableColumns,
-        _rows: &[RowNumber],
-        _columns: &[ColumnNumber],
-    ) {
-    }
-    fn append(&mut self, _from: &impl TableColumns) {}
-    fn finish(self) -> Self::Table {
-        BddAnswers::default()
-    }
-}
-
-impl AnswerWrite for BddWriter {
-    type Table = BddAnswers;
-    fn answer(&mut self, _words: Box<[CellWord]>, _location: AnswerLocation) {}
-    fn finish(self) -> Self::Table {
-        BddAnswers::default()
-    }
-}
-
-impl PackTables for BddStore {
-    type Table = BddAnswers;
-    type Packed = BddAnswers;
-    fn columns<'t>(&self, _table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        BddReader
-    }
-    fn pack(
-        &mut self,
-        _table: &Self::Table,
-        _origin: CellWord,
-        _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<Self::Packed, TableError> {
-        Ok(BddAnswers::default())
-    }
-}
-
-impl Tables for BddStore {
-    type Reader<'t>
-        = BddReader
-    where
-        Self: 't;
-    fn read<'t>(&self, _table: &'t Self::Table) -> Self::Reader<'t>
-    where
-        Self: 't,
-    {
-        BddReader
-    }
-    type Prepared = Shape;
-    type Writer = BddWriter;
-    type Filler = BddWriter;
-    type Answers = BddAnswers;
-    type AnswerWriter = BddWriter;
-    type Pieces<'t>
-        = core::iter::Empty<BddReader>
-    where
-        Self: 't;
-    type Validated = BddAnswers;
-    type DistinctKeys = core::iter::Empty<CellWord>;
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        shape.clone()
-    }
-    fn write(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        BddWriter
-    }
-    fn write_prefix(&mut self, _shape: &Self::Prepared, _source: &impl StoredRead) -> Self::Writer {
-        BddWriter
-    }
-    fn write_retained(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        BddWriter
-    }
-    fn write_filled(&mut self, _shape: &Self::Prepared) -> Self::Filler {
-        BddWriter
-    }
-    fn filled(&mut self, _fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(BddAnswers::default())
-    }
-    fn raw<'t>(&self, _slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
-    where
-        Self: 't,
-    {
-        BddReader
-    }
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
-    fn bound(&self, _slot: &Self::Validated) -> Self::Table {
-        BddAnswers::default()
-    }
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
-        table
-    }
-    fn each_key(&self, _table: &Self::Table, _column: ColumnNumber) -> Self::DistinctKeys {
-        core::iter::empty()
-    }
-    fn same_rows(&self, _left: &Self::Table, _right: &Self::Table) -> PopulationEquality {
-        PopulationEquality::Same
-    }
-    fn release(&mut self, _table: Self::Table) {}
-    fn renumber(
-        &mut self,
-        packed: Self::Packed,
-        _files: FileRenumbering<'_>,
-        _words: WordRenumbering<'_>,
-    ) -> Self::Packed {
-        packed
-    }
-    fn population(
-        &mut self,
-        _shape: &Self::Prepared,
-        _pieces: &[&Self::Packed],
-    ) -> Result<Self::Table, TableError> {
-        Ok(BddAnswers::default())
-    }
-    fn write_answers(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {
-        BddWriter
-    }
-    fn pieces<'t>(
-        &self,
-        _table: &'t Self::Table,
-        _column: ColumnNumber,
-        _key: CellWord,
-    ) -> Self::Pieces<'t>
-    where
-        Self: 't,
-    {
-        core::iter::empty()
-    }
-    fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {
-        KeyReach::EveryPiece
-    }
-}
-
-impl StoreFactory for BddStore {
-    type Store = Self;
-    fn worker(&self, _share: WorkerShare) -> Self::Store {
-        Self
-    }
-}
+use fake_store::{Store as BddStore, TestTable as BddAnswers};
 
 /// Worker scratch for `BddScan`.
 #[derive(Debug)]
@@ -464,11 +195,11 @@ impl Scan for BddScan {
     {
         let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
         let byte_len = match file.read {
-            ryo_engine::FileRead::Available { bytes, .. } => {
+            FileRead::Available { bytes, .. } => {
                 let slice: &[u8] = bytes.into();
                 u64::try_from(slice.len()).unwrap_or(u64::MAX)
             }
-            ryo_engine::FileRead::Missing(_) | ryo_engine::FileRead::Unreadable(_) => 0_u64,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => 0_u64,
         };
         for enabled in file.rules.rules {
             let answer = match self.mode {
@@ -503,15 +234,7 @@ impl Scan for BddScan {
 
     fn visit_file<O, R>(
         &self,
-        _file: ryo_engine::WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-        >,
+        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
         _reader: &mut R,
     ) -> ScanResult
     where
@@ -529,13 +252,9 @@ impl Scan for BddScan {
 #[derive(Clone, Debug, Default)]
 struct BddMissing;
 
-impl ryo_engine::MissingContribution for BddMissing {
-    fn missing_contribution(
-        &self,
-        _root: &ryo_language::RootPath,
-        _path: &FilePath,
-    ) -> ryo_language::ToolMessage {
-        ryo_language::ToolMessage::from("missing".to_owned())
+impl MissingContribution for BddMissing {
+    fn missing_contribution(&self, _root: &RootPath, _path: &FilePath) -> ToolMessage {
+        ToolMessage::from("missing".to_owned())
     }
 }
 
@@ -559,7 +278,7 @@ impl CrossFile for BddCrossFile {
         O: FileProject,
     {
         struct BddCrossFileEnv;
-        impl ryo_engine::CrossFileEnv for BddCrossFileEnv {
+        impl CrossFileEnv for BddCrossFileEnv {
             type Language = BddLanguage;
             type Stores = BddStore;
             type Host = RequestHosts;
@@ -573,34 +292,33 @@ impl CrossFile for BddCrossFile {
                 Recorder,
             >;
             type Locate = LocateService<Recorder>;
-            type Spread = ryo_engine::SerialSpread<Recorder>;
-            type Budget = ryo_engine::UnboundedBudget<Recorder>;
+            type Spread = SerialSpread<Recorder>;
+            type Budget = UnboundedBudget<Recorder>;
             type Missing = BddMissing;
             type Instruments = Recorder;
         }
         let rec = Recorder::default();
-        let service =
-            ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<BddCrossFileEnv> {
-                language: BddLanguage,
-                stores: BddStore,
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators: OperatorCatalogService::new(rec.clone()),
-                symbols: SymbolTableService,
-                run: RunService::new(
-                    KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                    StopsService::new(rec.clone()),
-                    rec.clone(),
-                ),
-                locate: LocateService::new(rec.clone()),
-                spread: ryo_engine::SerialSpread::new(rec.clone()),
-                budget: ryo_engine::UnboundedBudget::new(rec.clone()),
-                missing: BddMissing,
-                instruments: rec,
-            });
-        let empty = ryo_programs::programs(
-            ryo_symbols::FrozenDictionary::default(),
-            ryo_symbols::TextId::from(0_u32),
+        let service = CrossFileService::new(CrossFileParts::<BddCrossFileEnv> {
+            language: BddLanguage,
+            stores: BddStore,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(rec.clone()),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+                StopsService::new(rec.clone()),
+                rec.clone(),
+            ),
+            locate: LocateService::new(rec.clone()),
+            spread: SerialSpread::new(rec.clone()),
+            budget: UnboundedBudget::new(rec.clone()),
+            missing: BddMissing,
+            instruments: rec,
+        });
+        let empty = programs(
+            FrozenDictionary::default(),
+            TextId::from(0_u32),
             Vec::new(),
             Vec::new(),
         );
@@ -659,12 +377,8 @@ impl LanguagePort for BddLanguage {
     }
 }
 
-/// Kernel `LoadService` environment for BDD.
+/// Lowering environment for BDD program preparation.
 struct BddLoadEnv;
-
-impl SyntaxEnv for BddLoadEnv {
-    type Instruments = Recorder;
-}
 
 impl LowerEnv for BddLoadEnv {
     type Compare = CompareService<Recorder>;
@@ -677,27 +391,135 @@ impl LowerEnv for BddLoadEnv {
     type Instruments = Recorder;
 }
 
-impl LoadEnv for BddLoadEnv {
-    type Parse = ParseService<SyntaxService<Self>, Recorder>;
-    type Lower = LowerService<Self>;
-    type Prepare = PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>;
-    type Terms = TermsService;
-    type Instruments = Recorder;
-}
-
-/// Kernel-backed `LoadPort` counting every load envelope call.
+/// Self-contained `LoadPort` counting every load envelope call.
 #[derive(Clone, Debug)]
 struct BddLoad {
     /// Envelope call counter.
     calls: Arc<AtomicUsize>,
 }
 
+/// Builds one admitted entry for BDD program preparation.
+fn bdd_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -> LoadEntry {
+    LoadEntry {
+        rule,
+        result: Ok(AdmittedRule {
+            plan,
+            bases: Box::new([]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Unproved,
+            },
+            coverage: vec![(
+                BindingSlice::Ordinary,
+                RuleCoverage {
+                    emit: StepScope::PerFile,
+                    frontiers: Box::new([]),
+                    reads: Box::new([]),
+                    negative_file: Box::new([]),
+                    negative_project: Box::new([]),
+                },
+            )],
+        }),
+    }
+}
+
+/// Loads one BDD rule group into [`LoadedRules`].
+fn bdd_load_group(
+    group: &ryo_query::outbound::load::types::LoadGroup<'_>,
+    lower: &LowerService<BddLoadEnv>,
+    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+) -> LoadedRules {
+    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _empty = dictionary.intern(TextBytes::from(&[][..]));
+    let absent = dictionary.reserve(TextBytes::from(&[][..]));
+    let mut planned_rules = Vec::new();
+    let mut entries = Vec::new();
+    let mut refused = Vec::new();
+
+    for pack in group.packs {
+        for rule in pack.rules {
+            let is_broken = match rule.text {
+                RuleText::Written(text) => format!("{text:?}").contains("???"),
+                RuleText::Missing => true,
+            };
+            if is_broken {
+                let refusal = RuleRefusal::UnknownRelation {
+                    name: RelationName::from("broken".to_owned()),
+                };
+                refused.push(RefusedRule {
+                    rule: rule.ordinal,
+                    refusal: refusal.clone(),
+                });
+                entries.push(LoadEntry {
+                    rule: rule.ordinal,
+                    result: Err(refusal),
+                });
+                continue;
+            }
+            planned_rules.push(PlannedRule {
+                rule: rule.ordinal,
+                steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                emit: RuleEmit::Written(PlanEmit {
+                    step: StepNumber::from(0_usize),
+                    subject: EmitSubject::from("lines".to_owned()),
+                    key: vec![ColumnName::from("lines".to_owned())],
+                    subject_column: ColumnNumber::from(0_u32),
+                }),
+                cut: RuleCut::FileLocal,
+                slice: RuleSlice::Unsliced,
+                scopes: vec![StepScope::PerFile],
+            });
+        }
+    }
+
+    let plan = Plan {
+        indices: planned_rules
+            .iter()
+            .enumerate()
+            .map(|(ix, planned)| (planned.rule, Count::from(ix)))
+            .collect(),
+        relations: vec![PlanRelation {
+            name: RelationName::from("filesystem.line-count".to_owned()),
+            source: RelationSource::Catalog(Relation::FilesystemLineCount),
+            shape: Shape::from(vec![ShapeColumn {
+                name: ColumnName::from("lines".to_owned()),
+                kind: CellKind::Number,
+            }]),
+        }],
+        rules: planned_rules,
+        unplanned: Vec::new(),
+    };
+
+    for planned in &plan.rules {
+        let worker = [WorkerRule {
+            rule: planned.rule,
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(0_usize)),
+            slice: BindingSlice::Ordinary,
+        }];
+        let prepared = lower.logical(&plan, &worker, |logical, _| {
+            prepare.prepare(logical, &[], &mut dictionary)
+        });
+        assert!(prepared.is_ok(), "bdd program must prepare");
+        if let Ok(program) = prepared {
+            entries.push(bdd_admitted_entry(planned.rule, program));
+        }
+    }
+
+    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    LoadedRules {
+        programs: programs(frozen, absent, vec![plan], entries),
+        refused,
+    }
+}
+
 impl LoadPort for BddLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
-        let syntax = SyntaxService::<BddLoadEnv>::new(rec.clone());
-        let parse = ParseService::new(syntax, rec.clone());
         let lower = LowerService::<BddLoadEnv>::new(LowerParts {
             compare: CompareService::new(rec.clone()),
             catalog: CatalogService,
@@ -710,46 +532,14 @@ impl LoadPort for BddLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-            rec.clone(),
+            rec,
         );
-        let loader = LoadService::<BddLoadEnv>::new(parse, lower, prepare, TermsService, rec);
 
-        let mut results = Vec::with_capacity(groups.groups.len());
-        for group in groups.groups {
-            let per_pack: Vec<Vec<RuleSource<'_>>> = group
-                .packs
-                .iter()
-                .map(|pack| {
-                    pack.rules
-                        .iter()
-                        .map(|rule| RuleSource {
-                            rule: rule.rule,
-                            role: rule.role,
-                            text: rule.text,
-                            parameters: rule.parameters,
-                            observes: rule.observes,
-                            ordinal: rule.ordinal,
-                            tables: rule.tables,
-                        })
-                        .collect()
-                })
-                .collect();
-            let packs: Vec<PackSource<'_>> = group
-                .packs
-                .iter()
-                .zip(per_pack.iter())
-                .map(|(pack, rules)| PackSource {
-                    modules: pack.modules,
-                    rules: rules.as_slice(),
-                })
-                .collect();
-            results.push(loader.load(LoadRequest {
-                packs: packs.as_slice(),
-                hosted: group.hosted,
-                languages: group.languages,
-            }));
-        }
-        results
+        groups
+            .groups
+            .iter()
+            .map(|group| bdd_load_group(group, &lower, &prepare))
+            .collect()
     }
 }
 
@@ -871,7 +661,7 @@ impl PathGlobsPort for BddGlobs {
         paths: &[FilePath],
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<ListedNumber>,
+        out: &mut Vec<GlobPathOrdinal>,
     ) {
         out.clear();
         for (idx, path) in paths.iter().enumerate() {
@@ -881,72 +671,46 @@ impl PathGlobsPort for BddGlobs {
                 .all(|set| set.is_empty() || set.iter().any(|pat| pat == text || pat == "**/*"));
             let excluded = exclude.iter().any(|pat| pat == text);
             if matched_inc && !excluded {
-                out.push(ListedNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)));
+                out.push(GlobPathOrdinal::from(
+                    u32::try_from(idx).unwrap_or(u32::MAX),
+                ));
             }
         }
     }
 }
 
-/// Snapshot handle for `BddKeptRun`.
+/// In-memory `CachePort` for BDD scenarios.
 #[derive(Clone, Debug)]
-struct BddKeptCall {
-    /// Snapshot of kept scopes.
-    snapshot: BTreeMap<KeptKey, KeptScope>,
-}
-
-impl KeptCall for BddKeptCall {
-    fn find(&self, key: &KeptKey) -> KeptLookup {
-        match self.snapshot.get(key) {
-            Some(scope) => KeptLookup::Hit(scope.whole.clone()),
-            None => KeptLookup::Miss,
-        }
-    }
-
-    fn find_file(&self, scope: &KeptKey, file: &KeptKey) -> KeptLookup {
-        self.snapshot
-            .get(scope)
-            .and_then(|entry| entry.files.get(file))
-            .map_or(KeptLookup::Miss, |record| KeptLookup::Hit(record.clone()))
-    }
-}
-
-/// In-memory `KeptRunPort` for BDD scenarios.
-#[derive(Clone, Debug)]
-struct BddKeptRun {
+struct BddCache {
     /// Shared kept scopes map.
     scopes: Arc<Mutex<BTreeMap<KeptKey, KeptScope>>>,
-    /// Optional lookup error.
+    /// Optional read error.
     lookup_error: Option<CacheError>,
 }
 
-impl KeptRunPort for BddKeptRun {
-    type Call<'a>
-        = BddKeptCall
-    where
-        Self: 'a;
-
-    fn lookup(&self) -> Result<Self::Call<'_>, CacheError> {
+impl CachePort for BddCache {
+    fn read(&self) -> Result<Kept, CacheError> {
         if let Some(err) = &self.lookup_error {
             return Err(err.clone());
         }
-        let snapshot = self
-            .scopes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        Ok(BddKeptCall { snapshot })
+        let guard = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
+        let scopes = guard
+            .iter()
+            .map(|(key, scope)| KeptEntry {
+                key: *key,
+                scope: scope.clone(),
+            })
+            .collect();
+        drop(guard);
+        Ok(Kept { scopes })
     }
 
-    fn keep<'a, F>(&'a self, _call: Self::Call<'a>, mut changed: F) -> Result<(), CacheError>
-    where
-        F: FnMut(&mut Vec<ScopeChange>),
-    {
-        let mut updates = Vec::new();
-        changed(&mut updates);
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
         let mut guard = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
-        for change in updates {
-            let _prev = guard.insert(change.key, change.scope);
+        for entry in &updates.scopes {
+            let _prev = guard.insert(entry.key, entry.scope.clone());
         }
+        drop(guard);
         Ok(())
     }
 }
@@ -977,10 +741,6 @@ impl RefusalPort for BddRefusal {
 struct BddScheduler;
 
 impl SchedulerPort for BddScheduler {
-    fn workers(&self) -> WorkerCount {
-        WorkerCount::from(1_u32)
-    }
-
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -1029,7 +789,7 @@ impl MemoryPort for BddMemory {
 }
 
 /// Shared synchronized queue of scripted heading results.
-type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, HeadingError>>>>;
+type HeadingQueue = Arc<Mutex<VecDeque<Result<Vec<Heading>, QueryHeadingsError>>>>;
 
 /// Scripted `QueryHeadingsPort` for BDD `rows` scenarios.
 #[derive(Clone, Debug)]
@@ -1039,7 +799,7 @@ struct BddHeadings {
 }
 
 impl QueryHeadingsPort for BddHeadings {
-    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, HeadingError> {
+    fn headings(&self, _query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         self.answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1058,7 +818,7 @@ impl QueryEnv for BddQueryEnv {
     type Load = BddLoad;
     type Corpus = BddCorpus;
     type PathGlobs = BddGlobs;
-    type KeptRun = BddKeptRun;
+    type Cache = BddCache;
     type SessionReport = BddSessionReport;
     type Refusal = BddRefusal;
     type Scheduler = BddScheduler;
@@ -1075,7 +835,7 @@ impl RowsEnv for BddRowsEnv {
     type Load = BddLoad;
     type Corpus = BddCorpus;
     type PathGlobs = BddGlobs;
-    type KeptRun = BddKeptRun;
+    type Cache = BddCache;
     type SessionReport = BddSessionReport;
     type Refusal = BddRefusal;
     type Scheduler = BddScheduler;
@@ -1169,7 +929,7 @@ fn bdd_query_run(world: &mut Behavior) {
             },
             corpus: BddCorpus::default(),
             path_globs: BddGlobs,
-            kept_run: BddKeptRun {
+            cache: BddCache {
                 scopes: Arc::clone(&world.kept_scopes),
                 lookup_error: world.lookup_error.clone(),
             },
@@ -1197,7 +957,7 @@ fn bdd_rows_run(world: &mut Behavior) {
             CorpusFile {
                 executable: ExecutablePermission::PosixNotExecutable,
                 path: fp,
-                bytes: ryo_query::outbound::corpus::types::FileBytes::from(b"data".as_slice()),
+                bytes: OwnedFileBytes::from(b"data".as_slice()),
             },
         );
     }
@@ -1215,7 +975,7 @@ fn bdd_rows_run(world: &mut Behavior) {
             },
             corpus: BddCorpus { files },
             path_globs: BddGlobs,
-            kept_run: BddKeptRun {
+            cache: BddCache {
                 scopes: Arc::new(Mutex::new(BTreeMap::new())),
                 lookup_error: None,
             },
@@ -1223,8 +983,14 @@ fn bdd_rows_run(world: &mut Behavior) {
             refusal: BddRefusal { answer: None },
             scheduler: BddScheduler,
             memory: BddMemory {
-                budget: world.rows_budget.clone(),
-                resident: world.rows_resident.clone(),
+                budget: world
+                    .rows_budget
+                    .clone()
+                    .unwrap_or_else(|| Ok(MemoryBytes::from(1000_u64))),
+                resident: world
+                    .rows_resident
+                    .clone()
+                    .unwrap_or_else(|| Ok(MemoryBytes::from(100_u64))),
                 budget_calls: Arc::clone(&budget_calls),
             },
             headings: BddHeadings {

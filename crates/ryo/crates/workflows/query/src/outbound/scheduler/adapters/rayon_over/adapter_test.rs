@@ -1,11 +1,10 @@
 //! Contract and shared-pool tests for [`SchedulerRayonOverAdapter`].
 
 use super::adapter::SchedulerRayonOverAdapter;
-use crate::outbound::scheduler::factory::rayon_over as rayon_over_factory;
+use crate::outbound::scheduler::factory::{SharedPoolConnection, rayon_over as rayon_over_factory};
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
-use crate::outbound::scheduler::interface::SchedulerPort as _;
-use crate::outbound::scheduler::types::WorkerCount;
+use crate::outbound::scheduler::types::WorkersAsked;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 /// Caller-owned wrapper implementing `AsRef<rayon::ThreadPool>` without `Arc` in public API.
@@ -26,7 +25,6 @@ fn passes_contract() {
             .expect("build rayon pool"),
     );
     let adapter = SchedulerRayonOverAdapter::new(pool, NoopInstruments);
-    assert_eq!(adapter.workers(), WorkerCount::from(2_u32));
     check(&adapter);
 
     let second_pool = OwnedPool(
@@ -36,6 +34,9 @@ fn passes_contract() {
             .expect("build one-thread pool"),
     );
     let via_factory = rayon_over_factory(second_pool, NoopInstruments);
-    assert_eq!(via_factory.workers(), WorkerCount::from(1_u32));
     check(&via_factory);
+
+    let shared = SharedPoolConnection::new(WorkersAsked::from(2_u32));
+    let via_shared = rayon_over_factory(shared, NoopInstruments);
+    check(&via_shared);
 }

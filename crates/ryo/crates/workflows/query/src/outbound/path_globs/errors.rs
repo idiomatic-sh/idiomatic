@@ -1,6 +1,6 @@
 //! Failures returned by the `path_globs` outbound port.
 
-use super::types::{GlobRefusal, GlobSchema};
+use crate::outbound::path_globs::types::{GlobRefusal, GlobSchema};
 
 /// Why a path glob pattern could not be parsed or compiled.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

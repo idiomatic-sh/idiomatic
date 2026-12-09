@@ -1,14 +1,11 @@
 //! What the `scheduler` outbound port promises to the query workflow.
 
 use super::errors::SchedulerError;
-use super::types::{JobNumber, Spread, WorkerCount};
+use super::types::{JobNumber, Spread};
 
 /// Dispatches numbered job batches across configured workers and executes callbacks on the
 /// pool's owner thread.
 pub trait SchedulerPort: Send + Sync {
-    /// Reports the effective worker count of this scheduler adapter.
-    fn workers(&self) -> WorkerCount;
-
     /// Runs `work` once per element in `jobs` with its zero-based [`JobNumber`] and returns the
     /// results in deterministic job-index order.
     ///

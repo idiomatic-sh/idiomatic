@@ -1,5 +1,6 @@
 //! Concrete [`ryo_engine::CrossFileSpread`] backed by [`SchedulerPort`] and a measurement kit.
 
+use super::constants::MAX_CROSS_FILE_SHARDS;
 use super::types::{SpreadCount, SpreadOutcome, SpreadPoint};
 use crate::outbound::scheduler::interface::SchedulerPort;
 use instrumentation::{
@@ -49,10 +50,7 @@ where
             return Ok(JobAnswers::new());
         }
 
-        let workers = usize::try_from(u32::from(self.scheduler.workers()))
-            .unwrap_or(1_usize)
-            .max(1_usize);
-        let shard_total = workers.min(group_count).max(1_usize);
+        let shard_total = group_count.clamp(1_usize, MAX_CROSS_FILE_SHARDS);
         let shard_count = ShardCount::from(u32::try_from(shard_total).unwrap_or(u32::MAX));
         let ordinals: Vec<u32> = (0_usize..shard_total)
             .map(|idx| u32::try_from(idx).unwrap_or(u32::MAX))

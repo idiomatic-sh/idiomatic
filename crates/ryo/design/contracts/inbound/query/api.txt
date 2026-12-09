@@ -1,0 +1,111 @@
+# idiomatic-sh-ryo-query  library ryo_query
+#
+# Purpose: public interface of inbound/query (`crates/workflows/query`).
+# The crate executes RyoQL query requests (`QueryUseCase::query`) and tabular row projections (`RowsUseCase::rows`)
+# over repository corpora using the pure in-memory engine (`ryo_engine::{Scan, CrossFile}`) and static port injection.
+# Zero `dyn`, zero `Option`/`Arc` in the public API, zero `ryo_store`, zero `ryo_ryoql::*Check*`.
+#
+# Sections:
+# - USE CASES: public inbound contracts (`QueryUseCase`, `RowsUseCase`), request/report/error types, and root re-exports.
+# - APPLICATION: concrete `ryo_engine` collaborator services (`ResidentBudget`, `SchedulerCrossFileSpread`, `PipelineService`).
+# - PORTS: outbound port interfaces and factory entry points (`cache`, `corpus`, `load`, `memory`, `path_globs`, `query_headings`, `refusal`, `scheduler`, `session_report`).
+
+# USE CASES
+pub trait ryo_query::inbound::use_cases::query::interface::QueryUseCase: Send + Sync
+pub fn ryo_query::inbound::use_cases::query::interface::QueryUseCase::query(&self, Vec<ryo_query::QueryRequest>) -> Vec<Result<ryo_query::QueryReport, ryo_query::QueryError>>
+pub trait ryo_query::inbound::use_cases::rows::interface::RowsUseCase: Send + Sync
+pub fn ryo_query::inbound::use_cases::rows::interface::RowsUseCase::rows(&self, ryo_query::RunRequest) -> Result<ryo_query::RunReport, ryo_query::RowsError>
+
+pub trait ryo_query::inbound::use_cases::query::use_case::QueryEnv: Send + Sync
+pub struct ryo_query::inbound::use_cases::query::use_case::QueryPorts<E: ryo_query::inbound::use_cases::query::use_case::QueryEnv>
+pub struct ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl<E: ryo_query::inbound::use_cases::query::use_case::QueryEnv>
+pub fn ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl::new(ryo_query::inbound::use_cases::query::use_case::QueryPorts<E>, E::Instruments) -> Self
+
+pub trait ryo_query::inbound::use_cases::rows::use_case::RowsEnv: Send + Sync
+pub struct ryo_query::inbound::use_cases::rows::use_case::RowsPorts<E: ryo_query::inbound::use_cases::rows::use_case::RowsEnv>
+pub struct ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E: ryo_query::inbound::use_cases::rows::use_case::RowsEnv>
+pub fn ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_query::inbound::use_cases::rows::use_case::RowsPorts<E>, E::Instruments) -> Self
+
+pub enum ryo_query::QueryError  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::RowsError  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::QueryRequest  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::QueryReport  [derives: Clone, Debug, Default, PartialEq, Eq]
+pub struct ryo_query::RunRequest  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::RunReport  [derives: Clone, Debug, Default, PartialEq, Eq]
+pub struct ryo_query::NamedQuery  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::Corpus  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::CaseSource  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::EmittedRow  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::EmittedColumn  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::RowKey  [derives: Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub enum ryo_query::Slot  [derives: Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub enum ryo_query::Cell  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub struct ryo_query::TabularRow  [derives: Clone, Debug, Default, PartialEq, Eq]
+pub struct ryo_query::RowLimit  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub struct ryo_query::Skipped  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::SkipReason  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::Unknown  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::Unread  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::Unreadable  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::HostRelation  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::HostRow  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::HostCell  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::ObservationBinding  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::ProducerSelection  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::ParameterValue  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::QueryApplicability  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_query::SourceLanguage  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::ProjectAuthorityInputs  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::RepositorySource  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::ClosedInventory  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_query::CorpusListing  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_query::Glob  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub struct ryo_query::GlobSchema  [derives: Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub enum ryo_query::MemoryBudget  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub struct ryo_query::MemoryBytes  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub struct ryo_query::RoundTally  [derives: Clone, Debug, Default, PartialEq, Eq]
+pub struct ryo_query::RequestHosts  [derives: Clone, Debug, Default, PartialEq, Eq]
+
+# APPLICATION
+pub struct ryo_query::ResidentBudget<M, I>
+pub struct ryo_query::SchedulerCrossFileSpread<S, I>
+pub trait ryo_query::application::pipeline::service::PipelineEnv: Send + Sync
+pub struct ryo_query::application::pipeline::service::PipelineParts<E: ryo_query::application::pipeline::service::PipelineEnv>
+pub struct ryo_query::application::pipeline::service::PipelineService<E: ryo_query::application::pipeline::service::PipelineEnv>
+pub fn ryo_query::application::pipeline::service::PipelineService::new(ryo_query::application::pipeline::service::PipelineParts<E>) -> Self
+pub fn ryo_query::application::pipeline::service::PipelineService::execute(&self, Vec<ryo_query::QueryRequest>) -> Vec<Result<ryo_query::QueryReport, ryo_query::QueryError>>
+
+# PORTS
+pub trait ryo_query::CachePort: Send + Sync
+pub fn ryo_query::outbound::cache::factory::discard<I: instrumentation::Instruments>(I) -> impl ryo_query::CachePort
+pub fn ryo_query::outbound::cache::factory::file<I: instrumentation::Instruments>(ryo_query::outbound::cache::types::CacheLocation, I) -> impl ryo_query::CachePort
+pub fn ryo_query::outbound::cache::factory::memory<I: instrumentation::Instruments>(I) -> impl ryo_query::CachePort
+
+pub trait ryo_query::CorpusPort: Send + Sync
+pub fn ryo_query::outbound::corpus::factory::ignore<I: instrumentation::Instruments>(ryo_language::RootPath, Vec<ryo_query::CorpusFile>, ryo_query::SkippedDirectories, I) -> impl ryo_query::CorpusPort
+pub fn ryo_query::outbound::corpus::factory::memory<I: instrumentation::Instruments>(Vec<ryo_query::CorpusFile>, ryo_language::GivenProjectInventory, I) -> impl ryo_query::CorpusPort
+
+pub trait ryo_query::LoadPort: Send + Sync
+pub fn ryo_query::outbound::load::factory::programs<L: ryo_programs::Load + 'static, I: instrumentation::Instruments>(L, I) -> impl ryo_query::LoadPort
+
+pub trait ryo_query::MemoryPort: Send + Sync
+pub fn ryo_query::outbound::memory::factory::sysinfo<I: instrumentation::Instruments>(ryo_query::MemoryBudget, I) -> impl ryo_query::MemoryPort
+
+pub trait ryo_query::PathGlobsPort: Send + Sync
+pub fn ryo_query::outbound::path_globs::factory::globset<I: instrumentation::Instruments>(I) -> impl ryo_query::PathGlobsPort
+
+pub trait ryo_query::QueryHeadingsPort: Send + Sync
+pub fn ryo_query::outbound::query_headings::factory::empty<I: instrumentation::Instruments>(I) -> impl ryo_query::QueryHeadingsPort
+
+pub trait ryo_query::RefusalPort: Send + Sync
+pub fn ryo_query::outbound::refusal::factory::unspanned<I: instrumentation::Instruments>(I) -> impl ryo_query::RefusalPort
+
+pub trait ryo_query::SchedulerPort: Send + Sync
+pub fn ryo_query::outbound::scheduler::factory::rayon<I: instrumentation::Instruments>(ryo_query::WorkersAsked, I) -> impl ryo_query::SchedulerPort
+pub fn ryo_query::outbound::scheduler::factory::rayon_over<P: ryo_query::outbound::scheduler::factory::PoolConnection + 'static, I: instrumentation::Instruments>(P, I) -> impl ryo_query::SchedulerPort
+pub fn ryo_query::outbound::scheduler::factory::sequential<I: instrumentation::Instruments>(I) -> impl ryo_query::SchedulerPort
+
+pub trait ryo_query::SessionReportPort: Send + Sync
+pub fn ryo_query::outbound::session_report::factory::check_session_line<I: instrumentation::Instruments>(ryo_query::outbound::session_report::factory::CheckSessionLineConnection, I) -> impl ryo_query::SessionReportPort
+pub fn ryo_query::outbound::session_report::factory::node_counters_event<I: instrumentation::Instruments>(I) -> impl ryo_query::SessionReportPort
+pub fn ryo_query::outbound::session_report::factory::off<I: instrumentation::Instruments>(I) -> impl ryo_query::SessionReportPort

@@ -5,7 +5,6 @@ use crate::outbound::scheduler::factory::sequential as sequential_factory;
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerPort as _;
-use crate::outbound::scheduler::types::WorkerCount;
 use instrumentation::recording::Recorder;
 use std::thread;
 
@@ -13,7 +12,6 @@ use std::thread;
 fn passes_contract() {
     let recorder = Recorder::default();
     let adapter = SchedulerSequentialAdapter::new(recorder.clone());
-    assert_eq!(adapter.workers(), WorkerCount::from(1_u32));
     check(&adapter);
 
     let caller = thread::current().id();

@@ -4,8 +4,8 @@ use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS};
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusPort;
 use super::super::types::{
-    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission,
-    FileBytes, FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry,
+    CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
+    FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
     ReadFailure, RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -44,14 +44,14 @@ impl CorpusFake {
     pub(crate) fn contract_fixture() -> Self {
         Self::from_files(vec![
             CorpusFile {
-                executable: ExecutablePermission::PosixNotExecutable,
+                executable: FileExecutable::PosixNotExecutable,
                 path: FilePath::from(String::from("a/one.rs")),
-                bytes: FileBytes::from(b"fn one() {}\n".as_slice()),
+                bytes: OwnedFileBytes::from(b"fn one() {}\n".as_slice()),
             },
             CorpusFile {
-                executable: ExecutablePermission::PosixNotExecutable,
+                executable: FileExecutable::PosixNotExecutable,
                 path: FilePath::from(String::from("b/two.rs")),
-                bytes: FileBytes::from(b"fn two() {}\n".as_slice()),
+                bytes: OwnedFileBytes::from(b"fn two() {}\n".as_slice()),
             },
         ])
     }
@@ -143,7 +143,7 @@ impl CorpusPort for CorpusFake {
         }
     }
 
-    fn executable(&self, path: &FilePath) -> Result<ExecutablePermission, ReadFailure> {
+    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
         match self.files.get(path) {
             Some(file) => Ok(file.executable),
             None => Err(ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())),

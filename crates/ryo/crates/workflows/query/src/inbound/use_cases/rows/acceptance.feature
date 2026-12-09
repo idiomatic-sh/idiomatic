@@ -1,4 +1,4 @@
-Feature: query run table rows
+Feature: rows
 
   @succeeds
   Scenario: within the memory budget

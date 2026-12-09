@@ -1,23 +1,18 @@
 //! Disk I/O, atomic persistence, build identification, and key/record framing for the file cache.
 
-use super::constants::{
-    CACHE_DIR_NOT_DIRECTORY_MESSAGE, CACHE_SUBDIR, FINDINGS_FILE, NOT_A_DIRECTORY_MESSAGE,
-};
-use super::schemas::{CacheFileBytesSchema, decode_file_schema, encode_file_schema};
-use super::types::WriteOutcome;
+use super::constants::{FINDINGS_FILE, NOT_A_DIRECTORY_MESSAGE};
 #[cfg(test)]
 use crate::outbound::cache::constants::KEPT_KEY_BYTES;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CachePoint, Kept,
+    BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
 #[cfg(test)]
 use crate::outbound::cache::types::{
-    KeptKey, KeptRecord, KeyField, KeyWriter, RecordBytes, RecordNumber, RecordOffset,
-    RecordReader, RecordTag, RecordTruncated, RecordWriter,
+    KeptKey, KeyField, KeyWriter, RecordNumber, RecordOffset, RecordReader, RecordTag,
+    RecordTruncated, RecordWriter,
 };
-use instrumentation::{Instruments, PointName};
 use object::Object as _;
 use std::fs::{File, create_dir_all, metadata, read};
 use std::io::{ErrorKind, Write as _};
@@ -52,101 +47,132 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
     let exe_bytes = read(&exe_path).map_err(|err| CacheError::Unidentified {
         reason: CacheFailure::from(err.to_string()),
     })?;
-    let digest = object::File::parse(exe_bytes.as_slice())
-        .ok()
-        .and_then(|parsed| parsed.build_id().ok().flatten())
-        .map_or_else(|| blake3::hash(&exe_bytes), blake3::hash);
+    let digest = match object::File::parse(exe_bytes.as_slice()) {
+        Ok(parsed) => match parsed.build_id() {
+            Ok(Some(build_id)) => blake3::hash(build_id),
+            Ok(None) | Err(_) => blake3::hash(&exe_bytes),
+        },
+        Err(_) => blake3::hash(&exe_bytes),
+    };
     Ok(BuildIdentity::from(digest.to_hex().to_string()))
 }
 
-/// Reads and decodes `.ryo_cache/findings.bin` inside `directory` under `build`.
-///
-/// Missing, corrupt, or other-build files answer an empty [`Kept`]. Unusable directories return
-/// [`CacheError::Unreadable`].
+/// Reads raw bytes from `<directory>/findings.bin`, returning `None` when the file is absent.
 ///
 /// # Errors
 ///
-/// Returns [`CacheError::Unreadable`] if `directory` or `.ryo_cache` is not a directory or if an
-/// I/O error other than `NotFound` occurs while reading the findings file.
-pub(super) fn read_file_store<I>(
-    directory: &CacheDirectory,
-    build: &BuildIdentity,
-    instruments: &I,
-) -> Result<Kept, CacheError>
-where
-    I: Instruments,
-{
-    validate_directory_readable(directory)?;
+/// Returns [`CacheError::Unreadable`] when the file cannot be read for a reason other than absence.
+pub(super) fn read_raw_file(directory: &CacheDirectory) -> Result<Option<KeptRecord>, CacheError> {
     let findings_path = findings_file_path(directory);
-
-    let io_start = instruments.enter(PointName::from(CachePoint::ReadIo));
-    let raw_result = read(&findings_path);
-    instruments.leave(io_start, &[]);
-
-    let raw_bytes = match raw_result {
-        Ok(bytes) => CacheFileBytesSchema(bytes),
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Kept::default()),
-        Err(err) => {
-            return Err(CacheError::Unreadable {
-                directory: directory.clone(),
-                reason: CacheFailure::from(err.to_string()),
-            });
-        }
-    };
-
-    let decode_start = instruments.enter(PointName::from(CachePoint::ReadDecode));
-    let decoded = decode_file_schema(&raw_bytes, build)
-        .and_then(Kept::try_from)
-        .unwrap_or_default();
-    instruments.leave(decode_start, &[]);
-    Ok(decoded)
+    match read(&findings_path) {
+        Ok(bytes) => Ok(Some(KeptRecord::from(bytes))),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(CacheError::Unreadable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        }),
+    }
 }
 
-/// Merges `updates` into any valid on-disk snapshot and atomically replaces `.ryo_cache/findings.bin`.
-///
-/// If the encoded bytes match the existing file byte for byte, no write is performed.
+/// Reads existing raw bytes if readable and present; missing or unreadable returns `None` so writes rebuild.
+pub(super) fn read_existing_bytes(directory: &CacheDirectory) -> Option<KeptRecord> {
+    match read(findings_file_path(directory)) {
+        Ok(bytes) => Some(KeptRecord::from(bytes)),
+        Err(_) => None,
+    }
+}
+
+/// Ensures `directory` exists on disk before atomic persistence.
 ///
 /// # Errors
 ///
-/// Returns [`CacheError::Unwritable`] when creating `.ryo_cache`, writing or syncing the temporary
-/// file, persisting it into place, or syncing `.ryo_cache` fails.
-pub(super) fn write_file_store<I>(
+/// Returns [`CacheError::Unwritable`] when creating the directory fails.
+pub(super) fn ensure_cache_dir(directory: &CacheDirectory) -> Result<(), CacheError> {
+    create_dir_all(&directory.0).map_err(|err| CacheError::Unwritable {
+        directory: directory.clone(),
+        reason: CacheFailure::from(err.to_string()),
+    })
+}
+
+/// Merges `updates` into `target` in order, moving updated keys to most recent and capping at 8.
+pub(super) fn merge_kept(target: &mut Kept, updates: &Kept) {
+    for entry in &updates.scopes {
+        target.scopes.retain(|existing| existing.key != entry.key);
+        target.scopes.push(entry.clone());
+    }
+    if target.scopes.len() > MAX_KEPT_SCOPES {
+        let excess = target.scopes.len() - MAX_KEPT_SCOPES;
+        let _drained = target.scopes.drain(..excess);
+    }
+}
+
+/// Validates that `directory` (when present) is a directory, not a regular file.
+///
+/// # Errors
+///
+/// Returns [`CacheError::Unreadable`] when `directory` exists as a non-directory or metadata fails.
+pub(super) fn validate_directory_readable(directory: &CacheDirectory) -> Result<(), CacheError> {
+    match metadata(&directory.0) {
+        Ok(meta) if !meta.is_dir() => Err(CacheError::Unreadable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(NOT_A_DIRECTORY_MESSAGE),
+        }),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(CacheError::Unreadable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        }),
+    }
+}
+
+/// Writes `encoded` to an exclusive temp file inside `directory`, syncs, atomically renames, and syncs `directory`.
+///
+/// # Errors
+///
+/// Returns [`CacheError::Unwritable`] when temporary creation, write, sync, or atomic persist fails.
+pub(super) fn persist_atomic(
     directory: &CacheDirectory,
-    build: &BuildIdentity,
-    updates: &Kept,
-    instruments: &I,
-) -> Result<WriteOutcome, CacheError>
-where
-    I: Instruments,
-{
-    let cache_dir = cache_dir_path(directory);
-    create_dir_all(&cache_dir).map_err(|err| CacheError::Unwritable {
+    encoded: RecordBytes<'_>,
+) -> Result<(), CacheError> {
+    let findings_path = findings_file_path(directory);
+    let mut temp = NamedTempFile::new_in(&directory.0).map_err(|err| CacheError::Unwritable {
         directory: directory.clone(),
         reason: CacheFailure::from(err.to_string()),
     })?;
+    temp.write_all(encoded.0)
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+    let _persisted = temp
+        .persist(&findings_path)
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.error.to_string()),
+        })?;
+    let dir_handle = File::open(&directory.0).map_err(|err| CacheError::Unwritable {
+        directory: directory.clone(),
+        reason: CacheFailure::from(err.to_string()),
+    })?;
+    dir_handle
+        .sync_all()
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+    Ok(())
+}
 
-    let findings_path = findings_file_path(directory);
-    let existing_raw = read(&findings_path).ok().map(CacheFileBytesSchema);
-    let mut merged = existing_raw
-        .as_ref()
-        .and_then(|bytes| decode_file_schema(bytes, build).ok())
-        .and_then(|schema| Kept::try_from(schema).ok())
-        .unwrap_or_default();
-    merge_kept(&mut merged, updates);
-
-    let encode_start = instruments.enter(PointName::from(CachePoint::KeepEncode));
-    let encoded = encode_file_schema(build, &merged);
-    instruments.leave(encode_start, &[]);
-
-    if existing_raw.as_ref() == Some(&encoded) {
-        return Ok(WriteOutcome::Unchanged);
-    }
-
-    let io_start = instruments.enter(PointName::from(CachePoint::KeepIo));
-    let write_result = persist_atomic(directory, &cache_dir, &findings_path, &encoded);
-    instruments.leave(io_start, &[]);
-    write_result?;
-    Ok(WriteOutcome::Written)
+/// Returns `<directory>/findings.bin`.
+fn findings_file_path(directory: &CacheDirectory) -> PathBuf {
+    directory.0.join(FINDINGS_FILE)
 }
 
 /// Appends one length-prefixed field into `writer`.
@@ -240,101 +266,4 @@ pub(super) fn read_record_bytes<'r>(
         .ok_or(RecordTruncated)?;
     reader.offset = RecordOffset(end);
     Ok(RecordBytes(slice))
-}
-
-/// Merges `updates` into `target` in order, moving updated keys to most recent and capping at 8.
-fn merge_kept(target: &mut Kept, updates: &Kept) {
-    for entry in &updates.scopes {
-        target.scopes.retain(|existing| existing.key != entry.key);
-        target.scopes.push(entry.clone());
-    }
-    if target.scopes.len() > MAX_KEPT_SCOPES {
-        let excess = target.scopes.len() - MAX_KEPT_SCOPES;
-        let _drained = target.scopes.drain(..excess);
-    }
-}
-
-/// Validates that `directory` and `.ryo_cache` (when present) are directories, not regular files.
-fn validate_directory_readable(directory: &CacheDirectory) -> Result<(), CacheError> {
-    match metadata(&directory.0) {
-        Ok(meta) if !meta.is_dir() => {
-            return Err(CacheError::Unreadable {
-                directory: directory.clone(),
-                reason: CacheFailure::from(NOT_A_DIRECTORY_MESSAGE),
-            });
-        }
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(err) => {
-            return Err(CacheError::Unreadable {
-                directory: directory.clone(),
-                reason: CacheFailure::from(err.to_string()),
-            });
-        }
-    }
-
-    let cache_dir = cache_dir_path(directory);
-    match metadata(&cache_dir) {
-        Ok(meta) if !meta.is_dir() => Err(CacheError::Unreadable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(CACHE_DIR_NOT_DIRECTORY_MESSAGE),
-        }),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(CacheError::Unreadable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        }),
-    }
-}
-
-/// Writes `encoded` to an exclusive temp file inside `cache_dir`, syncs, atomically renames, and syncs `cache_dir`.
-fn persist_atomic(
-    directory: &CacheDirectory,
-    cache_dir: &PathBuf,
-    findings_path: &PathBuf,
-    encoded: &CacheFileBytesSchema,
-) -> Result<(), CacheError> {
-    let mut temp = NamedTempFile::new_in(cache_dir).map_err(|err| CacheError::Unwritable {
-        directory: directory.clone(),
-        reason: CacheFailure::from(err.to_string()),
-    })?;
-    temp.write_all(&encoded.0)
-        .map_err(|err| CacheError::Unwritable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        })?;
-    temp.as_file()
-        .sync_all()
-        .map_err(|err| CacheError::Unwritable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        })?;
-    let _persisted = temp
-        .persist(findings_path)
-        .map_err(|err| CacheError::Unwritable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.error.to_string()),
-        })?;
-    let dir_handle = File::open(cache_dir).map_err(|err| CacheError::Unwritable {
-        directory: directory.clone(),
-        reason: CacheFailure::from(err.to_string()),
-    })?;
-    dir_handle
-        .sync_all()
-        .map_err(|err| CacheError::Unwritable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        })?;
-    Ok(())
-}
-
-/// Returns `<directory>/.ryo_cache`.
-fn cache_dir_path(directory: &CacheDirectory) -> PathBuf {
-    directory.0.join(CACHE_SUBDIR)
-}
-
-/// Returns `<directory>/.ryo_cache/findings.bin`.
-fn findings_file_path(directory: &CacheDirectory) -> PathBuf {
-    cache_dir_path(directory).join(FINDINGS_FILE)
 }

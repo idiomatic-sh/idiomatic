@@ -1,6 +1,6 @@
 //! Fallback [`QueryHeadingsPort`] adapter verifying non-blank query text and returning empty headings.
 
-use crate::outbound::query_headings::errors::HeadingError;
+use crate::outbound::query_headings::errors::QueryHeadingsError;
 use crate::outbound::query_headings::interface::QueryHeadingsPort;
 use crate::outbound::query_headings::types::{
     Heading, QueryHeadingsCount, QueryHeadingsOutcome, QueryHeadingsPoint,
@@ -27,14 +27,14 @@ impl<I> QueryHeadingsEmptyAdapter<I> {
 }
 
 impl<I: Instruments> QueryHeadingsPort for QueryHeadingsEmptyAdapter<I> {
-    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, HeadingError> {
+    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let point = PointName::from(QueryHeadingsPoint::Resolve);
         let start = self.instruments.enter(point);
         if <&str>::from(root(query)).trim().is_empty() {
             self.instruments
                 .outcome(point, OutcomeName::from(QueryHeadingsOutcome::Refused));
             self.instruments.leave(start, &[]);
-            return Err(HeadingError::BlankQuery);
+            return Err(QueryHeadingsError::BlankQuery);
         }
         self.instruments
             .outcome(point, OutcomeName::from(QueryHeadingsOutcome::Resolved));

@@ -3,7 +3,8 @@
 use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::interface::SchedulerPort;
 use crate::outbound::scheduler::types::{
-    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, WorkerCount,
+    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, SpreadCounts,
+    WorkerCount,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 
@@ -13,8 +14,8 @@ struct SpanGuard<'a, I: Instruments> {
     instruments: &'a I,
     /// Open span token consumed on drop.
     start: Option<I::Start>,
-    /// Optional `(jobs_in, workers_out)` counts emitted on leave.
-    counts: Option<(JobCount, WorkerCount)>,
+    /// Optional spread counts emitted on leave.
+    counts: Option<SpreadCounts>,
 }
 
 impl<'a, I: Instruments> SpanGuard<'a, I> {
@@ -37,7 +38,7 @@ impl<'a, I: Instruments> SpanGuard<'a, I> {
         Self {
             instruments,
             start: Some(instruments.enter(point.into())),
-            counts: Some((jobs, workers)),
+            counts: Some(SpreadCounts { jobs, workers }),
         }
     }
 }
@@ -48,7 +49,7 @@ impl<I: Instruments> Drop for SpanGuard<'_, I> {
             return;
         };
         match self.counts {
-            Some((jobs, workers)) => {
+            Some(SpreadCounts { jobs, workers }) => {
                 self.instruments.leave(
                     start,
                     &[
@@ -84,10 +85,6 @@ impl<I> SchedulerSequentialAdapter<I> {
 }
 
 impl<I: Instruments> SchedulerPort for SchedulerSequentialAdapter<I> {
-    fn workers(&self) -> WorkerCount {
-        WorkerCount::from(1_u32)
-    }
-
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,

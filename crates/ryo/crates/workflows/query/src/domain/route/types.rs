@@ -46,15 +46,105 @@ impl fmt::Display for SourceText {
     }
 }
 
+/// Zero-based file ordinal in a call's effective file list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileIndex(pub usize);
+
+impl From<usize> for FileIndex {
+    #[inline]
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FileIndex> for usize {
+    #[inline]
+    fn from(value: FileIndex) -> Self {
+        value.0
+    }
+}
+
+/// Observed or supplied file byte length used for shard weighting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ByteLength(pub u64);
+
+impl From<u64> for ByteLength {
+    #[inline]
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ByteLength> for u64 {
+    #[inline]
+    fn from(value: ByteLength) -> Self {
+        value.0
+    }
+}
+
+/// Number of distinct rule bindings enabled for a file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BindingCount(pub usize);
+
+impl From<usize> for BindingCount {
+    #[inline]
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<BindingCount> for usize {
+    #[inline]
+    fn from(value: BindingCount) -> Self {
+        value.0
+    }
+}
+
+/// Cumulative weight assigned to a file or worker shard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ShardWeight(pub u64);
+
+impl From<u64> for ShardWeight {
+    #[inline]
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ShardWeight> for u64 {
+    #[inline]
+    fn from(value: ShardWeight) -> Self {
+        value.0
+    }
+}
+
+/// Target maximum number of worker shards packed by [`super::service::pack_shards`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ShardBudget(pub usize);
+
+impl From<usize> for ShardBudget {
+    #[inline]
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ShardBudget> for usize {
+    #[inline]
+    fn from(value: ShardBudget) -> Self {
+        value.0
+    }
+}
+
 /// One in-memory overlay file entry participating in path merging.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayEntry {
-    /// Repository-relative file path.
-    pub path: FilePath,
+    /// Repository-relative overlay path.
+    pub overlay_path: FilePath,
     /// File source text.
-    pub text: SourceText,
+    pub source: SourceText,
     /// Effective executable permission bit.
-    pub executable: ExecutablePermission,
+    pub permission: ExecutablePermission,
 }
 
 /// Result of merging base inventory paths with given and beside overlays.
@@ -70,20 +160,20 @@ pub struct MergedOverlay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RouteFile {
     /// Zero-based file ordinal in the call's effective file list.
-    pub index: usize,
+    pub index: FileIndex,
     /// Observed or supplied byte length (0 when stat is missing).
-    pub length: u64,
+    pub length: ByteLength,
     /// Number of distinct rule bindings enabled for this file.
-    pub distinct_bindings: usize,
+    pub distinct_bindings: BindingCount,
 }
 
 /// One deterministic worker shard assigned by least-loaded bin packing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shard {
     /// File indices assigned to this shard in placement order.
-    pub files: Vec<usize>,
+    pub files: Vec<FileIndex>,
     /// Cumulative shard weight.
-    pub total_weight: u64,
+    pub total_weight: ShardWeight,
 }
 
 /// Pure `ryo_engine::HostTables` adapter backing one request's validated host relations.

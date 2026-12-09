@@ -815,12 +815,14 @@ domain-shapes = [
   { package = "crates/kernel/ryoql", owner = "check/types.rs", name = "NamedRelationSchema", library = "ryo_ryoql", module = "crate::check::types" },
   { package = "crates/kernel/plan", owner = "lower/errors.rs", name = "RuleIdSchemaError", library = "ryo_plan", module = "crate::lower::errors" },
   { package = "crates/kernel/programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "ryo_programs", module = "RuleRefusal" },
+  { package = "crates/workflows/query", owner = "outbound/path_globs/types.rs", name = "GlobSchema", library = "ryo_query", module = "crate::outbound::path_globs::types" },
 ]
 migration-peers = [
   { original = "crates/values/src/domain", replacement = "crates/kernel/operators/src/operator_catalog/collections/operators" },
   { original = "crates/relations/src/domain", replacement = "crates/kernel/relations/src/terms/collections/vocabularies" },
   { original = "crates/values/src/domain", replacement = "crates/kernel/ryoql/src" },
   { original = "crates/query_language/src/domain", replacement = "crates/kernel/ryoql/src" },
+  { original = "crates/core/src/outbound", replacement = "crates/workflows/query/src/outbound" },
 ]
 original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
 replacement-sources = ["crates/kernel/relations/**", "crates/kernel/operators/**", "crates/kernel/ryoql/**", "crates/kernel/plan/**", "crates/kernel/programs/**"]
@@ -1117,6 +1119,15 @@ native-suite-modules = [
   { file = "crates/engine/tests/suites/allocations.rs", arguments = '"screen/allocations_suite.rs"' },
   { file = "crates/engine/tests/suites/contracts.rs", arguments = '"cross_file/contracts_suite.rs"' },
   { file = "crates/engine/tests/suites/contracts.rs", arguments = '"scan/contracts_suite.rs"' },
+  { file = "crates/workflows/query/src/domain/route/service_test.rs", arguments = '"../../../tests/support/tables/fake.rs"' },
+  { file = "crates/workflows/query/tests/bdd.rs", arguments = '"support/tables/fake.rs"' },
+  { file = "crates/workflows/query/tests/points/main.rs", arguments = '"../support/tables/fake.rs"' },
+  { file = "crates/workflows/query/tests/allocations/main.rs", arguments = '"../support/tables/fake.rs"' },
+  { file = "crates/workflows/query/benches/performance.rs", arguments = '"../tests/support/tables/fake.rs"' },
+  { file = "crates/workflows/query/benches/performance.rs", arguments = '"inbound"' },
+  { file = "crates/workflows/query/benches/performance.rs", arguments = '"application"' },
+  { file = "crates/workflows/query/benches/performance.rs", arguments = '"domain"' },
+  { file = "crates/workflows/query/benches/performance.rs", arguments = '"outbound"' },
   { file = "crates/engine/tests/suites/contracts.rs", arguments = '"screen/contracts_suite.rs"' },
 ]
 internal-crates = []
@@ -1480,6 +1491,53 @@ test-contracts = [
   { path = "ryo_tree::KindBits" },
   { path = "ryo_tree::LocateService" },
   { path = "ryo_tree::NO_FIELD" },
+  { path = "ryo_engine::AnswerWords" },
+  { path = "ryo_engine::ClosedPopulations" },
+  { path = "ryo_engine::CrossFile" },
+  { path = "ryo_engine::CrossFileAnswer" },
+  { path = "ryo_engine::CrossFileAnswers" },
+  { path = "ryo_engine::CrossFileEnv" },
+  { path = "ryo_engine::CrossFileError" },
+  { path = "ryo_engine::CrossFileParts" },
+  { path = "ryo_engine::CrossFileRun" },
+  { path = "ryo_engine::CrossFileService" },
+  { path = "ryo_engine::CrossFileSink" },
+  { path = "ryo_engine::FileAnswers" },
+  { path = "ryo_engine::FileRead" },
+  { path = "ryo_engine::Handover" },
+  { path = "ryo_engine::Handovers" },
+  { path = "ryo_engine::JobRules" },
+  { path = "ryo_engine::MissingContribution" },
+  { path = "ryo_engine::OpenCounters" },
+  { path = "ryo_engine::ProjectInputs" },
+  { path = "ryo_engine::ProjectPopulation" },
+  { path = "ryo_engine::RuleAnswer" },
+  { path = "ryo_engine::RuleBudget" },
+  { path = "ryo_engine::RuleOutcome" },
+  { path = "ryo_engine::Scan" },
+  { path = "ryo_engine::ScanCounters" },
+  { path = "ryo_engine::ScanFile" },
+  { path = "ryo_engine::ScanInputs" },
+  { path = "ryo_engine::ScanResult" },
+  { path = "ryo_engine::ScanWorkers" },
+  { path = "ryo_engine::SerialSpread" },
+  { path = "ryo_engine::UnboundedBudget" },
+  { path = "ryo_engine::WorkerFile" },
+  { path = "ryo_engine::WorkerState" },
+  { path = "ryo_programs::Load" },
+  { path = "ryo_programs::LoadRequest" },
+  { path = "ryo_programs::LoadedRules" },
+  { path = "ryo_programs::RefusedRule" },
+  { path = "ryo_programs::RuleRefusal" },
+  { path = "ryo_programs::programs" },
+  { path = "ryo_relations::HostedRelation" },
+  { path = "ryo_ryoql::Attribution" },
+  { path = "ryo_ryoql::ByteOffset" },
+  { path = "ryo_ryoql::QuerySpan" },
+  { path = "ryo_ryoql::RefusalMessage" },
+  { path = "ryo_ryoql::RefusedKind" },
+  { path = "ryo_ryoql::RefusedQuery" },
+  { path = "ryo_ryoql::RyoQlQuery" },
 ]
 apart = "crates/languages/adapters"
 allowed-paths = [
@@ -1702,7 +1760,7 @@ rule = "idiomatic.arch/no-cell-copies"
 include = ["crates/**/src/**/*.rs", "crates/**/tests/**/*.rs", "crates/**/benches/**/*.rs"]
 exclude = ["crates/kernel/table/interface/**", "crates/kernel/table/adapters/store/**"]
 [rules.params]
-test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine"]
+test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine", "**/workflows/query", "crates/workflows/query"]
 cell-types = [
   "CellWord",
   "*::CellWord",
@@ -1896,12 +1954,13 @@ forbidden = [
 
 [[rules]]
 rule = "idiomatic.arch/entry-traits-witnessed"
-include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/edges/sdk/src/domain/wiring/types.rs"]
+include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/domain/wiring/types.rs"]
 [rules.params]
 interfaces = [
   "crates/workflows/query/src/inbound/use_cases/query/interface.rs",
 ]
 witness = [
+  "crates/workflows/query/tests/points/main.rs",
   "crates/edges/sdk/src/domain/wiring/types.rs",
 ]
 implementer = [
@@ -2098,11 +2157,6 @@ template = "idiomatic.arch/local-test-support"
 file = "crates/languages/adapters/{lang}/tests/support/{*file}"
 count = { min = 0 }
 description = "Submodules of the provider's local test support."
-
-[[templates]]
-template = "idiomatic.arch/lint-allocation-test"
-file = "crates/workflows/query/tests/allocation.rs"
-description = "The allocation row of the whole per-file path over the workflow's own corpus (the fake language), run alone in its process; a language's own allocation test is in the language."
 
 [[templates]]
 template = "idiomatic.arch/cargo-workspace"
@@ -2427,4 +2481,14 @@ description = "Register the run contracts suite."
 template = "idiomatic.arch/local-test-support"
 file = "crates/kernel/programs/tests/support/instruments/fixtures.rs"
 description = "Local collaborator doubles and session runner shared by the instrumentation contract suite."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/workflows/query/tests/support/tables/fake.rs"
+description = "Shared fake Tables/StoreFactory double used by query unit, integration, and replay tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/workflows/query/tests/support/tables/builder.rs"
+description = "Paired Tables implementation for the query fake test table store."
 

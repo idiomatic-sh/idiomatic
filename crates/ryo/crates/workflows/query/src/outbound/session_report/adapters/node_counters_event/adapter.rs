@@ -1,5 +1,6 @@
 //! Tracing `ryo::node_counters` implementation of [`SessionReportPort`].
 
+use crate::outbound::session_report::constants::NODE_COUNTERS_EVENT_MESSAGE;
 use crate::outbound::session_report::interface::SessionReportPort;
 use crate::outbound::session_report::types::{
     RoundTally, SessionReportOutcome, SessionReportPoint,
@@ -30,7 +31,7 @@ impl<I: Instruments> SessionReportPort for SessionReportNodeCountersEventAdapter
             target: "ryo::node_counters",
             runs = runs,
             nodes = nodes,
-            "run"
+            message = NODE_COUNTERS_EVENT_MESSAGE
         );
         self.instruments.outcome(
             SessionReportPoint::Round.into(),

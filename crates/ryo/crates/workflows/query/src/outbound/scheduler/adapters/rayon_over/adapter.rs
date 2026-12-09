@@ -4,7 +4,8 @@ use super::connection::PoolConnection;
 use crate::outbound::scheduler::errors::SchedulerError;
 use crate::outbound::scheduler::interface::SchedulerPort;
 use crate::outbound::scheduler::types::{
-    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, WorkerCount,
+    JobCount, JobNumber, SchedulerCount, SchedulerOutcome, SchedulerPoint, Spread, SpreadCounts,
+    WorkerCount,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rayon::ThreadPool;
@@ -17,8 +18,8 @@ struct SpanGuard<'a, I: Instruments> {
     instruments: &'a I,
     /// Open span token consumed on drop.
     start: Option<I::Start>,
-    /// Optional `(jobs_in, workers_out)` counts emitted on leave.
-    counts: Option<(JobCount, WorkerCount)>,
+    /// Optional spread counts emitted on leave.
+    counts: Option<SpreadCounts>,
 }
 
 impl<'a, I: Instruments> SpanGuard<'a, I> {
@@ -41,7 +42,7 @@ impl<'a, I: Instruments> SpanGuard<'a, I> {
         Self {
             instruments,
             start: Some(instruments.enter(point.into())),
-            counts: Some((jobs, workers)),
+            counts: Some(SpreadCounts { jobs, workers }),
         }
     }
 }
@@ -52,7 +53,7 @@ impl<I: Instruments> Drop for SpanGuard<'_, I> {
             return;
         };
         match self.counts {
-            Some((jobs, workers)) => {
+            Some(SpreadCounts { jobs, workers }) => {
                 self.instruments.leave(
                     start,
                     &[
@@ -89,58 +90,68 @@ impl<P, I> SchedulerRayonOverAdapter<P, I> {
     }
 }
 
-/// Runs `jobs` on `pool`, preserving deterministic job-index order and propagating panics.
-fn spread_on_pool<J, T, F, I>(
-    pool: &ThreadPool,
-    instruments: &I,
-    jobs: Vec<J>,
-    work: F,
-) -> Spread<T>
+impl<P, I> SchedulerRayonOverAdapter<P, I>
 where
-    J: Send,
-    T: Send,
-    F: Fn(JobNumber, J) -> T + Sync,
+    P: PoolConnection,
     I: Instruments,
 {
-    let total = jobs.len();
-    if total == 0_usize {
-        return Spread { values: Vec::new() };
+    /// Reports the effective worker count for internal span counts.
+    fn worker_count(&self) -> WorkerCount {
+        self.pool.pool().map_or_else(
+            |_| WorkerCount::from(0_u32),
+            |pool| WorkerCount::from(u32::try_from(pool.current_num_threads()).unwrap_or(1_u32)),
+        )
     }
-    let active = pool.current_num_threads().max(1_usize).min(total);
-    let caller_thread = thread::current().id();
-    let queue = Mutex::new(jobs.into_iter().enumerate());
-    let mut buckets: Vec<Vec<(usize, T)>> = std::iter::repeat_with(Vec::new).take(active).collect();
-    pool.scope(|scope| {
-        for bucket in &mut buckets {
-            let queue_ref = &queue;
-            let work_ref = &work;
-            scope.spawn(move |_| {
-                loop {
-                    let next = queue_ref
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .next();
-                    let Some((index, job)) = next else {
-                        break;
-                    };
-                    let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-                    let _job_guard = SpanGuard::enter(instruments, SchedulerPoint::Job);
-                    let _off_owner_guard = (thread::current().id() != caller_thread)
-                        .then(|| SpanGuard::enter(instruments, SchedulerPoint::OffOwnerJob));
-                    let value = work_ref(number, job);
-                    bucket.push((index, value));
-                }
-            });
-        }
-    });
 
-    let mut ordered: Vec<(usize, T)> = Vec::with_capacity(total);
-    for mut bucket in buckets {
-        ordered.append(&mut bucket);
+    /// Runs `jobs` on `pool`, preserving deterministic job-index order and propagating panics.
+    fn spread_on_pool<J, T, F>(&self, pool: &ThreadPool, jobs: Vec<J>, work: F) -> Spread<T>
+    where
+        J: Send,
+        T: Send,
+        F: Fn(JobNumber, J) -> T + Sync,
+    {
+        let total = jobs.len();
+        if total == 0_usize {
+            return Spread { values: Vec::new() };
+        }
+        let active = pool.current_num_threads().max(1_usize).min(total);
+        let caller_thread = thread::current().id();
+        let queue = Mutex::new(jobs.into_iter().enumerate());
+        let mut buckets: Vec<Vec<(usize, T)>> =
+            std::iter::repeat_with(Vec::new).take(active).collect();
+        let instruments = &self.instruments;
+        pool.scope(|scope| {
+            for bucket in &mut buckets {
+                let queue_ref = &queue;
+                let work_ref = &work;
+                scope.spawn(move |_| {
+                    loop {
+                        let next = queue_ref
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .next();
+                        let Some((index, job)) = next else {
+                            break;
+                        };
+                        let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+                        let _job_guard = SpanGuard::enter(instruments, SchedulerPoint::Job);
+                        let _off_owner_guard = (thread::current().id() != caller_thread)
+                            .then(|| SpanGuard::enter(instruments, SchedulerPoint::OffOwnerJob));
+                        let value = work_ref(number, job);
+                        bucket.push((index, value));
+                    }
+                });
+            }
+        });
+
+        let mut ordered: Vec<(usize, T)> = Vec::with_capacity(total);
+        for mut bucket in buckets {
+            ordered.append(&mut bucket);
+        }
+        ordered.sort_unstable_by_key(|(index, _)| *index);
+        let values = ordered.into_iter().map(|(_, value)| value).collect();
+        Spread { values }
     }
-    ordered.sort_unstable_by_key(|(index, _)| *index);
-    let values = ordered.into_iter().map(|(_, value)| value).collect();
-    Spread { values }
 }
 
 /// Runs `work` on worker zero of `pool`.
@@ -158,12 +169,11 @@ where
     let task = Mutex::new(Some(work));
     let output: Mutex<Option<T>> = Mutex::new(None);
     drop(pool.broadcast(|worker| {
-        if worker.index() == 0_usize {
-            let job = task.lock().unwrap_or_else(PoisonError::into_inner).take();
-            if let Some(callable) = job {
-                let value = callable();
-                *output.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
-            }
+        if worker.index() == 0_usize
+            && let Some(callable) = task.lock().unwrap_or_else(PoisonError::into_inner).take()
+        {
+            let value = callable();
+            *output.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
         }
     }));
     output
@@ -178,10 +188,6 @@ where
     P: PoolConnection,
     I: Instruments,
 {
-    fn workers(&self) -> WorkerCount {
-        WorkerCount::from(u32::try_from(self.pool.pool().current_num_threads()).unwrap_or(1_u32))
-    }
-
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
     where
         J: Send,
@@ -189,14 +195,24 @@ where
         F: Fn(JobNumber, J) -> T + Sync,
     {
         let job_count = JobCount::from(u32::try_from(jobs.len()).unwrap_or(u32::MAX));
-        let worker_count = self.workers();
+        let worker_count = self.worker_count();
         let _guard = SpanGuard::enter_counted(
             &self.instruments,
             SchedulerPoint::Spread,
             job_count,
             worker_count,
         );
-        let spread = spread_on_pool(self.pool.pool(), &self.instruments, jobs, work);
+        let pool = match self.pool.pool() {
+            Ok(pool) => pool,
+            Err(error) => {
+                self.instruments.outcome(
+                    SchedulerPoint::Spread.into(),
+                    SchedulerOutcome::Unavailable.into(),
+                );
+                return Err(error);
+            }
+        };
+        let spread = self.spread_on_pool(pool, jobs, work);
         self.instruments
             .outcome(SchedulerPoint::Spread.into(), SchedulerOutcome::Ran.into());
         Ok(spread)
@@ -208,7 +224,10 @@ where
         F: FnOnce() -> T + Send,
     {
         let _guard = SpanGuard::enter(&self.instruments, SchedulerPoint::OnOwner);
-        let result = run_on_pool_owner(self.pool.pool(), work);
+        let result = match self.pool.pool() {
+            Ok(pool) => run_on_pool_owner(pool, work),
+            Err(error) => Err(error),
+        };
         let outcome = match &result {
             Ok(_) => SchedulerOutcome::Ran,
             Err(SchedulerError::NoWorkers) => SchedulerOutcome::NoWorkers,

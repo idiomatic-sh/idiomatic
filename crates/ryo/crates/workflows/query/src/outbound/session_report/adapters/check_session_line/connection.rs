@@ -5,8 +5,9 @@ use super::constants::{
     TALLY_BUFFER, ZERO_TIME,
 };
 use super::types::TallyBuffer;
-use crate::outbound::corpus::types::ReadFailure;
-use crate::outbound::session_report::types::RoundTally;
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
+#[cfg(test)]
+use ryo_table::Count;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::{Arc, PoisonError};
@@ -51,7 +52,7 @@ where
     let mut total_requests = 0_usize;
     let mut total_refused = 0_usize;
     let mut multi_call_epoch = false;
-    let mut reasons: BTreeMap<ReadFailure, usize> = BTreeMap::new();
+    let mut reasons: BTreeMap<SessionFailureReason, usize> = BTreeMap::new();
 
     for entry in &snapshot {
         let round_calls = usize::from(entry.calls);
@@ -134,11 +135,13 @@ impl CheckSessionLineConnection {
 
     /// Returns the number of round tallies currently retained in the bounded buffer.
     #[cfg(test)]
-    pub(super) fn buffered_len(&self) -> usize {
-        self.buffer
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+    pub(super) fn buffered_len(&self) -> Count {
+        Count::from(
+            self.buffer
+                .history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
     }
 }

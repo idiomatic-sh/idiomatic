@@ -1,14 +1,94 @@
-//! Plain data types for framed answer payloads and BLAKE3 scope/file keys.
+//! Plain data types for framed answer payloads and deterministic scope/file keys.
 
 use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
+use core::fmt;
 use ryo_language::FilePath;
 
-/// Raw 16-byte BLAKE3 key digest derived for a request scope or file version.
+/// One-byte discriminant tag read or written in a framed answer payload.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DiscriminantTag(pub u8);
+
+impl From<u8> for DiscriminantTag {
+    #[inline]
+    fn from(value: u8) -> Self {
+        Self(value)
+    }
+}
+
+impl fmt::Display for DiscriminantTag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Owned UTF-8 text framed into a cache key or unread record.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeedText(pub Box<str>);
+
+impl From<String> for SeedText {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for SeedText {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Box::<str>::from(value))
+    }
+}
+
+impl From<SeedText> for String {
+    #[inline]
+    fn from(value: SeedText) -> Self {
+        value.0.into_string()
+    }
+}
+
+impl AsRef<str> for SeedText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+/// Native file mode bits hashed into a file cache key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileModeBits(pub u32);
+
+impl From<u32> for FileModeBits {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+/// Compact discriminant tag encoding a file's executable permission state in a file cache key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExecutableFlagTag(pub u8);
+
+impl From<u8> for ExecutableFlagTag {
+    #[inline]
+    fn from(value: u8) -> Self {
+        Self(value)
+    }
+}
+
+/// Owned framed payload bytes produced by [`super::service::encode_payload`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EncodedPayload(pub Vec<u8>);
+
+/// Borrowed byte slice decoded or hashed by `answer_codec`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EncodedSlice<'a>(pub &'a [u8]);
+
+/// Raw 16-byte key digest derived for a request scope or file version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DigestKey(pub [u8; DIGEST_KEY_BYTES]);
 
-/// Full 32-byte BLAKE3 digest of a file's bytes or a module catalog's contents.
+/// Full 32-byte content digest of a file's bytes or a module catalog's contents.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentDigest(pub [u8; CONTENT_DIGEST_BYTES]);
 
@@ -18,20 +98,20 @@ pub struct UnreadRecord {
     /// Repository-relative file path.
     pub path: FilePath,
     /// Original failure wording.
-    pub reason: String,
+    pub failure: SeedText,
 }
 
 /// Complete replayable payload stored for one request scope or single file record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopePayload {
     /// Decoded emitted rows.
-    pub rows: Vec<EmittedRow>,
+    pub emitted_rows: Vec<EmittedRow>,
     /// Skipped rule/file pairs.
-    pub skipped: Vec<Skipped>,
+    pub skipped_rules: Vec<Skipped>,
     /// Partial-evidence unknowns.
-    pub unknowns: Vec<Unknown>,
+    pub partial_unknowns: Vec<Unknown>,
     /// Unread files and their original failure reasons.
-    pub unread: Vec<UnreadRecord>,
+    pub unread_files: Vec<UnreadRecord>,
 }
 
 /// One framed file entry included in a request scope key.
@@ -39,27 +119,53 @@ pub struct ScopePayload {
 pub struct FileKeySeed {
     /// Repository-relative file path.
     pub path: FilePath,
-    /// Full native permission mode tag/bits.
-    pub mode_bits: u32,
-    /// Executable flag (`0` = not executable, `1` = executable, `2` = unknown/unsupported).
-    pub executable_tag: u8,
+    /// Full native permission mode bits.
+    pub mode: FileModeBits,
+    /// Executable state tag (`0` = not executable, `1` = executable, `2` = unknown/unsupported).
+    pub executable: ExecutableFlagTag,
     /// Content digest of the file's effective bytes.
     pub content: ContentDigest,
+}
+
+/// One linked language identity hashed into [`ScopeKeySeed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeLanguageSeed {
+    /// Registered language name.
+    pub name: SeedText,
+    /// Language provider build identity.
+    pub build: SeedText,
+    /// Parser configuration string.
+    pub configuration: SeedText,
+}
+
+/// One rule identity hashed into [`ScopeKeySeed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeRuleSeed {
+    /// Rule identifier.
+    pub id: SeedText,
+    /// Root query source identifier.
+    pub root_id: SeedText,
+    /// Root query text.
+    pub root_text: SeedText,
+    /// Digest of the rule's module catalog.
+    pub module_digest: ContentDigest,
+    /// Digest of the rule's bound parameters and globs.
+    pub params_digest: ContentDigest,
 }
 
 /// Complete pure inputs framed to derive a deterministic scope key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeKeySeed {
-    /// Ordered linked language `(name, build, configuration)` triples.
-    pub languages: Vec<(String, String, String)>,
+    /// Ordered linked language identities.
+    pub languages: Vec<ScopeLanguageSeed>,
     /// Active source language spelling.
-    pub source_language: String,
+    pub source_language: SeedText,
     /// Request root string.
-    pub root: String,
-    /// Ordered rule `(id, root_id, root_text, module_digest_hex, params_digest_hex)` tuples.
-    pub rules: Vec<(String, String, String, ContentDigest, ContentDigest)>,
+    pub root: SeedText,
+    /// Ordered rule identities.
+    pub rules: Vec<ScopeRuleSeed>,
     /// Ordered file glob spellings.
-    pub globs: Vec<String>,
+    pub globs: Vec<SeedText>,
     /// Ordered effective file versions participating in this scope.
     pub files: Vec<FileKeySeed>,
 }

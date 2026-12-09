@@ -4,10 +4,10 @@ use super::errors::QueryError;
 use super::interface::QueryUseCase;
 use super::types::{QueryUseCaseOutcome, QueryUseCasePoint};
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
-use crate::application::pipeline::types::{QueryReport, QueryRequest};
+use crate::application::pipeline::types::{CorpusQueryRequest, QueryReport};
 use crate::domain::route::types::RequestHosts;
+use crate::outbound::cache::interface::CachePort;
 use crate::outbound::corpus::interface::CorpusPort;
-use crate::outbound::kept_run::interface::KeptRunPort;
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::path_globs::interface::PathGlobsPort;
 use crate::outbound::refusal::interface::RefusalPort;
@@ -42,8 +42,8 @@ pub trait QueryEnv: Send + Sync {
     type Corpus: CorpusPort;
     /// Path glob matcher port.
     type PathGlobs: PathGlobsPort;
-    /// Cross-run cache port.
-    type KeptRun: KeptRunPort;
+    /// Cross-run findings cache port.
+    type Cache: CachePort;
     /// Per-round session tally sink port.
     type SessionReport: SessionReportPort;
     /// Refused-query span attribution port.
@@ -68,8 +68,8 @@ pub struct QueryPorts<E: QueryEnv> {
     pub corpus: E::Corpus,
     /// Path glob compiler and matcher port.
     pub path_globs: E::PathGlobs,
-    /// Cross-run cache port.
-    pub kept_run: E::KeptRun,
+    /// Cross-run findings cache port.
+    pub cache: E::Cache,
     /// Round measurement tally sink port.
     pub session_report: E::SessionReport,
     /// Refused-query attribution port.
@@ -92,7 +92,7 @@ impl<E: QueryEnv> PipelineEnv for QueryPorts<E> {
     type Load = E::Load;
     type Corpus = E::Corpus;
     type PathGlobs = E::PathGlobs;
-    type KeptRun = E::KeptRun;
+    type Cache = E::Cache;
     type SessionReport = E::SessionReport;
     type Refusal = E::Refusal;
     type Scheduler = E::Scheduler;
@@ -118,7 +118,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
             load: ports.load,
             corpus: ports.corpus,
             path_globs: ports.path_globs,
-            kept_run: ports.kept_run,
+            cache: ports.cache,
             session_report: ports.session_report,
             refusal: ports.refusal,
             scheduler: ports.scheduler,
@@ -139,7 +139,7 @@ impl<E: QueryEnv> fmt::Debug for QueryUseCaseImpl<E> {
 }
 
 impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
-    fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+    fn query(&self, requests: Vec<CorpusQueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
         let point = PointName::from(QueryUseCasePoint::Call);
         let start = self.instruments.enter(point);
         let answers = self

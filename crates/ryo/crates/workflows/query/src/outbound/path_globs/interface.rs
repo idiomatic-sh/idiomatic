@@ -1,8 +1,7 @@
 //! What the `path_globs` outbound port promises to the query workflow.
 
 use super::errors::PathGlobsError;
-use super::types::Glob;
-use crate::outbound::corpus::types::ListedNumber;
+use super::types::{Glob, GlobPathOrdinal};
 use ryo_language::FilePath;
 
 /// Compiles, validates, and evaluates path glob filters against sorted repository path slices.
@@ -24,7 +23,7 @@ pub trait PathGlobsPort: Send + Sync {
     /// Returns [`PathGlobsError::BadGlob`] if the pattern is invalid.
     fn parse(&self, glob: &Glob) -> Result<(), PathGlobsError>;
 
-    /// Clears `out` and writes the ascending [`ListedNumber`] indices of sorted `paths` that
+    /// Clears `out` and writes the ascending [`GlobPathOrdinal`] indices of sorted `paths` that
     /// match every compiled filter in `includes` (empty include set matches all) and do not match
     /// `exclude` (empty exclude set matches none).
     fn select(
@@ -32,6 +31,6 @@ pub trait PathGlobsPort: Send + Sync {
         paths: &[FilePath],
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
-        out: &mut Vec<ListedNumber>,
+        out: &mut Vec<GlobPathOrdinal>,
     );
 }

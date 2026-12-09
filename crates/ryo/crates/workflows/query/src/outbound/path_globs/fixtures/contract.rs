@@ -1,47 +1,47 @@
 //! Shared behavioral contract that every `PathGlobsPort` adapter and fake must pass.
 
 use super::super::interface::PathGlobsPort;
-use super::super::types::{Glob, GlobSchema};
-use crate::outbound::corpus::types::ListedNumber;
+use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema};
 use ryo_language::FilePath;
-
-/// Builds a validated test [`Glob`] from pattern text.
-fn validated_glob(pattern: &str) -> Glob {
-    Glob::try_from(GlobSchema::from(String::from(pattern))).expect("valid contract glob")
-}
 
 /// Runs the shared `PathGlobsPort` contract against any implementation.
 pub(crate) fn check(adapter: &impl PathGlobsPort) {
-    let rs_glob = validated_glob("src/**/*.rs");
+    let rs_glob =
+        Glob::try_from(GlobSchema::from(String::from("src/**/*.txt"))).expect("valid glob");
     adapter.parse(&rs_glob).expect("valid glob passes parse");
 
     let empty = adapter.compile(&[]).expect("empty glob slice compiles");
     let include_rs = adapter.compile(&[rs_glob]).expect("include glob compiles");
     let include_literal = adapter
-        .compile(&[validated_glob("src/lib.rs"), validated_glob("tests/a.rs")])
+        .compile(&[
+            Glob::try_from(GlobSchema::from(String::from("src/lib.txt"))).expect("valid glob"),
+            Glob::try_from(GlobSchema::from(String::from("tests/a.txt"))).expect("valid glob"),
+        ])
         .expect("literal globs compile");
     let exclude_tests = adapter
-        .compile(&[validated_glob("**/test_*.rs")])
+        .compile(&[
+            Glob::try_from(GlobSchema::from(String::from("**/test_*.txt"))).expect("valid glob"),
+        ])
         .expect("exclude glob compiles");
 
     let paths = vec![
         FilePath::from(String::from("README.md")),
-        FilePath::from(String::from("src/lib.rs")),
-        FilePath::from(String::from("src/nested/mod.rs")),
-        FilePath::from(String::from("src/nested/test_mod.rs")),
-        FilePath::from(String::from("tests/a.rs")),
+        FilePath::from(String::from("src/lib.txt")),
+        FilePath::from(String::from("src/nested/mod.txt")),
+        FilePath::from(String::from("src/nested/test_mod.txt")),
+        FilePath::from(String::from("tests/a.txt")),
     ];
 
-    let mut out = vec![ListedNumber::from(99_u32)];
+    let mut out = vec![GlobPathOrdinal::from(99_u32)];
     adapter.select(&paths, &[&empty], &empty, &mut out);
     assert_eq!(
         out,
         vec![
-            ListedNumber::from(0_u32),
-            ListedNumber::from(1_u32),
-            ListedNumber::from(2_u32),
-            ListedNumber::from(3_u32),
-            ListedNumber::from(4_u32),
+            GlobPathOrdinal::from(0_u32),
+            GlobPathOrdinal::from(1_u32),
+            GlobPathOrdinal::from(2_u32),
+            GlobPathOrdinal::from(3_u32),
+            GlobPathOrdinal::from(4_u32),
         ],
         "empty include and empty exclude must select every path and clear prior output"
     );
@@ -49,14 +49,14 @@ pub(crate) fn check(adapter: &impl PathGlobsPort) {
     adapter.select(&paths, &[&include_rs], &exclude_tests, &mut out);
     assert_eq!(
         out,
-        vec![ListedNumber::from(1_u32), ListedNumber::from(2_u32)],
-        "include src/**/*.rs minus **/test_*.rs must select lib.rs and mod.rs"
+        vec![GlobPathOrdinal::from(1_u32), GlobPathOrdinal::from(2_u32)],
+        "include src/**/*.txt minus **/test_*.txt must select lib.txt and mod.txt"
     );
 
     adapter.select(&paths, &[&include_rs, &include_literal], &empty, &mut out);
     assert_eq!(
         out,
-        vec![ListedNumber::from(1_u32)],
+        vec![GlobPathOrdinal::from(1_u32)],
         "intersection of multiple includes must keep only paths matching all includes"
     );
 }

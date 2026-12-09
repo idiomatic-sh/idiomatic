@@ -1,0 +1,619 @@
+//! Replay the `pipeline` application service across all four corpora.
+
+use crate::fake_store::{Store as ReplayStore, TestTable as ReplayAnswers};
+use crate::outbound::corpus::memory::{
+    CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
+    matches_rows, materialize_corpus,
+};
+use instrumentation::Instruments;
+use ryo_engine::{
+    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
+    CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers,
+    FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
+    ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
+    ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+};
+use ryo_language::{
+    FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort, LinkedNames,
+    ManifestReading, ProjectAnswer, ProjectEntries, ProjectToRead, RootPath, SymbolTableService,
+    Symbols, ToolMessage, TypedReader, UnknownReasons,
+};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerParts, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
+    LoadRequest, LoadedRules, Programs, RefusedRule, RuleCoverage, RuleRefusal, programs,
+};
+use ryo_query::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
+use ryo_query::domain::admit::types::SourceLanguage;
+use ryo_query::domain::route::types::RequestHosts;
+use ryo_query::outbound::cache::factory::memory as memory_cache;
+use ryo_query::outbound::cache::interface::CachePort;
+use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::interface::CorpusPort;
+use ryo_query::outbound::corpus::types::SkippedDirectories;
+use ryo_query::outbound::load::factory::programs as programs_load;
+use ryo_query::outbound::load::interface::LoadPort;
+use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::interface::RefusalPort;
+use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::interface::SchedulerPort;
+use ryo_query::outbound::session_report::factory::off as off_report;
+use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_relations::{
+    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
+    TermsService,
+};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::RuleText;
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
+};
+use ryo_tree::LocateService;
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tempfile::TempDir;
+
+/// Grouped phantom marker for [`ReplayPipelineEnv`].
+type PipelineEnvMarker<L, C, G, K, R, F, S, I> =
+    PhantomData<(fn() -> (L, C, G, K), fn() -> (R, F, S, I))>;
+
+/// Concrete `PipelineEnv` wiring replay doubles and real adapters.
+struct ReplayPipelineEnv<L, C, G, K, R, F, S, I>(PipelineEnvMarker<L, C, G, K, R, F, S, I>);
+
+impl<L, C, G, K, R, F, S, I> PipelineEnv for ReplayPipelineEnv<L, C, G, K, R, F, S, I>
+where
+    L: LoadPort + 'static,
+    C: CorpusPort + 'static,
+    G: PathGlobsPort + 'static,
+    K: CachePort + 'static,
+    R: SessionReportPort + 'static,
+    F: RefusalPort + 'static,
+    S: SchedulerPort + 'static,
+    I: Instruments,
+{
+    type Scan = ReplayScan;
+    type CrossFile = ReplayCrossFile;
+    type Language = ReplayLanguage;
+    type Load = L;
+    type Corpus = C;
+    type PathGlobs = G;
+    type Cache = K;
+    type SessionReport = R;
+    type Refusal = F;
+    type Scheduler = S;
+    type Instruments = I;
+}
+
+/// Prepared state for [`PipelineReplay`].
+pub(crate) struct PipelineState<I> {
+    /// Decoded corpus fixture.
+    fixture: CorpusFixture,
+    /// Materialized repository directory.
+    repo_dir: TempDir,
+    /// Recording measurement kit.
+    kit: I,
+}
+
+/// Replay case for `PipelineService::execute`.
+pub(crate) struct PipelineReplay<I>(PhantomData<I>);
+
+impl<I> ReplayCase<I> for PipelineReplay<I>
+where
+    I: Instruments + 'static,
+{
+    const OPERATION: OperationId = OperationId::new("query.pipeline");
+    type Prepared = PipelineState<I>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Result<Vec<String>, ReplayError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = load_corpus(capture)?;
+        let expected = expected_lines(capture, "query.pipeline\t")?;
+        let repo_dir = materialize_corpus(&fixture)?;
+        Ok(Preparation {
+            prepared: PipelineState {
+                fixture,
+                repo_dir,
+                kit,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let root_str = state.repo_dir.path().to_string_lossy().into_owned();
+        let service =
+            PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
+                scan: ReplayScan::default(),
+                cross_file: ReplayCrossFile,
+                language: ReplayLanguage,
+                load: programs_load(ReplayProgramsLoad, state.kit.clone()),
+                corpus: ignore_corpus(
+                    RootPath::from(root_str),
+                    Vec::new(),
+                    SkippedDirectories::default(),
+                    state.kit.clone(),
+                ),
+                path_globs: globset_globs(state.kit.clone()),
+                cache: memory_cache(state.kit.clone()),
+                session_report: off_report(state.kit.clone()),
+                refusal: unspanned_refusal(state.kit.clone()),
+                scheduler: sequential_scheduler(state.kit.clone()),
+                instruments: state.kit.clone(),
+            });
+        let mut clean_fixture = state.fixture.clone();
+        clean_fixture
+            .rules
+            .retain(|rule| !rule.query.contains("???"));
+        let req = build_request(
+            &clean_fixture,
+            state.repo_dir.path(),
+            SourceLanguage::Recognized,
+        )?;
+        let results = service.execute(vec![req]);
+        let report = results
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing pipeline result"))?
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        Ok(vec![format_report("query.pipeline", "ok", &report)])
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => matches_rows(checks, "query.pipeline summary", expected, &rows),
+            Err(err) => checks.check("query.pipeline summary", Err(err)),
+        }
+    }
+}
+
+/// Worker scratch handle for [`ReplayScan`].
+pub(crate) struct ReplayScratch;
+
+impl WorkerState for ReplayScratch {
+    fn open_counters(&self) -> OpenCounters {
+        OpenCounters::default()
+    }
+    fn close(self) {}
+}
+
+/// Fake `Scan` counting newlines per file and recording scan invocations for cache-hit verification.
+#[derive(Clone, Default)]
+pub(crate) struct ReplayScan {
+    /// Total number of per-file `scan` calls performed.
+    pub calls: Arc<AtomicUsize>,
+}
+
+impl ScanWorkers for ReplayScan {
+    type Locate = LocateService<InnerOff>;
+    type Store = ReplayStore;
+    type Host = RequestHosts;
+    type Project = ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService>;
+    type Shared<'p>
+        = ()
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = ReplayScratch
+    where
+        Self: 's;
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+    }
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        ReplayScratch
+    }
+}
+
+impl Scan for ReplayScan {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        _scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        _cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        let _prev = self.calls.fetch_add(1, Ordering::Relaxed);
+        let _observed = file.observe.entry(Path::new(<&str>::from(file.path)));
+        let lines = match file.read {
+            FileRead::Available { bytes, .. } => {
+                let raw: &[u8] = bytes.into();
+                u64::try_from(raw.split(|byte| *byte == b'\n').count().saturating_sub(1))
+                    .unwrap_or(u64::MAX)
+            }
+            FileRead::Missing(_) | FileRead::Unreadable(_) => 0_u64,
+        };
+        for enabled in file.rules.rules {
+            findings.rules.push(RuleOutcome {
+                binding: enabled.binding,
+                answer: RuleAnswer::Rows {
+                    rows: ReplayAnswers {
+                        kinds: vec![CellKind::Number],
+                        rows: vec![(vec![CellWord::from(lines)], 1_u32, 1_u32)],
+                    },
+                    words: AnswerWords::new(),
+                    partial: Vec::new(),
+                },
+            });
+        }
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+
+    fn visit_file<O, R>(
+        &self,
+        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: TypedReader,
+    {
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+}
+
+/// Minimal `MissingContribution` helper.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReplayMissing;
+
+impl MissingContribution for ReplayMissing {
+    fn missing_contribution(&self, _root: &RootPath, _path: &FilePath) -> ToolMessage {
+        ToolMessage::from("missing".to_owned())
+    }
+}
+
+/// Empty `LanguagePort` double.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReplayLanguage;
+
+impl LanguagePort for ReplayLanguage {
+    fn connections(&self) -> &[LanguageConnection] {
+        &[]
+    }
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+    fn linked(&self) -> LinkedNames {
+        LinkedNames::default()
+    }
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
+    }
+}
+
+/// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
+struct CfEnv;
+
+impl CrossFileEnv for CfEnv {
+    type Language = ReplayLanguage;
+    type Stores = ReplayStore;
+    type Host = RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<InnerOff>;
+    type Symbols = SymbolTableService;
+    type Run = RunService<
+        KernelsService<CompareService<InnerOff>, InnerOff>,
+        StopsService<InnerOff>,
+        InnerOff,
+    >;
+    type Locate = LocateService<InnerOff>;
+    type Spread = SerialSpread<InnerOff>;
+    type Budget = UnboundedBudget<InnerOff>;
+    type Missing = ReplayMissing;
+    type Instruments = InnerOff;
+}
+
+/// Fake `CrossFile` returning one cross-file answer per closed rule.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReplayCrossFile;
+
+impl CrossFile for ReplayCrossFile {
+    type Store = ReplayStore;
+    type Host = RequestHosts;
+    type Instruments = InnerOff;
+    type Symbols = SymbolTableService;
+
+    fn project_population<O>(
+        &self,
+        _programs: &Programs,
+        _selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService>
+    where
+        O: FileProject,
+    {
+        let service = CrossFileService::new(CrossFileParts::<CfEnv> {
+            language: ReplayLanguage,
+            stores: ReplayStore,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(InnerOff),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(InnerOff), InnerOff),
+                StopsService::new(InnerOff),
+                InnerOff,
+            ),
+            locate: LocateService::new(InnerOff),
+            spread: SerialSpread::new(InnerOff),
+            budget: UnboundedBudget::new(InnerOff),
+            missing: ReplayMissing,
+            instruments: InnerOff,
+        });
+        let empty = programs(
+            FrozenDictionary::default(),
+            TextId::from(0_u32),
+            Vec::new(),
+            Vec::new(),
+        );
+        service.project_population(&empty, &[], inputs)
+    }
+
+    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
+
+    fn cross_file<O>(
+        &self,
+        run: CrossFileRun<'_, Self::Host, O>,
+        _handed: Handovers<Self::Store>,
+        _retained: &mut ClosedPopulations<ReplayAnswers>,
+    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
+    where
+        O: FileProject,
+    {
+        let mut rules = Vec::new();
+        for req in run.requests {
+            for closed in req.rules {
+                rules.push(CrossFileAnswer {
+                    request: req.request,
+                    rule: closed.rule,
+                    answer: RuleAnswer::Rows {
+                        rows: ReplayAnswers {
+                            kinds: vec![CellKind::Number],
+                            rows: vec![(vec![CellWord::from(7_u64)], 1_u32, 1_u32)],
+                        },
+                        words: AnswerWords::new(),
+                        partial: Vec::new(),
+                    },
+                    skipped: Box::new([]),
+                    partial: Box::new([]),
+                });
+            }
+        }
+        Ok(CrossFileAnswers {
+            rules,
+            unread: Box::new([]),
+            dependencies: Vec::new(),
+        })
+    }
+}
+
+/// Zero-cost `LowerEnv` for [`ReplayProgramsLoad`].
+struct ReplayLowerEnv;
+
+impl LowerEnv for ReplayLowerEnv {
+    type Compare = CompareService<InnerOff>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<InnerOff>;
+    type Passes = PassesService<InnerOff>;
+    type Partition = PartitionService<InnerOff>;
+    type Instruments = InnerOff;
+}
+
+/// `ryo_programs::Load` double supporting file-local, cross-file (`"cross_file"`), and broken (`"???"`) rules.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReplayProgramsLoad;
+
+/// Builds a synthetic [`Plan`] from parsed rules for [`ReplayProgramsLoad`].
+fn build_replay_plan(planned_rules: Vec<PlannedRule>) -> Plan {
+    Plan {
+        indices: planned_rules
+            .iter()
+            .enumerate()
+            .map(|(ix, planned)| (planned.rule, Count::from(ix)))
+            .collect(),
+        relations: vec![PlanRelation {
+            name: RelationName::from("filesystem.line-count".to_owned()),
+            source: RelationSource::Catalog(Relation::FilesystemLineCount),
+            shape: Shape::from(vec![ShapeColumn {
+                name: ColumnName::from("lines".to_owned()),
+                kind: CellKind::Number,
+            }]),
+        }],
+        rules: planned_rules,
+        unplanned: Vec::new(),
+    }
+}
+
+/// Lowers and prepares every planned rule in `plan` into [`LoadEntry`] items.
+fn admit_replay_rules(
+    plan: &Plan,
+    is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
+    dictionary: &mut ryo_symbols::Dictionary,
+    entries: &mut Vec<LoadEntry>,
+) {
+    let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
+        compare: CompareService::new(InnerOff),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(InnerOff),
+        passes: PassesService::new(InnerOff),
+        partition: PartitionService::new(InnerOff),
+        instruments: InnerOff,
+    });
+    let prepare = PrepareService::new(
+        KernelsService::new(CompareService::new(InnerOff), InnerOff),
+        InnerOff,
+    );
+    for planned in &plan.rules {
+        let worker = [WorkerRule {
+            rule: planned.rule,
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(0_usize)),
+            slice: BindingSlice::Ordinary,
+        }];
+        let prepared = lower.logical(plan, &worker, |logical, _| {
+            prepare
+                .prepare(logical, &[], dictionary)
+                .expect("replay fixture logical program prepares")
+        });
+        let emit_scope = if is_cross_file_by_ord
+            .get(&planned.rule)
+            .copied()
+            .unwrap_or(false)
+        {
+            StepScope::CrossFile
+        } else {
+            StepScope::PerFile
+        };
+        entries.push(LoadEntry {
+            rule: planned.rule,
+            result: Ok(AdmittedRule {
+                plan: prepared,
+                bases: Box::new([]),
+                hosted: Box::new([]),
+                admission: Admission {
+                    file_cells: HostFiles::Unkeyed,
+                    sliced_host: HostSlicing::Unsliced,
+                    file_inventory: InventoryNeed::Unneeded,
+                    layout: LayoutUse::Unproved,
+                },
+                coverage: vec![(
+                    BindingSlice::Ordinary,
+                    RuleCoverage {
+                        emit: emit_scope,
+                        frontiers: Box::new([]),
+                        reads: Box::new([]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                )],
+            }),
+        });
+    }
+}
+
+impl Load for ReplayProgramsLoad {
+    fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
+        let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let _empty = dictionary.intern(TextBytes::from(&[][..]));
+        let absent = dictionary.reserve(TextBytes::from(&[][..]));
+        let mut planned_rules = Vec::new();
+        let mut entries = Vec::new();
+        let mut refused = Vec::new();
+        let mut is_cross_file_by_ord = BTreeMap::new();
+
+        for pack in request.packs {
+            for rule in pack.rules {
+                let debug_text = match rule.text {
+                    RuleText::Written(text) => format!("{text:?}"),
+                    RuleText::Missing => String::from("???"),
+                };
+                if debug_text.contains("???") {
+                    let refusal = RuleRefusal::UnknownRelation {
+                        name: RelationName::from("broken".to_owned()),
+                    };
+                    refused.push(RefusedRule {
+                        rule: rule.ordinal,
+                        refusal: refusal.clone(),
+                    });
+                    entries.push(LoadEntry {
+                        rule: rule.ordinal,
+                        result: Err(refusal),
+                    });
+                    continue;
+                }
+                let cross = debug_text.contains("cross_file");
+                let _prev = is_cross_file_by_ord.insert(rule.ordinal, cross);
+                let (scope, cut) = if cross {
+                    (StepScope::CrossFile, RuleCut::ProjectOnly)
+                } else {
+                    (StepScope::PerFile, RuleCut::FileLocal)
+                };
+                planned_rules.push(PlannedRule {
+                    rule: rule.ordinal,
+                    steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                    emit: RuleEmit::Written(PlanEmit {
+                        step: StepNumber::from(0_usize),
+                        subject: EmitSubject::from("lines".to_owned()),
+                        key: vec![ColumnName::from("lines".to_owned())],
+                        subject_column: ColumnNumber::from(0_u32),
+                    }),
+                    cut,
+                    slice: RuleSlice::Unsliced,
+                    scopes: vec![scope],
+                });
+            }
+        }
+
+        let plan = build_replay_plan(planned_rules);
+        admit_replay_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
+        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        LoadedRules {
+            programs: programs(frozen, absent, vec![plan], entries),
+            refused,
+        }
+    }
+}

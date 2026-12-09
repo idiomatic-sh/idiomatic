@@ -1,11 +1,13 @@
 //! Pure admission operations: host validation, compatible-group partitioning, observation
 //! resolution, parameter conversion, source-language resolution, and refusal classification.
 
+use super::constants::MISSING_PARAMETER_SUBSTR;
 use super::errors::AdmitError;
 use super::types::{
-    AdmittedRuleSpec, CompatibleGroup, FlagState, HostCell, HostRelation, HostRowNumber,
-    HostSchemaKey, HostText, ParameterCell, ParameterValue, ProducerSelection, QueryApplicability,
-    RefusalDisposition, ResolvedSourceLanguage, RuleOrdinalMap, SourceLanguage,
+    AdmittedRuleSpec, ColumnSchemaEntry, CompatibleGroup, DiagnosticText, FlagState, HostCell,
+    HostRelation, HostRowNumber, HostSchemaKey, HostText, ParameterCell, ParameterValue,
+    ProducerCompatibility, ProducerSelection, QueryApplicability, RefusalDisposition,
+    RelationSchemaEntry, ResolvedSourceLanguage, RuleOrdinalMap, SlotHosted, SourceLanguage,
 };
 use ryo_language::{LanguageConnection, LanguageNumber};
 use ryo_operators::{
@@ -29,11 +31,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn validate_host_relations(
     relations: &[HostRelation],
 ) -> Result<Vec<HostedRelation>, AdmitError> {
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut seen: BTreeSet<HostText> = BTreeSet::new();
     let mut hosted = Vec::with_capacity(relations.len());
 
     for relation in relations {
-        if !seen.insert(relation.name.as_ref()) {
+        if !seen.insert(HostText::from(relation.name.as_ref())) {
             return Err(AdmitError::DuplicateHostRelation {
                 name: relation.name.clone(),
             });
@@ -75,44 +77,48 @@ pub fn validate_host_relations(
 }
 
 /// Computes the canonical [`HostSchemaKey`] for a validated set of host relation declarations.
-#[must_use]
-pub fn host_schema_key(hosted: &[HostedRelation]) -> HostSchemaKey {
-    let mut relations: Vec<(String, Vec<(String, HostKind)>)> = hosted
+#[must_use = "use the computed canonical host schema key to group compatible requests"]
+pub(super) fn host_schema_key(hosted: &[HostedRelation]) -> HostSchemaKey {
+    let mut relations: Vec<RelationSchemaEntry> = hosted
         .iter()
         .map(|relation| {
-            let cols = relation
+            let columns = relation
                 .columns
                 .iter()
-                .map(|col| (col.name.as_ref().to_owned(), col.kind))
+                .map(|col| ColumnSchemaEntry {
+                    name: HostText::from(col.name.as_ref()),
+                    kind: col.kind,
+                })
                 .collect();
-            (relation.name.as_ref().to_owned(), cols)
+            RelationSchemaEntry {
+                name: HostText::from(relation.name.as_ref()),
+                columns,
+            }
         })
         .collect();
-    relations.sort_by(|left, right| left.0.cmp(&right.0));
+    relations.sort_by(|left, right| left.name.cmp(&right.name));
     HostSchemaKey { relations }
 }
 
 /// Partitions validated request slots into compatible load groups in first-occurrence order.
-#[must_use]
-pub fn partition_compatible_groups(
-    slot_hosted: &[(usize, Vec<HostedRelation>)],
-) -> Vec<CompatibleGroup> {
+#[must_use = "use the partitioned compatible groups to schedule rule loading"]
+pub fn partition_compatible_groups(slot_hosted: &[SlotHosted]) -> Vec<CompatibleGroup> {
     let mut group_index_by_key: BTreeMap<HostSchemaKey, usize> = BTreeMap::new();
     let mut groups: Vec<CompatibleGroup> = Vec::new();
 
-    for (slot, hosted) in slot_hosted {
-        let key = host_schema_key(hosted);
+    for entry in slot_hosted {
+        let key = host_schema_key(&entry.hosted);
         if let Some(&idx) = group_index_by_key.get(&key) {
             if let Some(group) = groups.get_mut(idx) {
-                group.slots.push(*slot);
+                group.slots.push(entry.slot);
             }
         } else {
             let idx = groups.len();
             let _prev = group_index_by_key.insert(key.clone(), idx);
             groups.push(CompatibleGroup {
                 key,
-                hosted: hosted.clone(),
-                slots: vec![*slot],
+                hosted: entry.hosted.clone(),
+                slots: vec![entry.slot],
             });
         }
     }
@@ -144,7 +150,7 @@ pub fn resolve_source_language(
 }
 
 /// Assigns deterministic zero-based [`RuleOrdinal`] values to a slice of rules.
-#[must_use]
+#[must_use = "use the assigned rule ordinal map when resolving observations and loading rules"]
 pub fn assign_rule_ordinals(rules: &[AdmittedRuleSpec]) -> RuleOrdinalMap {
     let mut ids = Vec::with_capacity(rules.len());
     let mut by_id = BTreeMap::new();
@@ -157,7 +163,10 @@ pub fn assign_rule_ordinals(rules: &[AdmittedRuleSpec]) -> RuleOrdinalMap {
 }
 
 /// Tests whether `producer` can legally feed an observation consumed by `consumer`.
-fn producer_is_compatible(consumer: &AdmittedRuleSpec, producer: &AdmittedRuleSpec) -> bool {
+fn producer_is_compatible(
+    consumer: &AdmittedRuleSpec,
+    producer: &AdmittedRuleSpec,
+) -> ProducerCompatibility {
     let globs_match = consumer.include_patterns == producer.include_patterns
         && consumer.exclude_patterns == producer.exclude_patterns;
     let producer_self_contained =
@@ -165,7 +174,11 @@ fn producer_is_compatible(consumer: &AdmittedRuleSpec, producer: &AdmittedRuleSp
     let modules_match = modules(&consumer.query) == modules(&producer.query);
     let applicability_compatible = producer.applicability == QueryApplicability::Always
         || producer.applicability == consumer.applicability;
-    globs_match && producer_self_contained && modules_match && applicability_compatible
+    if globs_match && producer_self_contained && modules_match && applicability_compatible {
+        ProducerCompatibility::Compatible
+    } else {
+        ProducerCompatibility::Incompatible
+    }
 }
 
 /// Resolves every consumer rule's observation declarations against the request's candidate
@@ -199,7 +212,9 @@ pub fn resolve_observations(
                                 )),
                             });
                         };
-                        if !producer_is_compatible(consumer, producer) {
+                        if producer_is_compatible(consumer, producer)
+                            != ProducerCompatibility::Compatible
+                        {
                             return Err(AdmitError::ObservationBindings {
                                 reason: HostText::from(format!(
                                     "{consumer_id}: {producer_id} requires a separately scoped observation"
@@ -220,6 +235,7 @@ pub fn resolve_observations(
                             continue;
                         }
                         if producer_is_compatible(consumer, producer)
+                            == ProducerCompatibility::Compatible
                             && let Some(&ordinal) = ordinals.by_id.get(&producer.id)
                         {
                             producers.push(ObservationProducer {
@@ -254,8 +270,8 @@ pub fn resolve_observations(
 }
 
 /// Converts a typed [`ParameterCell`] into a kernel [`PlanConstant`].
-#[must_use]
-pub fn parameter_cell_to_constant(cell: &ParameterCell) -> PlanConstant {
+#[must_use = "use the converted PlanConstant inside a parameter table entry"]
+fn parameter_cell_to_constant(cell: &ParameterCell) -> PlanConstant {
     match cell {
         ParameterCell::Flag(FlagState::Raised) => {
             PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(1_i64)))
@@ -271,7 +287,7 @@ pub fn parameter_cell_to_constant(cell: &ParameterCell) -> PlanConstant {
 }
 
 /// Converts a typed [`ParameterValue`] into a kernel [`PlanConstant`].
-#[must_use]
+#[must_use = "use the converted PlanConstant when binding rule parameters"]
 pub fn parameter_value_to_constant(value: &ParameterValue) -> PlanConstant {
     match value {
         ParameterValue::Flag(FlagState::Raised) => {
@@ -329,32 +345,26 @@ pub fn parameter_value_to_constant(value: &ParameterValue) -> PlanConstant {
 }
 
 /// Classifies a load-time [`RuleRefusal`] into its direct error or refusal-port consultation path.
-#[must_use]
+#[must_use = "handle the classified refusal disposition to build the right query error"]
 pub fn classify_rule_refusal(refusal: &RuleRefusal) -> RefusalDisposition {
-    match refusal {
-        RuleRefusal::Plan(PlanError::UnknownKind(unknown)) => RefusalDisposition::UnknownKind {
-            reason: PlanError::UnknownKind(unknown.clone()).to_string(),
-        },
-        RuleRefusal::Plan(PlanError::Refused(check_error)) => {
+    if let RuleRefusal::Plan(plan_err) = refusal {
+        if let PlanError::UnknownKind(unknown) = plan_err {
+            return RefusalDisposition::UnknownKind {
+                reason: DiagnosticText::from(PlanError::UnknownKind(unknown.clone()).to_string()),
+            };
+        }
+        if let PlanError::Refused(check_error) = plan_err {
             let text = check_error.to_string();
-            if text.contains("missing parameter") {
+            return if text.contains(MISSING_PARAMETER_SUBSTR) {
                 RefusalDisposition::MissingParameter
             } else {
-                RefusalDisposition::ConsultRefusalPort { fallback: text }
-            }
+                RefusalDisposition::ConsultRefusalPort {
+                    fallback: DiagnosticText::from(text),
+                }
+            };
         }
-        RuleRefusal::Plan(
-            PlanError::Admission { .. }
-            | PlanError::Unplanned(_)
-            | PlanError::MissingEmit
-            | PlanError::UnplannedPack(_),
-        )
-        | RuleRefusal::Operator(_)
-        | RuleRefusal::UnknownRelation { .. }
-        | RuleRefusal::ProjectFacts { .. }
-        | RuleRefusal::NoEngineSchema
-        | RuleRefusal::Module(_) => RefusalDisposition::ConsultRefusalPort {
-            fallback: refusal.to_string(),
-        },
+    }
+    RefusalDisposition::ConsultRefusalPort {
+        fallback: DiagnosticText::from(refusal.to_string()),
     }
 }

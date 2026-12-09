@@ -1,5 +1,6 @@
 //! Failures returned by [`super::interface::RowsUseCase::rows`].
 
+use super::constants::MISSING_PARAMETER_MESSAGE;
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
 use crate::domain::decode::types::QueryPlurality;
@@ -12,7 +13,7 @@ use std::path::PathBuf;
 /// The seven constructed `query run` failures.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum RunError {
+pub enum RowsError {
     /// The run failed while evaluating.
     #[error("{reason}")]
     Evaluate {
@@ -65,9 +66,9 @@ pub enum RunError {
     },
 }
 
-impl RunError {
-    /// Maps a [`PipelineError`] to a [`RunError`] using the original [`QueryPlurality`].
-    #[must_use]
+impl RowsError {
+    /// Maps a [`PipelineError`] to a [`RowsError`] using the original [`QueryPlurality`].
+    #[must_use = "propagate the mapped RowsError to the caller"]
     pub(crate) fn from_pipeline(error: PipelineError, plurality: QueryPlurality) -> Self {
         match error {
             PipelineError::Rule { id, error: refused } => {
@@ -81,7 +82,7 @@ impl RunError {
             }
             PipelineError::MissingParameter { id } => {
                 let reason = match plurality {
-                    QueryPlurality::One => Message::from("missing parameter"),
+                    QueryPlurality::One => Message::from(MISSING_PARAMETER_MESSAGE),
                     QueryPlurality::Several => {
                         Message::from(format!("rule `{id}`: missing parameter"))
                     }

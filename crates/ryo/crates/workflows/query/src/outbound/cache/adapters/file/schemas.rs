@@ -1,23 +1,31 @@
-//! Wire schema and checked conversions for `.ryo_cache/findings.bin`.
+//! Wire schema and checked conversions for on-disk `findings.bin`.
 
-use super::constants::{CHECKSUM_BYTES, FILE_MAGIC, FILE_VERSION, U32_BYTES, U64_BYTES};
+use super::constants::{CHECKSUM_BYTES, U64_BYTES};
 use crate::outbound::cache::constants::{KEPT_KEY_BYTES, MAX_KEPT_SCOPES};
 use crate::outbound::cache::types::{
-    BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+    BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes, RecordWriter,
 };
 use std::collections::BTreeMap;
 
-/// Encoded on-disk byte buffer for `.ryo_cache/findings.bin`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CacheFileBytesSchema(pub(super) Vec<u8>);
+/// Non-bare byte length wrapper for schema framing helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LengthSchema(usize);
 
-/// Decoded wire contents of `.ryo_cache/findings.bin` before domain cap validation.
+/// Borrowed cursor slice advancing across wire payload bytes.
+#[derive(Clone, Copy, Debug)]
+struct CursorSchema<'a>(&'a [u8]);
+
+/// Encoded on-disk byte buffer for `findings.bin`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct KeptFileSchema {
+struct CacheFileBytesSchema(KeptRecord);
+
+/// Decoded wire contents of `findings.bin` before domain cap validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeptFileSchema {
     /// Build identity header read from the file.
-    pub(super) build: BuildIdentity,
+    build: BuildIdentity,
     /// Ordered scopes decoded from the payload.
-    pub(super) scopes: Vec<KeptEntry>,
+    scopes: Vec<KeptEntry>,
 }
 
 /// Why an on-disk findings file was rejected as corrupt or incompatible.
@@ -27,10 +35,6 @@ pub(super) enum KeptFileSchemaError {
     TooShort,
     /// Leading `blake3` checksum did not match the body bytes.
     ChecksumMismatch,
-    /// Magic header bytes did not match [`FILE_MAGIC`].
-    BadMagic,
-    /// Format version did not match [`FILE_VERSION`].
-    UnsupportedVersion,
     /// Payload ended early or contained unexpected trailing bytes.
     Truncated,
     /// Build identity bytes were not valid UTF-8.
@@ -43,6 +47,7 @@ impl TryFrom<KeptFileSchema> for Kept {
     type Error = KeptFileSchemaError;
 
     fn try_from(schema: KeptFileSchema) -> Result<Self, Self::Error> {
+        drop(schema.build);
         let mut scopes = schema.scopes;
         if scopes.len() > MAX_KEPT_SCOPES {
             let excess = scopes.len() - MAX_KEPT_SCOPES;
@@ -54,100 +59,104 @@ impl TryFrom<KeptFileSchema> for Kept {
 
 /// Encodes `kept` under `build` into the checksummed binary wire format.
 #[must_use = "use the encoded cache bytes for persistence or comparison"]
-pub(super) fn encode_file_schema(build: &BuildIdentity, kept: &Kept) -> CacheFileBytesSchema {
-    let mut body = Vec::new();
-    body.extend_from_slice(FILE_MAGIC);
-    body.extend_from_slice(&FILE_VERSION.to_le_bytes());
-    let build_bytes = build.0.as_bytes();
-    push_len(&mut body, build_bytes.len());
-    body.extend_from_slice(build_bytes);
-
-    let start = kept.scopes.len().saturating_sub(MAX_KEPT_SCOPES);
-    let retained = kept.scopes.get(start..).unwrap_or_default();
-    push_len(&mut body, retained.len());
-    for entry in retained {
-        body.extend_from_slice(&entry.key.0);
-        push_len(&mut body, entry.scope.whole.0.len());
-        body.extend_from_slice(&entry.scope.whole.0);
-        push_len(&mut body, entry.scope.files.len());
-        for (file_key, file_record) in &entry.scope.files {
-            body.extend_from_slice(&file_key.0);
-            push_len(&mut body, file_record.0.len());
-            body.extend_from_slice(&file_record.0);
-        }
-    }
-
-    let digest = blake3::hash(&body);
-    let mut out = Vec::with_capacity(CHECKSUM_BYTES + body.len());
-    out.extend_from_slice(digest.as_bytes());
-    out.extend_from_slice(&body);
-    CacheFileBytesSchema(out)
+pub(super) fn encode_file_bytes(build: &BuildIdentity, kept: &Kept) -> KeptRecord {
+    encode_file_schema(build, kept).0
 }
 
-/// Decodes checksummed wire bytes and verifies `expected_build`.
+/// Decodes checksummed wire bytes, verifying `expected_build`, into a capped [`Kept`].
 ///
 /// # Errors
 ///
-/// Returns [`KeptFileSchemaError`] if checksum, magic, version, UTF-8, framing, or build identity
-/// validation fails.
-pub(super) fn decode_file_schema(
+/// Returns [`KeptFileSchemaError`] if checksum, UTF-8, framing, or build identity checks fail.
+pub(super) fn decode_file_bytes(
+    raw: RecordBytes<'_>,
+    expected_build: &BuildIdentity,
+) -> Result<Kept, KeptFileSchemaError> {
+    let schema = decode_file_schema(
+        &CacheFileBytesSchema(KeptRecord::from(raw.0.to_vec())),
+        expected_build,
+    )?;
+    Kept::try_from(schema)
+}
+
+/// Encodes `kept` under `build` into [`CacheFileBytesSchema`].
+#[must_use = "use the encoded cache bytes for persistence or comparison"]
+fn encode_file_schema(build: &BuildIdentity, kept: &Kept) -> CacheFileBytesSchema {
+    let mut body = RecordWriter::default();
+    let build_bytes = build.0.as_bytes();
+    push_len(&mut body, LengthSchema(build_bytes.len()));
+    body.0.extend_from_slice(build_bytes);
+
+    let start = kept.scopes.len().saturating_sub(MAX_KEPT_SCOPES);
+    let retained = kept.scopes.get(start..).unwrap_or_default();
+    push_len(&mut body, LengthSchema(retained.len()));
+    for entry in retained {
+        body.0.extend_from_slice(&entry.key.0);
+        push_len(&mut body, LengthSchema(entry.scope.whole.0.len()));
+        body.0.extend_from_slice(&entry.scope.whole.0);
+        push_len(&mut body, LengthSchema(entry.scope.files.len()));
+        for (file_key, file_record) in &entry.scope.files {
+            body.0.extend_from_slice(&file_key.0);
+            push_len(&mut body, LengthSchema(file_record.0.len()));
+            body.0.extend_from_slice(&file_record.0);
+        }
+    }
+
+    let digest = blake3::hash(&body.0);
+    let mut out = Vec::with_capacity(CHECKSUM_BYTES + body.0.len());
+    out.extend_from_slice(digest.as_bytes());
+    out.extend_from_slice(&body.0);
+    CacheFileBytesSchema(KeptRecord::from(out))
+}
+
+/// Decodes checksummed wire bytes and verifies `expected_build`.
+fn decode_file_schema(
     raw: &CacheFileBytesSchema,
     expected_build: &BuildIdentity,
 ) -> Result<KeptFileSchema, KeptFileSchemaError> {
-    let bytes = raw.0.as_slice();
-    let Some((checksum, body)) = bytes.split_at_checked(CHECKSUM_BYTES) else {
+    let bytes = raw.0.as_ref();
+    let Some((checksum, tail)) = bytes.split_at_checked(CHECKSUM_BYTES) else {
         return Err(KeptFileSchemaError::TooShort);
     };
-    let actual_digest = blake3::hash(body);
+    let actual_digest = blake3::hash(tail);
     if actual_digest.as_bytes() != checksum {
         return Err(KeptFileSchemaError::ChecksumMismatch);
     }
-
-    let Some((magic, mut cursor)) = body.split_at_checked(FILE_MAGIC.len()) else {
-        return Err(KeptFileSchemaError::TooShort);
-    };
-    if magic != FILE_MAGIC {
-        return Err(KeptFileSchemaError::BadMagic);
-    }
-
-    let version = take_u32(&mut cursor)?;
-    if version != FILE_VERSION {
-        return Err(KeptFileSchemaError::UnsupportedVersion);
-    }
+    let mut cursor = CursorSchema(tail);
 
     let build_len = take_len(&mut cursor)?;
     let build_slice = take_slice(&mut cursor, build_len)?;
     let build_str =
-        std::str::from_utf8(build_slice).map_err(|_utf8| KeptFileSchemaError::InvalidUtf8)?;
+        std::str::from_utf8(build_slice.0).map_err(|_utf8| KeptFileSchemaError::InvalidUtf8)?;
     let build = BuildIdentity::from(build_str);
     if &build != expected_build {
         return Err(KeptFileSchemaError::BuildMismatch);
     }
 
     let scope_count = take_len(&mut cursor)?;
-    let mut scopes = Vec::with_capacity(scope_count.min(MAX_KEPT_SCOPES));
-    for _index in 0_usize..scope_count {
+    let mut scopes = Vec::with_capacity(scope_count.0.min(MAX_KEPT_SCOPES));
+    for _index in 0_usize..scope_count.0 {
         let key = take_key(&mut cursor)?;
         let whole_len = take_len(&mut cursor)?;
         let whole_bytes = take_slice(&mut cursor, whole_len)?;
         let file_count = take_len(&mut cursor)?;
         let mut files = BTreeMap::new();
-        for _file_index in 0_usize..file_count {
+        for _file_index in 0_usize..file_count.0 {
             let file_key = take_key(&mut cursor)?;
             let record_len = take_len(&mut cursor)?;
             let record_bytes = take_slice(&mut cursor, record_len)?;
-            let _prev = files.insert(file_key, KeptRecord::from(record_bytes.to_vec()));
+            let _prev = files.insert(file_key, KeptRecord::from(record_bytes.0.to_vec()));
         }
         scopes.push(KeptEntry {
             key,
             scope: KeptScope {
-                whole: KeptRecord::from(whole_bytes.to_vec()),
+                whole: KeptRecord::from(whole_bytes.0.to_vec()),
                 files,
             },
         });
     }
 
-    if !cursor.is_empty() {
+    if !cursor.0.is_empty() {
         return Err(KeptFileSchemaError::Truncated);
     }
 
@@ -155,49 +164,47 @@ pub(super) fn decode_file_schema(
 }
 
 /// Appends `length` encoded as an 8-byte little-endian unsigned integer.
-fn push_len(out: &mut Vec<u8>, length: usize) {
-    let encoded = u64::try_from(length).unwrap_or(u64::MAX);
-    out.extend_from_slice(&encoded.to_le_bytes());
+fn push_len(out: &mut RecordWriter, length: LengthSchema) {
+    let encoded = u64::try_from(length.0).unwrap_or(u64::MAX);
+    out.0.extend_from_slice(&encoded.to_le_bytes());
 }
 
-/// Reads a 4-byte little-endian `u32` from `cursor`.
-fn take_u32(cursor: &mut &[u8]) -> Result<u32, KeptFileSchemaError> {
-    let Some((head, tail)) = cursor.split_at_checked(U32_BYTES) else {
+/// Reads an 8-byte little-endian length prefix and converts it to [`LengthSchema`].
+fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, KeptFileSchemaError> {
+    let Some((head, tail)) = cursor.0.split_at_checked(U64_BYTES) else {
         return Err(KeptFileSchemaError::Truncated);
     };
-    *cursor = tail;
-    let array: [u8; U32_BYTES] = head
-        .try_into()
-        .map_err(|_err| KeptFileSchemaError::Truncated)?;
-    Ok(u32::from_le_bytes(array))
-}
-
-/// Reads an 8-byte little-endian length prefix and converts it to `usize`.
-fn take_len(cursor: &mut &[u8]) -> Result<usize, KeptFileSchemaError> {
-    let Some((head, tail)) = cursor.split_at_checked(U64_BYTES) else {
-        return Err(KeptFileSchemaError::Truncated);
-    };
-    *cursor = tail;
+    cursor.0 = tail;
     let array: [u8; U64_BYTES] = head
         .try_into()
         .map_err(|_err| KeptFileSchemaError::Truncated)?;
-    usize::try_from(u64::from_le_bytes(array)).map_err(|_err| KeptFileSchemaError::Truncated)
+    let raw = usize::try_from(u64::from_le_bytes(array))
+        .map_err(|_err| KeptFileSchemaError::Truncated)?;
+    Ok(LengthSchema(raw))
 }
 
 /// Reads a fixed-size 16-byte [`KeptKey`] from `cursor`.
-fn take_key(cursor: &mut &[u8]) -> Result<KeptKey, KeptFileSchemaError> {
-    let bytes = take_slice(cursor, KEPT_KEY_BYTES)?;
+fn take_key(cursor: &mut CursorSchema<'_>) -> Result<KeptKey, KeptFileSchemaError> {
+    let bytes = take_slice(cursor, LengthSchema(KEPT_KEY_BYTES))?;
     let array: [u8; KEPT_KEY_BYTES] = bytes
+        .0
         .try_into()
         .map_err(|_err| KeptFileSchemaError::Truncated)?;
     Ok(KeptKey(array))
 }
 
 /// Reads `length` bytes from `cursor`, returning [`KeptFileSchemaError::Truncated`] past the end.
-fn take_slice<'a>(cursor: &mut &'a [u8], length: usize) -> Result<&'a [u8], KeptFileSchemaError> {
-    let Some((head, tail)) = cursor.split_at_checked(length) else {
+fn take_slice<'a>(
+    cursor: &mut CursorSchema<'a>,
+    length: LengthSchema,
+) -> Result<RecordBytes<'a>, KeptFileSchemaError> {
+    let Some((head, tail)) = cursor.0.split_at_checked(length.0) else {
         return Err(KeptFileSchemaError::Truncated);
     };
-    *cursor = tail;
-    Ok(head)
+    cursor.0 = tail;
+    Ok(RecordBytes(head))
 }
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

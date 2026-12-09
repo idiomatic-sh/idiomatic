@@ -1,8 +1,7 @@
 //! Shared behavioral contract that every `SessionReportPort` adapter and fake must pass.
 
 use super::super::interface::SessionReportPort;
-use super::super::types::RoundTally;
-use crate::outbound::corpus::types::ReadFailure;
+use super::super::types::{RoundTally, SessionFailureReason};
 use ryo_table::Count;
 use std::collections::BTreeMap;
 
@@ -10,7 +9,7 @@ use std::collections::BTreeMap;
 pub(crate) fn check(adapter: &impl SessionReportPort) {
     let mut reasons = BTreeMap::new();
     let _: Option<Count> = reasons.insert(
-        ReadFailure::from(String::from("missing file")),
+        SessionFailureReason::from(String::from("missing file")),
         Count::from(1_usize),
     );
     let tally = RoundTally {

@@ -2,7 +2,7 @@
 
 pub(crate) mod adapter;
 mod constants;
-mod types;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod adapter_test;

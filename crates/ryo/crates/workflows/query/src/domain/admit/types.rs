@@ -1,9 +1,10 @@
 //! Plain data types for request admission, host relations, parameters, and observation bindings.
 
+use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt;
 use ryo_operators::{ParameterName, RuleOrdinal};
 use ryo_plan::RuleId;
-use ryo_relations::{HostKind, HostRelationName, HostedColumn, HostedRelation, LanguageName};
+use ryo_relations::{HostRelationName, HostedColumn, HostedRelation, LanguageName};
 use ryo_ryoql::{ObservationName, RyoQlQuery};
 use ryo_table::ColumnName;
 use std::collections::BTreeMap;
@@ -106,8 +107,8 @@ pub enum FlagState {
 impl fmt::Display for FlagState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Raised => f.write_str("true"),
-            Self::Lowered => f.write_str("false"),
+            Self::Raised => f.write_str(FLAG_RAISED_TEXT),
+            Self::Lowered => f.write_str(FLAG_LOWERED_TEXT),
         }
     }
 }
@@ -284,6 +285,116 @@ pub struct ObservationBinding {
     pub producers: ProducerSelection,
 }
 
+/// Canonical glob pattern spelling retained on an admitted rule for producer compatibility checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PatternSpelling(pub Box<str>);
+
+impl From<String> for PatternSpelling {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for PatternSpelling {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Box::<str>::from(value))
+    }
+}
+
+impl AsRef<str> for PatternSpelling {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+/// Zero-based runnable request slot index inside a query batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SlotIndex(pub usize);
+
+impl From<usize> for SlotIndex {
+    #[inline]
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<SlotIndex> for usize {
+    #[inline]
+    fn from(value: SlotIndex) -> Self {
+        value.0
+    }
+}
+
+/// Owned diagnostic message carried by [`RefusalDisposition`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DiagnosticText(pub Box<str>);
+
+impl From<String> for DiagnosticText {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<DiagnosticText> for String {
+    #[inline]
+    fn from(value: DiagnosticText) -> Self {
+        value.0.into_string()
+    }
+}
+
+impl AsRef<str> for DiagnosticText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl fmt::Display for DiagnosticText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_ref())
+    }
+}
+
+/// One column's canonical schema entry inside [`RelationSchemaEntry`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ColumnSchemaEntry {
+    /// Column name.
+    pub name: HostText,
+    /// Declared host cell kind.
+    pub kind: ryo_relations::HostKind,
+}
+
+/// One relation's canonical schema entry inside [`HostSchemaKey`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RelationSchemaEntry {
+    /// Host relation name.
+    pub name: HostText,
+    /// Ordered column schema entries.
+    pub columns: Vec<ColumnSchemaEntry>,
+}
+
+/// One request slot paired with its validated host relation declarations for partitioning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotHosted {
+    /// Zero-based batch slot index.
+    pub slot: SlotIndex,
+    /// Validated host relation declarations for this slot.
+    pub hosted: Vec<HostedRelation>,
+}
+
+/// Whether a candidate producer rule is compatible with a consumer rule's observation contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProducerCompatibility {
+    /// Producer may feed the consumer.
+    Compatible,
+    /// Producer violates one or more compatibility requirements.
+    Incompatible,
+}
+
 /// Pure rule admission descriptor decoupled from outbound glob storage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmittedRuleSpec {
@@ -298,16 +409,16 @@ pub struct AdmittedRuleSpec {
     /// Declared observation inputs.
     pub observations: Vec<ObservationBinding>,
     /// Canonical include glob spellings for producer compatibility checks.
-    pub include_patterns: Vec<String>,
+    pub include_patterns: Vec<PatternSpelling>,
     /// Canonical exclude glob spellings for producer compatibility checks.
-    pub exclude_patterns: Vec<String>,
+    pub exclude_patterns: Vec<PatternSpelling>,
 }
 
 /// Canonical host-declaration signature used to partition requests into compatible load groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HostSchemaKey {
-    /// Sorted relation declarations represented by `(relation_name, [(col_name, kind)])`.
-    pub relations: Vec<(String, Vec<(String, HostKind)>)>,
+    /// Sorted relation declarations represented by canonical schema entries.
+    pub relations: Vec<RelationSchemaEntry>,
 }
 
 /// One compatible load group collecting request slots that share identical host declarations.
@@ -318,7 +429,7 @@ pub struct CompatibleGroup {
     /// Validated host relation declarations shared by every slot in this group.
     pub hosted: Vec<HostedRelation>,
     /// Zero-based runnable request indices assigned to this group in first-occurrence order.
-    pub slots: Vec<usize>,
+    pub slots: Vec<SlotIndex>,
 }
 
 /// Resolved target language mode for a request after checking linked connections.
@@ -338,12 +449,12 @@ pub enum RefusalDisposition {
     /// Rule compared an unknown syntax kind (`Unrunnable` directly without calling `RefusalPort`).
     UnknownKind {
         /// Original diagnostic message.
-        reason: String,
+        reason: DiagnosticText,
     },
     /// Rule failed lowering for another reason and should consult `RefusalPort` once.
     ConsultRefusalPort {
         /// Fallback diagnostic message if `RefusalPort` answers `Unspanned`.
-        fallback: String,
+        fallback: DiagnosticText,
     },
 }
 

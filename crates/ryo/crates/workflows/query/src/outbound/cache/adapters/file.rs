@@ -1,12 +1,10 @@
-//! On-disk findings store adapter under `.ryo_cache/findings.bin`.
+//! On-disk findings store adapter under `findings.bin` inside the configured cache directory.
 
 pub(crate) mod adapter;
 mod constants;
 mod schemas;
-mod types;
+pub(crate) mod types;
 mod writer;
 
 #[cfg(test)]
 mod adapter_test;
-#[cfg(test)]
-mod schemas_test;

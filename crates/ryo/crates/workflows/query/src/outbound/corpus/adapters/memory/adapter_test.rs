@@ -8,8 +8,8 @@ use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusPort as _;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusFile, CorpusInventory, CorpusListing, ExecutablePermission, FileBytes,
-    FileOrigin,
+    CorpusEntry, CorpusFile, CorpusInventory, CorpusListing, FileExecutable, FileOrigin,
+    OwnedFileBytes,
 };
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState,
@@ -21,14 +21,14 @@ use std::path::Path;
 fn contract_files() -> Vec<CorpusFile> {
     vec![
         CorpusFile {
-            executable: ExecutablePermission::PosixNotExecutable,
+            executable: FileExecutable::PosixNotExecutable,
             path: FilePath::from(String::from("a/one.rs")),
-            bytes: FileBytes::from(b"fn one() {}\n".as_slice()),
+            bytes: OwnedFileBytes::from(b"fn one() {}\n".as_slice()),
         },
         CorpusFile {
-            executable: ExecutablePermission::PosixNotExecutable,
+            executable: FileExecutable::PosixNotExecutable,
             path: FilePath::from(String::from("b/two.rs")),
-            bytes: FileBytes::from(b"fn two() {}\n".as_slice()),
+            bytes: OwnedFileBytes::from(b"fn two() {}\n".as_slice()),
         },
     ]
 }
@@ -80,7 +80,7 @@ fn completeness_and_unknown_observations_tracking() {
         contract_files(),
         GivenProjectInventory {
             entries: vec![EntryObservation {
-                path: FilePath::from(String::from("extra/cfg.toml")),
+                path: FilePath::from(String::from("extra/cfg.txt")),
                 state: ObservedEntryState::File,
             }],
             completeness: ProjectInventoryCompleteness::Partial,
@@ -88,7 +88,7 @@ fn completeness_and_unknown_observations_tracking() {
         NoopInstruments,
     );
     assert_eq!(
-        partial.observe_entry(Path::new("extra/cfg.toml")),
+        partial.observe_entry(Path::new("extra/cfg.txt")),
         ObservedEntryState::File
     );
     assert_eq!(
