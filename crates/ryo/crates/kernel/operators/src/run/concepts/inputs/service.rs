@@ -1,108 +1,173 @@
-//! Open a physical input once and preserve a frame gate's reader for its kernel.
+//! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::types::{BoundSource, PreparedProgram, Producer, TreeForm};
+use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
 use crate::run::concepts::native_tables::service as native;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
-use crate::run::service::{count_input, read_held, stored, table};
 use crate::run::types::{
-    FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, SourceSlot, WriterSlot,
+    FactRows, FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, SourceSlot, TableHandle,
+    WriterSlot,
 };
-use ryo_table::{StoredRead as _, Tables};
+use ryo_table::{RowCount, StoredRead as _, Tables};
 
-/// A frame may decline the kernel before any of its other inputs are touched.
-pub(crate) enum FrameInput<R> {
-    /// No frame gate is required.
-    Unopened,
-    /// The first required source has no rows.
-    Empty,
-    /// Its opened reader will supply the kernel's first required input.
-    Ready(R),
+/// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.
+pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
+    /// The input reader is already opened and counted.
+    Ready(S::Reader<'t>),
+    /// The input requires filling or reading a relation fact.
+    Fact(FactSource<'p>),
+    /// The input requires evaluating an upstream node first.
+    Node(PlanNodeId),
 }
 
-/// Pull the frame gate before preparing a kernel and retain its reader when it has rows.
-pub(crate) fn frame_input<'t, S, D, P, R>(
-    driver: &D,
-    program: &PreparedProgram,
+/// Read the active frame first, then the constant memo.
+pub(crate) fn stored<S>(
+    buffers: &FileBuffers<S>,
     node: PlanNodeId,
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut P,
-    resources: &mut R,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<FrameInput<S::Reader<'t>>, OperatorFault>
+) -> &NodeTable<TableHandle<S::Table>>
 where
-    S: Tables + 't,
-    D: RunDriver<S>,
-    P: PlanInputs<S>,
-    R: Resources,
+    S: Tables,
 {
-    let Some(producer) = crate::stops::service::frame_gate(program, node) else {
-        return Ok(FrameInput::Unopened);
-    };
-    let reader = if let Some(source) = lent_relation(program, producer, buffers, &inputs.phase()) {
-        driver.read_fact(buffers, inputs, resources, source, slot)?
-    } else {
-        driver.run(program, producer, buffers, inputs, resources)?;
-        match table(buffers, producer) {
-            NodeTable::Empty => return Ok(FrameInput::Empty),
-            NodeTable::Absent => return Err(OperatorFault::NotRun),
-            NodeTable::Materialized(table) => read_held(&buffers.as_ref().store, slot, table)?,
-        }
-    };
-    Ok(if usize::from(reader.rows()) == 0 {
-        FrameInput::Empty
-    } else {
-        FrameInput::Ready(reader)
-    })
-}
-
-/// Use a previously opened frame gate, or pull this required input on its first read.
-pub(crate) fn primary<'t, S, D, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'t, D, S, P, R>,
-    ordinal: SourceOrdinal,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-    D: RunDriver<S>,
-    P: PlanInputs<S>,
-    R: Resources,
-{
-    if let Some(reader) = run.primary_reader {
-        count_input(&mut run.rows_in, reader.rows());
-        return Ok(reader);
+    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+    match buffers.as_ref().frame.get(ordinal) {
+        None | Some(NodeTable::Absent) => buffers
+            .as_ref()
+            .constants
+            .get(ordinal)
+            .unwrap_or(&NodeTable::Absent),
+        Some(value) => value,
     }
-    read_input(run, ordinal, &run.frame_slots[0])
 }
 
-/// Lend a reader from the caller's slot, sharing its schema validation and row accounting.
-pub(crate) fn read_input<'t, S, D, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    ordinal: SourceOrdinal,
+/// An actual empty population and a known-empty evaluation both stop downstream work.
+pub(crate) fn stored_stop<S>(
+    buffers: &FileBuffers<S>,
+    node: PlanNodeId,
+) -> crate::stops::types::StopAnswer
+where
+    S: Tables,
+{
+    match stored(buffers, node) {
+        NodeTable::Empty => crate::stops::types::StopAnswer::Empty,
+        NodeTable::Materialized(table)
+            if usize::from(buffers.as_ref().store.read(table.as_ref()).rows()) == 0 =>
+        {
+            crate::stops::types::StopAnswer::Empty
+        }
+        NodeTable::Absent | NodeTable::Materialized(_) => crate::stops::types::StopAnswer::Proceed,
+    }
+}
+
+/// Add the physical reader's rows to the instrumentation count for this node.
+pub(crate) fn count_input(total: &mut instrumentation::CountAmount, rows: RowCount) {
+    let rows = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
+    *total = u64::from(*total).saturating_add(rows).into();
+}
+
+/// Store an acquired table in the caller's frame and open its single immutable reader.
+pub(crate) fn read_held<'t, S>(
+    store: &S,
+    slot: &'t std::cell::OnceCell<S::Table>,
+    table: S::Table,
+) -> Result<S::Reader<'t>, OperatorFault>
+where
+    S: Tables + 't,
+{
+    slot.set(table)
+        .map_err(|_in_use| OperatorFault::WrongBinding)?;
+    slot.get()
+        .map(|stored| store.read(stored))
+        .ok_or(OperatorFault::NotRun)
+}
+
+/// Read an already-filled relation from `inputs` and validate its physical width.
+pub(crate) fn read_filled_fact<'t, S>(
+    buffers: &FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    source: FactSource<'_>,
     slot: &'t std::cell::OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
-    D: RunDriver<S>,
-    P: PlanInputs<S>,
-    R: Resources,
 {
-    read_source(run, run.node, ordinal, slot)
+    match PlanInputs::<S>::facts(inputs, source.relation) {
+        FactRows::Lent(table) => {
+            let reader = read_held(&buffers.as_ref().store, slot, table)?;
+            if usize::from(reader.width()) == ryo_table::table::service::columns(source.shape).len()
+            {
+                Ok(reader)
+            } else {
+                Err(OperatorFault::ShapeMismatch)
+            }
+        }
+        FactRows::Refused(reason) => Err(reason),
+    }
 }
 
-/// Resolve a fused producer, then use its one reader for accounting and row access.
-pub(crate) fn read_source<'t, S, D, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+/// Fill a relation on first demand in this file and validate its physical width.
+/// A refused fill leaves the slot open so a kernel can retry after a stop leaf.
+pub(crate) fn fill_and_read_fact<'t, S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &mut impl PlanInputs<S>,
+    resources: &mut impl Resources,
+    source: FactSource<'_>,
+    slot: &'t std::cell::OnceCell<S::Table>,
+) -> Result<S::Reader<'t>, OperatorFault>
+where
+    S: Tables + 't,
+{
+    let demand = crate::prepare::service::demands(source.program)
+        .iter()
+        .find(|entry| entry.input == source.relation)
+        .map_or(&Demand::Exists, |entry| &entry.demand);
+    inputs.fill(source.relation, demand, buffers, resources.symbols())?;
+    let _first_fill = buffers.as_mut().fills.insert(source.relation);
+    read_filled_fact(buffers, inputs, source, slot)
+}
+
+/// Borrow a populated relation or propagate its provider refusal.
+pub(crate) fn lent_relation<'p, S>(
+    program: &'p PreparedProgram,
+    id: PlanNodeId,
+    buffers: &FileBuffers<S>,
+    phase: &RunPhase<'_>,
+) -> Option<FactSource<'p>>
+where
+    S: Tables,
+{
+    let node = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(id).0)?;
+    if matches!(phase, RunPhase::File(_))
+        && matches!(stored(buffers, id), NodeTable::Absent)
+        && node.fault.is_none()
+        && matches!(node.call, OperatorCall::Base(_))
+        && !matches!(node.sources.as_slice(), [BoundSource::Tree { .. }])
+        && let [Producer::Relation(relation)] = node.producers.as_slice()
+    {
+        return Some(FactSource {
+            program,
+            relation: *relation,
+            shape: node.source_shapes.first()?,
+        });
+    }
+    None
+}
+
+/// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
+pub(crate) fn resolve_input<'p, 't, D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'p, D, S, P, R>,
     owner: PlanNodeId,
     ordinal: SourceOrdinal,
     slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<S::Reader<'t>, OperatorFault>
+) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
 where
     S: Tables + 't,
-    D: RunDriver<S>,
     P: PlanInputs<S>,
     R: Resources,
 {
@@ -122,22 +187,10 @@ where
     };
     let result = match source {
         Producer::Node(id) => {
-            if lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_some() {
-                return read_source(run, id, 0.into(), slot);
+            if let Some(fact) = lent_relation(run.program, id, run.buffers, &run.inputs.phase()) {
+                return Ok(ResolvedInput::Fact(fact));
             }
-            run.driver
-                .run(run.program, id, run.buffers, run.inputs, run.resources)?;
-            match table(run.buffers, id) {
-                NodeTable::Materialized(table) => table,
-                NodeTable::Absent => return Err(OperatorFault::NotRun),
-                NodeTable::Empty => {
-                    let shape = bound
-                        .source_shapes
-                        .get(usize::from(ordinal))
-                        .ok_or(OperatorFault::MissingInput)?;
-                    crate::run::concepts::writers::service::empty_source(run.buffers, id, shape)?
-                }
-            }
+            return Ok(ResolvedInput::Node(id));
         }
         Producer::Frontier(place) => held(run.inputs.frontier(place))?,
         Producer::Hosted(number) => held(run.inputs.hosted(number))?,
@@ -176,72 +229,51 @@ where
                 file,
             )?,
             _ => {
-                let reader = run.driver.read_fact(
-                    run.buffers,
-                    run.inputs,
-                    run.resources,
-                    FactSource {
-                        program: run.program,
-                        relation: id,
-                        shape: bound
-                            .source_shapes
-                            .get(usize::from(ordinal))
-                            .ok_or(OperatorFault::MissingInput)?,
-                    },
-                    slot,
-                )?;
-                count_input(&mut run.rows_in, reader.rows());
-                return Ok(reader);
+                return Ok(ResolvedInput::Fact(FactSource {
+                    program: run.program,
+                    relation: id,
+                    shape: bound
+                        .source_shapes
+                        .get(usize::from(ordinal))
+                        .ok_or(OperatorFault::MissingInput)?,
+                }));
             }
         },
     };
     let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
     count_input(&mut run.rows_in, reader.rows());
-    Ok(reader)
+    Ok(ResolvedInput::Ready(reader))
 }
 
-/// Borrow the prepared graph data or fork its matcher for this worker on its first read.
-#[cfg(test)]
-pub(crate) fn worker_step<S>(
-    driver: &impl RunDriver<S>,
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Result<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>, OperatorFault>
+/// Open an already-evaluated upstream node table into `slot` and record its row count.
+pub(crate) fn open_node_input<'t, D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    owner: PlanNodeId,
+    ordinal: SourceOrdinal,
+    producer: PlanNodeId,
+    slot: &'t std::cell::OnceCell<S::Table>,
+) -> Result<S::Reader<'t>, OperatorFault>
 where
-    S: Tables,
+    S: Tables + 't,
 {
-    driver.worker_step(program, node, buffers, inputs, resources)
-}
-
-/// Borrow a populated relation or propagate its provider refusal.
-fn lent_relation<'p, S>(
-    program: &'p PreparedProgram,
-    id: PlanNodeId,
-    buffers: &FileBuffers<S>,
-    phase: &RunPhase<'_>,
-) -> Option<FactSource<'p>>
-where
-    S: Tables,
-{
-    let node = program
+    let bound = run
+        .program
         .as_ref()
         .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(id).0)?;
-    if matches!(phase, RunPhase::File(_))
-        && matches!(stored(buffers, id), NodeTable::Absent)
-        && node.fault.is_none()
-        && matches!(node.call, OperatorCall::Base(_))
-        && !matches!(node.sources.as_slice(), [BoundSource::Tree { .. }])
-        && let [Producer::Relation(relation)] = node.producers.as_slice()
-    {
-        return Some(FactSource {
-            program,
-            relation: *relation,
-            shape: node.source_shapes.first()?,
-        });
-    }
-    None
+        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
+        .ok_or(OperatorFault::NotRun)?;
+    let result = match stored(run.buffers, producer) {
+        NodeTable::Materialized(value) => value.as_ref().clone(),
+        NodeTable::Absent => return Err(OperatorFault::NotRun),
+        NodeTable::Empty => {
+            let shape = bound
+                .source_shapes
+                .get(usize::from(ordinal))
+                .ok_or(OperatorFault::MissingInput)?;
+            crate::run::concepts::writers::service::empty_source(run.buffers, producer, shape)?
+        }
+    };
+    let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
+    count_input(&mut run.rows_in, reader.rows());
+    Ok(reader)
 }

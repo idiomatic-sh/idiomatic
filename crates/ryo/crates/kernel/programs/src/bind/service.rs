@@ -1,22 +1,30 @@
 //! Owner-side binding service, `BoundPrograms` constructor, and read-only selectors.
 
-use super::constants::{ACCEPTED, REFUSED, ROWS_IN, ROWS_OUT};
 use super::interface::Bind;
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundPrograms, BoundRule,
     BoundState, InputSource, RuleReads,
 };
 use crate::bind::concepts::classification::service::{
-    classify_binding, fill_remaining_ordinary_inputs,
+    BaseScanAction, NeedState, StepScan, classify_catalog_base, collect_tree_needs, new_step_scan,
+    scan_non_catalog_base_step,
 };
 use crate::bind::concepts::classification::types::{BindAccum, CatalogFacts, PreparedAttempt};
-use crate::bind::concepts::merge::service::{publish_entries, relation_index};
-use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild};
-use crate::load::types::{Programs, ProgramsPoint, RuleRefusal};
+use crate::bind::concepts::merge::service::{
+    effective_cut, intern_crossings, publish_entries, relation_index, step_phase,
+};
+use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild, StepPhase};
+use crate::load::service::{PlannedEntry, load_refusal, planned_rule};
+use crate::load::types::{Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{BindingNumber, Lower, RuleCut, StepNodes, WorkerRule};
-use ryo_relations::Catalog;
+use ryo_operators::{
+    OperatorCall, PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
+};
+use ryo_plan::{
+    BindingNumber, BindingSlice, Lower, Plan, PlannedRule, RelationSource, RuleCut, RuleEmit,
+    RuleSlice, StepNodes, WorkerRule,
+};
+use ryo_relations::{Catalog, RowScope};
 use ryo_symbols::Intern;
 use ryo_table::Count;
 use std::collections::BTreeMap;
@@ -62,17 +70,187 @@ impl<E: BindEnv> BindService<E> {
             instruments,
         }
     }
+
+    /// Look up catalog facts for one built-in relation via `&self.catalog`.
+    fn catalog_facts(&self, relation: ryo_relations::Relation) -> CatalogFacts {
+        CatalogFacts {
+            scope: self.catalog.scope_of(relation),
+            reading: self.catalog.tree_reading(relation),
+            form: self.catalog.fact_form(relation),
+        }
+    }
+
+    /// Scan the selected file steps of one binding and classify its inputs.
+    fn scan_binding_steps(
+        &self,
+        plan: &Plan,
+        planned: &PlannedRule,
+        worker: &WorkerRule,
+        cut: &RuleCut,
+        language: BindLanguage<'_>,
+        inputs: &mut [InputSource],
+    ) -> Result<StepScan, RuleRefusal> {
+        let mut scan = new_step_scan();
+        for (step_index, call) in planned.steps.iter().enumerate() {
+            if step_phase(planned, cut, worker.slice, Count::from(step_index)) != StepPhase::File {
+                continue;
+            }
+            match call {
+                OperatorCall::RenderSyntax(_) | OperatorCall::FitsRendered(_) => {
+                    scan.render = NeedState::Needed;
+                }
+                OperatorCall::Base(input) => {
+                    if let BaseScanAction::NeedsCatalog(relation) = scan_non_catalog_base_step(
+                        plan, worker, language, *input, inputs, &mut scan,
+                    )? {
+                        let input_index = usize::from(relation_index(*input));
+                        let Some(plan_rel) = plan.relations.get(input_index) else {
+                            return Err(RuleRefusal::NoEngineSchema);
+                        };
+                        let facts = self.catalog_facts(relation);
+                        classify_catalog_base(
+                            &facts,
+                            language,
+                            *input,
+                            relation,
+                            &plan_rel.name,
+                            inputs,
+                            &mut scan,
+                        )?;
+                    }
+                }
+                OperatorCall::Antijoin(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::Axis(_)
+                | OperatorCall::Capture(_)
+                | OperatorCall::Closure(_)
+                | OperatorCall::Cycles(_)
+                | OperatorCall::Difference(_)
+                | OperatorCall::Extend(_)
+                | OperatorCall::Follow(_)
+                | OperatorCall::GroupCount(_)
+                | OperatorCall::GroupDigest(_)
+                | OperatorCall::GroupMax(_)
+                | OperatorCall::GroupMin(_)
+                | OperatorCall::GroupOrdinal(_)
+                | OperatorCall::Intersection(_)
+                | OperatorCall::Order(_)
+                | OperatorCall::OrderedDfs(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Prefixes(_)
+                | OperatorCall::Project(_)
+                | OperatorCall::Rank(_)
+                | OperatorCall::Replace(_)
+                | OperatorCall::Rows(_)
+                | OperatorCall::Select(_)
+                | OperatorCall::SourceMatches(_)
+                | OperatorCall::SpanBetween(_)
+                | OperatorCall::SpanBounds(_)
+                | OperatorCall::SubtreeClass(_)
+                | OperatorCall::Union(_)
+                | OperatorCall::Words(_)
+                | OperatorCall::Worklist(_) => {}
+            }
+        }
+        Ok(scan)
+    }
+
+    /// Classify a single requested binding before merging surviving bindings.
+    fn classify_binding<'a>(
+        &self,
+        programs: &'a Programs,
+        worker: &WorkerRule,
+        language: BindLanguage<'_>,
+        words: &mut impl Intern,
+        accum: &mut BindAccum<'a>,
+    ) -> Result<PreparedAttempt, RuleRefusal> {
+        if let Some(refusal) = load_refusal(programs, worker.rule) {
+            return Err(refusal.clone());
+        }
+        let Some(PlannedEntry {
+            plan,
+            rule: planned,
+        }) = planned_rule(programs, worker.rule)
+        else {
+            return Err(RuleRefusal::NoEngineSchema);
+        };
+        if accum.merge_plan.is_none() {
+            accum.merge_plan = Some(plan);
+            accum
+                .inputs
+                .resize(plan.relations.len(), InputSource::Absent);
+        }
+        let RuleEmit::Written(emit_info) = &planned.emit else {
+            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+        };
+        if worker.slice == BindingSlice::FileSlice && !matches!(planned.slice, RuleSlice::Sliced(_))
+        {
+            return Err(RuleRefusal::NoEngineSchema);
+        }
+        let cut = effective_cut(planned, worker.slice);
+        let scan =
+            self.scan_binding_steps(plan, planned, worker, &cut, language, &mut accum.inputs)?;
+        let tree = collect_tree_needs(&scan);
+        let crossings = intern_crossings(&cut, words);
+        Ok(PreparedAttempt {
+            rule: worker.rule,
+            binding: worker.binding,
+            cut,
+            emit: emit_info.clone(),
+            filled: scan.filled,
+            declared: scan.declared,
+            tree,
+            hosted: scan.hosted,
+            crossings,
+        })
+    }
+
+    /// Populate `inputs` for ordinary relations not visited in file steps (including project-scope catalog inputs).
+    fn fill_remaining_ordinary_inputs(
+        &self,
+        plan: &Plan,
+        language: BindLanguage<'_>,
+        inputs: &mut [InputSource],
+    ) {
+        for (index, relation) in plan.relations.iter().enumerate() {
+            let Some(slot) = inputs.get_mut(index) else {
+                continue;
+            };
+            if !matches!(slot, InputSource::Absent) {
+                continue;
+            }
+            match relation.source {
+                RelationSource::Hosted(number) => *slot = InputSource::Hosted(number),
+                RelationSource::Declared => {
+                    if let BindLanguage::Claimed(linked) = language
+                        && linked
+                            .declares
+                            .iter()
+                            .any(|declared| declared.name == relation.name)
+                    {
+                        *slot = InputSource::Named(relation.name.clone());
+                    }
+                }
+                RelationSource::Catalog(rel) => {
+                    if self.catalog.scope_of(rel) == RowScope::Project {
+                        *slot = InputSource::Project(relation.name.clone());
+                    }
+                }
+                RelationSource::Observation(_) => {}
+            }
+        }
+    }
 }
 
 /// Build `rows_in` and `rows_out` measurement counts.
 fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
-            name: ROWS_IN,
+            name: ProgramsCount::RowsIn.into(),
             value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
         },
         MeasurementCount {
-            name: ROWS_OUT,
+            name: ProgramsCount::RowsOut.into(),
             value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
         },
     ]
@@ -96,21 +274,9 @@ impl<E: BindEnv> Bind for BindService<E> {
         let mut attempts: Vec<PreparedAttempt> = Vec::new();
         let mut merge_rules: Vec<WorkerRule> = Vec::new();
 
-        let catalog_facts = |relation| CatalogFacts {
-            scope: self.catalog.scope_of(relation),
-            reading: self.catalog.tree_reading(relation),
-            form: self.catalog.fact_form(relation),
-        };
         for worker in request.bindings {
             let rule_start = self.instruments.enter(ProgramsPoint::BindRule.into());
-            match classify_binding(
-                programs,
-                worker,
-                request.language,
-                words,
-                &mut accum,
-                &catalog_facts,
-            ) {
+            match self.classify_binding(programs, worker, request.language, words, &mut accum) {
                 Ok(attempt) => {
                     let dense = Count::from(attempts.len());
                     attempts.push(attempt);
@@ -133,12 +299,7 @@ impl<E: BindEnv> Bind for BindService<E> {
         }
 
         if let Some(plan) = accum.merge_plan {
-            fill_remaining_ordinary_inputs(
-                plan,
-                request.language,
-                &mut accum.inputs,
-                &|relation| self.catalog.scope_of(relation),
-            );
+            self.fill_remaining_ordinary_inputs(plan, request.language, &mut accum.inputs);
         }
 
         let kind_words = match request.language {
@@ -165,9 +326,9 @@ impl<E: BindEnv> Bind for BindService<E> {
         let entries = publish_entries(slots, attempts, &build.prepared, &build.nodes);
         for entry in &entries {
             let outcome = if entry.result.is_ok() {
-                ACCEPTED
+                ProgramsOutcome::Accepted.into()
             } else {
-                REFUSED
+                ProgramsOutcome::Refused.into()
             };
             self.instruments
                 .outcome(ProgramsPoint::BindRule.into(), outcome);

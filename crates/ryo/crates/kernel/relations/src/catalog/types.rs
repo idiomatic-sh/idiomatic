@@ -347,14 +347,16 @@ pub enum OptionalCapability {
     FlowStep,
     /// The `attribute_path` relation.
     AttributePath,
+    /// The `module_identity` relation.
+    ModuleIdentity,
+    /// The `project_namespace_membership` relation.
+    ProjectNamespaceMembership,
     /// The `document_link` relation.
     DocumentLink,
     /// The `impl_block` relation.
     ImplBlock,
     /// The `type_bound` relation.
     TypeBound,
-    /// The `module_identity` relation.
-    ModuleIdentity,
-    /// The `project_namespace_membership` relation.
-    ProjectNamespaceMembership,
+    /// The `filesystem_line` relation.
+    FilesystemLine,
 }

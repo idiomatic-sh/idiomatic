@@ -1,5 +1,4 @@
 //! Arguments of the rows operator.
-use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::ConstantRow;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::name::types::OperatorName;
@@ -58,15 +57,11 @@ impl OperatorsItem for Rows {
             .collect::<Vec<_>>()
             .into())
     }
-    fn prepare<C>(
+    fn prepare(
         arguments: &SharedRows,
         _: &[&Shape],
-        _: &C,
         symbols: &mut impl Intern,
-    ) -> Result<BoundOperation, OperatorFault>
-    where
-        C: ScalarCompare,
-    {
+    ) -> Result<BoundOperation, OperatorFault> {
         let arguments = arguments.as_ref().0.as_ref();
         let mut rows = Vec::with_capacity(arguments.rows.len());
         for row in &arguments.rows {

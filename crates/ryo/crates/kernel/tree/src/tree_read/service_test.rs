@@ -10,7 +10,7 @@ use ryo_table::{ByteSpan, IndexBuilder, NO_SPAN};
 
 #[test]
 fn kinds_present_holds_each_written_kind_only() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     for kind in [1, 2, 10, 11, 12] {
@@ -27,7 +27,7 @@ fn kinds_present_holds_each_written_kind_only() {
 
 #[test]
 fn parent_probe_includes_each_attached_root_and_concrete_child() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let root = writer_state.embed(
         1.into(),
@@ -71,7 +71,7 @@ fn start_and_end_probes_answer_each_element_at_its_offset() {
 }
 #[test]
 fn a_second_file_leaves_nothing_of_the_first() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.starting_at(0.into()).count(), 2);
@@ -89,7 +89,7 @@ fn a_second_file_leaves_nothing_of_the_first() {
 }
 #[test]
 fn forms_follow_segment_token_boundaries() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         1.into(),
@@ -117,7 +117,7 @@ fn forms_follow_segment_token_boundaries() {
 }
 #[test]
 fn whole_host_keeps_logical_token_text() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         0.into(),
@@ -140,7 +140,7 @@ fn whole_host_keeps_logical_token_text() {
 }
 #[test]
 fn absent_ids_have_zero_span_and_exclusive_end() {
-    let tree = FileTree::default();
+    let tree = FileTree::<instrumentation::Off>::default();
     assert_eq!(
         tree.span_of(4.into()),
         ByteSpan {
@@ -154,7 +154,7 @@ fn absent_ids_have_zero_span_and_exclusive_end() {
 }
 #[test]
 fn unused_probes_stay_empty() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     let columns = &read.as_ref().columns;
@@ -169,7 +169,7 @@ fn unused_probes_stay_empty() {
 }
 #[test]
 fn classifier_reads_do_not_publish_indexes() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     tree_write::service::classify_written_fields(&mut writer_state, |prefix_tree, _| {
         let _starts = prefix_tree.starting_at(0.into()).count();
@@ -194,7 +194,7 @@ fn classifier_reads_do_not_publish_indexes() {
 
 #[test]
 fn classification_can_look_ahead_at_later_siblings() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut sink = writer(&mut tree, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
@@ -219,7 +219,7 @@ fn classification_can_look_ahead_at_later_siblings() {
 
 #[test]
 fn an_inferred_position_never_owns_a_source_finding() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     for inferred in [&[1, 6, 9][..], &[4][..], &[][..]] {
         let mut parser = writer(&mut tree, 2.into());
         parser.enter_node(1.into(), 0.into(), 0.into());

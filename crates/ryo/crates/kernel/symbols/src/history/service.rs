@@ -4,20 +4,29 @@ use super::types::{BranchDigit, HashShift, PageWrite, VisibleRecord, WriterLine}
 use crate::lookup::types::{
     BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, MembershipEdge, OrdinaryIndex,
     PageNode, PendingCount, PendingSegment, SegmentChildren, SegmentList, SegmentRank, SegmentTree,
-    SpellingHash, SymbolSlots, TextId, VisibleSlots, WordMeta,
+    SpellingHash, SymbolSlots, TextId, VisibleSlots, WordMeta, WriterFamily,
 };
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicU8, Ordering},
 };
 
+impl Default for WriterFamily {
+    fn default() -> Self {
+        let state = std::collections::hash_map::RandomState::new();
+        let low = u128::from(core::hash::BuildHasher::hash_one(&state, 0_u64));
+        let high = u128::from(core::hash::BuildHasher::hash_one(&state, 1_u64));
+        Self(low | (high << 64))
+    }
+}
+
 /// All IDs in this page are visible to its only writer.
 pub(crate) const UNBOUNDED: VisibleSlots = VisibleSlots(1 << 32);
 
 /// Allocate an empty write-once leaf for this continuation.
-pub(crate) fn new_page(writer: &Arc<()>) -> HashPage {
+pub(crate) fn new_page(writer: WriterFamily) -> HashPage {
     HashPage {
-        writer: Arc::clone(writer),
+        writer,
         words: std::array::from_fn(|_| OnceLock::new()),
         overflow: OnceLock::new(),
         buckets: std::array::from_fn(|_| AtomicU8::default()),
@@ -71,7 +80,10 @@ fn put_cell(page: &HashPage, entry: HashedSlot) -> PageWrite {
     PageWrite::Stored
 }
 /// Fill a fresh leaf whose input already fits in its sixteen slots.
-fn filled_page(words: impl IntoIterator<Item = HashedSlot>, writer: &Arc<()>) -> MembershipEdge {
+fn filled_page(
+    words: impl IntoIterator<Item = HashedSlot>,
+    writer: WriterFamily,
+) -> MembershipEdge {
     let page = new_page(writer);
     for entry in words {
         assert_eq!(
@@ -84,7 +96,7 @@ fn filled_page(words: impl IntoIterator<Item = HashedSlot>, writer: &Arc<()>) ->
 }
 
 /// Split mixed hashes by the next nibble and preserve full-hash collision chains.
-fn split_pages(words: Vec<HashedSlot>, shift: HashShift, writer: &Arc<()>) -> MembershipEdge {
+fn split_pages(words: Vec<HashedSlot>, shift: HashShift, writer: WriterFamily) -> MembershipEdge {
     if words.len() <= 16 {
         return filled_page(words, writer);
     }
@@ -113,7 +125,7 @@ pub(crate) fn add_to_page(
     edge: &MembershipEdge,
     inherited: VisibleSlots,
     shift: HashShift,
-    writer: &Arc<()>,
+    writer: WriterFamily,
     entry: HashedSlot,
 ) -> Option<MembershipEdge> {
     let ceiling = inherited.min(edge.ceiling);
@@ -121,7 +133,7 @@ pub(crate) fn add_to_page(
         None => Some(filled_page([entry], writer)),
         Some(PageNode::Bucket(page)) => {
             if ceiling == UNBOUNDED
-                && Arc::ptr_eq(&page.writer, writer)
+                && page.writer == writer
                 && put_cell(page, entry) == PageWrite::Stored
             {
                 return None;
@@ -286,14 +298,14 @@ pub(crate) fn publish_history(
         if next.common.is_none() && next.members.node.is_some() {
             next.common = Some(std::mem::take(&mut next.members));
         }
-        Arc::new(())
+        WriterFamily::default()
     };
     let mut insert = |slot: TextId| {
         let entry = HashedSlot {
             hash: fingerprint(part, slot),
             id: TextId::from(u32::from(part.first) + u32::from(slot)),
         };
-        if let Some(edge) = add_to_page(&next.members, UNBOUNDED, HashShift(0), &family, entry) {
+        if let Some(edge) = add_to_page(&next.members, UNBOUNDED, HashShift(0), family, entry) {
             next.members = edge;
         }
     };

@@ -35,7 +35,7 @@ fn writer_growth_on_reused_columns() {
         [256, 1024]
     );
     let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     token_file(&mut tree, 1024);
     for Sample {
         elements: size,
@@ -58,7 +58,7 @@ fn constant_file_allocations() {
         return;
     }
     let _prof = dhat::Profiler::builder().testing().build();
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut file = |n: u32| {
         let mut writer_state = writer(&mut tree, 1.into());
         for i in 0..n {

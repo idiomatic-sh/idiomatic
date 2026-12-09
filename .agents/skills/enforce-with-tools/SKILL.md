@@ -1,0 +1,27 @@
+---
+name: enforce-with-tools
+description: Turn any missed convention, manual verification gap, or review finding into a permanent, general automated check instead of relying on memory or manual inspection.
+---
+
+# Enforce conventions with tools
+
+Whenever the user has to ask whether an agreed design choice or convention was followed, a pattern drifts, or something has to be checked by hand to gain confidence, do not stop at fixing the one instance or promising to remember next time. Propose and employ a permanent automated check so the entire class of mistake cannot recur and confidence comes from tooling rather than manual verification.
+
+## Choose the right enforcement layer
+
+1. **General `idiomatic.arch` Tastemaker rule (default for structural, syntactic, dependency, or layout invariants):**
+   - Author the rule under top-level `tastemaker/rules/` and wire it into the shared specs (`idiomatic-rust`, `idiomatic-project`, `domain`, `domain-adapter`, `nu-hex`) so every project in the repository inherits it.
+   - **A great rule prevents any instance of the class.** Derive collaborators, contracts, and roles structurally from the AST, types, manifests, or clean rule parameters. Never hardcode a specific crate name, trait name, single-letter generic convention (`T`, `P`, `I`), or legacy string inside a general rule query.
+   - **Test adversarially against workarounds.** Before declaring a rule done, try to defeat it: renaming functions, smuggling collaborators via `&impl Fn` closures or renamed facade traits, hiding free functions inside nested `mod`/`const _` blocks, using `#[cfg_attr(..., allow(...))]`, or using alternate Cargo target layouts (`tests/<name>/main.rs`). Write both pass and fail `[[scenarios]]` and run `tm validate` until zero versions fail.
+   - **Separate hard invariants from soft guidelines.** Keep diagnostic messages accurate: an architectural invariant must be fixed; a soft guideline (such as `file-length`) must state clearly that cohesive files may stay whole with a documented `// ignore: <rule> - <reason>` rather than being shredded or worked around.
+   - **Never mutate published rule/spec versions in place.** Bump to a new version and preserve full historical `CHANGELOG.md` entries.
+
+2. **Shared test-harness helper or CI check (for semantic guarantees static AST rules cannot prove):**
+   - Use a shared harness helper (for example, scaling row/cell count N vs 4N in allocation tests) or a CI verification script beside existing contract checks (for example, scanning unparsed snapshot formats like `.stderr`/`.snap` or cross-checking spec prose against compiled enums).
+
+## Mandatory 2-stage review gate on every PR
+
+Do not rely on `tm check == 0` alone to declare work clean:
+
+1. **Stage 1 — Adversarial self-review (proactive, as you go):** Audit the change yourself against the crate's `spec.md`, `PATTERN.md`, `REVIEW-CHECKLIST.md`, and `DECISIONS.md` (DI discipline, passive `types.rs`/`schema.rs`, local test fakes, real crossing & N/4N allocation proofs, measuring-point completeness, replay coverage, and zero sneaky workarounds). Fix what you catch and report candid feedback immediately.
+2. **Stage 2 — Independent Opus review:** Run an independent read-only adversarial review (`claude --model opus --permission-mode plan`). When a review exposes a workaround that slipped past Tastemaker, tighten the rule first, re-run `tm validate`, and then redo the code fix against the stricter rule.

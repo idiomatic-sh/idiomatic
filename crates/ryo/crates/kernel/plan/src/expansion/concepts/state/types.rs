@@ -1,10 +1,12 @@
 //! Internal typed state, scope maps, and argument bags for pack expansion.
 
 use crate::expansion::types::{InternedStep, Steps};
-use crate::lower::types::{DeclaredShape, PlanRelation};
+use crate::lower::types::{ContextObservation, DeclaredShape, PlanRelation, RelationSource};
+use crate::partition::types::BaseUse;
 use ryo_operators::{ParameterName, PlanConstant, RelationInput, RuleOrdinal, StepNumber};
 use ryo_relations::{HostedRelation, RelationName};
 use ryo_ryoql::{BoundObservationInput, FragmentProgram, ObservationName, QuerySourceId};
+use ryo_table::Shape;
 use std::collections::BTreeMap;
 
 /// Owned fragment module identifier used as a memoization key.
@@ -134,8 +136,28 @@ pub(crate) struct GivenArgs<'a> {
     pub written_inputs: Vec<StepNumber>,
 }
 
+/// Catalog, declared, hosted, or bound observation descriptor resolved for a base name.
+pub(crate) struct RelationDescriptor {
+    /// Relation provenance recorded in `PlanRelation`.
+    pub source: RelationSource,
+    /// Base provenance recorded in `Steps.bases`.
+    pub base_use: BaseUse,
+    /// Admitted column shape of the relation.
+    pub shape: Shape,
+}
+
+/// Resolved relation input index paired with its base provenance and admitted shape.
+pub(crate) struct ResolvedRelation {
+    /// Dense relation ordinal inside `PackExpander::relations`.
+    pub input: RelationInput,
+    /// Base provenance for partition analysis.
+    pub base_use: BaseUse,
+    /// Admitted output shape.
+    pub shape: Shape,
+}
+
 /// Mutable state threaded across one pack expansion.
-pub(crate) struct PackExpander<'a, E> {
+pub(crate) struct PackExpander<'a> {
     /// Accumulated steps and metadata.
     pub steps: Steps,
     /// Hash-consing index over `steps.calls`.
@@ -154,14 +176,22 @@ pub(crate) struct PackExpander<'a, E> {
     pub observed: hashbrown::HashMap<ObservedOutputKey, StepNumber>,
     /// Whether deferred observer pass has opened recorded observations.
     pub observations_open: ObservationVisibility,
-    /// Built-in relation catalog and operator metadata context.
-    pub context: &'a E,
     /// Hosted relations for the load.
     pub hosted: &'a [HostedRelation],
     /// Declared non-catalog relations.
     pub declared: &'a [DeclaredShape],
     /// Direct bound observations (used in `judge`).
     pub bound_observations: &'a [BoundObservationInput],
+}
+
+/// Outcome of classifying a step binding that is not in local scope.
+pub(crate) enum UnboundStepKind<'a> {
+    /// Matches a direct bound observation input.
+    BoundObservation,
+    /// Matches an open producer observation with its declaration.
+    RuleObservation(&'a ContextObservation),
+    /// Unknown step name.
+    Unknown,
 }
 
 /// Snapshot point for rolling back a deferred observer rule's tentative steps.

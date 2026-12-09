@@ -1,6 +1,11 @@
 # 0.2.9
 
 - Wire `idiomatic.arch/schema-shape@0.1.0` on `src/*/schema.rs` and `src/*/concepts/*/schema.rs`.
-- Wire `idiomatic.arch/types-shape@0.1.0` on `src/*/types.rs` and `src/*/concepts/*/types.rs` to ban both inherent `impl` blocks and free functions in `types.rs`.
+- Wire `idiomatic.arch/types-shape@0.1.0` on `src/*/types.rs` and `src/*/concepts/*/types.rs` to ban inherent `impl` blocks, business-logic trait `impl`s, and functions outside standard trait `impl`s in `types.rs`.
 - Wire `idiomatic.arch/no-process-globals@0.1.0` on `src/**/*.rs` (excluding `**/*_test.rs`, `**/fixtures.rs`, `**/fixtures/**`).
 - Wire `idiomatic.arch/no-adapter-dependencies@0.1.0` on `Cargo.toml` parameterized by `adapter-packages`.
+- Wire `idiomatic.arch/replay-covers-interface-methods@0.1.0` on `["src/**/*.rs", "benches/**/*.rs"]`.
+
+# 0.2.8
+
+- Add `role-filenames` on `src/**` querying `filesystem.file` directly so manual `[[templates]]` entries in `tastemaker.toml` cannot bypass `concept#closed` to smuggle domain-named files (`service/classify.rs`, `schema/row.rs`, `types/refusal.rs`, nested pseudo-concepts, non-role collection helpers, or non-canonical test files) into a domain crate's `src/`.

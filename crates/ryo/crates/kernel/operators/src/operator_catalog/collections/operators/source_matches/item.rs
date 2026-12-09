@@ -305,10 +305,10 @@ pub(super) fn occurrences(
 item!(
     SourceMatches,
     SourceMatchesArguments,
-    |arguments: &SourceMatchesArguments, _, _, _| {
+    |arguments: &SourceMatchesArguments, _, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
-                crate::kernels::service::compile(&arguments.pattern),
+                crate::kernels::concepts::binding::service::compile(&arguments.pattern),
             ),
         )
     }

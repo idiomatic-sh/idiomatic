@@ -159,6 +159,72 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
             instruments,
         }
     }
+
+    /// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
+    fn bind_program<Sym>(
+        &self,
+        logical: &LogicalProgram<'_>,
+        kind_words: &[CellWord],
+        symbols: &mut Sym,
+    ) -> Result<PreparedProgram, OperatorFault>
+    where
+        Sym: Intern,
+    {
+        let mut graph = crate::prepare::concepts::binding::service::build_graph(logical, symbols)?;
+        let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
+        crate::prepare::concepts::demands::service::collect_demands(
+            &mut graph,
+            logical,
+            &admission_faults,
+        )?;
+        Ok(graph)
+    }
+
+    /// Compile each viable kernel once while preserving row-dependent failure for the worker.
+    fn bind_steps<Sym>(
+        &self,
+        graph: &mut PreparedProgram,
+        kind_words: &[CellWord],
+        symbols: &mut Sym,
+    ) -> Result<rustc_hash::FxHashMap<PlanNodeId, OperatorFault>, OperatorFault>
+    where
+        Sym: Intern,
+    {
+        let mut faults = rustc_hash::FxHashMap::default();
+        for index in 0..graph.as_ref().nodes.len() {
+            let node = graph
+                .as_ref()
+                .nodes
+                .get(index)
+                .ok_or(OperatorFault::MissingInput)?;
+            let id = u32::try_from(index)
+                .map_err(|_overflow| OperatorFault::WrongOperation)?
+                .into();
+            if !faults.is_empty()
+                && let Some(fault) =
+                    crate::prepare::concepts::binding::service::inherited_schema_fault(
+                        node, &faults,
+                    )
+                    .cloned()
+            {
+                let _prior = faults.insert(id, fault);
+            }
+            if node.fault.is_some() {
+                continue;
+            }
+            let shapes = node.source_shapes.iter().collect::<Vec<_>>();
+            let result = self
+                .kernels
+                .prepare(graph, id, &shapes, kind_words, symbols);
+            crate::prepare::concepts::binding::service::record_step_result(
+                graph,
+                id,
+                result,
+                &mut faults,
+            )?;
+        }
+        Ok(faults)
+    }
 }
 impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
     fn prepare(
@@ -170,12 +236,7 @@ impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
         let start = self
             .instruments
             .enter(crate::prepare::constants::PREPARE.into());
-        let answer = crate::prepare::concepts::binding::service::program(
-            program,
-            kind_words,
-            symbols,
-            &|graph, id, shapes, words, syms| self.kernels.prepare(graph, id, shapes, words, syms),
-        );
+        let answer = self.bind_program(program, kind_words, symbols);
         let count = answer
             .as_ref()
             .map_or(0, |graph| graph.as_ref().nodes.len());
@@ -183,13 +244,13 @@ impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
             start,
             &[
                 instrumentation::MeasurementCount {
-                    name: crate::prepare::constants::ROWS_IN,
+                    name: crate::prepare::constants::ROWS_IN.into(),
                     value: u64::try_from(program.as_ref().nodes.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
                 instrumentation::MeasurementCount {
-                    name: crate::prepare::constants::ROWS_OUT,
+                    name: crate::prepare::constants::ROWS_OUT.into(),
                     value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
             ],

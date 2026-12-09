@@ -11,10 +11,12 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
     use super::service::UNBOUNDED;
     use super::service::add_to_page;
     use crate::lookup::service::historical_find;
-    use crate::lookup::types::{HashedSlot, PageNode, SpellingHash, TextId, VisibleSlots};
+    use crate::lookup::types::{
+        HashedSlot, PageNode, SpellingHash, TextId, VisibleSlots, WriterFamily,
+    };
     use std::sync::Arc;
     let mut simulated = empty_membership_history();
-    let writer = Arc::new(());
+    let writer = WriterFamily::default();
     let collision = SpellingHash(0xfeed);
     let mut first_page = None;
     for ordinal in 1_u32..=32 {
@@ -22,7 +24,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
             &simulated.members,
             UNBOUNDED,
             HashShift(0),
-            &writer,
+            writer,
             HashedSlot {
                 hash: collision,
                 id: TextId::from(ordinal),
@@ -91,18 +93,17 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
     use super::service::add_to_page;
     use super::service::{UNBOUNDED, branch_digit};
     use crate::lookup::service::historical_find;
-    use crate::lookup::types::{HashedSlot, PageNode, SpellingHash, TextId};
-    use std::sync::Arc;
+    use crate::lookup::types::{HashedSlot, PageNode, SpellingHash, TextId, WriterFamily};
 
     let mut history = empty_membership_history();
-    let writer = Arc::new(());
+    let writer = WriterFamily::default();
     let high_nibble = |number: u32| SpellingHash(u64::from((number - 1) % 16) << 60);
     for number in 1..=17 {
         if let Some(replacement) = add_to_page(
             &history.members,
             UNBOUNDED,
             HashShift(0),
-            &writer,
+            writer,
             HashedSlot {
                 hash: high_nibble(number),
                 id: TextId::from(number),
@@ -140,10 +141,10 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
     use super::service::add_to_page;
     use crate::lookup::service::historical_find;
     use crate::lookup::types::{
-        HashedSlot, MembershipEdge, PageNode, SpellingHash, TextId, VisibleSlots,
+        HashedSlot, MembershipEdge, PageNode, SpellingHash, TextId, VisibleSlots, WriterFamily,
     };
     use std::sync::Arc;
-    let writer = Arc::new(());
+    let writer = WriterFamily::default();
     let collision = SpellingHash(0x3300);
     let mut root = MembershipEdge::default();
     let mut versions = Vec::new();
@@ -156,7 +157,7 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             &root,
             UNBOUNDED,
             HashShift(0),
-            &writer,
+            writer,
             HashedSlot {
                 hash: collision,
                 id: TextId::from(number),
@@ -181,14 +182,14 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
     }
     let mut fork = root.clone();
     fork.ceiling = VisibleSlots(20);
-    let fresh = Arc::new(());
+    let fresh = WriterFamily::default();
     let different = SpellingHash(collision.0 ^ (1_u64 << 60));
     for (number, hash) in [(20, different), (21, collision)] {
         if let Some(replacement) = add_to_page(
             &fork,
             UNBOUNDED,
             HashShift(0),
-            &fresh,
+            fresh,
             HashedSlot {
                 hash,
                 id: TextId::from(number),

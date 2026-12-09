@@ -109,3 +109,16 @@ pub(crate) struct ResolvedWorkerBase {
     /// Admitted schema of the base relation.
     pub shape: Shape,
 }
+
+/// Outcome of resolving a worker base before catalog metadata lookup.
+pub(crate) enum WorkerBaseLookup {
+    /// Non-catalog or supplied base already fully resolved.
+    Resolved(ResolvedWorkerBase),
+    /// Built-in catalog relation requiring metadata lookup.
+    Catalog {
+        /// Built-in catalog relation.
+        relation: Relation,
+        /// Admitted schema of the base relation.
+        shape: Shape,
+    },
+}

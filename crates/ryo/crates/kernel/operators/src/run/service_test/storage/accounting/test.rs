@@ -171,7 +171,7 @@ fn kind_presence_from_written_tree() {
         ),
     ];
     for (source, input, queries) in cases {
-        let mut tree = FileTree::default();
+        let mut tree = FileTree::<Off>::default();
         let mut builder = writer(
             &mut tree,
             usize::from(input.iter().max().copied().unwrap() + 1).into(),

@@ -1,16 +1,18 @@
-//! Bind public graph inputs to their worker recipes and physical provider demands.
+//! Bind public graph inputs to their shapes, consumers, and admission faults.
+use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::shape_of;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::types::{BoundNode, Consumers, PlanNodeId, Producer};
-use crate::prepare::types::{BoundSource, LogicalProgram, PlanInput, PreparedProgram};
-use crate::prepare::types::{InputNumber, InputSet, RowFailure};
-
+use crate::prepare::types::{
+    BoundNode, BoundSource, Consumers, InputNumber, InputSet, LogicalProgram, PlanInput,
+    PlanNodeId, PreparedProgram, Producer, RowFailure,
+};
 use rustc_hash::FxHashMap;
 use ryo_symbols::Intern;
-use ryo_table::{CellWord, Shape};
+use ryo_table::Shape;
 use std::sync::Arc;
+
 /// Translate a borrowed plan source to the owned reference kept by a worker.
 fn producer(source: PlanInput<'_>) -> Producer {
     match source {
@@ -23,6 +25,7 @@ fn producer(source: PlanInput<'_>) -> Producer {
         PlanInput::Observation(place) => Producer::Observation(place),
     }
 }
+
 /// Record the public identity of an input without borrowing its plan.
 fn source_description(input: PlanInput<'_>) -> BoundSource {
     match input {
@@ -41,6 +44,7 @@ fn source_description(input: PlanInput<'_>) -> BoundSource {
         | PlanInput::Relation(_) => BoundSource::Other,
     }
 }
+
 /// Borrow an input schema, propagating its original refusal.
 fn source_shape<'a>(
     source: PlanInput<'_>,
@@ -66,23 +70,12 @@ fn source_shape<'a>(
         .map(|input| &input.shape)
         .ok_or(OperatorFault::MissingInput)
 }
-/// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
-pub(crate) fn program<Sym>(
+
+/// Validate ordinals, derive shapes, and compute consumer counts for every logical node.
+pub(in crate::prepare) fn build_graph(
     logical: &LogicalProgram<'_>,
-    kind_words: &[CellWord],
-    symbols: &mut Sym,
-    bind_step: &impl Fn(
-        &PreparedProgram,
-        PlanNodeId,
-        &[&Shape],
-        &[CellWord],
-        &mut Sym,
-    )
-        -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>,
-) -> Result<PreparedProgram, OperatorFault>
-where
-    Sym: Intern,
-{
+    symbols: &mut impl Intern,
+) -> Result<PreparedProgram, OperatorFault> {
     validate_ordinals(logical)?;
     let mut graph = PreparedProgram::default();
     for (node, scope) in logical
@@ -170,13 +163,45 @@ where
             Consumers::Single | Consumers::Shared => Consumers::Shared,
         };
     }
-    let admission_faults = bind_steps(&mut graph, kind_words, symbols, bind_step)?;
-    crate::prepare::concepts::demands::service::collect_demands(
-        &mut graph,
-        logical,
-        &admission_faults,
-    )?;
     Ok(graph)
+}
+
+/// Store a prepared kernel step or record its admission fault on the bound node.
+pub(in crate::prepare) fn record_step_result(
+    graph: &mut PreparedProgram,
+    id: PlanNodeId,
+    result: Result<PreparedStep, OperatorFault>,
+    faults: &mut FxHashMap<PlanNodeId, OperatorFault>,
+) -> Result<(), OperatorFault> {
+    let record = graph
+        .as_mut()
+        .nodes
+        .get_mut(plan_index(id).0)
+        .ok_or(OperatorFault::MissingInput)?;
+    let refusal = match result {
+        Ok(bound) => {
+            let refusal =
+                if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
+                    &bound.as_ref().data
+                {
+                    selection.admission.as_deref().cloned()
+                } else {
+                    None
+                };
+            record.binding = Some(Arc::new(bound));
+            refusal
+        }
+        Err(fault) => Some(fault),
+    };
+    if let Some(fault) = refusal {
+        if let Some(fault) = schema_fault(&record.call, id, fault) {
+            let _first = faults.entry(id).or_insert(fault);
+        }
+        record.summary.fails = RowFailure::OnRows(InputSet(
+            (0..record.producers.len()).map(InputNumber::from).collect(),
+        ));
+    }
+    Ok(())
 }
 
 /// A producer must precede its consumer and every emitted node must exist.
@@ -203,77 +228,8 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
     Ok(())
 }
 
-/// Compile each viable kernel once while preserving row-dependent failure for the worker.
-fn bind_steps<Sym>(
-    graph: &mut PreparedProgram,
-    kind_words: &[CellWord],
-    symbols: &mut Sym,
-    bind_step: &impl Fn(
-        &PreparedProgram,
-        PlanNodeId,
-        &[&Shape],
-        &[CellWord],
-        &mut Sym,
-    )
-        -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>,
-) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault>
-where
-    Sym: Intern,
-{
-    let mut faults = FxHashMap::default();
-    for index in 0..graph.as_ref().nodes.len() {
-        let node = graph
-            .as_ref()
-            .nodes
-            .get(index)
-            .ok_or(OperatorFault::MissingInput)?;
-        let id = u32::try_from(index)
-            .map_err(|_overflow| OperatorFault::WrongOperation)?
-            .into();
-        if !faults.is_empty()
-            && let Some(fault) = inherited_schema_fault(node, &faults).cloned()
-        {
-            let _prior = faults.insert(id, fault);
-        }
-        if node.fault.is_some() {
-            continue;
-        }
-        let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-        let result = bind_step(graph, id, &shapes, kind_words, symbols);
-        let record = graph
-            .as_mut()
-            .nodes
-            .get_mut(index)
-            .ok_or(OperatorFault::MissingInput)?;
-        let refusal = match result {
-            Ok(bound) => {
-                let refusal =
-                    if let crate::kernels::concepts::recipe::types::BoundOperation::Select(
-                        selection,
-                    ) = &bound.as_ref().data
-                    {
-                        selection.admission.as_deref().cloned()
-                    } else {
-                        None
-                    };
-                record.binding = Some(Arc::new(bound));
-                refusal
-            }
-            Err(fault) => Some(fault),
-        };
-        if let Some(fault) = refusal {
-            if let Some(fault) = schema_fault(&record.call, id, fault) {
-                let _first = faults.entry(id).or_insert(fault);
-            }
-            record.summary.fails = RowFailure::OnRows(InputSet(
-                (0..record.producers.len()).map(InputNumber::from).collect(),
-            ));
-        }
-    }
-    Ok(faults)
-}
 /// Follow only the predecessor schemas consulted by the original static operation.
-fn inherited_schema_fault<'a>(
+pub(in crate::prepare) fn inherited_schema_fault<'a>(
     node: &BoundNode,
     faults: &'a FxHashMap<PlanNodeId, OperatorFault>,
 ) -> Option<&'a OperatorFault> {
@@ -297,6 +253,7 @@ fn inherited_schema_fault<'a>(
     }
     node.producers.iter().find_map(fault)
 }
+
 /// A select's predicate belongs to its schema in build 139. Keep the authored source ordinals
 /// on the rule diagnostic, independently of a future file's first-ask fault.
 fn schema_fault(

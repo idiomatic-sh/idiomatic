@@ -1,24 +1,54 @@
-//! Bind immutable operator ordinals and invoke the selected implementation.
-use crate::compare::concepts::binding::interface::ScalarCompare;
+// ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
+//! Invoke the selected operator implementation over bound schemas and worker tables.
+use crate::compare::collections::functions::interface::FunctionOperation;
+use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
-use crate::kernels::concepts::binding::interface::{KernelOps, KernelPrepare};
-use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::recipe::types::{PreparedStep, RecipeScope};
-use crate::kernels::types::{Replacements, Swapped};
+use crate::compare::schema::ScalarCell;
+use crate::compare::service::{
+    compare, compare_cells, make_text, matched, read_row_cell, scalar_function, spelling,
+    spelling_id, test_scalar, verdict,
+};
+use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
+use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::concepts::execute::schema::{
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PrimaryCount, PullKind,
+};
+use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
+use crate::kernels::concepts::keyed::schema::{Form, ProbeTarget, RestrictedTarget, SelectProbe};
+use crate::kernels::concepts::keyed::service as keyed;
+use crate::kernels::concepts::ordered_sets::service as sets;
+use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
+use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::unary::service as unary;
+use crate::kernels::interface::Kernels;
+use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operator_catalog::collections::operators;
+use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
+use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
+use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::concepts::select_execution::service::{
+    next_candidate, open_candidates,
+};
+use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::prepare::service::call;
-use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::inputs::service::read_input;
-use crate::run::service::publish;
-
-use crate::run::types::OperatorsPoint;
+use crate::prepare::types::BoundNode;
+use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
+use crate::run::concepts::inputs::service::{
+    ResolvedInput, count_input, fill_and_read_fact, open_node_input, read_filled_fact,
+    resolve_input,
+};
+use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::writers::service::{finish, writer};
+use crate::run::interface::{PlanInputs, Run as _};
+use crate::run::service::{RunService, publish};
+use crate::run::types::NodeTable;
+use crate::stops::interface::Stops;
 use instrumentation::Instruments;
-use ryo_symbols::Intern;
-use ryo_table::{CellWord, Shape};
+use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead, TableRead, TableWrite, Tables};
+use std::cell::OnceCell;
+
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
 pub struct KernelsService<C, I> {
@@ -27,6 +57,17 @@ pub struct KernelsService<C, I> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
+
+/// Borrow the comparison binder installed on `service` for sibling concept trait impls.
+pub(crate) fn compare_of<C, I>(service: &KernelsService<C, I>) -> &C {
+    &service.compare
+}
+
+/// Borrow the observer installed on `service` for sibling concept trait impls.
+pub(crate) fn instruments_of<C, I>(service: &KernelsService<C, I>) -> &I {
+    &service.instruments
+}
+
 impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     /// Install the comparison binder and instrumentation once.
     pub fn new(compare: C, instruments: I) -> Self {
@@ -35,7 +76,777 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             instruments,
         }
     }
+
+    /// Open an already-materialized or non-node input `(owner, ordinal)` into `slot`.
+    fn pull_ready<'t, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        slot: &'t OnceCell<Store::Table>,
+    ) -> Result<Store::Reader<'t>, OperatorFault>
+    where
+        Store: Tables + 't,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        match resolve_input(run, owner, ordinal, slot)? {
+            ResolvedInput::Ready(reader) => Ok(reader),
+            ResolvedInput::Fact(fact) => {
+                let reader = if run.buffers.as_ref().fills.contains(&fact.relation) {
+                    read_filled_fact(run.buffers, run.inputs, fact, slot)?
+                } else {
+                    let start = self.instruments.enter(crate::run::constants::FILL.into());
+                    let filled =
+                        fill_and_read_fact(run.buffers, run.inputs, run.resources, fact, slot);
+                    self.instruments
+                        .leave(start, &execute::fill_rows_count(&filled));
+                    filled?
+                };
+                count_input(&mut run.rows_in, reader.rows());
+                Ok(reader)
+            }
+            ResolvedInput::Node(producer) => open_node_input(run, owner, ordinal, producer, slot),
+        }
+    }
+
+    /// Pull all `0..handles.len()` already-materialized inputs of `owner` into `handles`.
+    fn pull_all<'t, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        owner: PlanNodeId,
+        handles: &'t [OnceCell<Store::Table>],
+    ) -> Result<Vec<Store::Reader<'t>>, OperatorFault>
+    where
+        Store: Tables + 't,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let mut readers = Vec::with_capacity(handles.len());
+        for (ord, slot) in handles.iter().enumerate() {
+            readers.push(self.pull_ready(run, owner, ord.into(), slot)?);
+        }
+        Ok(readers)
+    }
+
+    /// Ensure `run.primary_reader` is open and counted for `(owner, ordinal)`, or request its node.
+    fn ensure_primary<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        if let Some(reader) = run.primary_reader.as_ref() {
+            if state.primary_counted == PrimaryCount::Pending {
+                count_input(&mut run.rows_in, reader.rows());
+                state.primary_counted = PrimaryCount::Counted;
+            }
+            return Ok(None);
+        }
+        if let Some(id) = execute::missing_node(run, owner, ordinal)? {
+            return Ok(Some(id));
+        }
+        let slot = &run.frame_slots[0];
+        run.primary_reader = Some(self.pull_ready(run, owner, ordinal, slot)?);
+        state.primary_counted = PrimaryCount::Counted;
+        Ok(None)
+    }
+
+    /// Ensure a non-empty primary input, returning `Some(NeedNode | Done)` if suspended or empty.
+    fn ensure_nonempty_primary<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<Option<KernelProgress>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        if let Some(id) = self.ensure_primary(run, owner, ordinal, state)? {
+            return Ok(Some(KernelProgress::NeedNode(id)));
+        }
+        if run
+            .primary_reader
+            .as_ref()
+            .is_some_and(|reader| usize::from(reader.rows()) == 0)
+        {
+            run.output = NodeTable::Empty;
+            return Ok(Some(KernelProgress::Done));
+        }
+        Ok(None)
+    }
+
+    /// Close any open antijoin probe span stored in `state`.
+    fn leave_probe<Store>(&self, state: &mut KernelState<'_, Store, I::Start>)
+    where
+        Store: Tables,
+    {
+        if let Some(span) = state.probe_span.take() {
+            self.instruments.leave(span, &[]);
+        }
+    }
+
+    /// Evaluate one bound expression against row cursors using `self.compare`.
+    fn evaluate_row<Col>(
+        &self,
+        term: &Scalar,
+        columns: &[Vec<Col>],
+        rows: &[RowNumber],
+        res: &mut impl ScalarWords,
+    ) -> Result<ScalarCell, OperatorFault>
+    where
+        Col: ColumnRead,
+    {
+        Ok(match term {
+            Scalar::Column(source, col, kind) => {
+                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
+            }
+            Scalar::Value(kind, word) => ScalarCell(*kind, *word),
+            Scalar::And(left, right) => ScalarCell::from(
+                verdict(self.evaluate_row(left, columns, rows, res)?) == PredicateOutcome::Holds
+                    && verdict(self.evaluate_row(right, columns, rows, res)?)
+                        == PredicateOutcome::Holds,
+            ),
+            Scalar::Or(left, right) => ScalarCell::from(
+                verdict(self.evaluate_row(left, columns, rows, res)?) == PredicateOutcome::Holds
+                    || verdict(self.evaluate_row(right, columns, rows, res)?)
+                        == PredicateOutcome::Holds,
+            ),
+            Scalar::Not(value) => ScalarCell::from(
+                verdict(self.evaluate_row(value, columns, rows, res)?) == PredicateOutcome::Fails,
+            ),
+            Scalar::Compare(op, left, right) => {
+                let lv = self.evaluate_row(left, columns, rows, res)?;
+                let rv = self.evaluate_row(right, columns, rows, res)?;
+                compare_cells(*op, left, right, lv, rv, res)
+            }
+            Scalar::Member(left, items, neg) => {
+                let subject = self.evaluate_row(left, columns, rows, res)?;
+                let mut hit = false;
+                for entry in items {
+                    let alt = self.evaluate_row(entry, columns, rows, res)?;
+                    if compare(subject, alt, res) == Some(std::cmp::Ordering::Equal) {
+                        hit = true;
+                        break;
+                    }
+                }
+                ScalarCell::from(hit == (*neg == Membership::Inside))
+            }
+            Scalar::Test(test, left, scope) => test_scalar(
+                test,
+                self.evaluate_row(left, columns, rows, res)?,
+                scope,
+                res,
+            ),
+            Scalar::RejectedPattern(pattern, reason, arguments) => {
+                for argument in arguments {
+                    let _value = self.evaluate_row(argument, columns, rows, res)?;
+                }
+                return Err(OperatorFault::InvalidPattern {
+                    pattern: pattern.clone(),
+                    reason: reason.as_ref().clone(),
+                });
+            }
+            Scalar::Call(function, arguments) => {
+                let mut values = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    values.push(self.evaluate_row(argument, columns, rows, res)?);
+                }
+                let item = scalar_function(*function);
+                match item.operation {
+                    FunctionOperation::MakeText(write) => make_text(write, &values, res)?,
+                    FunctionOperation::Predicate(_) => {
+                        let [left, right] = values[..] else {
+                            return Err(OperatorFault::WrongBinding);
+                        };
+                        if item.name == Function::FloatTextGreaterOrEqual
+                            && spelling_id(right).is_none()
+                        {
+                            return Ok(ScalarCell::from(false));
+                        }
+                        let test = self
+                            .compare
+                            .bind(item.name, spelling(right, res).0.as_ref().into())?;
+                        ScalarCell::from(matched(left, &test, res))
+                    }
+                }
+            }
+        })
+    }
+
+    /// Visit rows in source order; a two-source semijoin stops consuming partners after the first match.
+    fn run_select<S>(
+        &self,
+        select: &Selection,
+        args: &SelectArguments,
+        inputs: &[S],
+        resources: &mut impl Resources,
+        writer: &mut (impl TableWrite + ryo_table::TableFill),
+        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+    ) -> Result<(), OperatorFault>
+    where
+        S: TableRead,
+    {
+        let columns = inputs
+            .iter()
+            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .collect::<Result<Vec<_>, _>>()?;
+        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
+            return Ok(());
+        }
+        let unique = select_kernel::distinct_columns(select, inputs)?;
+        crate::run::concepts::resources::service::clear(seen);
+        let mut fields = select
+            .values
+            .iter()
+            .map(|_| writer.take())
+            .collect::<Vec<_>>();
+        let mut scan = open_candidates(select.candidates, &args.probe, inputs)?;
+        let mut last_hit = RowHit::Miss;
+        let mut outcome = Ok(());
+        loop {
+            let current = match next_candidate(&mut scan, last_hit) {
+                Ok(Some(current)) => current,
+                Ok(None) => break,
+                Err(fault) => {
+                    outcome = Err(fault);
+                    break;
+                }
+            };
+            match self.evaluate_row(&select.condition, &columns, current, resources) {
+                Ok(cell) if verdict(cell) != PredicateOutcome::Holds => {
+                    last_hit = RowHit::Miss;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(fault) => {
+                    outcome = Err(fault);
+                    break;
+                }
+            }
+            match select_kernel::is_repeated(unique.as_deref(), current, seen) {
+                Ok(crate::run::concepts::row_groups::schema::Occurrence::Repeated) => {
+                    last_hit = RowHit::Hit;
+                    continue;
+                }
+                Ok(crate::run::concepts::row_groups::schema::Occurrence::First) => {}
+                Err(fault) => {
+                    outcome = Err(fault);
+                    break;
+                }
+            }
+            if fields.is_empty() {
+                writer.row(&[]);
+            } else {
+                for (field, expr) in fields.iter_mut().zip(&select.values) {
+                    match self.evaluate_row(expr, &columns, current, resources) {
+                        Ok(cell) => field.push(cell.1),
+                        Err(fault) => {
+                            outcome = Err(fault);
+                            break;
+                        }
+                    }
+                }
+                if outcome.is_err() {
+                    break;
+                }
+            }
+            last_hit = RowHit::Hit;
+        }
+        for mut field in fields {
+            if outcome.is_err() {
+                field.clear();
+            }
+            ryo_table::TableFill::column(writer, field);
+        }
+        outcome
+    }
+
+    /// Run a restricted select for keyed antijoin probing over already-opened source readers.
+    fn finish_restricted_select<D, S, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, S, P, R>,
+        probe: SelectProbe<'_, S>,
+        readers: &[S::Reader<'_>],
+        handles: &[OnceCell<S::Table>],
+    ) -> Result<Option<S::Table>, OperatorFault>
+    where
+        S: Tables,
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        let SelectProbe {
+            id,
+            node,
+            selection_key,
+            keys,
+        } = probe;
+        let term = selection_key.term;
+        let Some(filtered) =
+            keyed::gather_select_input(run.buffers, id, node, term, keys, readers)?
+        else {
+            return Ok(None);
+        };
+        let bound = bound_node(run.program, id)?;
+        let step = if let Some(found) = cached_recipe(run.buffers, id, bound)? {
+            found
+        } else {
+            let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
+            let built = self.prepare(
+                run.program,
+                id,
+                &shapes,
+                run.inputs.kind_words(),
+                run.resources.symbols(),
+            )?;
+            store_recipe(run.buffers, id, bound, built)?
+        };
+        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+            run.buffers.as_mut().store.release(filtered);
+            return Err(OperatorFault::WrongOperation);
+        };
+        let room = run.buffers.as_ref().store.read(&filtered).rows();
+        let result = match writer(run.buffers, id, room) {
+            Ok(mut out) => {
+                let outcome = {
+                    let state = run.buffers.as_mut();
+                    let next_readers = keyed::open_restricted_readers(
+                        &state.store,
+                        handles,
+                        term.source,
+                        &filtered,
+                    );
+                    self.run_select(
+                        selection,
+                        selection_key.arguments,
+                        &next_readers,
+                        run.resources,
+                        &mut out,
+                        &mut state.projected,
+                    )
+                };
+                finish(&mut run.buffers.as_mut().store, out, outcome)
+            }
+            Err(fault) => Err(fault),
+        };
+        run.buffers.as_mut().store.release(filtered);
+        result.map(Some)
+    }
+
+    /// Write and publish a select result over opened `sources`, timing any probed band.
+    fn finish_select_readers<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        select: &Selection,
+        args: &SelectArguments,
+        sources: &[Store::Reader<'_>],
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        R: Resources,
+    {
+        let mut out = writer(
+            run.buffers,
+            run.node,
+            sources.first().map_or(0.into(), StoredRead::rows),
+        )?;
+        let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
+            self.instruments
+                .enter(crate::kernels::constants::SELECT_BAND.into())
+        });
+        let answer = self.run_select(
+            select,
+            args,
+            sources,
+            run.resources,
+            &mut out,
+            &mut run.buffers.as_mut().projected,
+        );
+        if let Some(start) = band {
+            self.instruments.leave(start, &[]);
+        }
+        let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
+        publish(run, result);
+        Ok(KernelProgress::Done)
+    }
+
+    /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
+    fn step_select<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        args: &SelectArguments,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        let BoundOperation::Select(select) = &step.data else {
+            return Err(OperatorFault::Unbound);
+        };
+        if let Some(target) =
+            select_kernel::seeded_target(run.program, run.buffers, node, select, args)
+        {
+            if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
+                return Ok(done);
+            }
+            if let Some(id) = execute::missing_node(run, target.closure_id, 0.into())? {
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            let driving = execute::take_primary(run)?;
+            let e_slot = OnceCell::new();
+            let edges = self.pull_ready(run, target.closure_id, 0.into(), &e_slot)?;
+            let start = self
+                .instruments
+                .enter(crate::kernels::constants::ADJACENCY.into());
+            let dest = select_kernel::index_seeded::<Store>(
+                &mut run.buffers.as_mut().graph,
+                &target,
+                &edges,
+            );
+            self.instruments.leave(start, &[]);
+            select_kernel::finish_seeded_table(run, &target, &driving, &dest?)?;
+            return Ok(KernelProgress::Done);
+        }
+        if node.source_shapes.len() == 2 {
+            let partner = select_kernel::partner_ordinal(&args.probe);
+            if let Some(done) = self.ensure_nonempty_primary(
+                run,
+                owner,
+                select_kernel::kept_ordinal(partner),
+                state,
+            )? {
+                return Ok(done);
+            }
+            let kept = execute::take_primary(run)?;
+            let partner_slot = &run.frame_slots[1];
+            let matched = if let Some(reader) =
+                crate::run::concepts::native_keyed::service::partner(
+                    run,
+                    operators::select::item::condition(select),
+                    partner,
+                    &kept,
+                    partner_slot,
+                )? {
+                reader
+            } else if let Some(id) = execute::missing_node(run, owner, partner)? {
+                run.primary_reader = Some(kept);
+                return Ok(KernelProgress::NeedNode(id));
+            } else {
+                self.pull_ready(run, owner, partner, partner_slot)?
+            };
+            let sources = select_kernel::order_pair_readers(partner, kept, matched);
+            return self.finish_select_readers(run, select, args, &sources);
+        }
+        let count = node.source_shapes.len();
+        if let Some(id) =
+            execute::first_missing_node(run, owner, (0..count).map(SourceOrdinal::from))?
+        {
+            return Ok(KernelProgress::NeedNode(id));
+        }
+        let handles = std::iter::repeat_with(OnceCell::new)
+            .take(count)
+            .collect::<Vec<_>>();
+        let sources = self.pull_all(run, owner, &handles)?;
+        self.finish_select_readers(run, select, args, &sources)
+    }
+
+    /// Execute one probe step of `step_antijoin`, returning `Some(NeedNode)` if suspended.
+    fn probe_one_anti<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        cur_owner: PlanNodeId,
+        cur_args: &'r AntijoinArguments,
+        left_table: &Store::Table,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let active = state
+            .anti_stack
+            .last()
+            .map_or(left_table, |frame| &frame.left);
+        let Some(ProbeTarget {
+            id,
+            node,
+            form,
+            column,
+            keys,
+        }) = keyed::probe_target(
+            run.program,
+            run.buffers,
+            &run.inputs.phase(),
+            cur_owner,
+            cur_args,
+            active,
+        )?
+        else {
+            state.anti_phase = Some(AntiPhase::Unwind { current: None });
+            return Ok(None);
+        };
+        let next_phase = match form {
+            Form::Union(mapping) => {
+                if let Some(missing) = execute::first_missing_node(run, id, [0.into(), 1.into()])? {
+                    return Ok(Some(missing));
+                }
+                let (l_slot, r_slot) = (OnceCell::new(), OnceCell::new());
+                let lhs = self.pull_ready(run, id, 0.into(), &l_slot)?;
+                let rhs = self.pull_ready(run, id, 1.into(), &r_slot)?;
+                let rt = RestrictedTarget {
+                    id,
+                    node,
+                    column,
+                    keys,
+                };
+                keyed::apply_union_probe(run.buffers, rt, mapping, &lhs, &rhs)?
+            }
+            Form::Select(selection_key) => {
+                let count = node.producers.len();
+                if let Some(missing) =
+                    execute::first_missing_node(run, id, (0..count).map(SourceOrdinal::from))?
+                {
+                    return Ok(Some(missing));
+                }
+                let handles = std::iter::repeat_with(OnceCell::new)
+                    .take(count)
+                    .collect::<Vec<_>>();
+                let readers = self.pull_all(run, id, &handles)?;
+                let probe = SelectProbe {
+                    id,
+                    node,
+                    selection_key,
+                    keys,
+                };
+                let ans = self.finish_restricted_select(run, probe, &readers, &handles)?;
+                if ans.is_some() {
+                    crate::run::service::counted(run.buffers, id);
+                }
+                AntiPhase::Unwind { current: ans }
+            }
+            Form::Anti(inner_args) => {
+                if let Some(missing) = execute::missing_node(run, id, 0.into())? {
+                    return Ok(Some(missing));
+                }
+                let whole_slot = OnceCell::new();
+                let whole = self.pull_ready(run, id, 0.into(), &whole_slot)?;
+                let rt = RestrictedTarget {
+                    id,
+                    node,
+                    column,
+                    keys,
+                };
+                keyed::apply_anti_probe(run.buffers, rt, inner_args, &whole, &mut state.anti_stack)?
+            }
+        };
+        state.anti_phase = Some(next_phase);
+        Ok(None)
+    }
+
+    /// Advance `Call::Antijoin` including iterative keyed right-producer probing and unwind.
+    fn step_antijoin<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        node: &BoundNode,
+        args: &'r AntijoinArguments,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
+            return Ok(done);
+        }
+        if state.probe_span.is_none() {
+            state.probe_span = Some(
+                self.instruments
+                    .enter(crate::kernels::constants::ANTI_PROBE.into()),
+            );
+            state.anti_phase = Some(AntiPhase::Probe { owner, args });
+        }
+        let left_table = run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?;
+        loop {
+            match state.anti_phase.take() {
+                Some(AntiPhase::Probe {
+                    owner: cur_owner,
+                    args: cur_args,
+                }) => {
+                    if let Some(id) =
+                        self.probe_one_anti(run, cur_owner, cur_args, left_table, state)?
+                    {
+                        state.anti_phase = Some(AntiPhase::Probe {
+                            owner: cur_owner,
+                            args: cur_args,
+                        });
+                        return Ok(KernelProgress::NeedNode(id));
+                    }
+                }
+                Some(AntiPhase::Unwind { mut current }) => {
+                    if let Some(frame_id) = state.anti_stack.last().map(|frame| frame.id) {
+                        if current.is_none()
+                            && let Some(id) = execute::missing_node(run, frame_id, 1.into())?
+                        {
+                            state.anti_phase = Some(AntiPhase::Unwind { current });
+                            return Ok(KernelProgress::NeedNode(id));
+                        }
+                        let slot = OnceCell::new();
+                        let fallback = if current.is_none() {
+                            Some(self.pull_ready(run, frame_id, 1.into(), &slot)?)
+                        } else {
+                            None
+                        };
+                        let frame = state.anti_stack.pop().ok_or(OperatorFault::NotRun)?;
+                        current = Some(keyed::unwind_anti_frame(
+                            run.buffers,
+                            frame,
+                            current,
+                            fallback.as_ref(),
+                        )?);
+                        state.anti_phase = Some(AntiPhase::Unwind { current });
+                        continue;
+                    }
+                    if let Some(owned) = current {
+                        self.leave_probe(state);
+                        let left = execute::take_primary(run)?;
+                        keyed::finish_anti_owned(run, node, args, &left, owned)?;
+                        return Ok(KernelProgress::Done);
+                    }
+                    if let Some(id) = execute::missing_node(run, owner, 1.into())? {
+                        state.anti_phase = Some(AntiPhase::Unwind { current: None });
+                        return Ok(KernelProgress::NeedNode(id));
+                    }
+                    let slot = OnceCell::new();
+                    let right = self.pull_ready(run, owner, 1.into(), &slot)?;
+                    self.leave_probe(state);
+                    let left = execute::take_primary(run)?;
+                    sets::finish_antijoin(run, node, args, &left, &right)?;
+                    return Ok(KernelProgress::Done);
+                }
+                None => return Err(OperatorFault::NotRun),
+            }
+        }
+    }
+
+    /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
+    fn step_kernel<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        node: &'r BoundNode,
+        step: &StepRecipe,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        match execute::classify(&node.call) {
+            KernelDispatch::Base => {
+                if let Some(id) = execute::missing_node(run, owner, 0.into())? {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                let mark = run.buffers.as_ref().temporaries.len().into();
+                let slot = OnceCell::new();
+                let rows = self.pull_ready(run, owner, 0.into(), &slot)?.rows();
+                sets::finish_base(run, slot, rows, mark)?;
+                Ok(KernelProgress::Done)
+            }
+            KernelDispatch::Paired => {
+                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                if let Some(id) = execute::missing_node(run, owner, 1.into())? {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                let left = execute::take_primary(run)?;
+                let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
+                execute::run_paired(run, node, &left, &right)?;
+                Ok(KernelProgress::Done)
+            }
+            KernelDispatch::Select(args) => self.step_select(run, node, step, args, state),
+            KernelDispatch::Antijoin(args) => self.step_antijoin(run, node, args, state),
+            KernelDispatch::RenderSyntax(args) => {
+                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                let source = execute::take_primary(run)?;
+                let start = self
+                    .instruments
+                    .enter(crate::kernels::constants::RENDER.into());
+                let answer = unary::run_render(run, node, args, &source);
+                self.instruments.leave(start, &[]);
+                answer?;
+                Ok(KernelProgress::Done)
+            }
+            KernelDispatch::Standard => {
+                if let Some(prim) = execute::primary_ordinal(&node.call)?
+                    && let Some(id) = self.ensure_primary(run, owner, prim, state)?
+                {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                if let Some(id) =
+                    execute::missing_standard_node(run, node, run.primary_reader.as_ref())?
+                {
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                let primary = std::mem::take(&mut run.primary_reader);
+                let slots = [const { OnceCell::new() }; 3];
+                let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
+                while let Some(req) = execute::next_pull(run, node, primary.as_ref(), &extras)? {
+                    if req.kind == PullKind::Standard {
+                        if let Some(id) = execute::missing_node(run, owner, req.ordinal)? {
+                            run.primary_reader = primary;
+                            return Ok(KernelProgress::NeedNode(id));
+                        }
+                        let slot = execute::next_extra_slot(&slots, &extras)?;
+                        let reader = self.pull_ready(run, owner, req.ordinal, slot)?;
+                        execute::push_extra(&mut extras, reader)?;
+                    }
+                }
+                execute::run_standard(run, node, step, primary.as_ref(), extras)?;
+                Ok(KernelProgress::Done)
+            }
+        }
+    }
+
+    /// Release pending antijoin resources and close any open probe span on error.
+    fn abort_kernel<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        mut state: KernelState<'_, Store, I::Start>,
+    ) where
+        Store: Tables,
+    {
+        if let Some(AntiPhase::Unwind {
+            current: Some(owned),
+        }) = state.anti_phase.take()
+        {
+            run.buffers.as_mut().store.release(owned);
+        }
+        keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
+        self.leave_probe(&mut state);
+    }
 }
+
 impl<C, I> KernelsService<C, I> {
     /// Replace precisely one operator's preparation and execution.
     pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
@@ -47,130 +858,6 @@ impl<C, I> KernelsService<C, I> {
             name,
             replacement,
         })
-    }
-}
-/// Chain a second replacement without erasing the nested types.
-pub fn with<K, X, Y>(
-    primary: Swapped<K, X>,
-    name: OperatorName,
-    replacement: Y,
-) -> Swapped<Swapped<K, X>, Y>
-where
-    Y: KernelPrepare,
-{
-    ::core::convert::From::from(Replacements {
-        primary,
-        name,
-        replacement,
-    })
-}
-use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-/// Derive dispatch for the actual item collection.
-macro_rules! identity {
-    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
-        fn identity(call: &OperatorCall) -> OperatorName {
-            match call { $(OperatorCall::$variant(_) => operators::$module::item::$variant::NAME,)+ }
-        }
-        fn bind_item(call: &OperatorCall, inputs: &[&Shape], compare: &impl ScalarCompare, symbols: &mut impl Intern)
-            -> Result<BoundOperation, OperatorFault> {
-            match call {
-                $(OperatorCall::$variant(arguments) => operators::$module::item::$variant::prepare(arguments, inputs, compare, symbols),)+
-            }
-        }
-    }
-}
-crate::operator_catalog::schema::collection!(identity);
-impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelPrepare for KernelsService<C, I> {
-    fn prepare(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &[&Shape],
-        _kinds: &[CellWord],
-        symbols: &mut impl Intern,
-    ) -> Result<PreparedStep, OperatorFault> {
-        let call = call(program, node);
-        let name = identity(call);
-        let start = self
-            .instruments
-            .enter(OperatorsPoint::PrepareStep(name).into());
-        let bind = || {
-            let data = match program
-                .as_ref()
-                .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-                .ok_or(OperatorFault::NotRun)?
-                .binding
-                .as_ref()
-                .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)
-                .map(|step| &step.as_ref().as_ref().data)
-            {
-                Some(BoundOperation::Select(selection)) => {
-                    BoundOperation::Select(operators::select::item::fork(selection))
-                }
-                Some(BoundOperation::Pattern(pattern)) => BoundOperation::Pattern(pattern.clone()),
-                _ => bind_item(call, inputs, &self.compare, symbols)?,
-            };
-            Ok(PreparedStep::from(
-                crate::kernels::concepts::recipe::types::StepRecipe {
-                    name,
-                    scope: if matches!(&data, BoundOperation::Pattern(Ok(_)))
-                        || matches!(&data, BoundOperation::Select(selection) if operators::select::item::matcher(selection).is_some())
-                    {
-                        RecipeScope::Worker
-                    } else {
-                        RecipeScope::Graph
-                    },
-                    data,
-                },
-            ))
-        };
-        let mut bind = bind;
-        let result = bind();
-        self.instruments.leave(start, &[]);
-        result
-    }
-}
-impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
-    fn prepare(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &[&Shape],
-        kind_words: &[CellWord],
-        symbols: &mut impl Intern,
-    ) -> Result<PreparedStep, OperatorFault> {
-        if identity(call(program, node)) == self.as_ref().name {
-            self.as_ref()
-                .replacement
-                .prepare(program, node, inputs, kind_words, symbols)
-        } else {
-            self.as_ref()
-                .primary
-                .prepare(program, node, inputs, kind_words, symbols)
-        }
-    }
-}
-
-use crate::kernels::interface::Kernels;
-use crate::kernels::types::KernelRun;
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
-use crate::run::service::RunService;
-use crate::stops::interface::Stops;
-use ryo_table::Tables;
-
-impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelOps for KernelsService<C, I> {
-    type Compare = C;
-    type Span = I::Start;
-    fn scalar_compare(&self) -> &Self::Compare {
-        &self.compare
-    }
-    fn enter_point(&self, point: OperatorsPoint) -> Self::Span {
-        self.instruments.enter(point.into())
-    }
-    fn leave_point(&self, start: Self::Span) {
-        self.instruments.leave(start, &[]);
     }
 }
 
@@ -189,127 +876,50 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
         P: PlanInputs<Store>,
         R: Resources,
     {
-        use crate::kernels::concepts::{
-            ordered_sets::service as sets, select::service as select_kernel,
-            traversal::service as traversal, unary::service as unary,
-        };
-        use crate::operator_catalog::types::OperatorCall as Call;
         let run = run.as_mut();
-        let step = step.as_ref();
-        let index = crate::prepare::concepts::demands::service::plan_index(run.node).0;
-        let node = run
-            .program
-            .as_ref()
-            .nodes
-            .get(index)
-            .ok_or(OperatorFault::NotRun)?;
-        let operation = &node.call;
-        if step.name != identity(operation) {
-            return Err(OperatorFault::WrongOperation);
-        }
-        if !run
-            .buffers
-            .as_ref()
-            .prepared
-            .get(index)
-            .is_some_and(Option::is_some)
-        {
-            return Err(OperatorFault::NotRun);
-        }
-        match operation {
-            Call::Base(_) => {
-                let mark = run.buffers.as_ref().temporaries.len();
-                let slot = std::cell::OnceCell::new();
-                let rows = ryo_table::StoredRead::rows(&read_input(run, 0.into(), &slot)?);
-                let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
-                if run.buffers.as_ref().temporaries.len() > mark {
-                    drop(run.buffers.as_mut().temporaries.pop());
-                    publish(run, result);
-                } else if usize::from(rows) == 0 {
-                    run.output = crate::run::types::NodeTable::Empty;
-                } else {
-                    run.output = crate::run::types::NodeTable::Materialized(
-                        crate::run::types::TableHandle::Lent(result),
-                    );
+        let node = check_step_ready(run.program, run.buffers, run.node, step)?;
+        let mut state = KernelState {
+            primary_counted: PrimaryCount::Pending,
+            probe_span: None,
+            anti_phase: None,
+            anti_stack: Vec::new(),
+        };
+        loop {
+            match self.step_kernel(run, node, step.as_ref(), &mut state) {
+                Ok(KernelProgress::Done) => return Ok(()),
+                Ok(KernelProgress::NeedNode(producer)) => {
+                    if let Err(fault) = run.driver.run(
+                        run.program,
+                        producer,
+                        run.buffers,
+                        run.inputs,
+                        run.resources,
+                    ) {
+                        self.abort_kernel(run, state);
+                        return Err(fault);
+                    }
                 }
-                Ok(())
+                Err(fault) => {
+                    self.abort_kernel(run, state);
+                    return Err(fault);
+                }
             }
-            Call::Select(args) => select_kernel::run(self, run, node, step, args),
-            Call::Rows(_) => sets::rows(run, step),
-            Call::Union(_) => sets::union(run, step),
-            Call::Intersection(args) => sets::membership(run, step, args, ryo_table::RowHit::Hit),
-            Call::Difference(args) => sets::membership(run, step, args, ryo_table::RowHit::Miss),
-            Call::Antijoin(args) => sets::antijoin(self, run, node, args),
-            Call::Axis(args) => traversal::axis(run, node, args),
-            Call::SubtreeClass(args) => traversal::subtree_class(run, node, args),
-            Call::OrderedDfs(args) => traversal::ordered_dfs(run, node, args),
-            Call::Worklist(args) => traversal::worklist(run, node, args),
-            Call::AsOf(args) => sets::as_of(run, node, args),
-            Call::OrderedMatch(args) => sets::ordered_match(run, node, args),
-            Call::Capture(_)
-            | Call::Closure(_)
-            | Call::Cycles(_)
-            | Call::Extend(_)
-            | Call::FitsRendered(_)
-            | Call::Follow(_)
-            | Call::GroupCount(_)
-            | Call::GroupDigest(_)
-            | Call::GroupMax(_)
-            | Call::GroupMin(_)
-            | Call::GroupOrdinal(_)
-            | Call::Order(_)
-            | Call::Prefixes(_)
-            | Call::Project(_)
-            | Call::Rank(_)
-            | Call::RenderSyntax(_)
-            | Call::Replace(_)
-            | Call::SourceMatches(_)
-            | Call::SpanBetween(_)
-            | Call::SpanBounds(_)
-            | Call::Words(_) => unary::run(self, run, node, step),
-        }
-    }
-}
-impl<Store: Tables, K: Kernels<Store>, X: Kernels<Store>> Kernels<Store> for Swapped<K, X> {
-    fn kernel<N, T, I, P, R>(
-        &self,
-        step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, I>, Store, P, R>,
-    ) -> Result<(), OperatorFault>
-    where
-        N: Kernels<Store>,
-        T: Stops<Store>,
-        I: Instruments,
-        P: PlanInputs<Store>,
-        R: Resources,
-    {
-        if step.as_ref().name == self.as_ref().name {
-            self.as_ref().replacement.kernel(step, run)
-        } else {
-            self.as_ref().primary.kernel(step, run)
         }
     }
 }
 
-impl<D, S: Tables, P, R> std::fmt::Debug for KernelRun<'_, D, S, P, R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct(stringify!(KernelRun))
-            .field(stringify!(node), &self.as_ref().node)
-            .field(stringify!(rows_in), &self.as_ref().rows_in)
-            .field(
-                stringify!(excluded_keys),
-                &self.as_ref().excluded.map(<[CellWord]>::len),
-            )
-            .finish_non_exhaustive()
-    }
-}
-
-use crate::compare::types::LiteralText;
-
-/// Retain the original pattern and parser diagnostic on failure.
-pub(crate) fn compile(pattern: &LiteralText) -> Result<regex::bytes::Regex, OperatorFault> {
-    regex::bytes::Regex::new(pattern.as_ref()).map_err(|error| OperatorFault::InvalidPattern {
-        pattern: pattern.clone(),
-        reason: error.to_string().into(),
+/// Chain a second replacement without erasing the nested types.
+pub fn with<K, X, Y>(
+    primary: Swapped<K, X>,
+    name: OperatorName,
+    replacement: Y,
+) -> Swapped<Swapped<K, X>, Y>
+where
+    Y: KernelPrepare,
+{
+    ::core::convert::From::from(Replacements {
+        primary,
+        name,
+        replacement,
     })
 }

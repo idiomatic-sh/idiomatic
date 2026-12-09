@@ -5,7 +5,7 @@ use ryo_tree::{
 };
 #[test]
 fn tree_write_conforms() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 5.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "old".into());

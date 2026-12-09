@@ -11,7 +11,6 @@ use crate::typing::concepts::checks::service::{
 };
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ArgWord, ColumnKey, ColumnPresence, NativeEdges, OpName, SlotName, TypedStep, TypingState,
@@ -22,15 +21,12 @@ use ryo_ryoql::{ArgumentValue, Call, ParameterType, StepName};
 use ryo_table::{CellKind, Count};
 
 /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
-pub(crate) fn type_reshape<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_reshape(
+    state: &TypingState<'_>,
     name: &StepName,
     op: OpName<'_>,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     match op.0 {
         OP_PROJECT => {
             let from = call_input(state, call, SlotName(ARG_FROM))?;
@@ -105,14 +101,11 @@ where
 }
 
 /// Type `extend`.
-fn type_extend<E>(
-    state: &TypingState<'_, E>,
+fn type_extend(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let ArgumentValue::Map(entries) = &find_arg(call, SlotName(ARG_VALUES))?.value else {
         return Err(bad_arg(
@@ -167,8 +160,8 @@ where
 }
 
 /// Type `rows`.
-fn type_rows<E>(
-    state: &TypingState<'_, E>,
+fn type_rows(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError> {
@@ -230,14 +223,11 @@ fn type_rows<E>(
 }
 
 /// Type `rank`.
-fn type_rank<E>(
-    state: &TypingState<'_, E>,
+fn type_rank(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let col_name = arg_word(call, SlotName(ARG_COLUMN))?;
     let col = find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
@@ -276,16 +266,13 @@ where
 }
 
 /// Type `words` and `prefixes`, which validate a text input column and append one symbol column.
-fn type_text_append<E>(
-    state: &TypingState<'_, E>,
+fn type_text_append(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
     input_slot: SlotName,
     output_slot: SlotName,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let text_name = arg_word(call, input_slot)?;
     let text_col = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;

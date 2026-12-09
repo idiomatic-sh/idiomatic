@@ -219,7 +219,7 @@ fn attach_node<I>(
 ///
 /// ```
 /// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
 /// sink.enter_node(7.into(),0.into(),0.into()); sink.leave_node(1.into());
 /// assert_eq!(finished(&mut sink).kind_of(0.into()), 7.into());
 /// ```
@@ -280,7 +280,7 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
 ///
 /// ```
 /// use ryo_tree::{FileTree, KindSet, TreeRead as _, TreeWrite as _, tree_write::service::{finished,structured_writer}};
-/// let mut tree=FileTree::default(); let mut sink=structured_writer(&mut tree, 4.into(), &[KindSet::default()]);
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=structured_writer(&mut tree, 4.into(), &[KindSet::default()]);
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.leave_node(1.into());
 /// assert_eq!(finished(&mut sink).kind_of(0.into()),1.into());
 /// ```
@@ -332,7 +332,7 @@ fn pend<I>(
 ///
 /// ```
 /// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::default(); let mut sink=writer(&mut tree,2.into());
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,2.into());
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.token(0.into(),0.into(),0.into(),1.into());
 /// assert_eq!(finished(&mut sink).children_of(0.into()), &[1.into()]);
 /// ```
@@ -378,7 +378,7 @@ pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileT
 ///
 /// ```
 /// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{classify_written_fields,finished,writer}};
-/// let mut tree=FileTree::default(); let mut sink=writer(&mut tree,4.into());
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.token(3.into(),0.into(),0.into(),1.into()); sink.leave_node(1.into());
 /// classify_written_fields(&mut sink, |read,id| if read.kind_of(id)==3.into() {2.into()} else {0.into()});
 /// assert_eq!(finished(&mut sink).ids_of_field(2.into()), &[1.into()]);

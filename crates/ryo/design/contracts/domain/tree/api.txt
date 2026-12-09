@@ -102,7 +102,7 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut se
 pub struct ryo_tree::tree_read::types::FileTree<I = instrumentation::Off>
 impl<I> core::fmt::Debug for ryo_tree::FileTree<I>  [hand-written]
 impl<I> core::fmt::Debug for ryo_tree::FileTreeWriter<'_, I>  [hand-written]
-impl core::default::Default for ryo_tree::FileTree  [hand-written]
+impl<I: Default + instrumentation::Instruments> core::default::Default for ryo_tree::FileTree<I>  [hand-written]
 pub fn ryo_tree::tree_read::service::with_indexes<I>(ryo_table::IndexBuilder<I>) -> ryo_tree::FileTree<I>
 pub fn ryo_tree::tree_write::service::structured_writer<'t, I>(&'t mut ryo_tree::FileTree<I>, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'t, I>
 pub fn ryo_tree::tree_write::service::writer<I>(&mut ryo_tree::FileTree<I>, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_, I>

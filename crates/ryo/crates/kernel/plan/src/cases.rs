@@ -7,23 +7,32 @@ use crate::lower::types::{
 };
 use crate::partition::service::PartitionService;
 use crate::passes::service::PassesService;
+use crate::typing::types::{
+    ClosedWordSet, NativeEdges, TypedColumn, TypedStep, TypedStepCount, TypingState,
+};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::{
-    CompareService, OperatorCall, OperatorCatalogService, RelationInput, RowsArguments, RuleOrdinal,
+    CompareService, OperatorCall, OperatorCatalogService, RelationInput, RowsArguments,
+    RuleOrdinal, StepScope,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, KindVocabulary, KindWord,
-    LanguageName, TermsService,
+    Catalog as _, CatalogService, Description as _, DescriptionService, HostedRelation,
+    KindVocabularies, KindVocabulary, KindWord, LanguageName, NameRef, RelationLookup,
+    RelationName, RowScope, Terms as _, TermsService, TreeReading, Vocabulary,
 };
+use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
+    query_module_catalog_try_new, query_module_source_try_new, with_modules, written_literal_text,
+    written_relation_text,
 };
 use ryo_ryoql::{
-    BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery, NamedRelationSchema,
-    Parse as _, ParseService, ParsedModules, QueryRequest, QuerySourceId, QueryText, QueryView,
-    RuleProgram, RuleText, SyntaxEnv, SyntaxService,
+    ArgumentValue, BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery,
+    Expression, Joining, NamedRelationSchema, Parse as _, ParseService, ParsedModules,
+    QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SourceReference,
+    SyntaxEnv, SyntaxService,
 };
-use ryo_table::Count;
+use ryo_table::{ColumnName, Count};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Standard test environment using real lower-layer services and `Off` instrumentation.
@@ -171,6 +180,124 @@ pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<Recordi
         PartitionService::new(log.clone()),
         log,
     )
+}
+
+/// Collect every relation name referenced anywhere in `query`.
+fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
+    let mut names = Vec::new();
+    for step in &query.linked.steps {
+        match &step.expression {
+            Expression::Select(select) => {
+                if let SourceReference::Relation(rel) = &select.from.reference {
+                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                }
+                if let Joining::Joined(join) = &select.join
+                    && let SourceReference::Relation(rel) = &join.source.reference
+                {
+                    names.push(NameRef::from(<&str>::from(written_relation_text(rel))));
+                }
+            }
+            Expression::Call(call) => {
+                for arg in &call.arguments {
+                    if let ArgumentValue::Text(rel) = &arg.value {
+                        names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+                    }
+                }
+            }
+        }
+    }
+    for contract in &query.linked.fragment_contracts {
+        for input in &contract.inputs {
+            if let ArgumentValue::Text(rel) = &input.value {
+                names.push(NameRef::from(<&str>::from(written_literal_text(rel))));
+            }
+        }
+    }
+    for obs in &query.observations {
+        names.push(NameRef::from(<&str>::from(observation_binding_name_text(
+            &obs.name,
+        ))));
+    }
+    names
+}
+
+/// Build a pre-resolved [`TypingState`] backed by the built-in catalog, descriptions, and terms.
+pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
+    let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
+    for host in &query.hosted {
+        let fields = host
+            .columns
+            .iter()
+            .map(|col| TypedColumn {
+                name: ColumnName::from(col.name.as_ref().to_owned()),
+                kind: CatalogService.host_cell_kind(col.kind),
+                words: Vocabulary::Open,
+            })
+            .collect();
+        steps.push(TypedStep {
+            name: None,
+            fields,
+            scope: StepScope::CrossFile,
+            native_edges: NativeEdges::Other,
+        });
+    }
+    let mut catalog_steps = HashMap::new();
+    let mut closed_words = HashMap::new();
+    for name in query_relation_names(query) {
+        let key = RelationName::from(<&str>::from(name).to_owned());
+        if catalog_steps.contains_key(&key) {
+            continue;
+        }
+        let RelationLookup::Found(rel) = CatalogService.relation_named(name) else {
+            continue;
+        };
+        let fields: Vec<TypedColumn> = CatalogService
+            .columns(rel)
+            .iter()
+            .map(|&col| {
+                let col_name: &str = CatalogService.column_name(col).into();
+                let words = DescriptionService.vocabulary_of(col);
+                if let Vocabulary::Closed(block) = words {
+                    let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
+                        owner: TermsService.owner_of(block),
+                        words: TermsService.words_of(block),
+                    });
+                }
+                TypedColumn {
+                    name: ColumnName::from(col_name.to_owned()),
+                    kind: CatalogService.kind(col),
+                    words,
+                }
+            })
+            .collect();
+        let scope = match CatalogService.scope_of(rel) {
+            RowScope::File => StepScope::PerFile,
+            RowScope::Project => StepScope::CrossFile,
+        };
+        let native_edges = if CatalogService.tree_reading(rel) == TreeReading::Edges {
+            NativeEdges::Native
+        } else {
+            NativeEdges::Other
+        };
+        let _prev = catalog_steps.insert(
+            key,
+            TypedStep {
+                name: None,
+                fields,
+                scope,
+                native_edges,
+            },
+        );
+    }
+    let step_count = TypedStepCount(steps.len());
+    TypingState {
+        query,
+        catalog_steps,
+        closed_words,
+        steps,
+        step_count,
+        span: query.linked.emit.span,
+    }
 }
 
 /// Parse one RyoQL rule document.

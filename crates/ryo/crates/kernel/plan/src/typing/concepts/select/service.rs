@@ -13,7 +13,6 @@ use crate::typing::constants::{
     TYPE_SPAN, TYPE_SYMBOL, TYPE_TEXT,
 };
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     ColumnKey, FieldIndex, JoinSideAlias, KindCompat, NativeEdges, OperandKind, RelationLookupKey,
     SideColumn, TypeWord, TypedColumn, TypedStep, TypingState,
@@ -28,14 +27,11 @@ use ryo_ryoql::{
 use ryo_table::{CellKind, ColumnName};
 
 /// Type a `Select` expression (single source or 2-way `Join`).
-pub(crate) fn type_select<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_select(
+    state: &TypingState<'_>,
     name: &StepName,
     select: &Select,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let left = resolve_source(state, &select.from)?;
     match &select.join {
         Joining::Alone => {
@@ -128,8 +124,8 @@ where
 }
 
 /// Type projected select items (including computed scalar functions).
-fn project_select<E>(
-    state: &TypingState<'_, E>,
+fn project_select(
+    state: &TypingState<'_>,
     columns: &Columns,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
@@ -188,13 +184,10 @@ fn project_select<E>(
 }
 
 /// Check fragment input contracts before a fragment's first expanded step.
-pub(crate) fn check_fragment_inputs<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn check_fragment_inputs(
+    state: &TypingState<'_>,
     contract: &FragmentContract,
-) -> Result<(), TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<(), TypingError> {
     for input in &contract.inputs {
         let mut origin = contract.origin.clone();
         origin.span = input.span;
@@ -242,8 +235,8 @@ where
 }
 
 /// Check fragment output contract after the fragment's result step.
-pub(crate) fn check_fragment_output<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn check_fragment_output(
+    state: &TypingState<'_>,
     contract: &FragmentContract,
 ) -> Result<(), TypingError> {
     let fields = state

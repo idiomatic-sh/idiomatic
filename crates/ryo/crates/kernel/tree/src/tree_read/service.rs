@@ -1,9 +1,9 @@
 //! Traverse finished columns and lazily build offset indexes.
 
+use super::schema::AttachedChild;
 use super::schema::EncodedKind;
 use super::schema::EncodedOrdinal;
 use super::schema::EncodedProperty;
-use super::schema::{AttachedChild, Topology};
 use super::schema::{EncodedCode, EncodedField};
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
@@ -13,8 +13,7 @@ use super::types::{
     wrap_child_ordinal, wrap_diagnostic_code, wrap_field_code, wrap_kind_bits, wrap_property_id,
 };
 use instrumentation::Instruments;
-use ryo_table::{ColumnIndex, IndexBuilder, IndexKey, IndexSpare};
-use std::sync::OnceLock;
+use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
 
 /// Compose file-local storage with the worker’s index builder.
 #[must_use = "the tree retains its worker’s reusable index storage"]
@@ -31,17 +30,9 @@ pub fn with_indexes<I>(indexes: IndexBuilder<I>) -> FileTree<I> {
     })
 }
 
-/// Produce the default collaborator selected by a concrete `Default` impl.
-fn default_value<T>() -> T
-where
-    T: Default,
-{
-    T::default()
-}
-
-impl Default for FileTree {
+impl<I: Default + Instruments> Default for FileTree<I> {
     fn default() -> Self {
-        with_indexes(IndexBuilder::new(default_value()))
+        with_indexes(IndexBuilder::new(I::default()))
     }
 }
 
@@ -55,20 +46,8 @@ pub(crate) fn position(index: StorageIndex) -> Position {
     Position::from(u32::try_from(index).unwrap_or(u32::MAX))
 }
 
-/// Lazily build and then borrow one selected file-offset index.
-pub(super) fn offsets<'t>(
-    topology: &'t Topology,
-    cache: &'t OnceLock<ColumnIndex>,
-    at: Offset,
-    build: impl FnOnce(&mut IndexSpare) -> ColumnIndex,
-) -> impl Iterator<Item = Position> + 't {
-    let index = cache.get_or_init(|| {
-        let mut spare = topology
-            .spare
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        build(&mut spare)
-    });
+/// Borrow matching element positions from an initialized offset index.
+fn positions_at(index: &ColumnIndex, at: Offset) -> impl Iterator<Item = Position> + '_ {
     ryo_table::row_lookup::service::get(index, IndexKey::from(u64::from(u32::from(at))))
         .0
         .iter()
@@ -154,7 +133,7 @@ pub const fn diagnostic_code_literal<const N: usize>(
 ///
 /// ```
 /// use ryo_tree::{FileTree, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::default(); let mut sink=writer(&mut tree,4.into());
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
 /// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
 /// assert_eq!(ryo_tree::tree_read::service::kind_codes(finished(&mut sink)), &[3.into()]);
 /// ```
@@ -309,28 +288,38 @@ impl<I: Instruments> TreeRead for FileTree<I> {
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let storage = self.as_ref();
         let topology = &storage.columns.topology;
-        offsets(topology, &topology.by_start, at, |spare| {
+        let index = topology.by_start.get_or_init(|| {
+            let mut spare = topology
+                .spare
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             storage.indexes.build(
                 topology
                     .span
                     .iter()
                     .map(|span| IndexKey::from(u64::from(u32::from(span.start)))),
-                spare,
+                &mut spare,
             )
-        })
+        });
+        positions_at(index, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let storage = self.as_ref();
         let topology = &storage.columns.topology;
-        offsets(topology, &topology.by_end, at, |spare| {
+        let index = topology.by_end.get_or_init(|| {
+            let mut spare = topology
+                .spare
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             storage.indexes.build(
                 topology
                     .span
                     .iter()
                     .map(|span| IndexKey::from(u64::from(u32::from(span.end)))),
-                spare,
+                &mut spare,
             )
-        })
+        });
+        positions_at(index, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
         &self.as_ref().columns.present

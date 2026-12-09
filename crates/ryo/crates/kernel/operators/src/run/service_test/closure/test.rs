@@ -48,11 +48,12 @@ fn succeeds() -> Result<(), OperatorFault> {
 /// A seeded walk must return its physical writer on a refusal after opening it.
 #[test]
 fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
+    use crate::kernels::concepts::binding::interface::KernelPrepare as _;
+    use crate::kernels::concepts::recipe::types::BoundOperation;
+    use crate::kernels::concepts::select::service::seeded_closure;
+    use crate::kernels::concepts::traversal::service::{graph_fault, index_reachable};
     use crate::kernels::schema::{Endpoints, GraphScratch};
-    use crate::operator_catalog::collections::operators::closure::item::{
-        graph_fault, index_reachable,
-    };
-    use crate::operator_catalog::collections::operators::select::item;
+    use crate::kernels::service::KernelsService;
     use crate::operator_catalog::concepts::select_execution::service as seed;
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::Tables as _;
@@ -62,13 +63,21 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         panic!("expected select");
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let selection = item::prepare(
-        args,
+    let kernels = KernelsService::new(
+        crate::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let prepared = kernels.prepare(
+        &work.plan,
+        1.into(),
         &shapes,
-        &crate::CompareService::new(instrumentation::Off),
+        &[],
         &mut work.context.dictionary,
     )?;
-    let plan = seed::seed_projection(&selection, args).expect("an unpartitioned seeded join");
+    let BoundOperation::Select(selection) = &prepared.as_ref().data else {
+        panic!("expected select binding");
+    };
+    let plan = seed::seed_projection(selection, args).expect("an unpartitioned seeded join");
     let mut graph = GraphScratch::default();
     let mut store = Store::<true>::default();
     let driver = work.input.tables[0].reader();
@@ -92,7 +101,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         .map_err(graph_fault)?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result = seed::seeded(&plan, &driver, &target, &mut graph, &mut store, writer);
+        let result = seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);
         let trace = PORTS.take().expect("observed store calls");
         if keys.is_empty() {
             let output = result?;

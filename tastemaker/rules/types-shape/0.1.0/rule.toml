@@ -1,14 +1,45 @@
-description = "A `types.rs` file holds data definitions and trait implementations only: no inherent `impl` blocks and no free functions (except `pub(super) const fn` transparent single-field newtype wrappers)."
-why = "Data types in `types.rs` represent values, their fields, and their trait contracts (`From`, `AsRef`, `Display`, `Drop`, derives). Putting behavior in inherent `impl` blocks or smuggling helper logic as free `fn` items inside `types.rs` breaks the separation between data and behavior; algorithms and operations belong in `service.rs`. The single structural exception matches `domain/transparent-types`: a `pub(super) const fn` taking one argument whose body solely wraps or unwraps a single-field tuple struct defined in the same `types.rs` (needed for `const` construction of opaque newtypes in sibling `service.rs`/`constants.rs`)."
+description = "A `types.rs` file holds data definitions and standard value/conversion/formatting/lifecycle trait implementations only: no inherent `impl` blocks, no business-logic trait `impl`s, and no free or nested functions."
+why = "Data types in `types.rs` represent values, their fields, and standard trait contracts (`From`, `TryFrom`, `Into`, `TryInto`, `AsRef`, `AsMut`, `Deref`, `DerefMut`, `Display`, `Debug`, `Default`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Drop`, `Borrow`, `BorrowMut`, `Index`, `IndexMut`, `IntoIterator`, `Iterator`, `ExactSizeIterator`, `DoubleEndedIterator`, `FusedIterator`, `FromIterator`, `Extend`, `Error`, `Send`, `Sync`). Putting behavior in inherent `impl` blocks, arbitrary business-logic trait `impl`s, or free/nested `fn` items (including inside inline `mod` or `const _: () = { ... }` blocks) breaks the separation between data and behavior; algorithms and operations belong in `service.rs`."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let type-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/types.rs,types.rs}");
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let trait-impl-ids = project(from=impl-for, columns=["id"]);
+let inherent-impls-raw = antijoin(left=type-impls, right=trait-impl-ids, left-on=["id"], right-on=["id"]);
+let inherent-proj = project(from=inherent-impls-raw, columns=["file", "span"]);
+let inherent-impls = extend(from=inherent-proj, values={"problem": "declares an inherent `impl` block"});
+let trait-impls = select l."id" as "impl_id", l."file" as "file", l."span" as "span", r."for_ord" as "for_ord" from type-impls as l join impl-for as r on l."id" = r."id";
+let trait-impl-children = select l."impl_id" as "impl_id", l."file" as "file", l."span" as "span", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let before-for = select l."impl_id" as "impl_id", l."file" as "file", l."span" as "span", l."child" as "child" from trait-impl-children as l where l."ord" < l."for_ord";
+let path-types = select * from tree-nodes where kind = "path-type";
+let paths = select * from tree-nodes where kind = "path";
+let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-imp = select l."ptype" as "ptype", r."resolved" as "target" from ptype-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-leaf = replace(from=ptype-res, text="target", pattern="^.*::", replacement="", output="trait_name");
+let impl-traits = select l."impl_id" as "impl_id", l."file" as "file", l."span" as "span", r."trait_name" as "trait_name" from before-for as l join ptype-leaf as r on l."child" = r."ptype";
+let allowed-trait-impl-ids = select l."impl_id" as "id" from impl-traits as l where glob_any(l."trait_name", "{From,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
+let disallowed-trait-impls-raw = antijoin(left=trait-impls, right=allowed-trait-impl-ids, left-on=["impl_id"], right-on=["id"]);
+let disallowed-trait-proj = project(from=disallowed-trait-impls-raw, columns=["file", "span"]);
+let disallowed-trait-impls = extend(from=disallowed-trait-proj, values={"problem": "declares a non-standard trait `impl` block"});
+let all-fns = select * from tree-nodes where kind = "fn" and glob_any(file, "{**/types.rs,types.rs}");
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let impl-child-edges = select l."id" as "impl_id", r."child" as "child" from type-impls as l join "syntax-child" as r on l."id" = r."parent";
+let impl-lists = select r."id" as "list" from impl-child-edges as l join assoc-lists as r on l."child" = r."id";
+let impl-fn-ids = select r."child" as "id" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
+let free-fns-cand = antijoin(left=all-fns, right=impl-fn-ids, left-on=["id"], right-on=["id"]);
 let type-files = select * from tree-nodes where kind = "source-file" and glob_any(file, "{**/types.rs,types.rs}");
 let top-edges = select l."id" as "root", r."child" as "child" from type-files as l join "syntax-child" as r on l."id" = r."parent";
-let top-items = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span" from top-edges as l join tree-nodes as r on l."child" = r."id";
-let free = select l."id" as "id", l."file" as "file", l."span" as "span" from top-items as l where l."kind" = "fn";
-let fn-children = select l."id" as "fun", l."file" as "file", r."child" as "child" from free as l join "syntax-child" as r on l."id" = r."parent";
+let top-free = select l."id" as "id", l."file" as "file", l."span" as "span" from free-fns-cand as l join top-edges as r on l."id" = r."child";
+let fn-children = select l."id" as "fun", l."file" as "file", r."child" as "child" from top-free as l join "syntax-child" as r on l."id" = r."parent";
 let vis = select l."fun" as "fun", r."id" as "id" from fn-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "visibility";
 let super-tokens = select id from "syntax-tree" where kind = "super-kw";
 let supers = axis(from=vis, relation="syntax-child", direction=descendant, domain=super-tokens);
@@ -61,30 +92,25 @@ let taken = select l."fun" as "fun" from candidates as l join passed as r on l."
 let private-candidates = select l."fun" as "fun" from taken as l join scoped as r on l."fun" = r."fun";
 let clean = antijoin(left=private-candidates, right=bad-shape, left-on=["fun"], right-on=["fun"]);
 let legitimate = antijoin(left=clean, right=foreign-names, left-on=["fun"], right-on=["fun"]);
-let rejected-fns = antijoin(left=free, right=legitimate, left-on=["id"], right-on=["fun"]);
-let free-fns-proj = project(from=rejected-fns, columns=["file", "span"]);
-let free-fns = extend(from=free-fns-proj, values={"problem": "declares a free function"});
-let type-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/types.rs,types.rs}");
-let for-kws = select * from tree-tokens where kind = "for-kw";
-let trait-impl-ids = select l."parent" as "id" from "syntax-child" as l join for-kws as r on l."child" = r."id";
-let inherent-impls-raw = antijoin(left=type-impls, right=trait-impl-ids, left-on=["id"], right-on=["id"]);
-let inherent-proj = project(from=inherent-impls-raw, columns=["file", "span"]);
-let inherent-impls = extend(from=inherent-proj, values={"problem": "declares an inherent `impl` block"});
-let findings = union(left=free-fns, right=inherent-impls);
+let free-fns-raw = antijoin(left=free-fns-cand, right=legitimate, left-on=["id"], right-on=["fun"]);
+let free-fns-proj = project(from=free-fns-raw, columns=["file", "span"]);
+let free-fns = extend(from=free-fns-proj, values={"problem": "declares a function outside a standard trait `impl`"});
+let impl-issues = union(left=inherent-impls, right=disallowed-trait-impls);
+let findings = union(left=free-fns, right=impl-issues);
 emit findings subject "file" key("span", "problem");
 '''
 
 [diagnostic]
 primary = "span"
 message = "`{file}` {problem}"
-help = "`types.rs` holds data types (`struct`, `enum`, `type`, `const`) and trait `impl`s (`From`, `AsRef`, `Display`, `Drop`); move inherent `impl` blocks and free functions into `service.rs`."
+help = "`types.rs` holds data types (`struct`, `enum`, `type`, `const`) and standard value/conversion/formatting/lifecycle trait `impl`s (`From`, `AsRef`, `Display`, `Drop`, etc.); move inherent `impl` blocks, business-logic trait `impl`s, and functions into `service.rs`."
 
 [given]
 include = ['**/types.rs']
 
 [[scenarios]]
-id = 'structs-enums-consts-and-trait-impls-pass'
-scenario = 'Structs, enums, type aliases, constants, and trait impls (From, AsRef, Display, Drop) pass.'
+id = 'structs-enums-consts-and-std-trait-impls-pass'
+scenario = 'Structs, enums, type aliases, constants, and standard trait impls (From, AsRef, Display, Drop) pass.'
 given.files.'src/pool/types.rs' = '''
 //! Pool data types.
 
@@ -145,8 +171,26 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = 'free-function-flagged'
-scenario = 'A free helper function in types.rs is reported.'
+id = 'business-logic-trait-impl-flagged'
+scenario = 'Implementing a non-standard business-logic trait in types.rs is reported.'
+given.files.'src/pool/types.rs' = '''
+pub struct Batch {
+    pub count: usize,
+}
+
+impl MyAlgo for Batch {
+    fn compute(&self) -> usize {
+        self.count * 2
+    }
+}
+'''
+then.findings = [
+  { path = 'src/pool/types.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'free-and-nested-functions-flagged'
+scenario = 'Top-level free functions, functions inside inline modules, and functions inside const blocks in types.rs are all reported.'
 given.files.'src/pool/types.rs' = '''
 pub struct Batch {
     pub count: usize,
@@ -155,30 +199,19 @@ pub struct Batch {
 pub fn make_batch(count: usize) -> Batch {
     Batch { count }
 }
-'''
-then.findings = [
-  { path = 'src/pool/types.rs', line = 5 },
-]
 
-[[scenarios]]
-id = 'both-inherent-impl-and-free-function-flagged'
-scenario = 'Both an inherent impl and a free function in types.rs are reported.'
-given.files.'src/pool/types.rs' = '''
-pub struct Batch {
-    pub count: usize,
-}
-
-impl Batch {
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
+mod hidden {
+    pub fn helper() -> usize {
+        1
     }
 }
 
-fn helper(count: usize) -> usize {
-    count + 1
-}
+const _: () = {
+    fn sneaky() {}
+};
 '''
 then.findings = [
   { path = 'src/pool/types.rs', line = 5 },
-  { path = 'src/pool/types.rs', line = 11 },
+  { path = 'src/pool/types.rs', line = 10 },
+  { path = 'src/pool/types.rs', line = 16 },
 ]

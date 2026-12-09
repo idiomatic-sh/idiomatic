@@ -1,5 +1,5 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::service::{as_of, ordered_match, rows, union};
+use super::service::{as_of, finish_antijoin, membership, ordered_match, rows, union};
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
@@ -19,13 +19,15 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         crate::test_worker::Context,
     >;
     assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args| as_of(run, node, args)),
+        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args, left, right| {
+            as_of(run, node, args, left, right)
+        }),
         ""
     );
     assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args| ordered_match(
-            run, node, args
-        )),
+        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args, left, right| {
+            ordered_match(run, node, args, left, right)
+        }),
         ""
     );
     assert_ne!(
@@ -33,7 +35,27 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         ""
     );
     assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node| union(run, node)),
+        std::any::type_name_of_val(&|run: &mut Eval<'_>, step, left, right| {
+            union(run, step, left, right)
+        }),
+        ""
+    );
+    assert_ne!(
+        std::any::type_name_of_val(&|run: &mut Eval<'_>, step, left, right, hit| {
+            membership(run, step, left, right, hit)
+        }),
+        ""
+    );
+    assert_ne!(
+        std::any::type_name_of_val(
+            &|run: &mut Eval<'_>,
+              node,
+              args,
+              left: &crate::test_tables::TestReader<'_>,
+              right: &crate::test_tables::TestReader<'_>| {
+                finish_antijoin(run, node, args, left, right)
+            }
+        ),
         ""
     );
     for name in [

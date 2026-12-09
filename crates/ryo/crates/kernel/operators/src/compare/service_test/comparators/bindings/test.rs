@@ -7,12 +7,13 @@ use super::super::{
         operand, verdict,
     },
 };
-use crate::compare::{service::CompareService, types::Scalar};
+use crate::compare::{
+    concepts::binding::service::bind_pure, service::selected_pure, types::Scalar,
+};
 use crate::{
     Comparator::{Equal, NotEqual},
     Function, OperatorFault, Resources as _,
 };
-use instrumentation::Off;
 use ryo_table::CellKind;
 /// Unbound query parameters and a collection supplied as a scalar fail during binding.
 #[test]
@@ -48,11 +49,10 @@ fn rejects_absent_and_list_comparison_operands() {
             crate::PlanConstant::List(vec![]),
         ),
     ] {
-        let result = crate::compare::concepts::binding::service::bind(
+        let result = bind_pure(
             &crate::PlanExpression::Literal(literal),
             &[],
             std::iter::empty(),
-            &CompareService::new(Off),
             worker.symbols(),
             &mut None,
         );
@@ -166,13 +166,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        crate::compare::service::selected::<super::super::fixtures::Unread>(
-            &predicate,
-            &[],
-            &[],
-            &mut Worker::empty(),
-            &CompareService::new(Off)
-        ),
+        selected_pure::<super::super::fixtures::Unread>(&predicate, &[], &[], &mut Worker::empty(),),
         Err(OperatorFault::MissingInput)
     );
 }

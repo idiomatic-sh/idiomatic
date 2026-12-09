@@ -5,7 +5,7 @@ use crate::{
 };
 #[test]
 fn form_of_answers_as_is_token_did() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.form_of(1.into()), ElementForm::Node);
@@ -13,7 +13,7 @@ fn form_of_answers_as_is_token_did() {
 }
 #[test]
 fn an_unlocated_node_spans_no_span() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 2.into());
     writer_state.enter_unlocated_node(1.into(), 0.into());
     writer_state.leave_node(7.into());
@@ -24,7 +24,7 @@ fn an_unlocated_node_spans_no_span() {
 }
 #[test]
 fn finished_answers_the_tree_it_wrote() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 2.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(0.into(), 0.into(), 0.into(), 2.into());
@@ -123,7 +123,7 @@ fn a_recorded_walk_replays_its_calls() {
     let mut recorded = CallLog::default();
     walk(&mut recorded);
     assert_eq!(recorded.0, ["enter_node", "token", "leave_node"]);
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut sink = writer(&mut tree, 3.into());
     walk(&mut sink);
     let read = finished(&mut sink);
@@ -133,7 +133,7 @@ fn a_recorded_walk_replays_its_calls() {
 
 #[test]
 fn tokens_without_an_open_node_leave_the_tree_empty() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut out = writer(&mut tree, 2.into());
     out.token(1.into(), 0.into(), 0.into(), 1.into());
     out.decoded_token(1.into(), 0.into(), 0.into(), 1.into(), "orphan".into());
@@ -142,7 +142,7 @@ fn tokens_without_an_open_node_leave_the_tree_empty() {
 
 #[test]
 fn abandoned_tokens_do_not_publish_decoded_text() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     {
         let mut out = writer(&mut tree, 3.into());
         out.enter_node(1.into(), 0.into(), 0.into());
@@ -161,7 +161,7 @@ fn abandoned_tokens_do_not_publish_decoded_text() {
 
 #[test]
 fn embedded_roots_under_one_host_follow_its_original_children() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut out = writer(&mut tree, 3.into());
     out.enter_node(1.into(), 0.into(), 0.into());
     out.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -193,7 +193,7 @@ fn embedded_roots_under_one_host_follow_its_original_children() {
 #[test]
 fn embedded_text_distinguishes_split_characters_from_missing_bytes() {
     for mapping in [EmbeddedMapping::Exact(0.into()), EmbeddedMapping::WholeHost] {
-        let mut tree = FileTree::default();
+        let mut tree = FileTree::<instrumentation::Off>::default();
         let mut out = writer(&mut tree, 3.into());
         out.enter_node(1.into(), 0.into(), 0.into());
         out.leave_node(3.into());
@@ -227,7 +227,7 @@ fn embedded_text_distinguishes_split_characters_from_missing_bytes() {
 
 #[test]
 fn only_decoded_tokens_receive_text_records_after_numbering() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut sink = writer(&mut tree, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(2.into(), 0.into(), 0.into(), 1.into());

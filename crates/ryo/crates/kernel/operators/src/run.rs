@@ -1,6 +1,8 @@
 /// Internal worker evaluation sub-concepts.
 pub(crate) mod concepts;
 pub(crate) mod constants;
+#[cfg(test)]
+mod constants_test;
 pub mod interface;
 pub(crate) mod schema;
 #[cfg(test)]

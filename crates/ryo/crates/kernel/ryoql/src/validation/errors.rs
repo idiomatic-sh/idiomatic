@@ -99,7 +99,7 @@ pub(crate) enum ValidationError {
 }
 
 /// Add the source that actually owns a refusal when the linker supplied one.
-pub(super) fn attributed(error: ValidationError, origin: Option<&QueryOrigin>) -> ValidationError {
+pub(crate) fn attributed(error: ValidationError, origin: Option<&QueryOrigin>) -> ValidationError {
     match origin {
         Some(site) => ValidationError::Located {
             origin: site.clone(),

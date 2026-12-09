@@ -2,7 +2,7 @@
 
 use crate::lower::concepts::bases::types::{
     CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
-    OwnedInput, ResolvedWorkerBase,
+    OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
 };
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
 use crate::lower::types::{Plan, RelationSource, WorkerRule};
@@ -13,19 +13,62 @@ use ryo_operators::{
 use ryo_relations::{NameRef, Relation, TreeReading};
 use ryo_table::{ColumnNumber, NameText, Shape};
 
-/// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
-pub(crate) fn resolve_worker_base(
+/// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
+pub(crate) fn catalog_owned_input(
+    rel_input: RelationInput,
+    rel: Relation,
+    shape: &Shape,
+    info: &CatalogBaseInfo,
+) -> OwnedInput {
+    match info.reading {
+        TreeReading::Nodes => OwnedInput::Tree {
+            relation: rel_input,
+            catalog: rel,
+            slot: info.slot,
+            form: TreeForm::Elements,
+            columns: project_node_columns(&info.node_columns, shape),
+        },
+        TreeReading::Edges => OwnedInput::Tree {
+            relation: rel_input,
+            catalog: rel,
+            slot: info.slot,
+            form: TreeForm::Edges,
+            columns: project_named_columns(EDGES_COLUMNS, shape),
+        },
+        TreeReading::Places => OwnedInput::Tree {
+            relation: rel_input,
+            catalog: rel,
+            slot: info.slot,
+            form: TreeForm::Places,
+            columns: project_named_columns(PLACES_COLUMNS, shape),
+        },
+        TreeReading::TokenLinks => OwnedInput::Tree {
+            relation: rel_input,
+            catalog: rel,
+            slot: info.slot,
+            form: TreeForm::TokenLinks,
+            columns: project_named_columns(TOKEN_LINKS_COLUMNS, shape),
+        },
+        TreeReading::Filled => OwnedInput::Catalog {
+            input: rel_input,
+            relation: rel,
+            slot: info.slot,
+        },
+    }
+}
+
+/// Resolve one non-catalog or supplied `Base(rel_input)`, or identify the catalog [`Relation`] to look up.
+pub(crate) fn resolve_non_catalog_base(
     plan: &Plan,
     worker_rule: &WorkerRule,
     rel_input: RelationInput,
-    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
-) -> ResolvedWorkerBase {
+) -> WorkerBaseLookup {
     let rel_idx = usize::try_from(u32::from(rel_input)).unwrap_or(0);
     let Some(relation) = plan.relations.get(rel_idx) else {
-        return ResolvedWorkerBase {
+        return WorkerBaseLookup::Resolved(ResolvedWorkerBase {
             owned: OwnedInput::Relation(rel_input),
             shape: Shape::from(Vec::new()),
-        };
+        });
     };
     if let Some(given) = worker_rule
         .given
@@ -33,49 +76,17 @@ pub(crate) fn resolve_worker_base(
         .find(|base| base.relation == rel_input)
     {
         let alias_idx = usize::try_from(u32::from(given.alias)).unwrap_or(0);
-        return ResolvedWorkerBase {
+        return WorkerBaseLookup::Resolved(ResolvedWorkerBase {
             owned: OwnedInput::Supplied(InputNumber::from(alias_idx)),
             shape: relation.shape.clone(),
-        };
+        });
     }
     let owned = match relation.source {
-        RelationSource::Catalog(rel) => {
-            let info = lookup_catalog(rel);
-            match info.reading {
-                TreeReading::Nodes => OwnedInput::Tree {
-                    relation: rel_input,
-                    catalog: rel,
-                    slot: info.slot,
-                    form: TreeForm::Elements,
-                    columns: project_node_columns(&info.node_columns, &relation.shape),
-                },
-                TreeReading::Edges => OwnedInput::Tree {
-                    relation: rel_input,
-                    catalog: rel,
-                    slot: info.slot,
-                    form: TreeForm::Edges,
-                    columns: project_named_columns(EDGES_COLUMNS, &relation.shape),
-                },
-                TreeReading::Places => OwnedInput::Tree {
-                    relation: rel_input,
-                    catalog: rel,
-                    slot: info.slot,
-                    form: TreeForm::Places,
-                    columns: project_named_columns(PLACES_COLUMNS, &relation.shape),
-                },
-                TreeReading::TokenLinks => OwnedInput::Tree {
-                    relation: rel_input,
-                    catalog: rel,
-                    slot: info.slot,
-                    form: TreeForm::TokenLinks,
-                    columns: project_named_columns(TOKEN_LINKS_COLUMNS, &relation.shape),
-                },
-                TreeReading::Filled => OwnedInput::Catalog {
-                    input: rel_input,
-                    relation: rel,
-                    slot: info.slot,
-                },
-            }
+        RelationSource::Catalog(relation_id) => {
+            return WorkerBaseLookup::Catalog {
+                relation: relation_id,
+                shape: relation.shape.clone(),
+            };
         }
         RelationSource::Declared => OwnedInput::Relation(rel_input),
         RelationSource::Hosted(host) => OwnedInput::Hosted(host),
@@ -84,10 +95,10 @@ pub(crate) fn resolve_worker_base(
             input: obs_id,
         },
     };
-    ResolvedWorkerBase {
+    WorkerBaseLookup::Resolved(ResolvedWorkerBase {
         owned,
         shape: relation.shape.clone(),
-    }
+    })
 }
 
 /// Project a node relation's columns onto its native catalog column order.

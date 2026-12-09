@@ -7,7 +7,7 @@ use crate::{
 
 #[test]
 fn the_structured_pass_indexes_its_real_child_kinds() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let set = KindSet([
         MaskWord::from(2),
         MaskWord::default(),

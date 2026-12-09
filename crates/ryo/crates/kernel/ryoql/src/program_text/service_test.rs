@@ -263,3 +263,149 @@ fn syntax_path_refuses_empty_kinds_and_invalid_arguments() {
         );
     }
 }
+
+#[test]
+fn syntax_path_deduplicates_repeated_kinds_within_one_expansion() {
+    use crate::{Columns, Expression, SourceReference};
+
+    let source = concat!(
+        "let roots = select id from \"syntax-tree\" where kind = \"impl\";\n",
+        "let out = syntax_path(from=roots, kinds=[\"path-type\", \"path\", \"path-type\"]);\n",
+        "emit out subject file key(span);",
+    );
+    let parsed = parser()
+        .read(source.into())
+        .expect("repeated kinds desugar cleanly");
+    let step_names: Vec<&str> = parsed
+        .steps
+        .iter()
+        .map(|step| crate::program::service::spelling(&step.name.0))
+        .collect();
+    assert_eq!(
+        step_names,
+        [
+            "roots",
+            "__syntax_path_out_0_edge",
+            "__syntax_path_out_0_kind",
+            "__syntax_path_out_0_node",
+            "__syntax_path_out_1_edge",
+            "__syntax_path_out_1_kind",
+            "__syntax_path_out_1_node",
+            "__syntax_path_out_2_edge",
+            "out",
+        ]
+    );
+    let Expression::Select(reused_kind) = &parsed.steps[2].expression else {
+        panic!("kind step must be a select");
+    };
+    let Columns::Listed(cols) = &reused_kind.columns else {
+        panic!("kind step must list columns");
+    };
+    assert_eq!(
+        cols.len(),
+        4,
+        "reused final kind scan must project full columns (id, file, span, text)"
+    );
+    let Expression::Select(final_join) = &parsed.steps[8].expression else {
+        panic!("final step must be a select");
+    };
+    assert!(matches!(
+        &final_join.join,
+        crate::Joining::Joined(join)
+            if matches!(&join.source.reference, SourceReference::Step(step) if crate::program::service::spelling(&step.0) == "__syntax_path_out_0_kind")
+    ));
+}
+
+#[test]
+fn syntax_path_supports_text_relation_from_self_shadowing_and_import_shadowing() {
+    use crate::{Expression, SourceReference};
+
+    let from_relation = "let out = syntax_path(from=\"syntax-tree\", kinds=[\"fn\"]);\nemit out subject file key(span);";
+    let parsed_rel = parser()
+        .read(from_relation.into())
+        .expect("from=\"relation\" text literal desugars cleanly");
+    let Expression::Select(edge) = &parsed_rel.steps[0].expression else {
+        panic!("edge step must be a select");
+    };
+    assert!(matches!(
+        &edge.from.reference,
+        SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-tree"
+    ));
+
+    let self_shadow = concat!(
+        "let x = select id from \"syntax-tree\" where kind = \"mod\";\n",
+        "let x = syntax_path(from=x, kinds=[\"block\", \"fn\"]);\n",
+        "emit x subject file key(span);",
+    );
+    let parsed_shadow = parser()
+        .read(self_shadow.into())
+        .expect("self-shadowing let x = syntax_path(from=x, ...) desugars cleanly");
+    let Expression::Select(first_edge) = &parsed_shadow.steps[1].expression else {
+        panic!("first edge step must be a select");
+    };
+    assert_eq!(
+        crate::program::service::identity_of(parsed_shadow.steps[0].name.1),
+        match &first_edge.from.reference {
+            SourceReference::Step(step) => crate::program::service::identity_of(step.1),
+            SourceReference::Relation(_) => None,
+        },
+        "first hop must bind to the prior `x`, not the new output `x`"
+    );
+    assert_eq!(
+        crate::program::service::identity_of(parsed_shadow.emit.step.1),
+        crate::program::service::identity_of(parsed_shadow.steps.last().expect("last step").name.1),
+        "emit must bind to the shadowed output `x`"
+    );
+
+    let import_shadow = concat!(
+        "import syntax_path from \"custom/path\";\n",
+        "let out = syntax_path(from=\"syntax-tree\", kinds=[]);\n",
+        "emit out subject file key(span);",
+    );
+    let parsed_import = parser()
+        .read(import_shadow.into())
+        .expect("import syntax_path shadows built-in desugaring");
+    assert_eq!(parsed_import.steps.len(), 1);
+    assert!(matches!(
+        &parsed_import.steps[0].expression,
+        Expression::Call(call) if crate::program::service::spelling(&call.name) == "syntax_path"
+    ));
+}
+
+#[test]
+fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors() {
+    use crate::{Expression, QuerySourceId, QueryView, SourceReference};
+
+    let fragment_src = concat!(
+        "input roots: relation<id: node>;\n",
+        "output relation<from: node, id: node, file: file, span: span, text: symbol>;\n",
+        "let found = syntax_path(from=$roots, kinds=[\"block\", \"fn\"]);\n",
+        "return found;",
+    );
+    let id = QuerySourceId::from(QueryView::from("walk_param"));
+    let parsed = parser()
+        .read_fragment(&id, fragment_src.into())
+        .expect("fragment syntax_path with from=$roots desugars cleanly");
+    let Expression::Select(edge) = &parsed.steps[0].expression else {
+        panic!("first step must be edge select");
+    };
+    assert!(matches!(
+        &edge.from.reference,
+        SourceReference::Step(step) if crate::program::service::spelling(&step.0) == "roots"
+    ));
+
+    let bad_fragment = concat!(
+        "input roots: relation<id: node>;\n",
+        "output relation<from: node, id: node, file: file, span: span, text: symbol>;\n",
+        "let found = syntax_path(from=$roots, kinds=[]);\n",
+        "return found;",
+    );
+    let err = parser()
+        .read_fragment(&id, bad_fragment.into())
+        .expect_err("invalid syntax_path in fragment returns SyntaxError::Located");
+    assert!(matches!(
+        err,
+        SyntaxError::Located { origin, message }
+            if origin.source_id == id && message.to_string().contains("must not be empty")
+    ));
+}

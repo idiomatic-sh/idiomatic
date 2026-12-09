@@ -80,6 +80,14 @@ pub enum BodyMatch {
     Shared,
 }
 
+/// Stable per-snapshot backing identity distinguishing separate freezes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SnapshotId(pub u128);
+
+/// Stable per-continuation writer family identity for lock-free leaf appends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WriterFamily(pub u128);
+
 /// Immutable dictionary. Cloning shares its backing storage.
 ///
 /// `the_layout_cannot_be_reached`
@@ -93,7 +101,7 @@ pub struct FrozenDictionary(FrozenSnapshot);
 
 /// Shared backing handle for an immutable dictionary.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct FrozenSnapshot(pub Arc<SymbolSnapshot>);
+pub(crate) struct FrozenSnapshot(pub Arc<SymbolSnapshot>, pub SnapshotId);
 
 impl From<FrozenSnapshot> for FrozenDictionary {
     fn from(snapshot: FrozenSnapshot) -> Self {
@@ -253,7 +261,7 @@ pub(crate) struct FragmentHistory {
     /// Protected membership index inherited from another writer family.
     pub common: Option<MembershipEdge>,
     /// Identity shared only by the unique continuing writer.
-    pub family: Option<Arc<()>>,
+    pub family: Option<WriterFamily>,
     /// Up to seven most recent parts waiting to form an ID tree.
     pub pending: Option<Arc<PendingSegment>>,
     /// Completed ID trees in descending order of their first slot.
@@ -352,7 +360,7 @@ pub(crate) enum PageNode {
 #[derive(Debug)]
 pub(crate) struct HashPage {
     /// Only snapshots on this writer continuation may fill unused slots.
-    pub writer: Arc<()>,
+    pub writer: WriterFamily,
     /// Publishing a cell never changes a previously initialized entry.
     pub words: [std::sync::OnceLock<WordMeta>; 8],
     /// The last eight cells are shared by all views and acquired on the ninth insertion.

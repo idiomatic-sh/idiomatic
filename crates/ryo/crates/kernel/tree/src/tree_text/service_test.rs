@@ -13,7 +13,7 @@ impl fmt::Display for Failing {
 }
 #[test]
 fn property_replaces_only_on_success() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 2.into());
     writer_state
         .node_property_fmt(1.into(), format_args!("{Failing}"))
@@ -34,7 +34,7 @@ fn property_replaces_only_on_success() {
 
 #[test]
 fn diagnostics_borrow_the_original_span_metadata_and_message() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut sink = writer(&mut tree, 2.into());
     let metadata = DiagnosticMetadata {
         phase: DiagnosticPhase::Validation,

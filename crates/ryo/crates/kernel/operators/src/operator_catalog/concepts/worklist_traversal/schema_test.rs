@@ -1,5 +1,5 @@
 //! Verify worklist frontier updates and transition emission.
-use super::schema::{Output, Scheduled, Traversal};
+use super::schema::{Scheduled, TransitionOutput, Traversal};
 use crate::operator_catalog::collections::operators::worklist::item::{
     bottom, emit, next, reach, read_lattice, start, state,
 };
@@ -66,7 +66,7 @@ fn schedules_increasing_states_and_emits_transition_row() {
         &[CellKind::Number],
         0.into(),
         &keys,
-        &Output {
+        &TransitionOutput {
             origin: 10.into(),
             from: 10.into(),
             to: 20.into(),

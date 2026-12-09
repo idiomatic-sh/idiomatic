@@ -78,7 +78,7 @@ pub(crate) fn run(
     Ok(())
 }
 
-item!(Rank, RankArguments, |arguments: &RankArguments, _, _, _| {
+item!(Rank, RankArguments, |arguments: &RankArguments, _, _| {
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Ranks(ranks(&arguments.sets)))
 });
 

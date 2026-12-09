@@ -1,0 +1,68 @@
+description = "Every replay subject directory containing a corpus `case.toml` provides a `case.toml` for every corpus in `corpora`."
+why = "Replay test matrices verify behavior and performance across a declared set of real-world corpora. Requiring every replay subject directory (`<subject>/<corpus>/case.toml`) that participates in the corpus matrix to include every declared corpus prevents partial coverage where a subject quietly drops one or more corpora."
+
+query = '''
+param corpora: list<table>;
+let expected-corpora = rows(from=$corpora, columns=["corpus"]);
+let case-files = capture(from="filesystem.file", path="path", pattern="{*subject}/{corpus}/case.toml", captures=["subject", "corpus"]);
+let matrix-cases = select l."path" as "path", l."subject" as "subject", l."corpus" as "corpus" from case-files as l join expected-corpora as r on l."corpus" = r."corpus";
+let subjects = project(from=matrix-cases, columns=["subject"]);
+let subj-k = extend(from=subjects, values={"k": 1});
+let corp-k = extend(from=expected-corpora, values={"k": 1});
+let required = select l."subject" as "subject", r."corpus" as "corpus" from subj-k as l join corp-k as r on l."k" = r."k";
+let present = project(from=matrix-cases, columns=["subject", "corpus"]);
+let missing-pairs = antijoin(left=required, right=present, left-on=["subject", "corpus"], right-on=["subject", "corpus"]);
+let rep-pairs = select l."subject" as "subject", l."path" as "path", l."corpus" as "c1", r."corpus" as "c2" from matrix-cases as l join matrix-cases as r on l."subject" = r."subject";
+let not-first = select l."subject" as "subject", l."path" as "path" from rep-pairs as l where l."c1" > l."c2";
+let subject-reps = antijoin(left=matrix-cases, right=not-first, left-on=["subject", "path"], right-on=["subject", "path"]);
+let findings = select r."path" as "file", l."subject" as "subject", l."corpus" as "corpus" from missing-pairs as l join subject-reps as r on l."subject" = r."subject";
+emit findings subject "file" key("subject", "corpus");
+'''
+
+[params.corpora]
+type = "list<table>"
+description = "Declared replay corpus names as single-column rows (`[{ corpus = \"alpha\" }, { corpus = \"beta\" }]`); `[]` opts out."
+
+[diagnostic]
+primary = "file"
+message = "replay subject `{subject}` is missing corpus `{corpus}` (`{subject}/{corpus}/case.toml`)"
+help = "Add `{subject}/{corpus}/case.toml` so this replay subject covers every declared corpus in the replay matrix."
+
+[given]
+include = ['**/tests/fixtures/**/case.toml']
+params = { corpora = [{ corpus = 'alpha' }, { corpus = 'beta' }, { corpus = 'gamma' }, { corpus = 'delta' }] }
+
+[[scenarios]]
+id = 'complete-four-corpus-matrix-and-unrelated-fixture-pass'
+scenario = 'A replay subject with all four declared corpora passes, and an unrelated single-case fixture directory not naming any declared corpus is ignored.'
+given.files.'crates/plan/tests/fixtures/lower/alpha/case.toml' = 'name = "alpha"'
+given.files.'crates/plan/tests/fixtures/lower/beta/case.toml' = 'name = "beta"'
+given.files.'crates/plan/tests/fixtures/lower/gamma/case.toml' = 'name = "gamma"'
+given.files.'crates/plan/tests/fixtures/lower/delta/case.toml' = 'name = "delta"'
+given.files.'crates/plan/tests/fixtures/manifests/single/case.toml' = 'name = "single"'
+
+[[scenarios]]
+id = 'missing-one-of-four-corpora-flagged'
+scenario = 'A replay subject with only three of four declared corpora is reported naming the missing corpus.'
+given.files.'crates/plan/tests/fixtures/lower/alpha/case.toml' = 'name = "alpha"'
+given.files.'crates/plan/tests/fixtures/lower/beta/case.toml' = 'name = "beta"'
+given.files.'crates/plan/tests/fixtures/lower/gamma/case.toml' = 'name = "gamma"'
+then.findings = [
+  { path = 'crates/plan/tests/fixtures/lower/alpha/case.toml' },
+]
+
+[[scenarios]]
+id = 'missing-two-corpora-reports-both'
+scenario = 'A replay subject missing two corpora emits two distinct findings.'
+given.files.'crates/plan/tests/fixtures/lower/alpha/case.toml' = 'name = "alpha"'
+given.files.'crates/plan/tests/fixtures/lower/delta/case.toml' = 'name = "delta"'
+then.findings = [
+  { path = 'crates/plan/tests/fixtures/lower/alpha/case.toml' },
+  { path = 'crates/plan/tests/fixtures/lower/alpha/case.toml' },
+]
+
+[[scenarios]]
+id = 'empty-corpora-opts-out'
+scenario = 'An empty corpora list opts out cleanly without reporting partial matrices.'
+given.params = { corpora = [] }
+given.files.'crates/plan/tests/fixtures/lower/alpha/case.toml' = 'name = "alpha"'

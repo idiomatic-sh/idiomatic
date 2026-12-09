@@ -1,34 +1,29 @@
-//! Dictionary seeding, single-rule own-plan preparation, and `Programs` assembly.
+//! Pure dictionary seeding, single-rule worker building, and own-plan admission helpers.
 
-use super::types::{AssembledLoad, OwnPlanBuild};
+use super::types::OwnPlanBuild;
 use crate::load::concepts::admission::service::{
     compute_admission, compute_coverage, relation_index,
 };
-use crate::load::concepts::catalog_parse::types::ParsedLoad;
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
-use crate::load::types::{
-    AdmittedRule, LayoutUse, LoadEntry, ProgramBase, RefusedRule, RuleRefusal,
-};
+use crate::load::types::{AdmittedRule, LayoutUse, ProgramBase, RuleRefusal};
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber};
 use ryo_plan::{
-    BindingNumber, BindingSlice, Plan, PlanEmit, PlanError, PlannedRule, RelationSource, RuleEmit,
-    RuleRole, RuleSlice, WorkerRule,
+    BindingNumber, BindingSlice, Plan, PlanEmit, PlannedRule, RelationSource, RuleSlice, WorkerRule,
 };
 use ryo_relations::{DeclaredTerm, HostedRelation};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes, TextId};
 use ryo_table::Count;
-use std::collections::HashMap;
 
 /// Seeded load dictionary and its reserved empty-spelling absent sentinel.
-struct SeededWords {
+pub(crate) struct SeededWords {
     /// Writable load dictionary ready for single-rule preparation.
-    dictionary: Dictionary,
+    pub dictionary: Dictionary,
     /// Reserved empty-spelling NULL identity.
-    absent: TextId,
+    pub absent: TextId,
 }
 
 /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>) -> SeededWords {
+pub(crate) fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>) -> SeededWords {
     let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let _empty = dictionary.intern(TextBytes::from(EMPTY_BYTES));
     for word in LINK_WORDS {
@@ -43,7 +38,7 @@ fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>) -> Seeded
 }
 
 /// Build the single-rule worker descriptor used to prepare a rule's own plan.
-fn own_plan_worker(rule: RuleOrdinal) -> WorkerRule {
+pub(crate) fn own_plan_worker(rule: RuleOrdinal) -> WorkerRule {
     WorkerRule {
         rule,
         given: Vec::new(),
@@ -53,7 +48,7 @@ fn own_plan_worker(rule: RuleOrdinal) -> WorkerRule {
 }
 
 /// Derive bases, hosted declarations, admission, and coverage for a prepared own-plan rule.
-fn admit_single_rule(
+pub(crate) fn admit_single_rule(
     plan: &Plan,
     planned: &PlannedRule,
     emit_info: &PlanEmit,
@@ -118,67 +113,4 @@ fn admit_single_rule(
         admission: rule_admission,
         coverage: coverages,
     })
-}
-
-/// Assemble the frozen dictionary, catalogs, entries, and refusals from a lowered plan.
-pub(crate) fn assemble_load(
-    plan: Plan,
-    parsed: &ParsedLoad,
-    hosted_declarations: &[HostedRelation],
-    declared_terms: impl Iterator<Item = DeclaredTerm>,
-    build_own_plan: &impl Fn(&Plan, &WorkerRule, &mut Dictionary) -> OwnPlanBuild,
-) -> AssembledLoad {
-    let mut seeded = seed_dictionary(declared_terms);
-    let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
-    for unplanned in &plan.unplanned {
-        let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
-    }
-
-    let mut entries = Vec::with_capacity(parsed.order.len());
-    let mut refused = Vec::new();
-
-    for item in &parsed.order {
-        if item.role == RuleRole::Observed {
-            continue;
-        }
-        let outcome = if let Some(pre) = parsed.pre_refused.get(&item.ordinal) {
-            Err(pre.clone())
-        } else if let Some(reason) = unplanned_by_rule.get(&item.ordinal) {
-            Err(RuleRefusal::Plan(reason.clone()))
-        } else if let Some(&plan_pos) = plan.indices.get(&item.ordinal)
-            && let Some(planned) = plan.rules.get(usize::from(plan_pos))
-        {
-            match &planned.emit {
-                RuleEmit::Unwritten => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
-                RuleEmit::Written(emit_info) => {
-                    let worker = own_plan_worker(planned.rule);
-                    let build = build_own_plan(&plan, &worker, &mut seeded.dictionary);
-                    admit_single_rule(&plan, planned, emit_info, hosted_declarations, build)
-                }
-            }
-        } else {
-            Err(RuleRefusal::Plan(PlanError::MissingEmit))
-        };
-
-        if let Err(refusal) = &outcome {
-            refused.push(RefusedRule {
-                rule: item.ordinal,
-                refusal: refusal.clone(),
-            });
-        }
-        entries.push(LoadEntry {
-            rule: item.ordinal,
-            result: outcome,
-        });
-    }
-
-    let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
-    let catalogs = vec![plan];
-    AssembledLoad {
-        symbols: frozen,
-        absent: seeded.absent,
-        catalogs,
-        entries,
-        refused,
-    }
 }

@@ -287,8 +287,15 @@ composed-services = [
   { concept = "lower", owner = "LowerService", contract = "Lower", dependency = "instruments", environment = "LowerEnv", factory = "" },
   { concept = "passes", owner = "PassesService", contract = "Passes", dependency = "instruments", environment = "", factory = "" },
   { concept = "partition", owner = "PartitionService", contract = "Partition", dependency = "instruments", environment = "", factory = "" },
+  { concept = "expansion", owner = "ExpansionService", contract = "Expand", dependency = "catalog", environment = "", factory = "" },
+  { concept = "expansion", owner = "ExpansionService", contract = "Expand", dependency = "operators", environment = "", factory = "" },
   { concept = "expansion", owner = "ExpansionService", contract = "Expand", dependency = "instruments", environment = "", factory = "" },
+  { concept = "kind_check", owner = "KindCheckService", contract = "KindCheck", dependency = "catalog", environment = "", factory = "" },
+  { concept = "kind_check", owner = "KindCheckService", contract = "KindCheck", dependency = "compare", environment = "", factory = "" },
   { concept = "kind_check", owner = "KindCheckService", contract = "KindCheck", dependency = "instruments", environment = "", factory = "" },
+  { concept = "typing", owner = "TypingService", contract = "Typing", dependency = "catalog", environment = "", factory = "" },
+  { concept = "typing", owner = "TypingService", contract = "Typing", dependency = "description", environment = "", factory = "" },
+  { concept = "typing", owner = "TypingService", contract = "Typing", dependency = "terms", environment = "", factory = "" },
   { concept = "typing", owner = "TypingService", contract = "Typing", dependency = "instruments", environment = "", factory = "" },
 ]
 services = []
@@ -772,8 +779,8 @@ distribution = "absent"
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
-vocabulary-constructors = ["point_literal"]
-vocabulary-targets = ["PointName"]
+vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"]
+vocabulary-targets = ["PointName", "CountName", "OutcomeName"]
 concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"]
 concept-roles = [
   { path = "crates/kernel/operators/src/kernels/schema.rs" },
@@ -1291,6 +1298,7 @@ include = ["."]
 description = "The rules every product of the monorepo is held to: file length, catch-all names, the Cargo workspace and no tab-separated tables."
 [specs.params]
 allowed-test-targets = ["allocations", "bdd", "check", "compile_fail", "contracts", "fit", "points"]
+replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }]
 cli = "crates/edges/cli"
 
 [[specs]]

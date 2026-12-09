@@ -1,21 +1,16 @@
 //! The `rooting` service: free functions named by verb over the identities and origins the root of a bundle is given.
 
-use crate::checking::types::ImportIndex;
+use crate::check::types::ObservationBindingName;
 use crate::linking::errors::LinkingError;
 use crate::linking::service::located;
-use crate::linking::service::source_id;
-use crate::operation_shapes::service::shape_named;
+use crate::operation_shapes::types::OperationShape;
 use crate::program::service::shared_trace;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
-use crate::query_syntax::types::ArgumentValue;
-use crate::query_syntax::types::Expression;
-use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::{ArgumentValue, Call, Expression, Select, SourceReference};
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::StepIdentity;
-use ryo_operators::{OperatorLookup, OperatorWord};
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -139,24 +134,18 @@ pub(crate) fn attribute_root(program: &mut WrittenProgram, root: &QuerySourceId)
     });
 }
 
-/// Root local definitions cannot shadow external inputs; hygienic private fragment definitions remain local.
-pub(crate) fn bind_declared_sources(
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
-    root: &mut WrittenProgram,
-    observations: &[crate::check::types::BoundObservationInput],
-    imports: &ImportIndex,
-    fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+/// Reject any root step whose name conflicts with a declared observation input.
+pub(crate) fn check_declared_step_conflicts(
+    root: &WrittenProgram,
+    names: &BTreeSet<&ObservationBindingName>,
     source: &QuerySourceId,
 ) -> Result<(), LinkingError> {
-    let names: BTreeSet<_> = observations
-        .iter()
-        .map(|input| crate::program::service::spelling(&input.name))
-        .collect();
-    if names.is_empty() {
-        return Ok(());
-    }
     for step in &root.steps {
-        if names.contains(crate::program::service::spelling(&step.name.0)) {
+        let step_name = crate::program::service::spelling(&step.name.0);
+        if names
+            .iter()
+            .any(|declared| crate::program::service::spelling(declared) == step_name)
+        {
             return Err(located(
                 source,
                 step.span,
@@ -168,76 +157,85 @@ pub(crate) fn bind_declared_sources(
             ));
         }
     }
-    for step in &mut root.steps {
-        match &mut step.expression {
-            Expression::Select(select) => {
-                let joined = match &mut select.join {
-                    crate::query_syntax::types::Joining::Alone => None,
-                    crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
-                };
-                for input in std::iter::once(&mut select.from).chain(joined) {
-                    if let SourceReference::Step(name) = &input.reference
-                        && crate::program::service::identity_of(name.1).is_none()
-                        && names.contains(crate::program::service::spelling(&name.0))
-                    {
-                        input.reference =
-                            SourceReference::Relation(crate::program::service::owned::<
-                                crate::syntax::types::WrittenRelation,
-                            >(
-                                crate::program::service::spelling(&name.0).into(),
-                            ));
-                    }
-                }
-            }
-            Expression::Call(call) => {
-                let shape = shape_named(find_operator, &call.name);
-                let fragment = imports
-                    .0
-                    .get(crate::program::service::spelling(&call.name))
-                    .map(|import| source_id(source, import))
-                    .transpose()?
-                    .and_then(|id| fragments.get(&id));
-                for argument in &mut call.arguments {
-                    let relation_input = shape.is_some_and(|shape| {
-                        crate::operation_shapes::service::is_input(shape.inputs, &argument.name)
-                            == crate::operation_shapes::types::ArgumentRole::Input
-                    }) || fragment.is_some_and(|fragment| {
-                        fragment.inputs.iter().any(|input| {
-                            crate::program::service::spelling(&input.name)
-                                == crate::program::service::spelling(&argument.name)
-                        })
-                    });
-                    if !relation_input {
-                        continue;
-                    }
-                    let external = match &argument.value {
-                        ArgumentValue::Word(name)
-                            if names.contains(crate::program::service::spelling(name)) =>
-                        {
-                            Some(crate::program::service::spelling(name).into())
-                        }
-                        ArgumentValue::Step(name)
-                            if crate::program::service::identity_of(name.1).is_none()
-                                && names.contains(crate::program::service::spelling(&name.0)) =>
-                        {
-                            Some(crate::program::service::spelling(&name.0).into())
-                        }
-                        ArgumentValue::Word(_)
-                        | ArgumentValue::Step(_)
-                        | ArgumentValue::Text(_)
-                        | ArgumentValue::Number(_)
-                        | ArgumentValue::Parameter(_)
-                        | ArgumentValue::List(_)
-                        | ArgumentValue::Map(_) => None,
-                    };
-                    if let Some(name) = external {
-                        argument.value = ArgumentValue::Text(crate::program::service::owned::<
-                            crate::syntax::types::WrittenLiteral,
-                        >(name));
-                    }
-                }
-            }
+    Ok(())
+}
+
+/// Rewrite unqualified observation-input step references in a select into explicit relations.
+pub(crate) fn rewrite_select_declared_sources(
+    select: &mut Select,
+    names: &BTreeSet<&ObservationBindingName>,
+) {
+    let joined = match &mut select.join {
+        crate::query_syntax::types::Joining::Alone => None,
+        crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
+    };
+    for input in std::iter::once(&mut select.from).chain(joined) {
+        if let SourceReference::Step(name) = &input.reference
+            && crate::program::service::identity_of(name.1).is_none()
+            && names.iter().any(|declared| {
+                crate::program::service::spelling(declared)
+                    == crate::program::service::spelling(&name.0)
+            })
+        {
+            input.reference = SourceReference::Relation(crate::program::service::owned::<
+                crate::syntax::types::WrittenRelation,
+            >(
+                crate::program::service::spelling(&name.0).into(),
+            ));
         }
     }
-    Ok(())
+}
+
+/// Rewrite relation-input arguments of a call referencing declared observation inputs.
+pub(crate) fn rewrite_call_declared_arguments(
+    call: &mut Call,
+    shape: Option<&OperationShape>,
+    fragment: Option<&FragmentProgram>,
+    names: &BTreeSet<&ObservationBindingName>,
+) {
+    for argument in &mut call.arguments {
+        let relation_input = shape.is_some_and(|shape| {
+            crate::operation_shapes::service::is_input(shape.inputs, &argument.name)
+                == crate::operation_shapes::types::ArgumentRole::Input
+        }) || fragment.is_some_and(|fragment| {
+            fragment.inputs.iter().any(|input| {
+                crate::program::service::spelling(&input.name)
+                    == crate::program::service::spelling(&argument.name)
+            })
+        });
+        if !relation_input {
+            continue;
+        }
+        let external = match &argument.value {
+            ArgumentValue::Word(name)
+                if names.iter().any(|declared| {
+                    crate::program::service::spelling(declared)
+                        == crate::program::service::spelling(name)
+                }) =>
+            {
+                Some(crate::program::service::spelling(name).into())
+            }
+            ArgumentValue::Step(name)
+                if crate::program::service::identity_of(name.1).is_none()
+                    && names.iter().any(|declared| {
+                        crate::program::service::spelling(declared)
+                            == crate::program::service::spelling(&name.0)
+                    }) =>
+            {
+                Some(crate::program::service::spelling(&name.0).into())
+            }
+            ArgumentValue::Word(_)
+            | ArgumentValue::Step(_)
+            | ArgumentValue::Text(_)
+            | ArgumentValue::Number(_)
+            | ArgumentValue::Parameter(_)
+            | ArgumentValue::List(_)
+            | ArgumentValue::Map(_) => None,
+        };
+        if let Some(name) = external {
+            argument.value = ArgumentValue::Text(crate::program::service::owned::<
+                crate::syntax::types::WrittenLiteral,
+            >(name));
+        }
+    }
 }

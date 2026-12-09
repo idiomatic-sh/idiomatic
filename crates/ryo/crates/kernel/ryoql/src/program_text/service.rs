@@ -8,14 +8,14 @@ use crate::query_syntax::types::{
     WrittenOperand, WrittenTest,
 };
 use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QueryOrigin, QuerySourceId, QuerySpan, StepIdentified,
-    StepIdentity, StepName, StepSpelling, WrittenLiteral, WrittenRelation,
+    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepIdentity, StepName,
+    StepSpelling, WrittenLiteral, WrittenRelation,
 };
 use crate::syntax::constants::expectation;
 use crate::syntax::errors::SyntaxError;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::ColumnName;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
 use winnow::combinator::{eof, opt};
 use winnow::prelude::*;
@@ -81,7 +81,7 @@ pub(crate) fn program(input: &mut LocatingSlice<&'_ str>) -> ModalResult<Written
                 imports,
                 origins: Vec::new(),
                 fragment_contracts: Vec::new(),
-                step_origins: std::collections::BTreeMap::new(),
+                step_origins: BTreeMap::new(),
                 observations,
                 emit_origin: Attribution::Unlocated,
                 parameters,
@@ -211,15 +211,30 @@ struct SyntaxPathArgs {
 #[derive(Clone, Copy)]
 struct HopIndex(usize);
 
+/// Whether `from=$param` is permitted when desugaring `syntax_path(...)`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FromParameterMode {
+    /// Fragment modules may bind `from=$name` to a fragment input or scalar relation parameter.
+    Allow,
+    /// Root queries require a step name or relation string literal for `from`.
+    Reject,
+}
+
+/// Map a `syntax_path(...)` desugaring fault into a consistent `SyntaxError::Unreadable`.
+fn syntax_path_unreadable(error: &crate::syntax::errors::SyntaxPathError) -> SyntaxError {
+    SyntaxError::Unreadable {
+        span: error.span,
+        message: error.fault.to_string().into(),
+    }
+}
+
 /// Desugars any built-in `syntax_path(...)` calls in a root program into standard `select` steps.
 pub(crate) fn desugar_program(mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError> {
     if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
         return Ok(program);
     }
-    program.steps = desugar_steps(program.steps).map_err(|error| SyntaxError::Unreadable {
-        span: error.span,
-        message: error.fault.to_string().into(),
-    })?;
+    program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
+        .map_err(|error| syntax_path_unreadable(&error))?;
     assign_step_identities(&mut program.steps, &mut program.emit.step);
     for output in &mut program.observations {
         output.step.1 = identified(
@@ -236,20 +251,13 @@ pub(crate) fn desugar_program(mut program: WrittenProgram) -> Result<WrittenProg
 
 /// Desugars any built-in `syntax_path(...)` calls in a fragment module into standard `select` steps.
 pub(crate) fn desugar_fragment(
-    source_id: &QuerySourceId,
     mut fragment: FragmentProgram,
 ) -> Result<FragmentProgram, SyntaxError> {
     if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
         return Ok(fragment);
     }
-    fragment.steps = desugar_steps(fragment.steps).map_err(|error| SyntaxError::Located {
-        origin: QueryOrigin {
-            source_id: source_id.clone(),
-            span: error.span,
-            trace: Vec::new().into(),
-        },
-        message: error.fault.to_string().into(),
-    })?;
+    fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
+        .map_err(|error| syntax_path_unreadable(&error))?;
     assign_step_identities(&mut fragment.steps, &mut fragment.result.step);
     Ok(fragment)
 }
@@ -286,6 +294,7 @@ fn has_syntax_path_call(steps: &[LetStep], imports: &[ImportDeclaration]) -> Syn
 /// Expands all `syntax_path(...)` steps into deterministic, non-colliding `select` steps.
 fn desugar_steps(
     steps: Vec<LetStep>,
+    from_parameter_mode: FromParameterMode,
 ) -> Result<Vec<LetStep>, crate::syntax::errors::SyntaxPathError> {
     use crate::syntax::constants::{SyntaxPathColumn, SyntaxPathRole};
     let mut used_names: BTreeSet<StepSpelling> =
@@ -296,19 +305,19 @@ fn desugar_steps(
             Expression::Call(call)
                 if spelling(&call.name) == crate::syntax::constants::SYNTAX_PATH_OP =>
             {
-                let args = parse_syntax_path_args(call)?;
+                let args = parse_syntax_path_args(call, from_parameter_mode)?;
                 let out_spelling = step.name.0.clone();
                 let mut current_source = args.from;
                 let mut current_id_col = args.id_column;
                 let total = args.kinds.len();
+                let final_kind = args.kinds.last().cloned();
+                let mut kind_steps: BTreeMap<WrittenLiteral, StepSpelling> = BTreeMap::new();
                 for (index, kind) in args.kinds.into_iter().enumerate() {
                     let hop = HopIndex(index);
                     let is_first = index == 0;
                     let is_last = index + 1 == total;
                     let edge_name =
                         fresh_step_name(&mut used_names, &out_spelling, hop, SyntaxPathRole::Edge);
-                    let kind_name =
-                        fresh_step_name(&mut used_names, &out_spelling, hop, SyntaxPathRole::Kind);
                     let node_name = if is_last {
                         out_spelling.clone()
                     } else {
@@ -319,7 +328,7 @@ fn desugar_steps(
                     } else {
                         column_named(SyntaxPathColumn::From)
                     };
-                    let projection = if is_last {
+                    let join_projection = if is_last {
                         KindProjection::Full
                     } else {
                         KindProjection::IdOnly
@@ -332,11 +341,37 @@ fn desugar_steps(
                         step.span,
                         call.span,
                     ));
-                    expanded.push(build_kind_step(
-                        &kind_name, kind, projection, step.span, call.span,
-                    ));
+                    let kind_name = if let Some(existing) = kind_steps.get(&kind) {
+                        existing.clone()
+                    } else {
+                        let fresh = fresh_step_name(
+                            &mut used_names,
+                            &out_spelling,
+                            hop,
+                            SyntaxPathRole::Kind,
+                        );
+                        let scan_projection = if final_kind.as_ref() == Some(&kind) {
+                            KindProjection::Full
+                        } else {
+                            KindProjection::IdOnly
+                        };
+                        expanded.push(build_kind_step(
+                            &fresh,
+                            kind.clone(),
+                            scan_projection,
+                            step.span,
+                            call.span,
+                        ));
+                        let _previous = kind_steps.insert(kind, fresh.clone());
+                        fresh
+                    };
                     expanded.push(build_join_step(
-                        &node_name, &edge_name, &kind_name, projection, step.span, call.span,
+                        &node_name,
+                        &edge_name,
+                        &kind_name,
+                        join_projection,
+                        step.span,
+                        call.span,
                     ));
                     current_source =
                         SourceReference::Step(StepName(node_name, StepIdentified::Unassigned));
@@ -352,6 +387,7 @@ fn desugar_steps(
 /// Validates and extracts `from`, optional `id`, and non-empty string list `kinds`.
 fn parse_syntax_path_args(
     call: &Call,
+    from_parameter_mode: FromParameterMode,
 ) -> Result<SyntaxPathArgs, crate::syntax::errors::SyntaxPathError> {
     use crate::syntax::constants::{SyntaxPathArg, SyntaxPathColumn, syntax_path_arg};
     use crate::syntax::errors::{SyntaxPathError, SyntaxPathFault};
@@ -377,6 +413,14 @@ fn parse_syntax_path_args(
                     ArgumentValue::Text(relation) if !spelling(relation).trim().is_empty() => {
                         SourceReference::Relation(owned::<WrittenRelation>(
                             spelling(relation).into(),
+                        ))
+                    }
+                    ArgumentValue::Parameter(param)
+                        if from_parameter_mode == FromParameterMode::Allow =>
+                    {
+                        SourceReference::Step(StepName(
+                            owned::<StepSpelling>(spelling(param).into()),
+                            StepIdentified::Unassigned,
                         ))
                     }
                     ArgumentValue::Text(_)

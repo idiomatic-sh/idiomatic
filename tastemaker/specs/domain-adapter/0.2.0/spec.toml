@@ -19,6 +19,7 @@ rules = [
   { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
   { rule = "idiomatic.arch/no-process-globals@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain-adapter source declares no `static` items and invokes no `thread_local!` macros." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain-adapter crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.0", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain-adapter crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain adapter code has no external I/O." },
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
@@ -167,4 +168,15 @@ then.findings = [
   { rule = "idiomatic.arch/schema-shape", path = "store/src/pool/schema.rs", line = 2 },
   { rule = "idiomatic.arch/no-process-globals", path = "store/src/tables/service.rs", line = 1 },
   { rule = "idiomatic.arch/no-adapter-dependencies", path = "store/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "benched-domain-adapter-must-cover-implemented-service-methods"
+scenario = "A domain-adapter crate with benches/ that omits a method of its implemented service trait is reported."
+given.files.'store/benches/performance.rs' = '''
+fn main() {}
+'''
+then.only = ["idiomatic.arch/replay-covers-interface-methods"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-covers-interface-methods", path = "store/src/pool/interface.rs", line = 2 },
 ]

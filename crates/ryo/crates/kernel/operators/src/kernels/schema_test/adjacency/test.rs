@@ -1,10 +1,8 @@
 //! Compare the archived adjacency obligations with the graph that the live worker actually indexes.
 #![cfg(test)]
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
+use crate::kernels::concepts::traversal::service::{index, scratch_edges, scratch_walk};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::collections::operators::closure::item::{
-    index, scratch_edges, scratch_walk,
-};
 use crate::{cases::check, test_tables::TestTable};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
 
@@ -156,7 +154,7 @@ fn domain_membership_service_test_succeeds() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0], &[0, 3, 0], &[0, 7, 0]]);
     let source = rows.reader();
     let mut graph = GraphScratch::default();
-    let column = crate::operator_catalog::collections::operators::closure::item::index_reachable(
+    let column = crate::kernels::concepts::traversal::service::index_reachable(
         &mut graph,
         Endpoints {
             start: &start,
@@ -168,7 +166,7 @@ fn domain_membership_service_test_succeeds() {
     )
     .expect("original word column");
     let mut reached = Vec::new();
-    crate::operator_catalog::collections::operators::closure::item::reachable_from(
+    crate::kernels::concepts::traversal::service::reachable_from(
         &mut graph,
         &column,
         &[],
@@ -201,7 +199,7 @@ fn domain_membership_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0]]);
     let missing = ColumnName::from("missing-word".to_owned());
     let reader = rows.reader();
-    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
+    let fault = crate::kernels::concepts::traversal::service::index_reachable(
         &mut GraphScratch::default(),
         Endpoints {
             start: &start,
@@ -290,7 +288,7 @@ fn domain_partition_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 1]]);
     let missing = ColumnName::from("missing-partition".to_owned());
     let reader = rows.reader();
-    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
+    let fault = crate::kernels::concepts::traversal::service::index_reachable(
         &mut GraphScratch::default(),
         Endpoints {
             start: &start,
@@ -335,8 +333,8 @@ fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
 /// Charge exactly the original 1,000 three-entity resets after retaining room for 100,000.
 #[test]
 fn domain_physical_plan_types_visited_set_value_test_succeeds() {
+    use crate::kernels::concepts::traversal::service::{meet, reset_search};
     use crate::kernels::schema::Search;
-    use crate::operator_catalog::collections::operators::closure::item::{meet, reset_search};
     use ryo_table::RowHit;
     const ORIGINAL_SET: &str =
         "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";

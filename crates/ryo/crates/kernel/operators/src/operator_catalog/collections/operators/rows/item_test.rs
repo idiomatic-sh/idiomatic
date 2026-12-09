@@ -2,7 +2,7 @@
 use super::item::{Rows, RowsArguments, SharedRows};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_worker;
-use crate::{CompareService, ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
+use crate::{ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
 use instrumentation::Off;
 use ryo_symbols::{Lookup as _, TextLookup};
 
@@ -24,7 +24,7 @@ fn literal_width_before_intern() {
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols =
         ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let result = Rows::prepare(&arguments, &[], &CompareService::new(Off), &mut symbols);
+    let result = Rows::prepare(&arguments, &[], &mut symbols);
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(
         OperatorFault::LiteralRowWidth.to_string(),

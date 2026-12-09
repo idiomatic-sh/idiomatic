@@ -211,7 +211,7 @@ fn every_relation_declares_what_its_form_requires() {
 fn relations_that_promise_a_fill_by_key() {
     assert_eq!(
         count(|relation| !CatalogService.key_columns(relation).is_empty()),
-        16
+        17
     );
 }
 
@@ -223,7 +223,7 @@ fn declared_key_columns() {
             .iter()
             .map(|relation| CatalogService.key_columns(*relation).len())
             .sum::<usize>(),
-        17
+        19
     );
 }
 
@@ -390,7 +390,8 @@ fn catalog_protocol_spellings_match_exported_values() {
 fn new_catalog_relations_expose_expected_metadata_and_columns() {
     use crate::{
         Class, Column, OptionalCapability, RelationPromise, document_link::DocumentLinkColumn,
-        impl_block::ImplBlockColumn, type_bound::TypeBoundColumn,
+        filesystem_line::FilesystemLineColumn, impl_block::ImplBlockColumn,
+        type_bound::TypeBoundColumn,
     };
 
     struct ExpectedRelation {
@@ -410,12 +411,15 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
             relation: Relation::FilesystemLine,
             class: Class::Engine,
             provenance: Provenance::Engine,
-            promise: RelationPromise::Baseline,
+            promise: RelationPromise::Optional(OptionalCapability::FilesystemLine),
             form: FactForm::Filled {
                 key: FilledKey::Whole,
                 size: RelationSize::PerElement,
             },
-            keys: &[],
+            keys: &[
+                Column::FilesystemLine(FilesystemLineColumn::File),
+                Column::FilesystemLine(FilesystemLineColumn::Line),
+            ],
             columns: &["file", "line", "span", "text"],
         },
         ExpectedRelation {
@@ -442,7 +446,7 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
                 size: RelationSize::PerElement,
             },
             keys: &[Column::ImplBlock(ImplBlockColumn::Id)],
-            columns: &["id", "self-type", "trait-target", "file", "span"],
+            columns: &["id", "self-type", "kind", "file", "span"],
         },
         ExpectedRelation {
             name: "type-bound",

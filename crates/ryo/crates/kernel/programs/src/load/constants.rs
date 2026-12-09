@@ -1,7 +1,5 @@
 //! Wire names, seed spellings, and refusal constants for rule loading.
 
-use instrumentation::{CountName, OutcomeName, count_literal, outcome_literal};
-
 /// Wire spelling for `ProgramsPoint::Load`.
 pub(crate) const LOAD_POINT_NAME: &[u8] = b"programs.load";
 
@@ -14,23 +12,17 @@ pub(crate) const LOAD_LOWER_POINT_NAME: &[u8] = b"programs.load.lower";
 /// Wire spelling for `ProgramsPoint::LoadAssemble`.
 pub(crate) const LOAD_ASSEMBLE_POINT_NAME: &[u8] = b"programs.load.assemble";
 
-/// Wire spelling for `ProgramsPoint::Bind`.
-pub(crate) const BIND_POINT_NAME: &[u8] = b"programs.bind";
+/// Wire spelling for `ProgramsCount::RowsIn`.
+pub(crate) const ROWS_IN_NAME: &[u8] = b"rows_in";
 
-/// Wire spelling for `ProgramsPoint::BindRule`.
-pub(crate) const BIND_RULE_POINT_NAME: &[u8] = b"programs.bind.rule";
+/// Wire spelling for `ProgramsCount::RowsOut`.
+pub(crate) const ROWS_OUT_NAME: &[u8] = b"rows_out";
 
-/// Measurement count name for input items.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
+/// Wire spelling for `ProgramsOutcome::Accepted`.
+pub(crate) const ACCEPTED_NAME: &[u8] = b"accepted";
 
-/// Measurement count name for output items.
-pub(crate) const ROWS_OUT: CountName = count_literal(b"rows_out");
-
-/// Outcome label for an accepted rule.
-pub(crate) const ACCEPTED: OutcomeName = outcome_literal(b"accepted");
-
-/// Outcome label for a refused rule.
-pub(crate) const REFUSED: OutcomeName = outcome_literal(b"refused");
+/// Wire spelling for `ProgramsOutcome::Refused`.
+pub(crate) const REFUSED_NAME: &[u8] = b"refused";
 
 /// Link relation names seeded into every load dictionary.
 pub(crate) const LINK_WORDS: [&[u8]; 3] =

@@ -1,7 +1,7 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::Components;
 use crate::cases::check;
-use crate::operator_catalog::collections::operators::closure::item::emit_components as emit;
+use crate::kernels::concepts::traversal::service::emit_components as emit;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::TableColumns as _;
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber, Shape, ShapeColumn, TableWrite as _};
@@ -99,21 +99,22 @@ fn domain_cycle_adjacency_service_test_succeeds() {
 }
 #[test]
 fn domain_cycle_adjacency_service_test_refuses() {
-    use crate::operator_catalog::collections::operators::cycles::item;
     let shape = endpoints();
     let edges = TestTable::from_rows(&shape, &[&[1, 2]]);
     let mut writer = TestWriter::new(&shape);
-    let result = item::run(
-        &crate::CyclesArguments {
-            edges: 0.into(),
-            source: "from".to_owned().into(),
-            destination: "missing".to_owned().into(),
+    let source_name = "from".to_owned().into();
+    let dest_name = "missing".to_owned().into();
+    let result = crate::kernels::concepts::traversal::service::cycles(
+        &mut crate::kernels::schema::GraphScratch::default(),
+        crate::kernels::schema::Endpoints {
+            start: &source_name,
+            end: &dest_name,
         },
         &edges.reader(),
         &shape,
         &mut writer,
-        &mut crate::kernels::schema::GraphScratch::default(),
-    );
+    )
+    .map_err(crate::kernels::concepts::traversal::service::graph_fault);
     check(
         ORIGINAL,
         "a_destination_column_the_rows_lack_is_refused",
@@ -291,7 +292,7 @@ fn domain_adjacency_service_test_refuses() {
     let start = ryo_table::ColumnName::from("from".to_owned());
     let missing = ryo_table::ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
+    let fault = crate::kernels::concepts::traversal::service::index_reachable(
         &mut crate::kernels::schema::GraphScratch::default(),
         crate::kernels::schema::Endpoints {
             start: &start,

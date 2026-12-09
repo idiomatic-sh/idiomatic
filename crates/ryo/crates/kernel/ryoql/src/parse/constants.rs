@@ -1,17 +1,13 @@
-//! Names reported by the parse service.
+//! Names reported by the parse and syntax services.
 
-/// Instrumentation count for `rows_in`.
-pub(super) const ROWS_IN_COUNT: instrumentation::CountName =
-    instrumentation::count_literal(b"rows_in");
-/// Instrumentation count for `rows_out`.
-pub(super) const ROWS_OUT_COUNT: instrumentation::CountName =
-    instrumentation::count_literal(b"rows_out");
-/// Instrumentation outcome for `parsed`.
-pub(super) const PARSED_OUTCOME: instrumentation::OutcomeName =
-    instrumentation::outcome_literal(b"parsed");
-/// Instrumentation outcome for `unread`.
-pub(super) const UNREAD_OUTCOME: instrumentation::OutcomeName =
-    instrumentation::outcome_literal(b"unread");
+/// Byte spelling of `rows_in`.
+pub(super) const ROWS_IN_NAME: &[u8; 7] = b"rows_in";
+/// Byte spelling of `rows_out`.
+pub(super) const ROWS_OUT_NAME: &[u8; 8] = b"rows_out";
+/// Byte spelling of `parsed`.
+pub(super) const PARSED_NAME: &[u8; 6] = b"parsed";
+/// Byte spelling of `unread`.
+pub(super) const UNREAD_NAME: &[u8; 6] = b"unread";
 
 /// Byte spelling of `ryoql.parse.modules`.
 pub(super) const PARSE_MODULES_NAME: &[u8; 19] = b"ryoql.parse.modules";

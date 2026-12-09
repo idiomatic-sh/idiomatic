@@ -1,32 +1,12 @@
 //! Argument positions and ordered names actually read by a program.
 use super::types::{ArgumentRole, ArgumentSlot, OperationShape};
 use crate::program::service::spelling;
-
-use crate::program::types::WrittenProgram;
-use crate::query_syntax::types::{ArgumentValue, Expression, Joining, SourceReference};
-use crate::query_tokens::types::{ArgumentName, OperationName};
-use ryo_operators::{OperatorLookup, OperatorName, OperatorWord};
+use crate::query_tokens::types::ArgumentName;
+use ryo_operators::OperatorName;
 use ryo_relations::RelationName;
 
 /// Keep the first occurrence of each resolved spelling in source order.
-fn record_relation(
-    relations: &mut Vec<RelationName>,
-    resolve_relation: &impl Fn(crate::query_tokens::types::QueryView<'_>) -> Option<RelationName>,
-    named: &[crate::check::types::NamedRelationSchema],
-    written: crate::query_tokens::types::QueryView<'_>,
-) {
-    let resolved = if let Some(name) = resolve_relation(written) {
-        name
-    } else {
-        let written_str = <&str>::from(written);
-        let Some(schema) = named
-            .iter()
-            .find(|entry| entry.name.as_ref() == written_str)
-        else {
-            return;
-        };
-        schema.name.clone()
-    };
+pub(crate) fn record_unique_relation(relations: &mut Vec<RelationName>, resolved: RelationName) {
     if !relations
         .iter()
         .any(|seen| seen.as_ref() == resolved.as_ref())
@@ -309,68 +289,10 @@ const SHAPES: [OperationShape; 33] = [
     },
 ];
 
-/// The shape of the operation a query calls `name`, when there is one. `select` is not a call.
+/// The shape of a resolved operator, when it is callable. `select` is not a call.
 #[must_use = "use the returned source information in the calling operation"]
-pub(crate) fn shape_named(
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
-    name: &OperationName,
-) -> Option<&'static OperationShape> {
-    let OperatorLookup::Named(operator) = find_operator((spelling(name)).into()) else {
-        return None;
-    };
+pub(crate) fn shape_for(operator: OperatorName) -> Option<&'static OperationShape> {
     SHAPES.iter().find(|shape| shape.operator == operator)
-}
-
-/// The relations a program reads from, each once, in the order it first reads them.
-#[must_use = "use the returned source information in the calling operation"]
-pub(crate) fn relations_read(
-    resolve_relation: &impl Fn(crate::query_tokens::types::QueryView<'_>) -> Option<RelationName>,
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
-    named: &[crate::check::types::NamedRelationSchema],
-    program: &WrittenProgram,
-) -> Vec<RelationName> {
-    let mut relations: Vec<RelationName> = Vec::new();
-    for step in &program.steps {
-        match &step.expression {
-            Expression::Select(select) => {
-                if let SourceReference::Relation(text) = &select.from.reference {
-                    record_relation(
-                        &mut relations,
-                        resolve_relation,
-                        named,
-                        spelling(text).into(),
-                    );
-                }
-                if let Joining::Joined(join) = &select.join
-                    && let SourceReference::Relation(text) = &join.source.reference
-                {
-                    record_relation(
-                        &mut relations,
-                        resolve_relation,
-                        named,
-                        spelling(text).into(),
-                    );
-                }
-            }
-            Expression::Call(call) => {
-                let inputs =
-                    shape_named(find_operator, &call.name).map_or(&[][..], |shape| shape.inputs);
-                for argument in &call.arguments {
-                    if let (ArgumentRole::Input, ArgumentValue::Text(text)) =
-                        (is_input(inputs, &argument.name), &argument.value)
-                    {
-                        record_relation(
-                            &mut relations,
-                            resolve_relation,
-                            named,
-                            spelling(text).into(),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    relations
 }
 
 /// Whether `name` is one of the arguments in `inputs`.
@@ -384,31 +306,4 @@ pub(crate) fn is_input(inputs: &[ArgumentSlot], name: &ArgumentName) -> Argument
     } else {
         ArgumentRole::Other
     }
-}
-
-/// The operators a program uses, each once, in the order it first uses them.
-#[must_use = "use the returned source information in the calling operation"]
-pub(crate) fn operators_used(
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
-    program: &WrittenProgram,
-) -> Vec<OperatorName> {
-    let mut used: Vec<OperatorName> = Vec::new();
-    for step in &program.steps {
-        let operator = match &step.expression {
-            Expression::Select(select) if matches!(select.join, Joining::Joined(_)) => {
-                Some(OperatorName::Join)
-            }
-            Expression::Select(_) => Some(OperatorName::Select),
-            Expression::Call(call) => match find_operator((spelling(&call.name)).into()) {
-                OperatorLookup::Named(name) => Some(name),
-                OperatorLookup::Unknown => None,
-            },
-        };
-        if let Some(operator) = operator
-            && !used.contains(&operator)
-        {
-            used.push(operator);
-        }
-    }
-    used
 }

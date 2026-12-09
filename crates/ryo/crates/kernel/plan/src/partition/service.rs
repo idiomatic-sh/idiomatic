@@ -2,7 +2,7 @@
 
 use crate::expansion::service::{bases, calls, emit, shape};
 use crate::expansion::types::Steps;
-use crate::lower::constants::PlanPoint;
+use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::lower::types::RuleEmit;
 use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
 use crate::partition::concepts::anchors::types::{
@@ -12,7 +12,7 @@ use crate::partition::concepts::columns::service::{locality_at, shape_columns, s
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::compute_rule_cut;
 use crate::partition::concepts::locality::service::compute_local_steps;
-use crate::partition::constants::{FILE_SUBJECT, PARTITION_ROWS_IN, PARTITION_ROWS_OUT};
+use crate::partition::constants::FILE_SUBJECT;
 use crate::partition::interface::Partition;
 use crate::partition::types::{
     BaseUse, FileSlice, KeyBytes, KeyStorage, PartitionedRule, PartitionedRuleData, RuleCut,
@@ -72,11 +72,11 @@ impl<I: Instruments> Partition for PartitionService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: PARTITION_ROWS_IN,
+                    name: PlanCount::RowsIn.into(),
                     value: u64::try_from(calls(steps).len()).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: PARTITION_ROWS_OUT,
+                    name: PlanCount::RowsOut.into(),
                     value: u64::try_from(crossing_count).unwrap_or(u64::MAX).into(),
                 },
             ],

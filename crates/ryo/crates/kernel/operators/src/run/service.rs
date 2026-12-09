@@ -1,18 +1,12 @@
 //! Lifetime and access of a worker's table handles.
-use super::schema::FactSource;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
-use crate::kernels::concepts::recipe::types::PreparedStep;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::{Demand, PlanNodeId, StepScope};
-use crate::run::concepts::resources::interface::Resources;
-use crate::run::interface::PlanInputs;
-use crate::run::types::{
-    FactRows, FileBuffers, NodeRows, NodeTable, OperatorsPoint, RunCounts, TableHandle,
-};
+use crate::prepare::types::{PlanNodeId, StepScope};
+use crate::run::concepts::inputs::service::stored;
+use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunCounts, TableHandle};
 
 use ryo_table::{
-    PopulationEquality, RowCount, Shape, StoreFactory, StoredRead, TableColumns, TableError,
-    Tables, WordMap, WorkerShare,
+    CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
+    StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
 };
 /// Create the store on its owner's thread with empty frame and request memo.
 pub fn open<S>(factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
@@ -260,6 +254,25 @@ pub use crate::run::concepts::resources::service::{bytes, capture_path};
 
 use instrumentation::Instruments;
 
+impl<S: Tables> PackTables for FileBuffers<S> {
+    type Table = S::Table;
+    type Packed = S::Packed;
+    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'t, S>
+    where
+        Self: 't,
+    {
+        self.as_ref().store.columns(table)
+    }
+    fn pack(
+        &mut self,
+        table: &S::Table,
+        origin: CellWord,
+        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
+    ) -> Result<S::Packed, TableError> {
+        self.as_mut().store.pack(table, origin, columns)
+    }
+}
+
 /// Demand-driven evaluator; immutable collaborators are installed once.
 #[derive(Clone, Debug)]
 pub struct RunService<K, T, I> {
@@ -282,29 +295,33 @@ impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
 }
 
 impl<K, T, I> RunService<K, T, I> {
-    /// Borrow the injected kernel driver.
+    /// Borrow the installed kernel service.
     fn kernels(&self) -> &K {
         &self.kernels
     }
-    /// Borrow the injected early-stop collaborator.
+
+    /// Borrow the installed stop policy.
     fn stops(&self) -> &T {
         &self.stops
     }
-    /// Borrow the injected observer.
+
+    /// Borrow the installed observer.
     fn instruments(&self) -> &I {
         &self.instruments
     }
 }
 
-/// Borrow the injected kernel driver for internal run helpers.
+/// Borrow the installed kernel service from `RunService` for split `impl` blocks.
 pub(crate) fn kernels_of<K, T, I>(service: &RunService<K, T, I>) -> &K {
     service.kernels()
 }
-/// Borrow the injected early-stop collaborator for internal run helpers.
+
+/// Borrow the installed stop policy from `RunService` for split `impl` blocks.
 pub(crate) fn stops_of<K, T, I>(service: &RunService<K, T, I>) -> &T {
     service.stops()
 }
-/// Borrow the injected instruments for internal run helpers.
+
+/// Borrow the installed instruments from `RunService` for split `impl` blocks.
 pub(crate) fn instruments_of<K, T, I>(service: &RunService<K, T, I>) -> &I {
     service.instruments()
 }
@@ -340,44 +357,6 @@ where
             step_runs: 0.into(),
         },
     })
-}
-
-/// Read the active frame first, then the constant memo.
-pub(crate) fn stored<S>(
-    buffers: &FileBuffers<S>,
-    node: PlanNodeId,
-) -> &NodeTable<TableHandle<S::Table>>
-where
-    S: Tables,
-{
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    match buffers.as_ref().frame.get(ordinal) {
-        None | Some(NodeTable::Absent) => buffers
-            .as_ref()
-            .constants
-            .get(ordinal)
-            .unwrap_or(&NodeTable::Absent),
-        Some(value) => value,
-    }
-}
-
-/// An actual empty population and a known-empty evaluation both stop downstream work.
-pub(crate) fn stored_stop<S>(
-    buffers: &FileBuffers<S>,
-    node: PlanNodeId,
-) -> crate::stops::types::StopAnswer
-where
-    S: Tables,
-{
-    match stored(buffers, node) {
-        NodeTable::Empty => crate::stops::types::StopAnswer::Empty,
-        NodeTable::Materialized(table)
-            if usize::from(buffers.as_ref().store.read(table.as_ref()).rows()) == 0 =>
-        {
-            crate::stops::types::StopAnswer::Empty
-        }
-        NodeTable::Absent | NodeTable::Materialized(_) => crate::stops::types::StopAnswer::Proceed,
-    }
 }
 
 /// Return uniquely owned result storage to this worker.
@@ -450,61 +429,6 @@ where
     state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
 }
 
-/// Add the physical reader's rows to the instrumentation count for this node.
-pub(crate) fn count_input(total: &mut instrumentation::CountAmount, rows: RowCount) {
-    let rows = u64::try_from(usize::from(rows)).unwrap_or(u64::MAX);
-    *total = u64::from(*total).saturating_add(rows).into();
-}
-
-/// Reuse a shared recipe or bind a worker-local one on first use. Only the store
-/// that owns the frame can resolve the output writer's representation.
-pub(crate) fn recipe<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &crate::prepare::types::BoundNode,
-    bind: impl FnOnce() -> Result<PreparedStep, OperatorFault>,
-) -> Result<std::sync::Arc<PreparedStep>, OperatorFault>
-where
-    S: Tables,
-{
-    use std::sync::Arc;
-    let state = buffers.as_mut();
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
-    let recipe = if let Some(shared) = &node.binding
-        && shared.as_ref().as_ref().scope
-            == crate::kernels::concepts::recipe::types::RecipeScope::Graph
-    {
-        Arc::clone(shared)
-    } else {
-        if state.steps.len() <= ordinal {
-            state.steps.resize_with(ordinal + 1, || None);
-        }
-        let slot = state.steps.get_mut(ordinal).ok_or(OperatorFault::NotRun)?;
-        if let Some(step) = slot {
-            Arc::clone(step)
-        } else {
-            let mut step = bind()?;
-            if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
-                &mut step.as_mut().data
-            {
-                crate::operator_catalog::collections::operators::select::item::retain_answers(
-                    selection,
-                );
-            }
-            let bound = Arc::new(step);
-            *slot = Some(Arc::clone(&bound));
-            bound
-        }
-    };
-    let _prepared = crate::run::concepts::writers::service::output_shape(
-        &mut state.store,
-        &mut state.prepared,
-        id,
-        &node.shape,
-    )?;
-    Ok(recipe)
-}
-
 /// Complete this node, releasing the writer immediately when it returned no rows.
 pub(crate) fn publish<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -518,77 +442,4 @@ pub(crate) fn publish<D, S, P, R>(
     } else {
         run.output = NodeTable::Materialized(TableHandle::Owned(value));
     }
-}
-
-/// Store an acquired table in the caller's frame and open its single immutable reader.
-pub(crate) fn read_held<'t, S>(
-    store: &S,
-    slot: &'t std::cell::OnceCell<S::Table>,
-    table: S::Table,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-{
-    slot.set(table)
-        .map_err(|_in_use| OperatorFault::WrongBinding)?;
-    slot.get()
-        .map(|stored| store.read(stored))
-        .ok_or(OperatorFault::NotRun)
-}
-
-/// Fill on first demand in this file and read the handle once per kernel input.
-/// A refused fill leaves the slot open so a kernel can retry after a stop leaf.
-pub(crate) fn fact<'t, S, M>(
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>,
-    resources: &mut impl Resources,
-    source: FactSource<'_>,
-    enter: impl FnOnce(OperatorsPoint) -> M,
-    leave: impl FnOnce(M, &[instrumentation::MeasurementCount]),
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<S::Reader<'t>, OperatorFault>
-where
-    S: Tables + 't,
-{
-    let FactSource {
-        program,
-        relation,
-        shape,
-    } = source;
-    let read = |provider: &_, store: &S| match PlanInputs::<S>::facts(provider, relation) {
-        FactRows::Lent(table) => {
-            let reader = read_held(store, slot, table)?;
-            if usize::from(reader.width()) == ryo_table::table::service::columns(shape).len() {
-                Ok(reader)
-            } else {
-                Err(OperatorFault::ShapeMismatch)
-            }
-        }
-        FactRows::Refused(reason) => Err(reason),
-    };
-    if buffers.as_ref().fills.contains(&relation) {
-        return read(inputs, &buffers.as_ref().store);
-    }
-    let demand = crate::prepare::service::demands(program)
-        .iter()
-        .find(|entry| entry.input == relation)
-        .map_or(&Demand::Exists, |entry| &entry.demand);
-    let start = enter(crate::run::constants::FILL);
-    let result = inputs
-        .fill(relation, demand, buffers, resources.symbols())
-        .and_then(|()| {
-            let _first_fill = buffers.as_mut().fills.insert(relation);
-            read(inputs, &buffers.as_ref().store)
-        });
-    let rows = result
-        .as_ref()
-        .map_or(0, |reader| usize::from(reader.rows()));
-    leave(
-        start,
-        &[instrumentation::MeasurementCount {
-            name: crate::run::constants::ROWS_OUT,
-            value: u64::try_from(rows).unwrap_or(u64::MAX).into(),
-        }],
-    );
-    result
 }

@@ -1,8 +1,5 @@
 //! Data contracts for opened physical input columns and single-row output views.
-use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, StoredRead,
-    TableColumns,
-};
+use ryo_table::{ColumnNumber, Count};
 
 /// Four physical cursor slots cover common scalar and composite partition keys on the stack.
 pub(crate) const INLINE_COLUMNS: usize = 4;
@@ -64,25 +61,6 @@ pub(crate) struct Row<K, V> {
     pub value: V,
 }
 
-impl<K, V> StoredRead for Row<K, V>
-where
-    K: Fn(ColumnNumber) -> CellKind,
-    V: Fn(ColumnNumber) -> CellWord,
-{
-    fn width(&self) -> Count {
-        self.width
-    }
-    fn rows(&self) -> RowCount {
-        1.into()
-    }
-    fn kind(&self, column: ColumnNumber) -> CellKind {
-        (self.kind)(column)
-    }
-    fn cell(&self, _: RowNumber, column: ColumnNumber) -> CellWord {
-        (self.value)(column)
-    }
-}
-
 /// A single-row column cursor.
 pub(crate) struct Single<'a, V> {
     /// Read the original row only when the consumer asks for its value.
@@ -94,29 +72,5 @@ impl<V> Copy for Single<'_, V> {}
 impl<V> Clone for Single<'_, V> {
     fn clone(&self) -> Self {
         *self
-    }
-}
-impl<V> ColumnRead for Single<'_, V>
-where
-    V: Fn(ColumnNumber) -> CellWord,
-{
-    fn at(&self, _: RowNumber) -> CellWord {
-        (self.read)(self.column)
-    }
-}
-impl<K, V> TableColumns for Row<K, V>
-where
-    K: Fn(ColumnNumber) -> CellKind,
-    V: Fn(ColumnNumber) -> CellWord,
-{
-    type Cursor<'a>
-        = Single<'a, V>
-    where
-        Self: 'a;
-    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
-        Single {
-            read: &self.value,
-            column,
-        }
     }
 }

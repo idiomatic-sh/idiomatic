@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 /// Hash-cons key for merging identical logical nodes across bindings.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct MergedNodeKey {
+pub(crate) struct MergedNodeKey {
     /// Operator call with local step operands canonicalized (resolved edges live in `inputs`).
     pub call: OperatorCall,
     /// Resolved inputs in operator order.
@@ -32,7 +32,7 @@ pub(crate) struct PreparedLogical<'p> {
 }
 
 /// Mutable accumulator used while merging worker rules into a logical graph.
-pub(super) struct LogicalBuilder<'p> {
+pub(crate) struct LogicalBuilder<'p> {
     /// Declared external inputs in first-seen order.
     pub declarations: Vec<OwnedDeclaration>,
     /// Deduplication set for declared external inputs.

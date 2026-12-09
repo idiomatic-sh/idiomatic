@@ -1,73 +1,47 @@
 //! Unit tests for lowering `join(...)` sugar calls into two-source `Select` steps.
 
-use crate::cases::check_query;
-use crate::expansion::concepts::join::service::lower_join_call;
-use crate::expansion::concepts::state::types::{ObservationVisibility, PackExpander, ProgramScope};
-use crate::expansion::service::calls;
-use crate::expansion::types::{ExpansionAccess, Steps, StepsInner};
-use crate::lower::types::{RuleContext, RuleEmit};
+use crate::cases::{check_query, single_pack};
+use crate::expansion::concepts::join::service::lower_join_select;
+use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
+use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::service::{ExpansionService, calls};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService};
+use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
 use ryo_relations::CatalogService;
-use ryo_ryoql::{Attribution, Expression, QuerySpan};
-use ryo_table::Shape;
-use std::collections::{BTreeMap, HashMap};
+use ryo_ryoql::Expression;
 
 #[test]
 fn lower_join_call_lowers_two_relation_inputs_into_select() {
-    let checked = check_query(
-        "let j = join(left=\"syntax-tree\", right=\"comment\", left-on=[\"file\"], right-on=[\"file\"], output={id: [\"left\", \"id\"], file: [\"left\", \"file\"], span: [\"left\", \"span\"]});\n\
-         emit j subject \"file\" key(\"span\");",
-    );
+    let source = "let j = join(left=\"syntax-tree\", right=\"comment\", left-on=[\"file\"], right-on=[\"file\"], output={id: [\"left\", \"id\"], file: [\"left\", \"file\"], span: [\"left\", \"span\"]});\n\
+                  emit j subject \"file\" key(\"span\");";
+    let checked = check_query(source);
     let Expression::Call(call) = &checked.linked.steps[0].expression else {
         panic!("expected join call");
     };
-    let fragments = BTreeMap::new();
+    let direct = lower_join_select(
+        OperatorSpelling("join"),
+        StepNumber::from(0_usize),
+        StepNumber::from(1_usize),
+        &call.arguments,
+        &ProgramScope::default(),
+    )
+    .expect("direct join select");
+    assert!(matches!(
+        direct,
+        OperatorCall::Select(select) if select.sources.len() == 2
+    ));
+
+    let pack = single_pack("join-rule", source);
     let ops = OperatorCatalogService::new(Off);
-    let access = ExpansionAccess {
-        catalog: &CatalogService,
-        operators: &ops,
-    };
-    let mut expander = PackExpander {
-        steps: Steps::from(StepsInner {
-            calls: Vec::new(),
-            readers: Vec::new(),
-            inputs: Vec::new(),
-            shapes: Vec::new(),
-            emitted: Vec::new(),
-            emits: HashMap::new(),
-            bases: Vec::new(),
-            unwritten: RuleEmit::Unwritten,
-            empty_shape: Shape::from(Vec::new()),
-            file_inventory: None,
-        }),
-        numbers: hashbrown::HashTable::new(),
-        hasher: hashbrown::DefaultHashBuilder::default(),
-        relations: Vec::new(),
-        relation_index: hashbrown::HashMap::new(),
-        fragments: &fragments,
-        instances: hashbrown::HashMap::new(),
-        observed: hashbrown::HashMap::new(),
-        observations_open: ObservationVisibility::Closed,
-        context: &access,
+    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+        pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
-    };
-    let step = lower_join_call(
-        &mut expander,
-        &ProgramScope::default(),
-        &RuleContext::default(),
-        &call.arguments,
-        &Attribution::Unlocated,
-        QuerySpan {
-            start: 0_usize.into(),
-            end: 1_usize.into(),
-        },
-    )
-    .expect("join call lowers");
-    assert!(matches!(
-        calls(&expander.steps).get(usize::from(step)),
-        Some(OperatorCall::Select(select)) if select.sources.len() == 2
-    ));
+    });
+    assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
+    assert!(calls(&expanded.steps).iter().any(|step_call| matches!(
+        step_call,
+        OperatorCall::Select(select) if select.sources.len() == 2
+    )));
 }

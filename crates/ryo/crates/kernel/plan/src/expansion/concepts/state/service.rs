@@ -4,13 +4,12 @@ use crate::expansion::concepts::state::types::{
     ArgKeyRef, FragmentAlias, ModuleRef, OperatorSpelling, PackExpander, ProgramScope,
     RelationKeyRef, ShapeSlot, StepBinding,
 };
-use crate::expansion::interface::ExpansionContext;
-use crate::expansion::types::{ExpandedFailure, InternedStep, StepHash};
+use crate::expansion::types::{InternedStep, SharedSteps, StepHash};
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use crate::partition::types::BaseUse;
-use ryo_operators::{OperatorCall, ParameterName, StepNumber};
+use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
 use ryo_ryoql::syntax::service::{written_literal_text, written_name_text};
-use ryo_ryoql::{Attribution, ImportDeclaration, QuerySpan, QueryView};
+use ryo_ryoql::{ImportDeclaration, QueryView};
 use ryo_table::{ColumnNumber, Shape};
 use ryo_tree::Presence;
 use std::hash::{BuildHasher as _, Hash as _};
@@ -80,55 +79,53 @@ pub(crate) fn relation_key_ref(view: QueryView<'_>) -> RelationKeyRef<'_> {
     RelationKeyRef(view.into())
 }
 
-/// Append (or hash-cons) a step, admitting its output shape via `ExpansionContext::operator_shape`.
-pub(crate) fn push_step<E>(
-    expander: &mut PackExpander<'_, E>,
+/// Return the already-interned step ordinal if `call` is present in `expander`.
+pub(crate) fn find_existing_step(
+    expander: &PackExpander<'_>,
+    hash: StepHash,
+    call: &OperatorCall,
+) -> Option<StepNumber> {
+    expander
+        .numbers
+        .find(hash.0, |candidate| {
+            expander
+                .steps
+                .as_ref()
+                .calls
+                .get(usize::from(candidate.step))
+                .is_some_and(|existing| existing == call)
+        })
+        .map(|entry| entry.step)
+}
+
+/// Collect borrowed input shapes for `step_inputs` from `expander`.
+pub(crate) fn input_shapes_for<'a>(
+    expander: &'a PackExpander<'_>,
+    step_inputs: &StepInputs,
+) -> Vec<&'a Shape> {
+    let inner = expander.steps.as_ref();
+    step_inputs
+        .0
+        .iter()
+        .map(|&src| {
+            inner
+                .shapes
+                .get(usize::from(src))
+                .unwrap_or(&inner.empty_shape)
+        })
+        .collect()
+}
+
+/// Record an already-admitted step into `expander` and its hash-cons table.
+pub(crate) fn record_admitted_step(
+    expander: &mut PackExpander<'_>,
+    hash: StepHash,
     call: OperatorCall,
+    step_inputs: StepInputs,
+    admitted_shape: Shape,
     base_use: Option<BaseUse>,
-    base_shape: Option<Shape>,
-    origin: &Attribution,
-    span: QuerySpan,
-) -> Result<StepNumber, ExpandedFailure>
-where
-    E: ExpansionContext,
-{
-    let hash = hash_call(&expander.hasher, &call);
-    if let Some(entry) = expander.numbers.find(hash.0, |candidate| {
-        expander
-            .steps
-            .as_ref()
-            .calls
-            .get(usize::from(candidate.step))
-            .is_some_and(|existing| *existing == call)
-    }) {
-        return Ok(entry.step);
-    }
-    let step_inputs = expander.context.operator_inputs(&call);
+) -> StepNumber {
     let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
-    let admitted_shape = if let Some(explicit) = base_shape {
-        explicit
-    } else {
-        let inner = expander.steps.as_ref();
-        let input_shapes: Vec<&Shape> = step_inputs
-            .0
-            .iter()
-            .map(|&src| {
-                inner
-                    .shapes
-                    .get(usize::from(src))
-                    .unwrap_or(&inner.empty_shape)
-            })
-            .collect();
-        expander
-            .context
-            .operator_shape(&call, &input_shapes)
-            .map_err(|fault| ExpandedFailure::Admission {
-                step: step_num,
-                origin: origin.clone(),
-                span,
-                fault,
-            })?
-    };
     let inner = expander.steps.as_mut();
     inner.calls.push(call);
     inner.shapes.push(admitted_shape);
@@ -151,5 +148,120 @@ where
         },
         |entry| entry.hash.0,
     );
-    Ok(step_num)
+    step_num
+}
+
+/// Intern one call into [`SharedSteps`] after remapping its input step ordinals.
+pub(crate) fn append_shared(
+    shared: &mut SharedSteps,
+    call: &OperatorCall,
+    map: impl Fn(StepNumber) -> StepNumber,
+) -> StepNumber {
+    let mapped = remap_call(call, map);
+    intern_shared(shared, mapped)
+}
+
+/// Hash-cons `call` into `shared`, returning its dense [`StepNumber`].
+pub(crate) fn intern_shared(shared: &mut SharedSteps, call: OperatorCall) -> StepNumber {
+    let hash = hash_call(&shared.hasher, &call);
+    if let Some(entry) = shared.numbers.find(hash.0, |candidate| {
+        shared
+            .steps
+            .get(usize::from(candidate.step))
+            .is_some_and(|existing| *existing == call)
+    }) {
+        return entry.step;
+    }
+    let step = StepNumber::from(shared.steps.len());
+    shared.steps.push(call);
+    let _entry = shared
+        .numbers
+        .insert_unique(hash.0, InternedStep { hash, step }, |entry| entry.hash.0);
+    step
+}
+
+/// Remap every input [`StepNumber`] inside an [`OperatorCall`].
+pub(crate) fn remap_call(
+    call: &OperatorCall,
+    map: impl Fn(StepNumber) -> StepNumber,
+) -> OperatorCall {
+    let mut out = call.clone();
+    match &mut out {
+        OperatorCall::Base(_) | OperatorCall::Rows(_) => {}
+        OperatorCall::Select(select) => {
+            for source in &mut select.sources {
+                source.step = map(source.step);
+            }
+        }
+        OperatorCall::Union(args) => {
+            args.left = map(args.left);
+            args.right = map(args.right);
+        }
+        OperatorCall::Antijoin(args) => {
+            args.left = map(args.left);
+            args.right = map(args.right);
+        }
+        OperatorCall::AsOf(args) => {
+            args.left = map(args.left);
+            args.right = map(args.right);
+        }
+        OperatorCall::OrderedMatch(args) => {
+            args.left = map(args.left);
+            args.right = map(args.right);
+        }
+        OperatorCall::Axis(args) => {
+            args.from = map(args.from);
+            args.relation = map(args.relation);
+            args.domain = map(args.domain);
+        }
+        OperatorCall::Closure(args) | OperatorCall::Follow(args) => {
+            args.edges = map(args.edges);
+        }
+        OperatorCall::Cycles(args) => {
+            args.edges = map(args.edges);
+        }
+        OperatorCall::OrderedDfs(args) => {
+            args.from = map(args.from);
+            args.edges = map(args.edges);
+        }
+        OperatorCall::Worklist(args) => {
+            args.from = map(args.from);
+            args.edges = map(args.edges);
+            args.lattice = map(args.lattice);
+            for input in &mut args.written_inputs.0 {
+                *input = map(*input);
+            }
+        }
+        OperatorCall::Difference(args) | OperatorCall::Intersection(args) => {
+            args.left = map(args.left);
+            args.right = map(args.right);
+            for input in &mut args.written_inputs.0 {
+                *input = map(*input);
+            }
+        }
+        OperatorCall::GroupCount(args) => args.from = map(args.from),
+        OperatorCall::GroupDigest(args) => args.from = map(args.from),
+        OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => args.from = map(args.from),
+        OperatorCall::GroupOrdinal(args) => args.from = map(args.from),
+        OperatorCall::Order(args) => args.from = map(args.from),
+        OperatorCall::Project(args) => args.from = map(args.from),
+        OperatorCall::Extend(args) => args.from = map(args.from),
+        OperatorCall::Rank(args) => args.from = map(args.from),
+        OperatorCall::Words(args) => args.from = map(args.from),
+        OperatorCall::SpanBounds(args) => args.from = map(args.from),
+        OperatorCall::SpanBetween(args) => args.from = map(args.from),
+        OperatorCall::Replace(args) => args.from = map(args.from),
+        OperatorCall::SourceMatches(args) => args.from = map(args.from),
+        OperatorCall::Capture(args) => args.from = map(args.from),
+        OperatorCall::FitsRendered(args) => args.from = map(args.from),
+        OperatorCall::RenderSyntax(args) => args.from = map(args.from),
+        OperatorCall::Prefixes(args) => args.from = map(args.from),
+        OperatorCall::SubtreeClass(args) => {
+            args.from = map(args.from);
+            args.relation = map(args.relation);
+            args.labels = map(args.labels);
+            args.leaves = map(args.leaves);
+        }
+    }
+    out
 }

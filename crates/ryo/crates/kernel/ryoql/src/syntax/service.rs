@@ -1,14 +1,13 @@
 //! Reading syntax and assembling immutable source bundles.
 use super::{
-    constants::expectation,
     errors::SyntaxError,
     interface::Syntax,
     types::{
-        ArgumentName, ByteOffset, CatalogContent, CatalogIdentity, CatalogSource, FragmentProgram,
+        ArgumentName, CatalogContent, CatalogIdentity, CatalogSource, FragmentProgram,
         OperationName, ParsedQueryBundle, QueryModuleCatalog, QueryModuleSource, QueryOrigin,
-        QuerySourceId, QuerySpan, QueryText, QueryTrace, QueryTraceSite, QueryView, RyoQlQuery,
-        StepSpelling, TypeName, WordText, WrittenLiteral, WrittenName, WrittenParameter,
-        WrittenProgram, WrittenRelation,
+        QuerySourceId, QueryText, QueryTrace, QueryTraceSite, QueryView, RyoQlQuery, StepSpelling,
+        TypeName, WordText, WrittenLiteral, WrittenName, WrittenParameter, WrittenProgram,
+        WrittenRelation,
     },
 };
 use crate::parse::types::RyoqlPoint;
@@ -199,6 +198,22 @@ pub fn type_name_text(value: &TypeName) -> QueryView<'_> {
     crate::program::service::spelling(value).into()
 }
 
+/// Attach `source_id` to an unlocated syntax refusal so root and fragment readers report
+/// identical `SyntaxError::Located` errors.
+fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxError {
+    match error {
+        SyntaxError::Unreadable { span, message } => SyntaxError::Located {
+            origin: QueryOrigin {
+                source_id: source_id.clone(),
+                span,
+                trace: Vec::new().into(),
+            },
+            message,
+        },
+        SyntaxError::Located { .. } => error,
+    }
+}
+
 impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ///
     /// # Errors
@@ -251,27 +266,9 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
             .enter(PointName::from(RyoqlPoint::SyntaxFragment));
         let result = crate::program_text::service::fragment_program
             .parse(LocatingSlice::new(<&str>::from(text)))
-            .map_err(|error| {
-                let said = error.inner().to_string();
-                SyntaxError::Located {
-                    origin: QueryOrigin {
-                        source_id: source_id.clone(),
-                        span: QuerySpan {
-                            start: ByteOffset::from(error.offset()),
-                            end: ByteOffset::from(error.offset()),
-                        },
-                        trace: Vec::new().into(),
-                    },
-                    message: if said.is_empty() {
-                        expectation().to_owned().into()
-                    } else {
-                        said.into()
-                    },
-                }
-            })
-            .and_then(|fragment| {
-                crate::program_text::service::desugar_fragment(source_id, fragment)
-            });
+            .map_err(|error| crate::program_text::service::unreadable(&error))
+            .and_then(crate::program_text::service::desugar_fragment)
+            .map_err(|error| locate_syntax_error(source_id, error));
         self.instruments.leave(start, &[]);
         result
     }
@@ -284,17 +281,9 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         let start = self
             .instruments
             .enter(PointName::from(RyoqlPoint::SyntaxRoot));
-        let result = self.read(root(bundle)).map_err(|error| match error {
-            SyntaxError::Unreadable { span, message } => SyntaxError::Located {
-                origin: QueryOrigin {
-                    source_id: root_id(bundle).clone(),
-                    span,
-                    trace: Vec::new().into(),
-                },
-                message,
-            },
-            SyntaxError::Located { .. } => error,
-        });
+        let result = self
+            .read(root(bundle))
+            .map_err(|error| locate_syntax_error(root_id(bundle), error));
         self.instruments.leave(start, &[]);
         result
     }

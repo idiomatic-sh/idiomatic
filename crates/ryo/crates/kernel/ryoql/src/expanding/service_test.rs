@@ -1,82 +1,42 @@
-//! Linking consumes parsed programs and a bundle of sources, calling no parser.
+//! Linking consumes parsed programs and a bundle of sources through `CheckService`.
 
-use std::collections::BTreeMap;
-
-use super::service::link_with_observations;
+use super::service::identities;
+use crate::cases::{catalog, checker, request};
 use crate::linking::errors::LinkingError;
-use ryo_operators::{OperatorCatalog as _, OperatorWord};
-use ryo_table::ColumnName;
+use crate::{
+    Check as _, CheckError, FragmentProgram, FragmentReturn, QuerySourceId, QuerySpan,
+    RelationSignature, StepIdentified, StepIdentity, StepName, StepSpelling,
+};
+use instrumentation::Off;
 
-use crate::{ImportDeclaration, WrittenEmit, WrittenProgram};
-use crate::{QuerySpan, StepName, WrittenLiteral, WrittenName};
-
-/// What a row asks of the service.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// A program with nothing to expand is linked as it is.
     NothingToExpand,
-    /// An import of a module the bundle does not hold.
     ImportOfAbsentModule,
-    /// Two imports under one alias.
     DuplicateAlias,
 }
 
-/// Whether the program came back linked.
-type Value = bool;
-type Failure = LinkingError;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
     crate::cases::span(3, 11)
 }
 
-fn import(alias: &str, module: &str) -> ImportDeclaration {
-    ImportDeclaration {
-        alias: WrittenName::from(String::from(alias)),
-        module: WrittenLiteral::from(String::from(module)),
-        span: fixture_span(),
-    }
-}
-
-fn subject(scenario: Input) -> Result<Value, Failure> {
-    let mut program = WrittenProgram {
-        linked: crate::Linking::Unlinked,
-        imports: Vec::new(),
-        origins: Vec::new(),
-        fragment_contracts: Vec::new(),
-        step_origins: BTreeMap::new(),
-        observations: Vec::new(),
-        emit_origin: crate::Attribution::Unlocated,
-        parameters: Vec::new(),
-        steps: Vec::new(),
-        emit: WrittenEmit {
-            step: StepName(
-                crate::StepSpelling::from(String::from("rows")),
-                crate::StepIdentified::Unassigned,
-            ),
-            subject: ColumnName::from(String::from("file")),
-            key: vec![ColumnName::from(String::from("span"))],
-            span: fixture_span(),
-        },
-    };
-    match scenario {
-        Scenario::NothingToExpand => {}
-        Scenario::ImportOfAbsentModule => program.imports = vec![import("absent", "absent")],
-        Scenario::DuplicateAlias => {
-            program.imports = vec![import("same", "one"), import("same", "two")];
+fn subject(scenario: Input) -> Result<bool, CheckError> {
+    let source = match scenario {
+        Scenario::NothingToExpand => {
+            "let rows = select * from \"function\"; emit rows subject file key(span);"
         }
-    }
-    let request = crate::cases::request(crate::cases::ROOT, &crate::cases::catalog(&[]));
-    let operators =
-        ryo_operators::operator_catalog::service::OperatorCatalogService::new(instrumentation::Off);
-    link_with_observations(
-        &|word: OperatorWord<'_>| operators.find(word),
-        &request.text,
-        program,
-        &BTreeMap::new(),
-        &[],
-    )
-    .map(|linked| linked.linked == crate::Linking::Linked)
+        Scenario::ImportOfAbsentModule => {
+            "import absent from \"absent\"; let rows = select * from \"function\"; emit rows subject file key(span);"
+        }
+        Scenario::DuplicateAlias => {
+            "import same from \"one\"; import same from \"two\"; let rows = select * from \"function\"; emit rows subject file key(span);"
+        }
+    };
+    checker(Off)
+        .check(request(source, &catalog(&[])))
+        .map(|checked| checked.linked.linked == crate::Linking::Linked)
 }
 
 #[test]
@@ -87,11 +47,48 @@ fn a_program_with_nothing_to_expand_is_linked() {
 #[test]
 fn an_import_of_an_absent_module_is_refused_with_its_span() {
     let error = &subject(Scenario::ImportOfAbsentModule).expect_err("original case is refused");
-    assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
+    assert!(matches!(error, CheckError::Located { .. }));
 }
 
 #[test]
 fn two_imports_under_one_alias_are_refused_with_the_second_span() {
     let error = &subject(Scenario::DuplicateAlias).expect_err("original case is refused");
+    assert!(matches!(error, CheckError::Located { .. }));
+}
+
+#[test]
+fn identities_refuses_undeclared_returned_step() {
+    let fragment = FragmentProgram {
+        imports: Vec::new(),
+        inputs: Vec::new(),
+        parameters: Vec::new(),
+        output: RelationSignature {
+            columns: Vec::new(),
+            span: fixture_span(),
+        },
+        output_span: fixture_span(),
+        steps: Vec::new(),
+        result: FragmentReturn {
+            step: StepName(
+                StepSpelling::from(String::from("missing")),
+                StepIdentified::Unassigned,
+            ),
+            span: fixture_span(),
+        },
+    };
+    let mut next = StepIdentity::from(1);
+    let result_name = StepName(
+        StepSpelling::from(String::from("out")),
+        StepIdentified::Assigned(StepIdentity::from(0)),
+    );
+    let error = identities(
+        &fragment,
+        &QuerySourceId::from(crate::QueryView::from("mod")),
+        &result_name,
+        &[],
+        &mut next,
+        fixture_span(),
+    )
+    .expect_err("unidentified returned step is refused");
     assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
 }

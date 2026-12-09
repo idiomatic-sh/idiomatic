@@ -1,12 +1,5 @@
 //! Operator and argument spellings read during plan expansion.
 
-use instrumentation::{CountName, count_literal};
-
-/// Measurement counter name for rules entering pack expansion.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
-/// Measurement counter name for steps emitted by pack expansion.
-pub(crate) const ROWS_OUT: CountName = count_literal(b"rows_out");
-
 /// Refusal label when a `not(...)` filter carries no inner condition.
 pub(crate) const MISSING_NEGATED_CONDITION: &str = "a negated condition";
 /// Refusal label when an `any(...)` filter carries no alternative branch.

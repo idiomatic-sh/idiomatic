@@ -8,7 +8,6 @@ use crate::typing::constants::{
     FN_PASCAL, FN_SNAKE, SEP_COMMA_SPACE, TEST_MATCHES,
 };
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     Article, ColumnKey, JoinSideAlias, KindCompat, OperandKind, OperandMatch, SideColumn,
     TypedColumn, TypingState,
@@ -22,16 +21,13 @@ use ryo_ryoql::{
 use ryo_table::{CellKind, Count};
 
 /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
-pub(crate) fn check_conditions<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn check_conditions(
+    state: &TypingState<'_>,
     conditions: &[Condition],
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<(), TypingError> {
     for condition in conditions {
         match condition {
             Condition::Test(filter) => {
@@ -51,16 +47,13 @@ where
 }
 
 /// Type one `Filter` comparison (including closed vocabulary words and literal regex parsing).
-fn check_filter<E>(
-    state: &TypingState<'_, E>,
+fn check_filter(
+    state: &TypingState<'_>,
     filter: &Filter,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<(), TypingError> {
     let left_kind = type_operand(state, &filter.left, fields, sides, known_aliases)?;
     let right_kind = type_operand(state, &filter.right, fields, sides, known_aliases)?;
     if let Some(place) = [left_kind, right_kind]
@@ -135,16 +128,13 @@ where
 }
 
 /// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
-fn check_closed_word<E>(
-    state: &TypingState<'_, E>,
+fn check_closed_word(
+    state: &TypingState<'_>,
     filter: &Filter,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<(), TypingError> {
     let (col_ref, word) = match (&filter.left, &filter.right) {
         (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
         | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
@@ -159,12 +149,15 @@ where
     let Vocabulary::Closed(block) = column.words else {
         return Ok(());
     };
-    let allowed = state.context.term_words(block);
-    if allowed.iter().any(|&each| <&str>::from(each) == word) {
+    let Some(closed) = state.closed_words.get(&block) else {
+        return Ok(());
+    };
+    if closed.words.iter().any(|&each| <&str>::from(each) == word) {
         return Ok(());
     }
-    let owner: &str = state.context.term_owner(block).into();
-    let words = allowed
+    let owner: &str = closed.owner.into();
+    let words = closed
+        .words
         .iter()
         .map(|&each| <&str>::from(each))
         .collect::<Vec<_>>()
@@ -181,8 +174,8 @@ where
 }
 
 /// Resolve an operand's kind.
-pub(crate) fn type_operand<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_operand(
+    state: &TypingState<'_>,
     operand: &WrittenOperand,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
@@ -220,8 +213,8 @@ pub(crate) fn type_operand<E>(
 }
 
 /// Validate function arity and text-typed arguments.
-pub(crate) fn type_applied<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_applied(
+    state: &TypingState<'_>,
     applied: &WrittenApplied,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],

@@ -94,7 +94,7 @@ macro_rules! each_relation {
                 FilesystemLineCount filesystem_line_count FilesystemLineCountRow FilesystemLineCountColumn baseline;
                 FilesystemExecutable filesystem_executable FilesystemExecutableRow FilesystemExecutableColumn baseline;
                 FilesystemReadFailure filesystem_read_failure FilesystemReadFailureRow FilesystemReadFailureColumn baseline;
-                FilesystemLine filesystem_line FilesystemLineRow FilesystemLineColumn baseline;
+                FilesystemLine filesystem_line FilesystemLineRow FilesystemLineColumn optional;
             }
         }
     };

@@ -1,9 +1,4 @@
-//! Static messages, metric literals, and keyword spellings for typed query checking.
-
-use instrumentation::{CountName, count_literal};
-
-/// Measurement count key recording typed step count in `plan.typing`.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
+//! Static messages and keyword spellings for typed query checking.
 
 /// Valid render contexts admitted by `render-syntax`.
 pub(crate) const RENDER_CONTEXTS: &[&str] = &[

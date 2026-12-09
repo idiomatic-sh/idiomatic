@@ -1,5 +1,5 @@
 description = "Production Rust code uses static dispatch rather than `dyn` trait objects."
-why = "Dynamic dispatch (`dyn Trait`) hides concrete types behind vtables, blocks monomorphization and inlining, and pushes polymorphism into runtime allocations. Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; where dynamic dispatch is genuinely required at a heterogeneous plugin boundary, add a documented `// tastemaker:ignore`."
+why = "Dynamic dispatch (`dyn Trait`) hides concrete types behind vtables, blocks monomorphization and inlining, and pushes polymorphism into runtime allocations. Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; where dynamic dispatch is genuinely required at a heterogeneous plugin boundary, add a documented `// ignore: idiomatic.arch/no-dyn-trait - <reason>`."
 
 query = '''
 let dyn-types = select l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."kind" = "dyn-trait-type" and l."text" = "";
@@ -9,7 +9,7 @@ emit dyn-types subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "`dyn` trait object used in production code"
-help = "Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; if dynamic dispatch is genuinely required at a heterogeneous plugin edge, add a justified `// tastemaker:ignore`."
+help = "Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; if dynamic dispatch is genuinely required at a heterogeneous plugin edge, add a justified `// ignore: idiomatic.arch/no-dyn-trait - <reason>`."
 
 [given]
 include = ['src/**/*.rs']

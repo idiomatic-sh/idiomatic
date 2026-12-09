@@ -26,6 +26,7 @@ rules = [
   { rule = "idiomatic.arch/types-shape@0.1.0", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
   { rule = "idiomatic.arch/no-process-globals@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain source declares no `static` items and invokes no `thread_local!` macros." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.0", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
 ]
 
 [params]
@@ -1045,4 +1046,38 @@ then.findings = [
   { rule = "idiomatic.arch/types-shape", path = "engine/src/table/types.rs", line = 2 },
   { rule = "idiomatic.arch/no-process-globals", path = "engine/src/row_lookup/service.rs", line = 1 },
   { rule = "idiomatic.arch/no-adapter-dependencies", path = "engine/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "benched-domain-must-cover-implemented-service-methods"
+scenario = "A domain crate with benches/ that omits a method of its implemented service trait is reported."
+given.files.'engine/src/row_lookup.rs' = '''
+pub mod interface;
+pub mod service;
+#[cfg(test)]
+mod service_test;
+'''
+given.files.'engine/src/row_lookup/interface.rs' = '''
+pub trait Lookup {
+    fn first(&self) -> usize;
+    fn second(&self) -> usize;
+}
+'''
+given.files.'engine/src/row_lookup/service.rs' = '''
+use super::interface::Lookup;
+pub struct LookupService;
+impl Lookup for LookupService {
+    fn first(&self) -> usize { 1 }
+    fn second(&self) -> usize { 2 }
+}
+'''
+given.files.'engine/benches/performance.rs' = '''
+fn main() {
+    let svc = LookupService;
+    let _ = svc.first();
+}
+'''
+then.only = ["idiomatic.arch/replay-covers-interface-methods"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-covers-interface-methods", path = "engine/src/row_lookup/interface.rs", line = 3 },
 ]

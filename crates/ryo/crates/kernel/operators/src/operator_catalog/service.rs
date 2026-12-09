@@ -82,7 +82,7 @@ use operators::interface::OperatorsItem as _;
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
-        fn identity(call:&OperatorCall)->OperatorName{match call{$(OperatorCall::$variant(_)=>operators::$module::item::$variant::NAME,)+}}
+        pub(crate) fn identity(call:&OperatorCall)->OperatorName{match call{$(OperatorCall::$variant(_)=>operators::$module::item::$variant::NAME,)+}}
         fn sources(call:&OperatorCall)->StepInputs{match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::inputs(arguments),)+}}
         pub(crate) fn shape_of(call:&OperatorCall,inputs:&[&Shape])->Result<Shape,OperatorFault>{
             match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::shape(arguments,inputs),)+}

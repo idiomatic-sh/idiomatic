@@ -2,7 +2,8 @@
 #![cfg(test)]
 use super::fixtures::{Unread, Worker};
 use crate::compare::{
-    service::{CompareService, selected},
+    concepts::binding::service::bind_pure,
+    service::{CompareService, projected_pure, selected_pure},
     types::Scalar,
 };
 use crate::{Comparator, Function, Resources as _};
@@ -31,8 +32,7 @@ pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker) -> Scalar {
     }
 }
 pub(super) fn verdict(expr: &Scalar, worker: &mut Worker) -> bool {
-    selected::<Unread>(expr, &[], &[], worker, &CompareService::new(Off))
-        .expect("valid scalar operands")
+    selected_pure::<Unread>(expr, &[], &[], worker).expect("valid scalar operands")
         == crate::PredicateOutcome::Holds
 }
 
@@ -228,9 +228,8 @@ fn compares_with_the_current_rows_pattern() {
     let names = [main, main];
     let patterns = [glob_m, glob_o];
     let rows = [vec![Words(&names), Words(&patterns)]];
-    let compare = CompareService::new(Off);
     let verdicts = [0_u32, 1].map(|row| {
-        selected(&dynamic, &rows, &[row.into()], &mut worker, &compare).expect("valid glob")
+        selected_pure(&dynamic, &rows, &[row.into()], &mut worker).expect("valid glob")
             == crate::PredicateOutcome::Holds
     });
     crate::cases::check(
@@ -242,12 +241,11 @@ fn compares_with_the_current_rows_pattern() {
     let invalid = Scalar::Call(Function::Matches, vec![column(0), column(0)]);
     let invalid_column = [bracket];
     let refused = matches!(
-        selected(
+        selected_pure(
             &invalid,
             &[vec![Words(&invalid_column)]],
             &[0.into()],
-            &mut worker,
-            &compare
+            &mut worker
         ),
         Err(crate::OperatorFault::InvalidPattern { .. })
     );
@@ -278,14 +276,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         );
         (0..3_u32)
             .filter(|row| {
-                selected(
-                    &expr,
-                    &rows,
-                    &[(*row).into()],
-                    &mut worker,
-                    &CompareService::new(Off),
-                )
-                .expect("valid name row")
+                selected_pure(&expr, &rows, &[(*row).into()], &mut worker).expect("valid name row")
                     == crate::PredicateOutcome::Holds
             })
             .count()
@@ -301,22 +292,19 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
 #[test]
 fn a_number_the_query_wrote_is_that_number() {
     let mut worker = Worker::empty();
-    let compare = CompareService::new(Off);
     let authored = crate::PlanExpression::Literal(crate::PlanConstant::Number(
         crate::PlanNumber::Whole(7.into()),
     ));
-    let bound = crate::compare::concepts::binding::service::bind(
+    let bound = bind_pure(
         &authored,
         &[],
         std::iter::empty(),
-        &compare,
         worker.symbols(),
         &mut None,
     )
     .expect("literal number binds");
     let value =
-        crate::compare::service::projected::<Unread>(&bound, &[], &[], &mut worker, &compare)
-            .expect("literal number projects");
+        projected_pure::<Unread>(&bound, &[], &[], &mut worker).expect("literal number projects");
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/operands/service_test.rs",
         "a_number_the_query_wrote_is_that_number",

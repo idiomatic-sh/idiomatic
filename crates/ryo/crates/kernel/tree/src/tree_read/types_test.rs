@@ -76,7 +76,7 @@ fn width(length: usize) -> u32 {
 }
 #[test]
 fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(
@@ -106,7 +106,7 @@ fn nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order() {
 }
 #[test]
 fn a_node_subtree_ends_after_its_last_descendant_node() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(
@@ -130,7 +130,7 @@ fn a_node_subtree_ends_after_its_last_descendant_node() {
 }
 #[test]
 fn children_merge_nodes_and_tokens_in_source_order() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.children_of(0.into()), [2, 1, 4].map(Position::from));
@@ -155,7 +155,7 @@ fn children_merge_nodes_and_tokens_in_source_order() {
 }
 #[test]
 fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("bee".into()));
@@ -174,7 +174,7 @@ fn a_decoded_text_stays_with_its_token_once_tokens_are_numbered() {
 }
 #[test]
 fn kinds_past_the_fourth_word_are_present() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 330.into());
     writer_state.enter_node(329.into(), 0.into(), 0.into());
     writer_state.token(3.into(), 0.into(), 0.into(), 1.into());
@@ -196,7 +196,7 @@ fn kinds_past_the_fourth_word_are_present() {
 }
 #[test]
 fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.own_end(), 5.into());
@@ -220,7 +220,7 @@ fn a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element() {
 }
 #[test]
 fn an_embedded_segment_follows_the_tokens_under_its_host() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let root = writer_state.embed(
         1.into(),
@@ -264,7 +264,7 @@ fn an_embedded_segment_follows_the_tokens_under_its_host() {
 }
 #[test]
 fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     for host in [1, 0] {
         let _root = writer_state.embed(
@@ -308,7 +308,7 @@ fn the_own_tree_ends_where_the_first_embedded_segment_starts() {
 }
 #[test]
 fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = writer(&mut tree, 16.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(7.into(), "abc".into());
@@ -348,7 +348,7 @@ fn the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors() {
 }
 #[test]
 fn an_implied_node_says_so_and_no_other_id_does() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut earlier = writer(&mut tree, 16.into());
     earlier.enter_implied_node(2.into(), 0.into());
     earlier.leave_node(0.into());

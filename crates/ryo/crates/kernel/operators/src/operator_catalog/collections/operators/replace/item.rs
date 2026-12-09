@@ -134,10 +134,10 @@ fn replace(
 item!(
     Replace,
     ReplaceArguments,
-    |arguments: &ReplaceArguments, _, _, _| {
+    |arguments: &ReplaceArguments, _, _| {
         Ok(
             crate::kernels::concepts::recipe::types::BoundOperation::Pattern(
-                crate::kernels::service::compile(&arguments.pattern),
+                crate::kernels::concepts::binding::service::compile(&arguments.pattern),
             ),
         )
     }

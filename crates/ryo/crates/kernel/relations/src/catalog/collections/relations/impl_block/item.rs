@@ -1,4 +1,4 @@
-//! The `impl_block` relation: an inherent or trait implementation block, with its self type and optional trait target as written.
+//! The `impl_block` relation: an inherent or trait implementation block, with its self type and kind (`"inherent"` or `"trait"`).
 
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
@@ -39,8 +39,8 @@ macro_rules! impl_block {
                 id Id: NodeId => Node;
                 /// The type being implemented on, as written.
                 self_type SelfType: Symbol => Symbol;
-                /// Implemented trait path as written (empty for inherent impls).
-                trait_target TraitTarget: Symbol => Symbol;
+                /// Whether the impl block is `"inherent"` or `"trait"` (implemented trait path is in `inherits`).
+                kind Kind: Symbol => Symbol;
                 /// The file it is in.
                 file File: FileId => File;
                 /// Where the impl block is.

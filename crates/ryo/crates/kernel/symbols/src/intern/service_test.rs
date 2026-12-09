@@ -261,7 +261,6 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
 #[test]
 fn workers_share_one_index_at_the_common_seed_boundary() {
     use crate::lookup::types::SymbolSnapshot;
-    use std::sync::Arc;
 
     let mut owner = layer(&FrozenDictionary::default());
     for id in 0_u32..1023 {
@@ -296,7 +295,7 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
             if edit == 0 {
                 let previous = seed_history.family.as_ref().unwrap();
                 let current = history.family.as_ref().unwrap();
-                assert_eq!(Arc::ptr_eq(previous, current), branch == 0);
+                assert_eq!(previous == current, branch == 0);
             }
             retained.push(view);
         }

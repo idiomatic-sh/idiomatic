@@ -1,4 +1,4 @@
-//! Bind projected shapes, scan candidate rows, and execute closure-seeded selects.
+//! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
 use crate::compare::types::{
     Comparator, ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, Scalar,
     SourceAlias,
@@ -10,93 +10,282 @@ use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, 
 use crate::operator_catalog::concepts::columns::service::field;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
-    CellKind, ColumnNumber, ColumnRead as _, RowNumber, Shape, TableRead, TableWrite as _,
+    CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,
     table::service::columns,
 };
 
-/// A probed relation contributes at most its first match for each retained driver row.
-pub(crate) fn visit(
+/// Whether a two-source indexed equijoin drives from source 0 or source 1.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PairDirection {
+    /// Source 0 drives source 1.
+    Forward,
+    /// Source 1 drives source 0.
+    Reversed,
+}
+
+/// Whether a hit short-circuits the inner partner loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeMode {
+    /// Emit all matching partner rows.
+    Exhaustive,
+    /// Stop scanning the partner for the current driving row after the first hit.
+    StopOnFirst,
+}
+
+/// Lifecycle state of the cartesian odometer scanner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScanPhase {
+    /// Before yielding the initial zero tuple.
+    Initial,
+    /// Advancing the odometer on subsequent steps.
+    Advancing,
+    /// All combinations have been yielded.
+    Exhausted,
+}
+
+/// Stateful candidate row scanner shared by select execution and tests without requiring callbacks.
+pub(crate) enum CandidateScan<'a, S: TableRead> {
+    /// Indexed literal lookup on a single source.
+    Literal {
+        /// Matching row ordinals from the postings index.
+        rows: &'a [RowNumber],
+        /// Next unread position in `rows`.
+        index: Count,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Indexed equijoin over two sources.
+    Pair {
+        /// Driving table cursor for the join key column.
+        driving_key: S::Cursor<'a>,
+        /// Partner table queried by key postings.
+        partner: &'a S,
+        /// Key column on the partner side.
+        partner_column: ColumnNumber,
+        /// Driving side order.
+        direction: PairDirection,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Next driving row ordinal to open.
+        driver_row: RowNumber,
+        /// Total number of driving rows.
+        driver_len: RowCount,
+        /// Active partner postings for the current driving row.
+        partner_rows: &'a [RowNumber],
+        /// Next unread position in `partner_rows`.
+        partner_index: Count,
+        /// Two-element row tuple yielded by reference.
+        current: [RowNumber; 2],
+    },
+    /// Cartesian odometer scan over arbitrary inputs.
+    All {
+        /// Input readers in source order.
+        inputs: &'a [S],
+        /// Iteration order with probed partner placed innermost.
+        order: Vec<Count>,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Current row tuple yielded by reference.
+        current: Vec<RowNumber>,
+        /// Odometer lifecycle state.
+        phase: ScanPhase,
+    },
+}
+
+/// Open a candidate scanner for the bound predicate and probe policy.
+pub(crate) fn open_candidates<'a, S>(
     candidates: Candidates,
     probe: &ProbeMark,
-    inputs: &[impl TableRead],
-    mut visit: impl FnMut(&[RowNumber]) -> Result<ryo_table::RowHit, OperatorFault>,
-) -> Result<(), OperatorFault> {
-    let mut order = (0..inputs.len()).collect::<Vec<_>>();
-    let probed = if let ([first, second], ProbeMark::Probed(index)) = (order.as_mut_slice(), probe)
-    {
-        match usize::from(*index) {
-            0 => {
-                std::mem::swap(first, second);
-                true
+    inputs: &'a [S],
+) -> Result<CandidateScan<'a, S>, OperatorFault>
+where
+    S: TableRead,
+{
+    let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
+    let probe_mode =
+        if let ([first, second], ProbeMark::Probed(index)) = (order.as_mut_slice(), probe) {
+            match usize::from(*index) {
+                0 => {
+                    std::mem::swap(first, second);
+                    ProbeMode::StopOnFirst
+                }
+                1 => ProbeMode::StopOnFirst,
+                _ => ProbeMode::Exhaustive,
             }
-            1 => true,
-            _ => false,
-        }
-    } else {
-        false
-    };
+        } else {
+            ProbeMode::Exhaustive
+        };
     match candidates {
         Candidates::Literal { column, key } => {
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            for &at in source.rows_of(column, key).0 {
-                let _matched = visit(&[at])?;
-            }
-            return Ok(());
+            Ok(CandidateScan::Literal {
+                rows: source.rows_of(column, key).0,
+                index: Count::from(0),
+                current: [RowNumber::from(0)],
+            })
         }
         Candidates::Pair { left, right } => {
             let [lhs, rhs] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let reversed = matches!(order.as_slice(), [1, 0]);
-            let (driver, partner, driving_column, partner_column) = if reversed {
-                (rhs, lhs, right, left)
-            } else {
-                (lhs, rhs, left, right)
-            };
-            let driving_key = driver.column(driving_column);
-            for at in
-                crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
+            let direction = if matches!(order.as_slice(), [first, second] if usize::from(*first) == 1 && usize::from(*second) == 0)
             {
-                let key = driving_key.at(at);
-                if u64::from(key) == u64::MAX {
-                    continue;
+                PairDirection::Reversed
+            } else {
+                PairDirection::Forward
+            };
+            let (driver, partner, driving_column, partner_column) = match direction {
+                PairDirection::Reversed => (rhs, lhs, right, left),
+                PairDirection::Forward => (lhs, rhs, left, right),
+            };
+            let _checked = u32::try_from(usize::from(driver.rows()))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+            Ok(CandidateScan::Pair {
+                driving_key: driver.column(driving_column),
+                partner,
+                partner_column,
+                direction,
+                probe_mode,
+                driver_row: RowNumber::from(0),
+                driver_len: driver.rows(),
+                partner_rows: &[],
+                partner_index: Count::from(0),
+                current: [RowNumber::from(0); 2],
+            })
+        }
+        Candidates::All => Ok(CandidateScan::All {
+            inputs,
+            order,
+            probe_mode,
+            current: vec![RowNumber::from(0); inputs.len()],
+            phase: ScanPhase::Initial,
+        }),
+    }
+}
+
+/// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
+pub(crate) fn next_candidate<'s, S>(
+    scan: &'s mut CandidateScan<'_, S>,
+    previous_hit: RowHit,
+) -> Result<Option<&'s [RowNumber]>, OperatorFault>
+where
+    S: TableRead,
+{
+    match scan {
+        CandidateScan::Literal {
+            rows,
+            index,
+            current,
+        } => {
+            let offset = usize::from(*index);
+            let Some(&at) = rows.get(offset) else {
+                return Ok(None);
+            };
+            *index = Count::from(offset + 1);
+            current[0] = at;
+            Ok(Some(current.as_slice()))
+        }
+        CandidateScan::Pair {
+            driving_key,
+            partner,
+            partner_column,
+            direction,
+            probe_mode,
+            driver_row,
+            driver_len,
+            partner_rows,
+            partner_index,
+            current,
+        } => {
+            if *probe_mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit {
+                *partner_index = Count::from(partner_rows.len());
+            }
+            let limit = usize::from(*driver_len);
+            loop {
+                let offset = usize::from(*partner_index);
+                if let Some(&other) = partner_rows.get(offset) {
+                    *partner_index = Count::from(offset + 1);
+                    let at = RowNumber::from(u32::from(*driver_row) - 1);
+                    *current = match direction {
+                        PairDirection::Reversed => [other, at],
+                        PairDirection::Forward => [at, other],
+                    };
+                    return Ok(Some(current.as_slice()));
                 }
-                for &other in partner.rows_of(partner_column, key).0 {
-                    let pair = if reversed { [other, at] } else { [at, other] };
-                    if visit(&pair)? == ryo_table::RowHit::Hit && probed {
+                let mut found = false;
+                while usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX) < limit {
+                    let at = *driver_row;
+                    *driver_row = RowNumber::from(u32::from(at) + 1);
+                    let key = driving_key.at(at);
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    let rows = partner.rows_of(*partner_column, key).0;
+                    if !rows.is_empty() {
+                        *partner_rows = rows;
+                        *partner_index = Count::from(0);
+                        found = true;
                         break;
                     }
                 }
+                if !found {
+                    return Ok(None);
+                }
             }
-            return Ok(());
         }
-        Candidates::All => {}
+        CandidateScan::All {
+            inputs,
+            order,
+            probe_mode,
+            current,
+            phase,
+        } => advance_all(inputs, order, *probe_mode, current, phase, previous_hit),
     }
-    let mut current = vec![RowNumber::from(0); inputs.len()];
-    loop {
-        let hit = visit(&current)? == ryo_table::RowHit::Hit;
-        let mut next = false;
-        for (depth, index) in order.iter().enumerate().rev() {
-            let position = current.get_mut(*index).ok_or(OperatorFault::MissingInput)?;
-            let source = inputs.get(*index).ok_or(OperatorFault::MissingInput)?;
-            if !(probed && hit && depth == 1)
-                && let Some(following) = u32::from(*position).checked_add(1)
-                && usize::try_from(following)
-                    .is_ok_and(|offset| offset < usize::from(source.rows()))
-            {
-                *position = following.into();
-                next = true;
-                break;
-            }
-            *position = 0.into();
+}
+
+/// Advance a Cartesian product scan over all sources.
+fn advance_all<'s, S>(
+    inputs: &[S],
+    order: &[Count],
+    probe_mode: ProbeMode,
+    current: &'s mut Vec<RowNumber>,
+    phase: &mut ScanPhase,
+    previous_hit: RowHit,
+) -> Result<Option<&'s [RowNumber]>, OperatorFault>
+where
+    S: TableRead,
+{
+    match *phase {
+        ScanPhase::Exhausted => return Ok(None),
+        ScanPhase::Initial => {
+            *phase = ScanPhase::Advancing;
+            return Ok(Some(current.as_slice()));
         }
-        if !next {
+        ScanPhase::Advancing => {}
+    }
+    let hit = previous_hit == RowHit::Hit;
+    let mut advanced = false;
+    for (depth, index) in order.iter().enumerate().rev() {
+        let slot = usize::from(*index);
+        let position = current.get_mut(slot).ok_or(OperatorFault::MissingInput)?;
+        let source = inputs.get(slot).ok_or(OperatorFault::MissingInput)?;
+        if !(probe_mode == ProbeMode::StopOnFirst && hit && depth == 1)
+            && let Some(following) = u32::from(*position).checked_add(1)
+            && usize::try_from(following).is_ok_and(|offset| offset < usize::from(source.rows()))
+        {
+            *position = following.into();
+            advanced = true;
             break;
         }
+        *position = 0.into();
     }
-    Ok(())
+    if !advanced {
+        *phase = ScanPhase::Exhausted;
+        return Ok(None);
+    }
+    Ok(Some(current.as_slice()))
 }
 
 /// A direct column list joined to a closure origin with an optional destination equality.
@@ -108,6 +297,24 @@ pub(crate) struct SeedProjection<'selection> {
     /// Every term was verified to be a direct column when this projection was constructed.
     terms: &'selection [Scalar],
 }
+
+/// Read the driving root column of a seed projection.
+pub(crate) fn seed_key(projection: &SeedProjection<'_>) -> ColumnNumber {
+    projection.key
+}
+
+/// Read the optional residual destination column of a seed projection.
+pub(crate) fn seed_residual(projection: &SeedProjection<'_>) -> Option<ColumnNumber> {
+    projection.residual
+}
+
+/// Read the projected column terms of a seed projection.
+pub(crate) fn seed_terms<'selection>(
+    projection: &SeedProjection<'selection>,
+) -> &'selection [Scalar] {
+    projection.terms
+}
+
 /// A seed lookup can supply this select directly when the only predicate is a join to
 /// the unpartitioned closure's origin and every requested output is a column.
 pub(crate) fn seed_projection<'a>(
@@ -152,6 +359,7 @@ struct SeedEquality {
     /// Source or destination endpoint in the closure.
     closure: ColumnNumber,
 }
+
 /// Two literal column operands compare by their stored words only when their kinds agree.
 fn equality_columns(predicate: &Scalar) -> Option<SeedEquality> {
     if !matches!(predicate, Scalar::Compare(Comparator::Equal, _, _)) {
@@ -163,100 +371,6 @@ fn equality_columns(predicate: &Scalar) -> Option<SeedEquality> {
             closure: right,
         }),
         Candidates::All | Candidates::Literal { .. } => None,
-    }
-}
-/// Read from the current driver row or the closure endpoints already in the traversal.
-enum ProjectedValue<C> {
-    /// Borrowed once for the output column.
-    Driver(C),
-    /// The requested closure root.
-    Origin,
-    /// An endpoint discovered by the traversal.
-    Destination,
-}
-
-/// Open the one driver cursor, or identify an endpoint provided directly by traversal.
-fn bind_column<D>(driver: &D, term: ProjectedColumn) -> ProjectedValue<D::Cursor<'_>>
-where
-    D: ryo_table::TableColumns,
-{
-    if usize::from(term.source) == 0 {
-        ProjectedValue::Driver(driver.column(term.column))
-    } else if u32::from(term.column) == 0 {
-        ProjectedValue::Origin
-    } else {
-        ProjectedValue::Destination
-    }
-}
-
-/// Project each discovered destination immediately while the driving row and edge reader are lent.
-pub(crate) fn seeded<S>(
-    projection: &SeedProjection<'_>,
-    driver: &impl ryo_table::TableColumns,
-    columns: &crate::kernels::concepts::partitions::schema::GraphColumns<
-        impl ryo_table::ColumnRead,
-    >,
-    scratch: &mut crate::kernels::schema::GraphScratch,
-    store: &mut S,
-    mut writer: S::Writer,
-) -> Result<S::Table, OperatorFault>
-where
-    S: ryo_table::Tables,
-{
-    use ryo_table::TableFill as _;
-    let mut fields = projection
-        .terms
-        .iter()
-        .filter_map(projected_column)
-        .map(|term| (writer.take(), bind_column(driver, term)))
-        .collect::<Vec<_>>();
-    let keys = driver.column(projection.key);
-    let residuals = projection.residual.map(|column| driver.column(column));
-    let walked = (|| {
-        for number in
-            crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
-        {
-            let origin = keys.at(number);
-            if u64::from(origin) == u64::MAX {
-                continue;
-            }
-            let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-            crate::operator_catalog::collections::operators::closure::item::reachable_from(
-                scratch,
-                columns,
-                &[],
-                origin,
-                |reached| {
-                    if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
-                        return;
-                    }
-                    if fields.is_empty() {
-                        writer.row(&[]);
-                    }
-                    for (field, source) in &mut fields {
-                        let word = match source {
-                            ProjectedValue::Driver(cursor) => cursor.at(number),
-                            ProjectedValue::Origin => origin,
-                            ProjectedValue::Destination => reached,
-                        };
-                        field.push(word);
-                    }
-                },
-            )
-            .map_err(crate::operator_catalog::collections::operators::closure::item::graph_fault)?;
-        }
-        Ok(())
-    })();
-    for (field, _) in fields {
-        ryo_table::TableFill::column(&mut writer, field);
-    }
-    let table = writer.finish();
-    match walked {
-        Ok(()) => Ok(table),
-        Err(fault) => {
-            store.release(table);
-            Err(fault)
-        }
     }
 }
 
@@ -356,7 +470,7 @@ pub(crate) fn projected(
 }
 
 /// Choose a row source from the bound predicate.
-pub(crate) fn candidates(condition: &Scalar, sources: ryo_table::Count) -> Candidates {
+pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
     let mut first = condition;
     while let Scalar::And(left, _) = first {
         first = left;

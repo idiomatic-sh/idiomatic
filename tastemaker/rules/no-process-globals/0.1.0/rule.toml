@@ -1,4 +1,4 @@
-description = "Production source declares no `static` items and invokes no `thread_local!` macros."
+description = "Production source declares no `static` items and invokes no `thread_local!` or `lazy_static!` macros."
 why = "Process-global and thread-local state introduces hidden coupling across calls, threads, and tests. Use `const` for immutable compile-time tables (which receive `'static` promotion in Rust) and inject mutable or stateful collaborators explicitly via constructors."
 
 query = '''
@@ -14,12 +14,17 @@ let path-roots = select l."path" as "id" from macro-paths as l;
 let path-desc = axis(from=path-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
 let name-refs = select * from tree-nodes where kind = "name-ref";
 let path-nrefs = select l."id" as "path", r."id" as "nref" from path-desc as l join name-refs as r on l."related" = r."id";
-let tl-idents = select * from tree-tokens where kind = "ident" and text = "thread_local";
-let tl-nrefs = select l."parent" as "nref" from "syntax-child" as l join tl-idents as r on l."child" = r."id";
-let tl-paths = select l."path" as "path" from path-nrefs as l join tl-nrefs as r on l."nref" = r."nref";
+let global-macro-idents = select * from tree-tokens where kind = "ident" and glob_any(text, "{thread_local,lazy_static}");
+let global-macro-nrefs = select l."parent" as "nref", r."text" as "mname" from "syntax-child" as l join global-macro-idents as r on l."child" = r."id";
+let global-macro-paths = select l."path" as "path", r."mname" as "mname" from path-nrefs as l join global-macro-nrefs as r on l."nref" = r."nref";
+let tl-paths = select l."path" as "path" from global-macro-paths as l where l."mname" = "thread_local";
 let tl-calls-raw = select l."file" as "file", l."span" as "span" from macro-paths as l join tl-paths as r on l."path" = r."path";
 let tl-calls = extend(from=tl-calls-raw, values={"kind_label": "`thread_local!` macro"});
-let findings = union(left=static-items, right=tl-calls);
+let ls-paths = select l."path" as "path" from global-macro-paths as l where l."mname" = "lazy_static";
+let ls-calls-raw = select l."file" as "file", l."span" as "span" from macro-paths as l join ls-paths as r on l."path" = r."path";
+let ls-calls = extend(from=ls-calls-raw, values={"kind_label": "`lazy_static!` macro"});
+let macro-globals = union(left=tl-calls, right=ls-calls);
+let findings = union(left=static-items, right=macro-globals);
 emit findings subject "file" key("span");
 '''
 
@@ -37,18 +42,19 @@ pub const OK: usize = 1;
 
 [[scenarios]]
 id = 'const-tables-and-static-lifetimes-pass'
-scenario = "Const declarations (including promoted &'static tables), strings, and comments mentioning static or thread_local pass."
+scenario = "Const declarations (including promoted &'static tables), strings, and comments mentioning static, thread_local, or lazy_static pass."
 given.files.'src/lib.rs' = '''
 pub const TABLE: &[&str] = &["alpha", "beta"];
 
 pub fn label() -> &'static str {
-    "no static or thread_local here"
+    "no static, thread_local, or lazy_static here"
 }
 
-/// Explains why we avoid static and thread_local!.
+/// Explains why we avoid static, thread_local!, and lazy_static!.
 pub fn macro_mention() {
     let thread_local = 1;
-    let _ = format!("{thread_local}");
+    let lazy_static = 2;
+    let _ = format!("{thread_local} {lazy_static}");
 }
 '''
 
@@ -69,8 +75,8 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = 'thread-local-macros-flagged'
-scenario = 'Both bare and qualified thread_local! invocations are reported.'
+id = 'thread-local-and-lazy-static-macros-flagged'
+scenario = 'Both bare and qualified thread_local! and lazy_static! invocations are reported.'
 given.files.'src/tls.rs' = '''
 use std::cell::Cell;
 
@@ -78,15 +84,24 @@ thread_local! {
     static LOCAL: Cell<usize> = const { Cell::new(0) };
 }
 
+lazy_static! {
+    static ref CACHE: usize = 1;
+}
+
 pub fn other() {
     std::thread_local! {
         static NESTED: Cell<u8> = const { Cell::new(0) };
+    }
+    lazy_static::lazy_static! {
+        static ref INNER: usize = 2;
     }
 }
 '''
 then.findings = [
   { path = 'src/tls.rs', line = 3 },
-  { path = 'src/tls.rs', line = 8 },
+  { path = 'src/tls.rs', line = 7 },
+  { path = 'src/tls.rs', line = 12 },
+  { path = 'src/tls.rs', line = 15 },
 ]
 
 [[scenarios]]

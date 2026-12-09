@@ -3,8 +3,8 @@ use super::interface::Lookup;
 use super::types::{
     BodyMatch, BoundaryCount, BucketLink, CompactEntry, EncodedTextCount, FragmentHistory,
     FrozenDictionary, MembershipEdge, OrdinaryCount, OrdinaryIndex, PackedSpellings, PageNode,
-    PublishedView, SlotBounds, SpellingBits, SpellingHash, SymbolSlots, SymbolSnapshot, TextBytes,
-    TextCount, TextId, TextLookup, VisibleSlots, wrap_text_count,
+    PublishedView, SlotBounds, SnapshotId, SpellingBits, SpellingHash, SymbolSlots, SymbolSnapshot,
+    TextBytes, TextCount, TextId, TextLookup, VisibleSlots, wrap_text_count,
 };
 use crate::history::{
     service::{branch_digit, page_bucket, segment_for, visible_ids},
@@ -12,7 +12,17 @@ use crate::history::{
 };
 use crate::intern::types::{Dictionary, ReadPrefix};
 use core::hash::BuildHasher as _;
-use std::sync::{Arc, atomic::Ordering};
+use std::collections::hash_map::RandomState;
+use std::sync::atomic::Ordering;
+
+impl Default for SnapshotId {
+    fn default() -> Self {
+        let state = RandomState::new();
+        let low = u128::from(state.hash_one(0_u64));
+        let high = u128::from(state.hash_one(1_u64));
+        Self(low | (high << 64))
+    }
+}
 
 /// Read the exclusive word count from its portable encoding.
 #[must_use = "use the decoded count as the exclusive upper bound on word IDs"]
@@ -23,7 +33,7 @@ pub const fn count_from_le_bytes(bytes: EncodedTextCount) -> TextCount {
 /// Compare shared backing identity for a caller's cached translation.
 #[must_use = "check for BodyMatch::Shared before reusing a translation tied to the first snapshot"]
 pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
-    if Arc::ptr_eq(&left.as_ref().0, &right.as_ref().0) {
+    if left.as_ref().1 == right.as_ref().1 {
         BodyMatch::Shared
     } else {
         BodyMatch::Separate

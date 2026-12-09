@@ -6,7 +6,7 @@ fn tree_reads_cross_no_owned_cell() {
     }
     let _prof = dhat::Profiler::builder().testing().build();
     for n in [256, 1024] {
-        let mut tree = ryo_tree::FileTree::default();
+        let mut tree = ryo_tree::FileTree::<instrumentation::Off>::default();
         token_file(&mut tree, n);
         let before = crate::blocks();
         read(&tree, n);

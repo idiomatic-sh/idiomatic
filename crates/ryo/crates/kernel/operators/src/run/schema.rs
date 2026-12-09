@@ -1,34 +1,13 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
 use crate::prepare::concepts::steps::types::RelationInput;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
-use ryo_table::{
-    CellWord, PackTables, PackedColumn, StoredRead as _, TableColumns, TableError, Tables,
-};
+use ryo_table::{StoredRead as _, Tables};
 
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {
         match self {
             Self::Owned(table) | Self::Lent(table) => table,
         }
-    }
-}
-
-impl<S: Tables> PackTables for FileBuffers<S> {
-    type Table = S::Table;
-    type Packed = S::Packed;
-    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'t, S>
-    where
-        Self: 't,
-    {
-        self.as_ref().store.columns(table)
-    }
-    fn pack(
-        &mut self,
-        table: &S::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<S::Packed, TableError> {
-        self.as_mut().store.pack(table, origin, columns)
     }
 }
 

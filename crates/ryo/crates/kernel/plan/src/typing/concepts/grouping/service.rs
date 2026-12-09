@@ -14,7 +14,6 @@ use crate::typing::concepts::checks::service::{
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::constants::RENDER_CONTEXTS;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     ArgPresence, ColumnKey, NativeEdges, OpName, SlotName, TypedStep, TypingState, UniqueArgError,
 };
@@ -23,15 +22,12 @@ use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::CellKind;
 
 /// Type `group-count`, `group-digest`, `group-min`, `group-max`, `group-ordinal`, and `order`.
-pub(crate) fn type_group_or_order<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_group_or_order(
+    state: &TypingState<'_>,
     name: &StepName,
     op: OpName<'_>,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let key_names = arg_words(call, SlotName(ARG_KEYS))?;
     let mut key_cols = Vec::with_capacity(key_names.len());
@@ -119,14 +115,11 @@ where
 }
 
 /// Type `render-syntax`.
-pub(crate) fn type_render_syntax<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_render_syntax(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     check_unique_args(
         call,
         &[
@@ -162,14 +155,11 @@ where
 }
 
 /// Type `fits-rendered`.
-pub(crate) fn type_fits_rendered<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_fits_rendered(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     check_unique_args(
         call,
         &[
@@ -220,14 +210,11 @@ where
 }
 
 /// Type `span-between`.
-pub(crate) fn type_span_between<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_span_between(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     check_unique_args(
         call,
         &[
@@ -261,14 +248,11 @@ where
 }
 
 /// Type `span-bounds`.
-pub(crate) fn type_span_bounds<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_span_bounds(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     check_unique_args(
         call,
         &[

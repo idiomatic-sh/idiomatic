@@ -1,29 +1,19 @@
-//! Worker logical program merging, base projection, and materialization.
+//! Pure helpers for worker logical program merging, node interning, and frontier/emit recording.
 
-use crate::expansion::service::remap_call;
-use crate::lower::concepts::bases::service::resolve_worker_base;
+use crate::expansion::concepts::state::service::remap_call;
 use crate::lower::concepts::bases::types::{
-    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
-    OwnedInput,
+    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration, OwnedInput,
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey, PreparedLogical};
-use crate::lower::types::{BindingSlice, Plan, RuleEmit, WorkerRule};
+use crate::lower::types::{BindingSlice, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::{RuleCut, RuleSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{
-    InputNumber, OperatorCall, PlanNodeId, RuleOrdinal, StepInputs, StepNumber, StepScope,
-};
-use ryo_relations::Relation;
+use ryo_operators::{InputNumber, OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
 use std::collections::BTreeMap;
 
-/// Build the merged logical graph for `rules` over `plan`.
-pub(crate) fn build_logical_plan<'p>(
-    plan: &'p Plan,
-    rules: &[WorkerRule],
-    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
-    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
-) -> PreparedLogical<'p> {
-    let mut builder = LogicalBuilder {
+/// Construct an empty [`LogicalBuilder`].
+pub(crate) fn new_logical_builder<'p>() -> LogicalBuilder<'p> {
+    LogicalBuilder {
         declarations: Vec::new(),
         declared_set: FxHashSet::default(),
         nodes: Vec::new(),
@@ -31,100 +21,60 @@ pub(crate) fn build_logical_plan<'p>(
         bindings: BTreeMap::new(),
         emits: Vec::new(),
         subjects: Vec::new(),
-    };
-    for (dense_idx, worker_rule) in rules.iter().enumerate() {
-        let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_idx).unwrap_or(u32::MAX));
-        merge_worker_rule(
-            &mut builder,
-            plan,
-            dense_ordinal,
-            worker_rule,
-            lookup_catalog,
-            step_inputs,
-        );
-    }
-    PreparedLogical {
-        declarations: builder.declarations,
-        nodes: builder.nodes,
-        bindings: builder.bindings,
-        emits: builder.emits,
-        subjects: builder.subjects,
     }
 }
 
-/// Merge one [`WorkerRule`] into `builder`.
-fn merge_worker_rule<'p>(
-    builder: &mut LogicalBuilder<'p>,
-    plan: &'p Plan,
-    dense_ordinal: RuleOrdinal,
+/// Select the per-step scope vector for `worker_rule` against `planned`.
+pub(crate) fn worker_rule_scopes<'a>(
     worker_rule: &WorkerRule,
-    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
-    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
-) {
-    let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
-        return;
-    };
-    let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
-        return;
-    };
-    let step_scopes = match (worker_rule.slice, &planned.slice) {
+    planned: &'a PlannedRule,
+) -> &'a [StepScope] {
+    match (worker_rule.slice, &planned.slice) {
         (BindingSlice::FileSlice, RuleSlice::Sliced(slice)) => slice.steps.as_slice(),
         (BindingSlice::Ordinary, RuleSlice::Unsliced | RuleSlice::Sliced(_))
         | (BindingSlice::FileSlice, RuleSlice::Unsliced) => planned.scopes.as_slice(),
-    };
-    let mut local_nodes: Vec<PlanNodeId> = Vec::with_capacity(planned.steps.len());
-
-    for (step_idx, call) in planned.steps.iter().enumerate() {
-        let scope = step_scopes
-            .get(step_idx)
-            .copied()
-            .unwrap_or(StepScope::CrossFile);
-        let inputs = if let OperatorCall::Base(rel_input) = call {
-            let resolved = resolve_worker_base(plan, worker_rule, *rel_input, lookup_catalog);
-            if builder.declared_set.insert(resolved.owned.clone()) {
-                builder.declarations.push(OwnedDeclaration {
-                    input: resolved.owned.clone(),
-                    shape: resolved.shape,
-                });
-            }
-            vec![resolved.owned]
-        } else {
-            step_inputs(call)
-                .0
-                .into_iter()
-                .filter_map(|src| {
-                    local_nodes
-                        .get(usize::from(src))
-                        .copied()
-                        .map(OwnedInput::Node)
-                })
-                .collect()
-        };
-        let key = MergedNodeKey {
-            call: remap_call(call, |_| StepNumber::from(0_usize)),
-            inputs: inputs.clone(),
-        };
-        let node_id = if let Some(&existing) = builder.node_index.get(&key) {
-            let existing_idx = usize::try_from(u32::from(existing)).unwrap_or(0);
-            if scope == StepScope::PerFile
-                && let Some(slot) = builder.nodes.get_mut(existing_idx)
-            {
-                slot.scope = StepScope::PerFile;
-            }
-            existing
-        } else {
-            let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
-            builder.nodes.push(MergedNode {
-                call,
-                inputs,
-                scope,
-            });
-            let _prev = builder.node_index.insert(key, id);
-            id
-        };
-        local_nodes.push(node_id);
     }
+}
 
+/// Intern one merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
+pub(crate) fn intern_merged_node<'p>(
+    builder: &mut LogicalBuilder<'p>,
+    call: &'p OperatorCall,
+    inputs: Vec<OwnedInput>,
+    scope: StepScope,
+) -> PlanNodeId {
+    let key = MergedNodeKey {
+        call: remap_call(call, |_| StepNumber::from(0_usize)),
+        inputs: inputs.clone(),
+    };
+    if let Some(&existing) = builder.node_index.get(&key) {
+        let existing_idx = usize::try_from(u32::from(existing)).unwrap_or(0);
+        if scope == StepScope::PerFile
+            && let Some(slot) = builder.nodes.get_mut(existing_idx)
+        {
+            slot.scope = StepScope::PerFile;
+        }
+        existing
+    } else {
+        let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+        builder.nodes.push(MergedNode {
+            call,
+            inputs,
+            scope,
+        });
+        let _prev = builder.node_index.insert(key, id);
+        id
+    }
+}
+
+/// Record a worker rule's frontier declarations, crossing subjects, emit record, and step bindings.
+pub(crate) fn finish_worker_rule(
+    builder: &mut LogicalBuilder<'_>,
+    dense_ordinal: RuleOrdinal,
+    worker_rule: &WorkerRule,
+    planned: &PlannedRule,
+    local_nodes: Vec<PlanNodeId>,
+) {
     if let RuleCut::Split(cut) = &planned.cut {
         for (pos, crossing) in cut.crossing.iter().enumerate() {
             let frontier = OwnedInput::Frontier {
@@ -157,4 +107,15 @@ fn merge_worker_rule<'p>(
     }
 
     drop(builder.bindings.insert(worker_rule.binding, local_nodes));
+}
+
+/// Finalize `builder` into [`PreparedLogical`].
+pub(crate) fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLogical<'_> {
+    PreparedLogical {
+        declarations: builder.declarations,
+        nodes: builder.nodes,
+        bindings: builder.bindings,
+        emits: builder.emits,
+        subjects: builder.subjects,
+    }
 }

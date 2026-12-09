@@ -34,7 +34,7 @@ fn optional_capability_identities_round_trip_without_weakening_baseline() {
             assert_eq!(super::service::capability_relation(capability), relation);
         }
     }
-    assert_eq!(capabilities.len(), 44);
+    assert_eq!(capabilities.len(), 45);
     assert_eq!(
         DescriptionService.promise_of(Relation::Function),
         RelationPromise::Baseline

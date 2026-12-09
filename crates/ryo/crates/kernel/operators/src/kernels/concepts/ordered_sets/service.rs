@@ -1,44 +1,39 @@
-//! Execute ordered-pair and set-algebra kernels on worker buffers.
-use crate::kernels::concepts::binding::interface::KernelOps;
+//! Execute ordered-pair and set-algebra kernels over already-opened input readers.
+use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::operator_catalog::collections::operators;
+use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::inputs::service::read_input;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::writer;
-use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::concepts::writers::service::{finish, writer};
 use crate::run::service::publish;
-
-use ryo_table::StoredRead as _;
-use ryo_table::TableWrite as _;
-use ryo_table::Tables;
+use ryo_table::{StoredRead as _, TableRead, TableWrite as _, Tables};
 
 /// Pair rows at their nearest eligible positions.
-pub(crate) fn as_of<S, P>(
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+pub(crate) fn as_of<'a, D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     arguments: &AsOfArguments,
+    left: &S::Reader<'a>,
+    right: &S::Reader<'a>,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
 {
     let shapes = &node.source_shapes;
     let result = {
-        let left = crate::run::concepts::inputs::service::primary(run, 0.into())?;
-        let right = read_input(run, 1.into(), &run.frame_slots[1])?;
         let mut out = writer(run.buffers, run.node, left.rows())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
-                rows: &left,
+                rows: left,
                 shape: shapes.first().ok_or(OperatorFault::ShapeMismatch)?,
                 keys: &arguments.left_on,
                 order: &arguments.left_order,
             },
             &operators::ordered_match::types::Input {
-                rows: &right,
+                rows: right,
                 shape: shapes.get(1).ok_or(OperatorFault::ShapeMismatch)?,
                 keys: &arguments.right_on,
                 order: &arguments.right_order,
@@ -55,29 +50,29 @@ where
 }
 
 /// Publish consumed pairs of ordered input rows.
-pub(crate) fn ordered_match<S, P>(
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+pub(crate) fn ordered_match<'a, D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     arguments: &OrderedMatchArguments,
+    left: &S::Reader<'a>,
+    right: &S::Reader<'a>,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
+    R: Resources,
 {
     let shapes = &node.source_shapes;
     let result = {
-        let left = crate::run::concepts::inputs::service::primary(run, 0.into())?;
-        let right = read_input(run, 1.into(), &run.frame_slots[1])?;
         let mut out = writer(run.buffers, run.node, left.rows())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
-                rows: &left,
+                rows: left,
                 shape: shapes.first().ok_or(OperatorFault::ShapeMismatch)?,
                 keys: &arguments.left_on,
                 order: &arguments.left_order,
             },
             &operators::ordered_match::types::Input {
-                rows: &right,
+                rows: right,
                 shape: shapes.get(1).ok_or(OperatorFault::ShapeMismatch)?,
                 keys: &arguments.right_on,
                 order: &arguments.right_order,
@@ -93,20 +88,13 @@ where
     Ok(())
 }
 
-use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::difference::item::SetArguments;
-use crate::operator_catalog::concepts::columns::service::position;
-use crate::run::types::NodeTable;
-
 /// Write the rows encoded in the shared literal recipe.
-pub(crate) fn rows<S, P>(
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+pub(crate) fn rows<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     step: &StepRecipe,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
 {
     let result = {
         let BoundOperation::Rows(rows) = &step.data else {
@@ -136,113 +124,104 @@ where
 }
 
 /// Combine the two inputs with aligned column names.
-pub(crate) fn union<S, P>(
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+pub(crate) fn union<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     step: &StepRecipe,
+    left: &S::Reader<'_>,
+    right: &S::Reader<'_>,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
 {
-    let result = {
-        let BoundOperation::Columns(columns) = &step.data else {
-            return Err(OperatorFault::Unbound);
-        };
-        let left_handle = std::cell::OnceCell::new();
-        let right_handle = std::cell::OnceCell::new();
-        let left = read_input(run, 0.into(), &left_handle)?;
-        let right = read_input(run, 1.into(), &right_handle)?;
-        let state = run.buffers.as_mut();
-        operators::union::item::union(
-            &mut state.store,
-            state
-                .prepared
-                .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
-                .and_then(Option::as_ref)
-                .ok_or(OperatorFault::NotRun)?,
-            &left,
-            &right,
-            columns,
-            &mut state.numbers,
-        )?
+    let BoundOperation::Columns(columns) = &step.data else {
+        return Err(OperatorFault::Unbound);
     };
+    let state = run.buffers.as_mut();
+    let result = operators::union::item::union(
+        &mut state.store,
+        state
+            .prepared
+            .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
+            .and_then(Option::as_ref)
+            .ok_or(OperatorFault::NotRun)?,
+        left,
+        right,
+        columns,
+        &mut state.numbers,
+    )?;
     publish(run, result);
     Ok(())
 }
 
 /// Test left rows for whole-row membership on the right.
-pub(crate) fn membership<S, P>(
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+pub(crate) fn membership<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     step: &StepRecipe,
-    arguments: &SetArguments,
+    left: &S::Reader<'_>,
+    right: &S::Reader<'_>,
     expected: ryo_table::RowHit,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
 {
     let BoundOperation::Columns(order) = &step.data else {
         return Err(OperatorFault::Unbound);
     };
     let result = {
-        let left_position = position(&arguments.written_inputs, arguments.left)?;
-        let right_position = position(&arguments.written_inputs, arguments.right)?;
-        let right_handle = std::cell::OnceCell::new();
-        let left = crate::run::concepts::inputs::service::primary(run, left_position)?;
-        let right = read_input(run, right_position, &right_handle)?;
         let mut out = writer(run.buffers, run.node, left.rows())?;
-        operators::difference::item::run(&left, &right, order, expected, &mut out)?;
+        operators::difference::item::run(left, right, order, expected, &mut out)?;
         out.finish()
     };
     publish(run, result);
     Ok(())
 }
 
-/// Pull the right side only if a left row needs a membership test.
-pub(crate) fn antijoin<S, P>(
-    ops: &impl KernelOps,
-    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
+/// Finish an antijoin once both left and right readers are available.
+pub(crate) fn finish_antijoin<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     arguments: &AntijoinArguments,
+    left: &impl TableRead,
+    right: &impl TableRead,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
-    P: PlanInputs<S>,
 {
     let shapes = &node.source_shapes;
-    let result = {
-        let left = crate::run::concepts::inputs::service::primary(run, 0.into())?;
-        if usize::from(left.rows()) == 0 {
-            run.output = NodeTable::Empty;
-            return Ok(());
-        }
-        let start = ops.enter_point(crate::kernels::constants::ANTI_PROBE);
-        let right_slot = std::cell::OnceCell::new();
-        let right = crate::run::concepts::keyed::service::anti_right(
-            run,
-            run.node,
-            arguments,
-            run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?,
-            ops.scalar_compare(),
-            &right_slot,
-        );
-        ops.leave_point(start);
-        let right = right?;
-        let mut out = writer(run.buffers, run.node, left.rows())?;
-        let answer = operators::antijoin::item::run(
-            arguments,
-            &left,
-            &right,
-            shapes.first().ok_or(OperatorFault::MissingInput)?,
-            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-            &mut out,
-        );
-        crate::run::concepts::writers::service::finish(
-            &mut run.buffers.as_mut().store,
-            out,
-            answer,
-        )?
-    };
+    let mut out = writer(run.buffers, run.node, left.rows())?;
+    let answer = operators::antijoin::item::run(
+        arguments,
+        left,
+        right,
+        shapes.first().ok_or(OperatorFault::MissingInput)?,
+        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+        &mut out,
+    );
+    let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
     publish(run, result);
+    Ok(())
+}
+
+/// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
+pub(crate) fn finish_base<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    slot: std::cell::OnceCell<S::Table>,
+    rows: ryo_table::RowCount,
+    mark: ryo_table::Count,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+{
+    let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+    if run.buffers.as_ref().temporaries.len() > usize::from(mark) {
+        drop(run.buffers.as_mut().temporaries.pop());
+        publish(run, result);
+    } else if usize::from(rows) == 0 {
+        run.output = crate::run::types::NodeTable::Empty;
+    } else {
+        run.output = crate::run::types::NodeTable::Materialized(
+            crate::run::types::TableHandle::Lent(result),
+        );
+    }
     Ok(())
 }

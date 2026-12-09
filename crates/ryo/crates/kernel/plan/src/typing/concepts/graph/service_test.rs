@@ -1,11 +1,8 @@
 //! Unit tests for graph and tree axis operator typing.
 
-use crate::cases::check_query;
+use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::graph::service::type_axis;
-use crate::typing::concepts::resolve::service::new_typing_state;
 use crate::typing::concepts::select::service::type_select;
-use crate::typing::types::TypingAccess;
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::Expression;
 
 #[test]
@@ -16,14 +13,7 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
          let rel = axis(from=nodes, relation=\"syntax-child\", direction=ancestor, domain=dom);\n\
          emit rel subject \"file\" key(\"span\");",
     );
-    let mut state = new_typing_state(
-        &checked,
-        &TypingAccess {
-            catalog: &CatalogService,
-            description: &DescriptionService,
-            terms: &TermsService,
-        },
-    );
+    let mut state = typing_state(&checked);
     for step in &checked.linked.steps[..2] {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");

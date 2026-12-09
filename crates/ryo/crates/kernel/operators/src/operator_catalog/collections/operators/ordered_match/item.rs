@@ -39,7 +39,7 @@ pub(crate) fn shape(
     sided(shapes, &arguments.output)
 }
 
-use super::types::{Input, OrderedKey, OrderedRow, Part, SignedWord, Spelling};
+use super::types::{Input, OrderedKey, OrderedRow, Part};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::arguments::types::AsOfBound;
 use crate::operator_catalog::concepts::columns::service::{
@@ -47,40 +47,7 @@ use crate::operator_catalog::concepts::columns::service::{
 };
 use crate::operator_catalog::concepts::ordered_match_groups::service::{ordered_rows, visit_rows};
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
-
-/// Borrow the semantic value of an already validated cell.
-pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
-    match kind {
-        CellKind::Symbol => Part::Text(Spelling(
-            dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into(),
-        )),
-        CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-        CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
-    }
-}
-
-/// Every input symbol must be valid, even when no other key requires comparison.
-pub(crate) fn checked_semantic_key<'a, Cursor>(
-    key: Key<'a, Cursor>,
-    symbols: &'a Dictionary,
-    kinds: &'a [CellKind],
-) -> Result<SemanticKey<'a, Cursor>, OperatorFault>
-where
-    Cursor: ryo_table::ColumnRead,
-{
-    for (&column, &kind) in key.columns.iter().zip(kinds) {
-        if kind == CellKind::Symbol && u64::from(column.at(key.row)) >= u64::from(symbols.count()) {
-            return Err(OperatorFault::ShapeMismatch);
-        }
-    }
-    Ok(SemanticKey {
-        key,
-        symbols,
-        kinds,
-    })
-}
+use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
 use ryo_symbols::Lookup as _;
 
 use rustc_hash::FxHashMap;

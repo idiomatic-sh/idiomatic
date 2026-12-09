@@ -1,8 +1,7 @@
 //! Unit tests for [`super::types::Steps`] and [`super::types::SharedSteps`].
 
-use crate::expansion::service::{
-    append_shared, bases, calls, emit, emitted, intern_shared, readers, remap_call, replace, shape,
-};
+use crate::expansion::concepts::state::service::{append_shared, intern_shared, remap_call};
+use crate::expansion::service::{bases, calls, emit, emitted, readers, replace, shape};
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
 use crate::lower::types::RuleEmit;
 use ryo_operators::{

@@ -341,7 +341,7 @@ impl<I: Instruments> LocateService<I> {
 }
 ```
 
-A worker constructs `FileTree<I>` with `tree_read::service::with_indexes(IndexBuilder::new(instruments))`. Both lazy indexes share that builder. `FileTree::default()` delegates to the same constructor with `Off`. The writer borrows the tree and inherits its instrument type. Neither per-element calls nor the writer constructor accepts configuration.
+A worker constructs `FileTree<I>` with `tree_read::service::with_indexes(IndexBuilder::new(instruments))`. Both lazy indexes share that builder. `Default` is implemented polymorphically for `FileTree<I>` where `I: Default + Instruments` (`with_indexes(IndexBuilder::new(I::default()))`). The writer borrows the tree and inherits its instrument type. Neither per-element calls nor the writer constructor accepts configuration.
 
 ### 5.4 Key types
 

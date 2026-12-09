@@ -2,23 +2,30 @@
 
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::expansion::types::{ExpandedPack, ExpansionAccess, StepsInner};
-use crate::kind_check::interface::{KindCheck as _, KindCheckContext};
+use crate::expansion::types::{ExpandedPack, StepsInner};
+use crate::kind_check::interface::KindCheck as _;
 use crate::kind_check::service::KindCheckService;
 use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::bases::service::{assemble_logical_program, borrow_input};
-use crate::lower::concepts::bases::types::CatalogBaseInfo;
+use crate::lower::concepts::bases::service::{
+    assemble_logical_program, borrow_input, catalog_owned_input, resolve_non_catalog_base,
+};
+use crate::lower::concepts::bases::types::{
+    CatalogBaseInfo, OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
+};
 use crate::lower::concepts::intern::service::{
     failure_to_plan_error, intern_steps, record_observing_pack_refusal, remap_pack_relations,
 };
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::build_judge_pack;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::service::build_logical_plan;
-use crate::lower::concepts::merge::types::PreparedLogical;
+use crate::lower::concepts::merge::service::{
+    finish_logical_builder, finish_worker_rule, intern_merged_node, new_logical_builder,
+    worker_rule_scopes,
+};
+use crate::lower::concepts::merge::types::{LogicalBuilder, PreparedLogical};
 use crate::lower::concepts::split::service::{count_reachable_steps, split_rule_steps};
 use crate::lower::concepts::split::types::SplitRuleSteps;
-use crate::lower::constants::{ACCEPTED, PlanPoint, REFUSED, ROWS_IN, ROWS_OUT};
+use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower;
 use crate::lower::types::{
@@ -30,16 +37,14 @@ use crate::partition::types::PartitionedRuleData;
 use crate::passes::interface::Passes;
 use crate::typing::interface::Typing as _;
 use crate::typing::service::TypingService;
-use crate::typing::types::TypingAccess;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    BoundComparison, Compare, Function, LogicalProgram, OperatorCatalog, OperatorFault, PlanInput,
-    PlanNodeId, RelationInput, StepNumber,
+    Compare, LogicalProgram, OperatorCall, OperatorCatalog, PlanInput, PlanNodeId, RelationInput,
+    RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_relations::{Catalog, Description, KindVocabularies, Relation, Terms, TreeReading};
 use ryo_ryoql::{CheckError, CheckedQuery};
-use ryo_symbols::TextBytes;
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 
@@ -86,7 +91,7 @@ pub struct LowerService<E: LowerEnv> {
 
 impl<E: LowerEnv> LowerService<E> {
     /// Construct the plan service from its eight injected collaborators.
-    // ignore: idiomatic.arch/no-lint-suppressions - Form B LowerEnv constructor injects the 8 collaborators required by domain/plan/api.txt and domain-operations
+    // ignore: idiomatic.arch/no-lint-suppressions - Form B LowerEnv constructor injects 8 collaborators required by domain-operations, service-takes-instruments, mirrored-types, and api.txt
     #[expect(
         clippy::too_many_arguments,
         reason = "LowerService::new injects the eight domain collaborators required by the plan API contract."
@@ -137,7 +142,8 @@ impl<E: LowerEnv> LowerService<E> {
                 continue;
             }
             let error = failure_to_plan_error(&failed.failure);
-            self.instruments.outcome(PlanPoint::Lower.into(), REFUSED);
+            self.instruments
+                .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
             plan.unplanned.push(UnplannedRule {
                 rule: failed.ordinal,
                 reason: error,
@@ -149,7 +155,8 @@ impl<E: LowerEnv> LowerService<E> {
             .filter(|rule| rule.role == RuleRole::Emits)
             .count();
         let single_rule_pack = emitting_count == 1;
-        let kind_checker = KindCheckService::new(self.instruments.clone());
+        let kind_checker =
+            KindCheckService::new(&self.catalog, &self.compare, self.instruments.clone());
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
@@ -166,14 +173,13 @@ impl<E: LowerEnv> LowerService<E> {
                     emit: rule.emit.clone(),
                 }
             } else {
-                split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit, &|call| {
-                    self.operators.inputs(call)
-                })
+                split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
             if let KindVerdict::Unknown(unknown) =
-                kind_checker.check(calls(&rule_steps), &plan.relations, kinds, self)
+                kind_checker.check(calls(&rule_steps), &plan.relations, kinds)
             {
-                self.instruments.outcome(PlanPoint::Lower.into(), REFUSED);
+                self.instruments
+                    .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 plan.unplanned.push(UnplannedRule {
                     rule: rule.ordinal,
                     reason: PlanError::UnknownKind(unknown),
@@ -192,7 +198,8 @@ impl<E: LowerEnv> LowerService<E> {
                 slice,
                 scopes,
             });
-            self.instruments.outcome(PlanPoint::Lower.into(), ACCEPTED);
+            self.instruments
+                .outcome(PlanPoint::Lower.into(), PlanOutcome::Accepted.into());
         }
     }
 
@@ -215,20 +222,97 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
+    /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
+    fn resolve_worker_base(
+        &self,
+        plan: &Plan,
+        worker_rule: &WorkerRule,
+        rel_input: RelationInput,
+    ) -> ResolvedWorkerBase {
+        match resolve_non_catalog_base(plan, worker_rule, rel_input) {
+            WorkerBaseLookup::Resolved(resolved) => resolved,
+            WorkerBaseLookup::Catalog { relation, shape } => {
+                let info = self.catalog_base_info(relation);
+                let owned = catalog_owned_input(rel_input, relation, &shape, &info);
+                ResolvedWorkerBase { owned, shape }
+            }
+        }
+    }
+
+    /// Build the merged logical graph for `rules` over `plan`.
+    fn build_logical_plan<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        let mut builder = new_logical_builder();
+        for (dense_idx, worker_rule) in rules.iter().enumerate() {
+            let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_idx).unwrap_or(u32::MAX));
+            self.merge_worker_rule(&mut builder, plan, dense_ordinal, worker_rule);
+        }
+        finish_logical_builder(builder)
+    }
+
+    /// Merge one [`WorkerRule`] into `builder`.
+    fn merge_worker_rule<'p>(
+        &self,
+        builder: &mut LogicalBuilder<'p>,
+        plan: &'p Plan,
+        dense_ordinal: RuleOrdinal,
+        worker_rule: &WorkerRule,
+    ) {
+        let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
+            return;
+        };
+        let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
+            return;
+        };
+        let step_scopes = worker_rule_scopes(worker_rule, planned);
+        let mut local_nodes: Vec<PlanNodeId> = Vec::with_capacity(planned.steps.len());
+
+        for (step_idx, call) in planned.steps.iter().enumerate() {
+            let scope = step_scopes
+                .get(step_idx)
+                .copied()
+                .unwrap_or(StepScope::CrossFile);
+            let inputs = if let OperatorCall::Base(rel_input) = call {
+                let resolved = self.resolve_worker_base(plan, worker_rule, *rel_input);
+                if builder.declared_set.insert(resolved.owned.clone()) {
+                    builder.declarations.push(OwnedDeclaration {
+                        input: resolved.owned.clone(),
+                        shape: resolved.shape,
+                    });
+                }
+                vec![resolved.owned]
+            } else {
+                self.operators
+                    .inputs(call)
+                    .0
+                    .into_iter()
+                    .filter_map(|src| {
+                        local_nodes
+                            .get(usize::from(src))
+                            .copied()
+                            .map(OwnedInput::Node)
+                    })
+                    .collect()
+            };
+            local_nodes.push(intern_merged_node(builder, call, inputs, scope));
+        }
+
+        finish_worker_rule(builder, dense_ordinal, worker_rule, planned, local_nodes);
+    }
+
     /// Execute `judge` priority: typed checks -> lowering/admission/emit -> kind check.
     fn judge_query(
         &self,
         query: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        let typing = TypingService::new(self.instruments.clone());
-        let typing_access = TypingAccess {
-            catalog: &self.catalog,
-            description: &self.description,
-            terms: &self.terms,
-        };
+        let typing = TypingService::new(
+            &self.catalog,
+            &self.description,
+            &self.terms,
+            self.instruments.clone(),
+        );
         let typed = typing
-            .check(query, &typing_access)
+            .check(query)
             .map_err(|fault| PlanError::Refused(CheckError::from(*fault)))?;
 
         if !query.observations.is_empty() {
@@ -239,14 +323,10 @@ impl<E: LowerEnv> LowerService<E> {
         }
 
         let JudgePack { pack, declared } = build_judge_pack(query);
-        let expansion = ExpansionService::new(self.instruments.clone());
-        let access = ExpansionAccess {
-            catalog: &self.catalog,
-            operators: &self.operators,
-        };
+        let expansion =
+            ExpansionService::new(&self.catalog, &self.operators, self.instruments.clone());
         let mut expanded = expansion.expand(ExpandRequest {
             pack: &pack,
-            context: &access,
             hosted: &query.hosted,
             declared: &declared,
             bound_observations: &query.observations,
@@ -260,37 +340,19 @@ impl<E: LowerEnv> LowerService<E> {
             return Err(PlanError::MissingEmit);
         };
         if !kinds.0.is_empty() {
-            let kind_checker = KindCheckService::new(self.instruments.clone());
+            let kind_checker =
+                KindCheckService::new(&self.catalog, &self.compare, self.instruments.clone());
             if let KindVerdict::Unknown(unknown) =
-                kind_checker.check(calls(&expanded.steps), &expanded.relations, kinds, self)
+                kind_checker.check(calls(&expanded.steps), &expanded.relations, kinds)
             {
                 return Err(PlanError::UnknownKind(unknown));
             }
         }
-        let steps = count_reachable_steps(calls(&expanded.steps), written_emit.step, &|call| {
-            self.operators.inputs(call)
-        });
+        let steps = count_reachable_steps(&expanded.steps, written_emit.step);
         Ok(JudgedQuery {
             steps,
             headings: typed.headings,
         })
-    }
-}
-
-impl<E> KindCheckContext for LowerService<E>
-where
-    E: LowerEnv,
-{
-    fn tree_reading(&self, relation: Relation) -> TreeReading {
-        self.catalog.tree_reading(relation)
-    }
-
-    fn bind_comparison(
-        &self,
-        function: Function,
-        pattern: TextBytes<'_>,
-    ) -> Result<BoundComparison, OperatorFault> {
-        self.compare.bind(function, pattern)
     }
 }
 
@@ -316,14 +378,10 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 .count();
             total_emitting += emitting_in_pack;
 
-            let expansion = ExpansionService::new(self.instruments.clone());
-            let access = ExpansionAccess {
-                catalog: &self.catalog,
-                operators: &self.operators,
-            };
+            let expansion =
+                ExpansionService::new(&self.catalog, &self.operators, self.instruments.clone());
             let mut expanded = expansion.expand(ExpandRequest {
                 pack,
-                context: &access,
                 hosted: request.hosted,
                 declared: request.declared,
                 bound_observations: &[],
@@ -340,7 +398,8 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             if has_observers && !expanded.unplanned.is_empty() {
                 let refused = record_observing_pack_refusal(pack, &expanded, &mut plan);
                 for _ in 0..usize::from(refused) {
-                    self.instruments.outcome(PlanPoint::Lower.into(), REFUSED);
+                    self.instruments
+                        .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
                 self.finish_pack_rules(
                     pack,
@@ -363,11 +422,11 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 pack_start,
                 &[
                     MeasurementCount {
-                        name: ROWS_IN,
+                        name: PlanCount::RowsIn.into(),
                         value: u64::try_from(pack.rules.len()).unwrap_or(u64::MAX).into(),
                     },
                     MeasurementCount {
-                        name: ROWS_OUT,
+                        name: PlanCount::RowsOut.into(),
                         value: u64::try_from(pack_steps).unwrap_or(u64::MAX).into(),
                     },
                 ],
@@ -378,11 +437,11 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             lower_start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: PlanCount::RowsIn.into(),
                     value: u64::try_from(total_emitting).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: PlanCount::RowsOut.into(),
                     value: u64::try_from(plan.rules.len()).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -403,12 +462,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             bindings,
             emits,
             subjects,
-        } = build_logical_plan(
-            plan,
-            rules,
-            &|relation| self.catalog_base_info(relation),
-            &|call| self.operators.inputs(call),
-        );
+        } = self.build_logical_plan(plan, rules);
         let node_count = nodes.len();
         let borrowed_lists: Vec<Vec<PlanInput<'_>>> = nodes
             .iter()
@@ -421,11 +475,11 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: PlanCount::RowsIn.into(),
                     value: u64::try_from(rules.len()).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: PlanCount::RowsOut.into(),
                     value: u64::try_from(node_count).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -440,8 +494,13 @@ impl<E: LowerEnv> Lower for LowerService<E> {
     ) -> Result<JudgedQuery, PlanError> {
         let start = self.instruments.enter(PlanPoint::Judge.into());
         let result = self.judge_query(query, kinds);
-        let outcome = if result.is_ok() { ACCEPTED } else { REFUSED };
-        self.instruments.outcome(PlanPoint::Judge.into(), outcome);
+        let outcome = if result.is_ok() {
+            PlanOutcome::Accepted
+        } else {
+            PlanOutcome::Refused
+        };
+        self.instruments
+            .outcome(PlanPoint::Judge.into(), outcome.into());
         let rows_out = match &result {
             Ok(judged) => u64::from(judged.steps),
             Err(_) => 0,
@@ -450,13 +509,13 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: PlanCount::RowsIn.into(),
                     value: u64::try_from(query.linked.steps.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: PlanCount::RowsOut.into(),
                     value: rows_out.into(),
                 },
             ],

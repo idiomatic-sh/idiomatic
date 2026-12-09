@@ -1,22 +1,21 @@
 //! Constants and instrumentation identities owned by plan lowering.
 
-use instrumentation::{CountName, OutcomeName, count_literal, outcome_literal};
 use ryo_table::{NameText, table::service::name_literal};
 
 /// Path separator passed to `CaptureArguments` when none is written in a query.
 pub(crate) const CAPTURE_SEPARATOR: &str = "/";
 
-/// Outcome recorded when lowering or judging accepts a rule or query.
-pub(crate) const ACCEPTED: OutcomeName = outcome_literal(b"accepted");
+/// Wire spelling for `PlanOutcome::Accepted`.
+pub(crate) const OUTCOME_ACCEPTED: &[u8] = b"accepted";
 
-/// Outcome recorded when lowering or judging refuses a rule or query.
-pub(crate) const REFUSED: OutcomeName = outcome_literal(b"refused");
+/// Wire spelling for `PlanOutcome::Refused`.
+pub(crate) const OUTCOME_REFUSED: &[u8] = b"refused";
 
-/// Measurement counter name for input quantities.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
+/// Wire spelling for `PlanCount::RowsIn`.
+pub(crate) const COUNT_ROWS_IN: &[u8] = b"rows_in";
 
-/// Measurement counter name for output quantities.
-pub(crate) const ROWS_OUT: CountName = count_literal(b"rows_out");
+/// Wire spelling for `PlanCount::RowsOut`.
+pub(crate) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
 
 /// Synthetic rule identifier used when judging a standalone checked query.
 pub(crate) const SYNTHETIC_QUERY: &str = "query";
@@ -147,4 +146,22 @@ pub(crate) enum PlanPoint {
     Logical,
     /// `plan.judge`: full query judgment.
     Judge,
+}
+
+/// Crate-private instrumentation count names owned by `domain/plan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanCount {
+    /// `rows_in`.
+    RowsIn,
+    /// `rows_out`.
+    RowsOut,
+}
+
+/// Crate-private instrumentation outcome names owned by `domain/plan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanOutcome {
+    /// `accepted`.
+    Accepted,
+    /// `refused`.
+    Refused,
 }

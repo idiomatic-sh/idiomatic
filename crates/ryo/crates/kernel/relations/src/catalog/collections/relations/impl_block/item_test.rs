@@ -9,7 +9,7 @@ fn row() -> ImplBlockRow {
     ImplBlockRow {
         id: NodeId::from(3_u64),
         self_type: Symbol::from(5_u32),
-        trait_target: Symbol::from(7_u32),
+        kind: Symbol::from(7_u32),
         file: FileId::from(9_u32),
         span: ByteSpan {
             start: Offset::from(11_u32),

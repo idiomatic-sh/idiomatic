@@ -4,7 +4,7 @@ use crate::{
 };
 #[test]
 fn ordinals_include_deferred_tokens() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(

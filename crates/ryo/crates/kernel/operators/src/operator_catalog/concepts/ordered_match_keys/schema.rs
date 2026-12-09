@@ -1,10 +1,7 @@
-//! Data contracts and comparison traits for ordered-match and as-of join keys.
-use crate::operator_catalog::collections::operators::ordered_match::types::{
-    KeyHash, Part, SignedWord, Spelling,
-};
-use ryo_symbols::{Dictionary, Lookup as _};
+//! Data contracts for ordered-match and as-of join keys.
+use crate::operator_catalog::collections::operators::ordered_match::types::KeyHash;
+use ryo_symbols::Dictionary;
 use ryo_table::{CellKind, ColumnRead, RowNumber};
-use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
 /// An equality key retains its source row and projection, including an empty projection.
@@ -100,64 +97,3 @@ pub(crate) struct SemanticKey<'a, Cursor> {
     /// Kinds bound from the logical source shapes before the scan.
     pub kinds: &'a [CellKind],
 }
-
-impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let left =
-            self.key
-                .columns
-                .iter()
-                .zip(self.kinds)
-                .map(|(&column, &kind)| {
-                    let word = column.at(self.key.row);
-                    match kind {
-                    CellKind::Symbol => Part::Text(Spelling(
-                        self.symbols
-                            .text(crate::operator_catalog::concepts::columns::service::low_ordinal(
-                                word,
-                            ))
-                            .into(),
-                    )),
-                    CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-                    CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => {
-                        Part::Word(word)
-                    }
-                }
-                });
-        let right =
-            other
-                .key
-                .columns
-                .iter()
-                .zip(other.kinds)
-                .map(|(&column, &kind)| {
-                    let word = column.at(other.key.row);
-                    match kind {
-                    CellKind::Symbol => Part::Text(Spelling(
-                        other
-                            .symbols
-                            .text(crate::operator_catalog::concepts::columns::service::low_ordinal(
-                                word,
-                            ))
-                            .into(),
-                    )),
-                    CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
-                    CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => {
-                        Part::Word(word)
-                    }
-                }
-                });
-        left.cmp(right)
-    }
-}
-impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
-    }
-}
-impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}

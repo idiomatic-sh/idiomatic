@@ -1,13 +1,16 @@
-//! Bound input admission proved with typed declarations, without parser or port setup.
+//! Bound input admission proved with typed declarations and real `CheckService`.
 
 use super::errors::ObservationInputsError;
-use super::service::validate_inputs;
-use ryo_relations::Catalog as _;
-use ryo_table::CellKind;
-
-use crate::{BoundObservationInput, ObservationBindingName, ObservationColumn};
+use super::service::validate_local_input;
+use crate::cases::{catalog, checker, request};
+use crate::{
+    BoundObservationInput, Check as _, CheckError, ObservationBindingName, ObservationColumn,
+};
+use instrumentation::Off;
 use ryo_operators::StepScope;
 use ryo_relations::HostedRelation;
+use ryo_table::CellKind;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -16,7 +19,6 @@ enum Scenario {
     CatalogNameNotAdmitted,
     BlankName,
     DuplicateInput,
-    CatalogCollision,
     HostedCollision,
     BlankColumn,
     DuplicateColumn,
@@ -53,9 +55,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
             declaration("observed", &["id"]),
             declaration("observed", &["other"]),
         ],
-        Input::CatalogCollision => {
-            vec![declaration("function", &["id"])]
-        }
         Input::HostedCollision => {
             hosted.push(HostedRelation {
                 name: ryo_relations::HostRelationName::from(String::from("host.placed")),
@@ -66,10 +65,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::BlankColumn => vec![declaration("observed", &[" "])],
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
-    let lookup_relation = |name: crate::QueryView<'_>| {
-        ryo_relations::CatalogService.relation_named(<&str>::from(name).into())
-    };
-    validate_inputs(&lookup_relation, &[], &hosted, &inputs)
+    let mut seen = BTreeSet::new();
+    for entry in &inputs {
+        validate_local_input(&mut seen, &[], &hosted, entry)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -109,9 +109,13 @@ fn duplicate_input() {
 
 #[test]
 fn catalog_collision() {
-    let error = &subject(Input::CatalogCollision).expect_err("original case is refused");
+    let mut req = request(crate::cases::ROOT, &catalog(&[]));
+    req.observations = vec![declaration("function", &["id"])];
+    let error = checker(Off)
+        .check(req)
+        .expect_err("catalog collision is refused through CheckService");
     assert!(
-        matches!(error, ObservationInputsError::SourceCollision { name } if <&str>::from(crate::check::service::observation_binding_name_text(name)) == "function")
+        matches!(error, CheckError::ObservationInputs { message } if message.to_string().contains("function"))
     );
 }
 

@@ -1,5 +1,4 @@
 //! Arguments of the union operator.
-use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -67,15 +66,11 @@ where
 item!(Union, UnionArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
-fn bind_recipe<C>(
+fn bind_recipe(
     _arguments: &UnionArguments,
     inputs: &[&Shape],
-    _compare: &C,
     _symbols: &mut impl ryo_symbols::Intern,
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
-where
-    C: ScalarCompare,
-{
+) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     Ok({
         let [left, right] = inputs else {
             return Err(OperatorFault::MissingInput);

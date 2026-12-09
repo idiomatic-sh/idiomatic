@@ -12,7 +12,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.kind_of(0.into()), 3.into());
@@ -22,7 +22,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.parent_of(1.into()), 0.into());
@@ -32,7 +32,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// let span = tree.span_of(1.into());
@@ -43,7 +43,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.field_of(1.into()), 2.into());
@@ -53,7 +53,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.ordinal_of(1.into()), 0.into());
@@ -63,7 +63,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.form_of(1.into()), ryo_tree::ElementForm::Token);
@@ -73,7 +73,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.implied_of(0.into()), ryo_tree::Implied::No);
@@ -84,7 +84,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.subtree_end_of(0.into()), 1.into());
@@ -94,7 +94,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.children_of(0.into()), &[1.into()]);
@@ -105,7 +105,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert!(tree.child_rows(0.into()).eq([1.into()]));
@@ -115,7 +115,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.attached_roots(), &[]);
@@ -125,7 +125,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.ids_of_kind(5.into()), &[1.into()]);
@@ -135,7 +135,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.ids_of_field(2.into()), &[1.into()]);
@@ -146,7 +146,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert!(tree.starting_at(1.into()).eq([1.into()]));
@@ -156,7 +156,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert!(tree.ending_at(3.into()).eq([0.into(),1.into()]));
@@ -166,7 +166,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(ryo_tree::tree_read::service::kinds(tree.kinds_present()).count(), 2);
@@ -176,7 +176,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(usize::from(tree.node_count()), 1);
@@ -186,7 +186,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(usize::from(tree.element_count()), 2);
@@ -196,7 +196,7 @@ pub trait TreeRead: TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeRead as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=finished(&mut sink);
     /// assert_eq!(tree.own_end(), 2.into());

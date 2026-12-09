@@ -297,3 +297,21 @@ pub enum ProgramsPoint {
     /// `programs.bind.rule`: one rule bound.
     BindRule,
 }
+
+/// Measurement count names recorded by `programs`' services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ProgramsCount {
+    /// `rows_in`.
+    RowsIn,
+    /// `rows_out`.
+    RowsOut,
+}
+
+/// Outcome names recorded by `programs`' services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ProgramsOutcome {
+    /// `accepted`.
+    Accepted,
+    /// `refused`.
+    Refused,
+}

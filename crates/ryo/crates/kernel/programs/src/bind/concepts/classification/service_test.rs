@@ -1,7 +1,5 @@
 //! Unit tests for file-step input classification, tree needs, and unclaimed/refusal semantics.
 
-use super::service::{classify_binding, fill_remaining_ordinary_inputs};
-use super::types::{BindAccum, CatalogFacts};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService, bindings, emit, input, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
@@ -326,6 +324,7 @@ fn clause_only_tree_need() {
 #[test]
 fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
     let [ord_proj, ord_tree] = [0_u32, 1].map(RuleOrdinal::from);
+    let [b0, b1, b2] = [0_usize, 1, 2].map(|i| BindingNumber(Count::from(i)));
     let loaded = build_programs(
         vec![
             catalog_rel(Relation::PackageDependency),
@@ -343,63 +342,41 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
             local_rule(ord_tree, vec![base(1)], 0),
         ],
     );
-    let mut accum = BindAccum {
-        merge_plan: None,
-        inputs: Vec::new(),
-    };
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let catalog_facts = |relation| CatalogFacts {
-        scope: CatalogService.scope_of(relation),
-        reading: CatalogService.tree_reading(relation),
-        form: CatalogService.fact_form(relation),
-    };
-    let proj = classify_binding(
-        &loaded,
-        &ordinary_worker(ord_proj, BindingNumber(Count::from(0_usize))),
-        BindLanguage::Unclaimed,
-        &mut words,
-        &mut accum,
-        &catalog_facts,
-    )
-    .unwrap_or_else(|err| panic!("{err}"));
-    let tree = classify_binding(
-        &loaded,
-        &ordinary_worker(ord_tree, BindingNumber(Count::from(1_usize))),
-        BindLanguage::Unclaimed,
-        &mut words,
-        &mut accum,
-        &catalog_facts,
-    )
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert!(proj.filled.is_empty() && tree.filled.is_empty());
-    let bad = classify_binding(
-        &loaded,
-        &WorkerRule {
+    let workers = [
+        ordinary_worker(ord_proj, b0),
+        ordinary_worker(ord_tree, b1),
+        WorkerRule {
             rule: ord_tree,
             given: Vec::new(),
-            binding: BindingNumber(Count::from(2_usize)),
+            binding: b2,
             slice: BindingSlice::FileSlice,
         },
+    ];
+    let bound = bind_with(
+        &loaded,
         BindLanguage::Unclaimed,
-        &mut words,
-        &mut accum,
-        &catalog_facts,
+        &workers,
+        MockPrepare::default(),
     );
-    assert_eq!(
-        bad.err().map(|err| err.to_string()).as_deref(),
-        Some("no engine schema")
+    assert!(
+        reads(&bound, b0)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .filled
+            .is_empty()
     );
-    if let Some(plan_data) = accum.merge_plan {
-        fill_remaining_ordinary_inputs(
-            plan_data,
-            BindLanguage::Unclaimed,
-            &mut accum.inputs,
-            &|relation| CatalogService.scope_of(relation),
-        );
-    }
+    assert!(
+        reads(&bound, b1)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .filled
+            .is_empty()
+    );
+    assert_eq!(err_text(&bound, b2).as_deref(), Some("no engine schema"));
     assert_eq!(
-        accum.inputs[0],
+        input(&bound, RelationInput::from(0_u32)),
         InputSource::Project(RelationName::from("package-dependency".to_owned()))
     );
-    assert_eq!(accum.inputs[1], InputSource::Absent);
+    assert_eq!(
+        input(&bound, RelationInput::from(1_u32)),
+        InputSource::Absent
+    );
 }

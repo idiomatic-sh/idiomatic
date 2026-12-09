@@ -11,7 +11,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -23,7 +23,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -35,7 +35,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -48,7 +48,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -60,7 +60,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -72,7 +72,7 @@ pub trait TreeText {
     ///
     /// ```
     /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());

@@ -1,22 +1,35 @@
 //! Rule-group loading service, `Programs` constructor, and read-only selectors.
 
 use super::constants::{
-    ACCEPTED, BIND_POINT_NAME, BIND_RULE_POINT_NAME, LOAD_ASSEMBLE_POINT_NAME,
-    LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME, LOAD_POINT_NAME, REFUSED, ROWS_IN, ROWS_OUT,
+    ACCEPTED_NAME, LOAD_ASSEMBLE_POINT_NAME, LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME,
+    LOAD_POINT_NAME, REFUSED_NAME, ROWS_IN_NAME, ROWS_OUT_NAME,
 };
 use super::interface::Load;
 use super::types::{
     Admission, AdmittedRule, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
-    Programs, ProgramsPoint, ProgramsState, RuleCoverage, RuleRefusal, SharedPrograms,
+    Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule,
+    RuleCoverage, RuleRefusal, SharedPrograms,
 };
-use crate::load::concepts::assembly::service::assemble_load;
-use crate::load::concepts::assembly::types::OwnPlanBuild;
-use crate::load::concepts::catalog_parse::service::{merge_declared_shapes, parse_packs};
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName, point_literal};
+use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
+use crate::load::concepts::assembly::service::{
+    admit_single_rule, own_plan_worker, seed_dictionary,
+};
+use crate::load::concepts::assembly::types::{AssembledLoad, OwnPlanBuild};
+use crate::load::concepts::catalog_parse::service::{
+    merge_declared_shapes, observed_producers, partition_pack_rules, record_parsed_rules,
+};
+use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
+    outcome_literal, point_literal,
+};
 use ryo_operators::{HostedNumber, Prepare, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, Lower, LowerRequest, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit};
-use ryo_relations::{KindVocabularies, Terms};
-use ryo_ryoql::Parse;
+use ryo_plan::{
+    BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, PlannedRule,
+    RuleCut, RuleEmit, RuleRole,
+};
+use ryo_relations::{HostedRelation, KindVocabularies, Terms};
+use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
@@ -69,6 +82,159 @@ impl<E: LoadEnv> LoadService<E> {
             instruments,
         }
     }
+
+    /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
+    fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
+        let producers = observed_producers(request);
+        let mut order = Vec::new();
+        let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
+        let mut catalog_cache: HashMap<&QueryModuleCatalog, Result<ParsedModules, UnreadFragment>> =
+            HashMap::new();
+        let mut catalog_positions: HashMap<&QueryModuleCatalog, Count> = HashMap::new();
+        let mut packs: Vec<PackPrograms> = Vec::new();
+        let mut parsed_count = 0_usize;
+
+        for pack in request.packs {
+            for rule in pack.rules {
+                order.push(RuleOrderEntry {
+                    ordinal: rule.ordinal,
+                    role: rule.role,
+                });
+            }
+            if pack.rules.is_empty() {
+                continue;
+            }
+            let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
+                cached.clone()
+            } else {
+                let parsed = self.parse.modules(pack.modules);
+                let _prev = catalog_cache.insert(pack.modules, parsed.clone());
+                parsed
+            };
+            let parsed_modules = match fragments {
+                Ok(modules) => modules,
+                Err(unread) => {
+                    for rule in pack.rules {
+                        let _prev =
+                            pre_refused.insert(rule.ordinal, RuleRefusal::Module(unread.clone()));
+                    }
+                    continue;
+                }
+            };
+            let pack_index = if let Some(existing) = catalog_positions.get(pack.modules).copied() {
+                existing
+            } else {
+                let index = Count::from(packs.len());
+                packs.push(PackPrograms {
+                    rules: Vec::new(),
+                    fragments: parsed_modules,
+                });
+                let _prev = catalog_positions.insert(pack.modules, index);
+                index
+            };
+            if let Some(target) = packs.get_mut(usize::from(pack_index)) {
+                let to_parse =
+                    partition_pack_rules(pack.rules, &producers, target, &mut pre_refused);
+                if !to_parse.texts.is_empty() {
+                    let parsed_programs = self.parse.rules(&to_parse.texts);
+                    let added = record_parsed_rules(
+                        &to_parse.rules,
+                        parsed_programs,
+                        &producers,
+                        target,
+                        &mut pre_refused,
+                    );
+                    parsed_count += usize::from(added);
+                }
+            }
+        }
+        packs.retain(|pack| !pack.rules.is_empty());
+        ParsedLoad {
+            packs,
+            pre_refused,
+            order,
+            parsed_count: Count::from(parsed_count),
+        }
+    }
+
+    /// Assemble the frozen dictionary, catalogs, entries, and refusals while recording
+    /// per-rule `LoadAssemble` outcomes inline.
+    fn assemble_load(
+        &self,
+        plan: Plan,
+        parsed: &ParsedLoad,
+        hosted_declarations: &[HostedRelation],
+    ) -> AssembledLoad {
+        let mut seeded = seed_dictionary(self.terms.declared_terms());
+        let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
+        for unplanned in &plan.unplanned {
+            let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
+        }
+
+        let mut entries = Vec::with_capacity(parsed.order.len());
+        let mut refused = Vec::new();
+
+        for item in &parsed.order {
+            if item.role == RuleRole::Observed {
+                continue;
+            }
+            let outcome = if let Some(pre) = parsed.pre_refused.get(&item.ordinal) {
+                Err(pre.clone())
+            } else if let Some(reason) = unplanned_by_rule.get(&item.ordinal) {
+                Err(RuleRefusal::Plan(reason.clone()))
+            } else if let Some(&plan_pos) = plan.indices.get(&item.ordinal)
+                && let Some(planned) = plan.rules.get(usize::from(plan_pos))
+            {
+                match &planned.emit {
+                    RuleEmit::Unwritten => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
+                    RuleEmit::Written(emit_info) => {
+                        let worker = own_plan_worker(planned.rule);
+                        let build = self.lower.logical(
+                            &plan,
+                            std::slice::from_ref(&worker),
+                            |logical, nodes| {
+                                let prepared =
+                                    self.prepare.prepare(logical, &[], &mut seeded.dictionary);
+                                OwnPlanBuild { prepared, nodes }
+                            },
+                        );
+                        admit_single_rule(&plan, planned, emit_info, hosted_declarations, build)
+                    }
+                }
+            } else {
+                Err(RuleRefusal::Plan(PlanError::MissingEmit))
+            };
+
+            let label = if outcome.is_ok() {
+                ProgramsOutcome::Accepted.into()
+            } else {
+                ProgramsOutcome::Refused.into()
+            };
+            self.instruments
+                .outcome(ProgramsPoint::LoadAssemble.into(), label);
+
+            if let Err(refusal) = &outcome {
+                refused.push(RefusedRule {
+                    rule: item.ordinal,
+                    refusal: refusal.clone(),
+                });
+            }
+            entries.push(LoadEntry {
+                rule: item.ordinal,
+                result: outcome,
+            });
+        }
+
+        let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
+        let catalogs = vec![plan];
+        AssembledLoad {
+            symbols: frozen,
+            absent: seeded.absent,
+            catalogs,
+            entries,
+            refused,
+        }
+    }
 }
 
 /// Borrowed catalog plan and planned rule resolved for an original load ordinal.
@@ -83,11 +249,11 @@ pub(crate) struct PlannedEntry<'a> {
 fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
-            name: ROWS_IN,
+            name: ProgramsCount::RowsIn.into(),
             value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
         },
         MeasurementCount {
-            name: ROWS_OUT,
+            name: ProgramsCount::RowsOut.into(),
             value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
         },
     ]
@@ -96,12 +262,30 @@ fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
 impl From<ProgramsPoint> for PointName {
     fn from(point: ProgramsPoint) -> Self {
         match point {
-            ProgramsPoint::Load => point_literal(LOAD_POINT_NAME),
-            ProgramsPoint::LoadParse => point_literal(LOAD_PARSE_POINT_NAME),
-            ProgramsPoint::LoadLower => point_literal(LOAD_LOWER_POINT_NAME),
-            ProgramsPoint::LoadAssemble => point_literal(LOAD_ASSEMBLE_POINT_NAME),
-            ProgramsPoint::Bind => point_literal(BIND_POINT_NAME),
-            ProgramsPoint::BindRule => point_literal(BIND_RULE_POINT_NAME),
+            ProgramsPoint::Load => const { point_literal(LOAD_POINT_NAME) },
+            ProgramsPoint::LoadParse => const { point_literal(LOAD_PARSE_POINT_NAME) },
+            ProgramsPoint::LoadLower => const { point_literal(LOAD_LOWER_POINT_NAME) },
+            ProgramsPoint::LoadAssemble => const { point_literal(LOAD_ASSEMBLE_POINT_NAME) },
+            ProgramsPoint::Bind => const { point_literal(BIND_POINT_NAME) },
+            ProgramsPoint::BindRule => const { point_literal(BIND_RULE_POINT_NAME) },
+        }
+    }
+}
+
+impl From<ProgramsCount> for CountName {
+    fn from(count: ProgramsCount) -> Self {
+        match count {
+            ProgramsCount::RowsIn => const { count_literal(ROWS_IN_NAME) },
+            ProgramsCount::RowsOut => const { count_literal(ROWS_OUT_NAME) },
+        }
+    }
+}
+
+impl From<ProgramsOutcome> for OutcomeName {
+    fn from(outcome: ProgramsOutcome) -> Self {
+        match outcome {
+            ProgramsOutcome::Accepted => const { outcome_literal(ACCEPTED_NAME) },
+            ProgramsOutcome::Refused => const { outcome_literal(REFUSED_NAME) },
         }
     }
 }
@@ -112,9 +296,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
 
         let parse_start = self.instruments.enter(ProgramsPoint::LoadParse.into());
-        let parsed = parse_packs(&request, &|modules| self.parse.modules(modules), &|texts| {
-            self.parse.rules(texts)
-        });
+        let parsed = self.parse_packs(&request);
         self.instruments.leave(
             parse_start,
             &row_counts(Count::from(total_rules), parsed.parsed_count),
@@ -151,28 +333,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
             .leave(lower_start, &row_counts(pack_count, planned_count));
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
-        let assembled = assemble_load(
-            plan,
-            &parsed,
-            request.hosted,
-            self.terms.declared_terms(),
-            &|plan_data, worker, dictionary| {
-                self.lower
-                    .logical(plan_data, std::slice::from_ref(worker), |logical, nodes| {
-                        let prepared = self.prepare.prepare(logical, &[], dictionary);
-                        OwnPlanBuild { prepared, nodes }
-                    })
-            },
-        );
-        for entry in &assembled.entries {
-            let label = if entry.result.is_ok() {
-                ACCEPTED
-            } else {
-                REFUSED
-            };
-            self.instruments
-                .outcome(ProgramsPoint::LoadAssemble.into(), label);
-        }
+        let assembled = self.assemble_load(plan, &parsed, request.hosted);
         let built = programs(
             assembled.symbols,
             assembled.absent,

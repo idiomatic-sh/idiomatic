@@ -41,14 +41,19 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     );
     let mut output = TestWriter::new(&input);
     let mut scratch = GraphScratch::default();
+    let args = arguments();
     assert_eq!(
-        super::item::run(
-            &arguments(),
+        crate::kernels::concepts::traversal::service::cycles(
+            &mut scratch,
+            crate::kernels::schema::Endpoints {
+                start: &args.source,
+                end: &args.destination,
+            },
             &edges.reader(),
             &input,
             &mut output,
-            &mut scratch
-        ),
+        )
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Ok(())
     );
     assert_eq!(
@@ -58,13 +63,17 @@ fn a_ring_and_a_self_loop_are_cycles_and_a_node_only_reached_is_not() {
     let empty = TestTable::from_rows(&input, &[]);
     let mut reused = TestWriter::new(&input);
     assert_eq!(
-        super::item::run(
-            &arguments(),
+        crate::kernels::concepts::traversal::service::cycles(
+            &mut scratch,
+            crate::kernels::schema::Endpoints {
+                start: &args.source,
+                end: &args.destination,
+            },
             &empty.reader(),
             &input,
             &mut reused,
-            &mut scratch
-        ),
+        )
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Ok(())
     );
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
@@ -85,14 +94,19 @@ fn mismatched_endpoints_refuse_before_output() {
     .into();
     let edges = TestTable::from_rows(&input, &[&[1, 1]]);
     let mut output = TestWriter::new(&input);
+    let args = arguments();
     assert_eq!(
-        super::item::run(
-            &arguments(),
+        crate::kernels::concepts::traversal::service::cycles(
+            &mut GraphScratch::default(),
+            crate::kernels::schema::Endpoints {
+                start: &args.source,
+                end: &args.destination,
+            },
             &edges.reader(),
             &input,
             &mut output,
-            &mut GraphScratch::default()
-        ),
+        )
+        .map_err(crate::kernels::concepts::traversal::service::graph_fault),
         Err(crate::OperatorFault::ShapeMismatch)
     );
     assert_eq!(output.finish().rows_as_words(), Vec::<Vec<u64>>::new());

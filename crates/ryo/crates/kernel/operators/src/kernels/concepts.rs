@@ -1,5 +1,8 @@
+pub(crate) mod axis;
 pub(crate) mod binding;
 pub(crate) mod columns;
+pub(crate) mod execute;
+pub(crate) mod keyed;
 pub(crate) mod ordered_sets;
 pub(crate) mod partitions;
 pub(crate) mod recipe;

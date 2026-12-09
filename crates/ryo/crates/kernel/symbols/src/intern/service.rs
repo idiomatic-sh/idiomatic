@@ -10,9 +10,9 @@ use crate::lookup::service::{
 };
 use crate::lookup::types::{
     CompactEntry, CompactLength, CompactOffset, CompactSlot, FragmentHistory, FrozenDictionary,
-    FrozenSnapshot, OrdinaryEntry, OrdinaryIndex, PackedSpellings, SlotBounds, SpellingBits,
-    SpellingHash, SpellingOffset, SymbolSlots, SymbolSnapshot, TailPublication, TextBytes,
-    TextCount, TextId, TextLookup, VisibleSlots, WideLength,
+    FrozenSnapshot, OrdinaryEntry, OrdinaryIndex, PackedSpellings, SlotBounds, SnapshotId,
+    SpellingBits, SpellingHash, SpellingOffset, SymbolSlots, SymbolSnapshot, TailPublication,
+    TextBytes, TextCount, TextId, TextLookup, VisibleSlots, WideLength,
 };
 use std::sync::{Arc, OnceLock, PoisonError};
 
@@ -130,15 +130,21 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionar
     }
     let (seed, history) = match prefix.as_ref().0.as_ref() {
         SymbolSnapshot::Empty => {
-            return FrozenDictionary::from(FrozenSnapshot(Arc::new(SymbolSnapshot::Packed(own))));
+            return FrozenDictionary::from(FrozenSnapshot(
+                Arc::new(SymbolSnapshot::Packed(own)),
+                SnapshotId::default(),
+            ));
         }
         SymbolSnapshot::Packed(seed) if ordinary_count(&own.ordinary).0 > 1 => {
             let count = segment_end(&own);
-            return FrozenDictionary::from(FrozenSnapshot(Arc::new(SymbolSnapshot::Paired {
-                first: Arc::clone(seed),
-                second: own,
-                count,
-            })));
+            return FrozenDictionary::from(FrozenSnapshot(
+                Arc::new(SymbolSnapshot::Paired {
+                    first: Arc::clone(seed),
+                    second: own,
+                    count,
+                }),
+                SnapshotId::default(),
+            ));
         }
         SymbolSnapshot::Packed(_) | SymbolSnapshot::Paired { .. } => {
             (prefix, FragmentHistory::default())
@@ -188,14 +194,16 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionar
 
 /// Check the combined slot number before mutating any buffer.
 pub(super) fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
-    let converted = u32::try_from(u64::from(next));
-    if let Err(error) = converted {
-        match operation {
-            SlotOperation::Intern => assert!(converted.is_ok(), "word ID: {error:?}"),
-            SlotOperation::Reserve => assert!(converted.is_ok(), "word id: {error:?}"),
+    loop {
+        let converted = u32::try_from(u64::from(next));
+        match converted {
+            Ok(id) => return TextId::from(id),
+            Err(error) => match operation {
+                SlotOperation::Intern => assert!(converted.is_ok(), "word ID: {error:?}"),
+                SlotOperation::Reserve => assert!(converted.is_ok(), "word id: {error:?}"),
+            },
         }
     }
-    TextId::from(converted.unwrap_or_default())
 }
 
 /// Append one spelling without changing its ordinary membership.
@@ -388,15 +396,18 @@ fn persistent(
     tail: Arc<SymbolSlots>,
 ) -> FrozenDictionary {
     let count = segment_end(&tail);
-    FrozenDictionary::from(FrozenSnapshot(Arc::new(SymbolSnapshot::Persistent {
-        publication: if ordinary_count(&tail.ordinary).0 > 1 {
-            TailPublication::Shared(OnceLock::new())
-        } else {
-            TailPublication::Direct(OnceLock::new())
-        },
-        seed,
-        history,
-        tail,
-        count,
-    })))
+    FrozenDictionary::from(FrozenSnapshot(
+        Arc::new(SymbolSnapshot::Persistent {
+            publication: if ordinary_count(&tail.ordinary).0 > 1 {
+                TailPublication::Shared(OnceLock::new())
+            } else {
+                TailPublication::Direct(OnceLock::new())
+            },
+            seed,
+            history,
+            tail,
+            count,
+        }),
+        SnapshotId::default(),
+    ))
 }

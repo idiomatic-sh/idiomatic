@@ -1,12 +1,12 @@
 //! Independent source positions that share an offset retain their insertion order.
-use super::schema::Topology;
-use super::service::offsets;
-use ryo_table::{ByteSpan, IndexBuilder, IndexKey, Position};
+use super::interface::TreeRead as _;
+use super::service::with_indexes;
+use ryo_table::{ByteSpan, IndexBuilder, Position};
 
 #[test]
 fn equal_starts_keep_position_order_while_end_queries_use_the_other_column() {
-    let mut topology = Topology::default();
-    topology.span.extend([
+    let mut tree = with_indexes(IndexBuilder::new(instrumentation::Off));
+    tree.as_mut().columns.topology.span.extend([
         ByteSpan {
             start: 2.into(),
             end: 3.into(),
@@ -16,29 +16,9 @@ fn equal_starts_keep_position_order_while_end_queries_use_the_other_column() {
             end: 5.into(),
         },
     ]);
-    let indexes = IndexBuilder::new(instrumentation::Off);
     assert!(
-        offsets(&topology, &topology.by_start, 2.into(), |spare| {
-            indexes.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(span.start)))),
-                spare,
-            )
-        })
-        .eq([Position::from(0), Position::from(1)])
+        tree.starting_at(2.into())
+            .eq([Position::from(0), Position::from(1)])
     );
-    assert!(
-        offsets(&topology, &topology.by_end, 5.into(), |spare| {
-            indexes.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(span.end)))),
-                spare,
-            )
-        })
-        .eq([Position::from(1)])
-    );
+    assert!(tree.ending_at(5.into()).eq([Position::from(1)]));
 }

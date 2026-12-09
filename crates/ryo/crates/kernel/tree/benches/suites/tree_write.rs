@@ -64,7 +64,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 
 /// Initial worker storage for a root with one token per successive byte.
 pub(crate) fn token_tree(size: u32) -> FileTree {
-    let mut tree = FileTree::default();
+    let mut tree = FileTree::<instrumentation::Off>::default();
     write_tokens(&mut tree, size);
     tree
 }

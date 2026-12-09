@@ -1,13 +1,15 @@
 //! Unit tests for statement and memoized fragment lowering.
 
 use crate::cases::{pack_rule, parse_modules};
+use crate::expansion::concepts::state::types::ModuleRef;
+use crate::expansion::concepts::statements::service::lookup_fragment;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::expansion::types::ExpansionAccess;
 use crate::lower::types::PackPrograms;
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
+use ryo_ryoql::parse::service::fragments as parsed_fragments;
 
 #[test]
 fn lowering_inlines_and_memoizes_imported_fragment_calls() {
@@ -21,16 +23,17 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
                 let b = f(src=base);\n\
                 let both = union(left=a, right=b);\n\
                 emit both subject \"file\" key(\"span\");";
+    let fragments = parse_modules(&[("frag", fragment)]);
+    let _found =
+        lookup_fragment(parsed_fragments(&fragments), ModuleRef("frag")).expect("frag present");
+
     let pack = PackPrograms {
         rules: vec![pack_rule(0, "r0", rule)],
-        fragments: parse_modules(&[("frag", fragment)]),
+        fragments,
     };
-    let expanded = ExpansionService::new(Off).expand(ExpandRequest {
+    let ops = OperatorCatalogService::new(Off);
+    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
         pack: &pack,
-        context: &ExpansionAccess {
-            catalog: &CatalogService,
-            operators: &OperatorCatalogService::new(Off),
-        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

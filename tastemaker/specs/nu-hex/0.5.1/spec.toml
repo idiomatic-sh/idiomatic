@@ -46,6 +46,7 @@ rules = [
   { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/domain/*/schema.rs", "src/domain/*/concepts/*/schema.rs"], description = "A domain schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
   { rule = "idiomatic.arch/types-shape@0.1.0", include = ["src/**/types.rs"], exclude = ["**/*_test.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A core crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.0", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any core crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` or `src/**/use_case.rs` is exercised in `benches/**/*.rs`." },
 ]
 
 [params]
@@ -150,7 +151,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -1208,7 +1209,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -2351,7 +2352,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = (greet, farewell); }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -3372,7 +3373,7 @@ What polite does, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = (greet, polite); }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -16668,7 +16669,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -19277,7 +19278,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -19965,7 +19966,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -20850,7 +20851,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = greet; }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -23487,7 +23488,7 @@ What polite does, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = (greet, polite); }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -25452,7 +25453,7 @@ What demo-greeting is for, in one line.
 given.files.'greeting/benches/performance.rs' = '''
 //! greeting's workloads.
 
-fn main() {}
+fn main() { let _ = (greet, polite); }
 '''
 given.files.'greeting/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -30765,4 +30766,53 @@ then.findings = [
   { rule = 'idiomatic.arch/schema-shape', path = 'greeting/src/domain/naming/schema.rs', line = 2 },
   { rule = 'idiomatic.arch/types-shape', path = 'greeting/src/domain/naming/types.rs', line = 2 },
   { rule = 'idiomatic.arch/no-adapter-dependencies', path = 'greeting/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'benched-core-omits-implemented-method'
+scenario = 'A core crate with benches/ that omits a method of its implemented use-case trait is reported.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["greeting"]
+resolver = "3"
+'''
+given.files.'greeting/Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'greeting/src/lib.rs' = 'pub mod inbound;'
+given.files.'greeting/src/inbound.rs' = 'pub mod use_cases;'
+given.files.'greeting/src/inbound/use_cases.rs' = 'pub mod greet;'
+given.files.'greeting/src/inbound/use_cases/greet.rs' = 'pub mod interface; pub mod use_case;'
+given.files.'greeting/src/inbound/use_cases/greet/interface.rs' = '''
+pub trait GreetUseCase {
+    fn greet(&self) -> usize;
+    fn shout(&self) -> usize;
+}
+'''
+given.files.'greeting/src/inbound/use_cases/greet/use_case.rs' = '''
+use super::interface::GreetUseCase;
+pub struct GreetUseCaseImpl;
+impl GreetUseCase for GreetUseCaseImpl {
+    fn greet(&self) -> usize { 1 }
+    fn shout(&self) -> usize { 2 }
+}
+'''
+given.files.'greeting/benches/performance.rs' = '''
+fn main() {
+    let _ = greet;
+}
+'''
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
+]
+'''
+then.only = ['idiomatic.arch/replay-covers-interface-methods']
+then.findings = [
+  { rule = 'idiomatic.arch/replay-covers-interface-methods', path = 'greeting/src/inbound/use_cases/greet/interface.rs', line = 3 },
 ]

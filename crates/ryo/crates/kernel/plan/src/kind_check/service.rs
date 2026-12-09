@@ -1,17 +1,17 @@
 //! Syntax kind vocabulary checking over lowered steps.
 
 use crate::kind_check::constants::KIND_COLUMN;
-use crate::kind_check::interface::{KindCheck, KindCheckContext};
+use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
 use instrumentation::Instruments;
 use ryo_operators::compare::service::{expression, holds};
 use ryo_operators::{
-    Comparator, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
+    Comparator, Compare, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
     RowCondition, SelectArguments, SourceAlias,
 };
-use ryo_relations::{KindVocabularies, KindWord, TreeReading};
+use ryo_relations::{Catalog, KindVocabularies, KindWord, TreeReading};
 
 /// Whether an expression reads the `kind` column of a node relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,22 +31,130 @@ enum VocabularyMatch {
     Unmatched,
 }
 
-/// Default [`KindCheck`] implementation backed by injected `Instruments`.
+/// Default [`KindCheck`] implementation backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub(crate) struct KindCheckService<I> {
+pub(crate) struct KindCheckService<'a, C, M, I> {
+    /// Catalog lookup for built-in relation tree readings.
+    catalog: &'a C,
+    /// Comparison binder for pattern kind checks.
+    compare: &'a M,
     /// Measuring adapter for `plan.kind_check`.
     instruments: I,
 }
 
-impl<I> KindCheckService<I> {
-    /// Construct the kind check service with its measuring adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<'a, C, M, I> KindCheckService<'a, C, M, I>
+where
+    C: Catalog,
+    M: Compare,
+{
+    /// Construct the kind check service with its collaborators and measuring adapter.
+    pub(crate) const fn new(catalog: &'a C, compare: &'a M, instruments: I) -> Self {
+        Self {
+            catalog,
+            compare,
+            instruments,
+        }
+    }
+
+    /// Check every asked kind word in `steps` against `vocabularies`.
+    fn check_steps(
+        &self,
+        steps: &[OperatorCall],
+        relations: &[PlanRelation],
+        vocabularies: &KindVocabularies,
+    ) -> KindVerdict {
+        for ask in self.asked_kinds(steps, relations) {
+            if self.matches_any_kind(&ask, vocabularies) == VocabularyMatch::Unmatched {
+                let languages = vocabularies
+                    .0
+                    .iter()
+                    .map(|vocabulary| vocabulary.language.clone())
+                    .collect();
+                return KindVerdict::Unknown(UnknownKind {
+                    word: ask.word,
+                    languages,
+                });
+            }
+        }
+        KindVerdict::Known
+    }
+
+    /// Collect all kind-column words compared by `steps` in written walk order.
+    fn asked_kinds(&self, steps: &[OperatorCall], relations: &[PlanRelation]) -> Vec<AskedKind> {
+        let mut found = Vec::new();
+        for step in steps {
+            let OperatorCall::Select(select) = step else {
+                continue;
+            };
+            let kinded: Vec<&SourceAlias> = select
+                .sources
+                .iter()
+                .filter(|source| {
+                    let Some(OperatorCall::Base(input)) = steps.get(usize::from(source.step))
+                    else {
+                        return false;
+                    };
+                    let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
+                    let Some(PlanRelation {
+                        source: RelationSource::Catalog(relation),
+                        ..
+                    }) = relations.get(index)
+                    else {
+                        return false;
+                    };
+                    self.catalog.tree_reading(*relation) == TreeReading::Nodes
+                })
+                .map(|source| &source.alias)
+                .collect();
+            if kinded.is_empty() {
+                continue;
+            }
+            if let RowCondition::Tested(condition) = &select.condition {
+                walk_expression(expression(condition), select, &kinded, &mut found);
+            }
+        }
+        found
+    }
+
+    /// Test whether `ask` matches at least one kind word in `vocabularies`.
+    fn matches_any_kind(
+        &self,
+        ask: &AskedKind,
+        vocabularies: &KindVocabularies,
+    ) -> VocabularyMatch {
+        let matched = match ask.test {
+            KindTest::Exact => vocabularies.0.iter().any(|vocabulary| {
+                vocabulary
+                    .kinds
+                    .iter()
+                    .any(|kind| kind.as_ref() == ask.word.as_ref())
+            }),
+            KindTest::Pattern(function) => {
+                let Ok(bound) = self
+                    .compare
+                    .bind(function, ask.word.as_ref().as_bytes().into())
+                else {
+                    return VocabularyMatch::Unmatched;
+                };
+                vocabularies.0.iter().any(|vocabulary| {
+                    vocabulary.kinds.iter().any(|kind| {
+                        holds(&bound, kind.as_ref().as_bytes().into()) == PredicateOutcome::Holds
+                    })
+                })
+            }
+        };
+        if matched {
+            VocabularyMatch::Matched
+        } else {
+            VocabularyMatch::Unmatched
+        }
     }
 }
 
-impl<I> KindCheck for KindCheckService<I>
+impl<C, M, I> KindCheck for KindCheckService<'_, C, M, I>
 where
+    C: Catalog + Sync,
+    M: Compare + Sync,
     I: Instruments,
 {
     fn check(
@@ -54,75 +162,12 @@ where
         steps: &[OperatorCall],
         relations: &[PlanRelation],
         vocabularies: &KindVocabularies,
-        context: &impl KindCheckContext,
     ) -> KindVerdict {
         let start = self.instruments.enter(PlanPoint::KindCheck.into());
-        let verdict = check_steps(steps, relations, vocabularies, context);
+        let verdict = self.check_steps(steps, relations, vocabularies);
         self.instruments.leave(start, &[]);
         verdict
     }
-}
-
-/// Check every asked kind word in `steps` against `vocabularies`.
-pub(crate) fn check_steps(
-    steps: &[OperatorCall],
-    relations: &[PlanRelation],
-    vocabularies: &KindVocabularies,
-    context: &impl KindCheckContext,
-) -> KindVerdict {
-    for ask in asked_kinds(steps, relations, context) {
-        if matches_any_kind(&ask, vocabularies, context) == VocabularyMatch::Unmatched {
-            let languages = vocabularies
-                .0
-                .iter()
-                .map(|vocabulary| vocabulary.language.clone())
-                .collect();
-            return KindVerdict::Unknown(UnknownKind {
-                word: ask.word,
-                languages,
-            });
-        }
-    }
-    KindVerdict::Known
-}
-
-/// Collect all kind-column words compared by `steps` in written walk order.
-pub(crate) fn asked_kinds(
-    steps: &[OperatorCall],
-    relations: &[PlanRelation],
-    context: &impl KindCheckContext,
-) -> Vec<AskedKind> {
-    let mut found = Vec::new();
-    for step in steps {
-        let OperatorCall::Select(select) = step else {
-            continue;
-        };
-        let kinded: Vec<&SourceAlias> = select
-            .sources
-            .iter()
-            .filter(|source| {
-                let Some(OperatorCall::Base(input)) = steps.get(usize::from(source.step)) else {
-                    return false;
-                };
-                let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
-                matches!(
-                    relations.get(index),
-                    Some(PlanRelation {
-                        source: RelationSource::Catalog(relation),
-                        ..
-                    }) if context.tree_reading(*relation) == TreeReading::Nodes
-                )
-            })
-            .map(|source| &source.alias)
-            .collect();
-        if kinded.is_empty() {
-            continue;
-        }
-        if let RowCondition::Tested(condition) = &select.condition {
-            walk_expression(expression(condition), select, &kinded, &mut found);
-        }
-    }
-    found
 }
 
 /// Classify whether `expr` reads the `kind` column of one of the catalog node sources.
@@ -242,37 +287,5 @@ fn walk_expression(
         | PlanExpression::Literal(_)
         | PlanExpression::Number(_)
         | PlanExpression::List(_) => {}
-    }
-}
-
-/// Test whether `ask` matches at least one kind word in `vocabularies`.
-fn matches_any_kind(
-    ask: &AskedKind,
-    vocabularies: &KindVocabularies,
-    context: &impl KindCheckContext,
-) -> VocabularyMatch {
-    let matched = match ask.test {
-        KindTest::Exact => vocabularies.0.iter().any(|vocabulary| {
-            vocabulary
-                .kinds
-                .iter()
-                .any(|kind| kind.as_ref() == ask.word.as_ref())
-        }),
-        KindTest::Pattern(function) => {
-            let Ok(bound) = context.bind_comparison(function, ask.word.as_ref().as_bytes().into())
-            else {
-                return VocabularyMatch::Unmatched;
-            };
-            vocabularies.0.iter().any(|vocabulary| {
-                vocabulary.kinds.iter().any(|kind| {
-                    holds(&bound, kind.as_ref().as_bytes().into()) == PredicateOutcome::Holds
-                })
-            })
-        }
-    };
-    if matched {
-        VocabularyMatch::Matched
-    } else {
-        VocabularyMatch::Unmatched
     }
 }

@@ -21,7 +21,23 @@ fn evaluate_at(
     };
     let result = super::item::shape(&arguments, &[input])?;
     let mut output = TestWriter::new(&result);
-    super::item::run(&arguments, &source.reader(), input, &mut output, scratch)?;
+    let partitions = match &arguments.keys {
+        crate::EdgeKeys::Written(names) => names.as_slice(),
+        crate::EdgeKeys::Unwritten => &[],
+    };
+    crate::kernels::concepts::traversal::service::traverse(
+        scratch,
+        crate::kernels::schema::Endpoints {
+            start: &arguments.source,
+            end: &arguments.destination,
+        },
+        partitions,
+        &source.reader(),
+        input,
+        &mut output,
+        crate::kernels::schema::Destinations::Reachable,
+    )
+    .map_err(crate::kernels::concepts::traversal::service::graph_fault)?;
     Ok((result, output.finish().rows_as_words()))
 }
 

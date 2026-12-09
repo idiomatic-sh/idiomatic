@@ -1,11 +1,9 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
-use super::service::bind;
-use crate::compare::service::CompareService;
+use super::service::bind_pure;
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use instrumentation::Off;
 use ryo_symbols::{FrozenDictionary, intern::service::layer};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -17,7 +15,6 @@ fn binds_columns_literals_and_patterns() {
     }]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let compare = CompareService::new(Off);
     let mut symbols = layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
@@ -30,15 +27,8 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = bind(
-        &expr,
-        &shapes,
-        aliases.iter(),
-        &compare,
-        &mut symbols,
-        &mut admission,
-    )
-    .expect("valid pattern binds");
+    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("valid pattern binds");
     assert!(matches!(bound, Scalar::Test(..)));
     assert!(admission.is_none());
 
@@ -52,15 +42,8 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred = bind(
-        &bad,
-        &shapes,
-        aliases.iter(),
-        &compare,
-        &mut symbols,
-        &mut admission,
-    )
-    .expect("invalid regex is deferred to reached rows");
+    let deferred = bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
+        .expect("invalid regex is deferred to reached rows");
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),

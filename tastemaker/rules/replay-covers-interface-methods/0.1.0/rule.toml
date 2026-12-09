@@ -1,0 +1,156 @@
+description = "In any crate that has benchmark or replay files under `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in that crate's `src/**/service.rs` or `src/**/use_case.rs` is exercised in `benches/**/*.rs`."
+why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented in the crate's own `service.rs` or `use_case.rs` are excluded, as are crates without `benches/`."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let token-edges = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let all-files = select l."path" as "file" from "filesystem.file" as l where glob_any(l."path", "{**/*.rs,*.rs}");
+let nested-bench-files = capture(from=all-files, path="file", pattern="{*pkg}/benches/{*rest}", captures=["pkg", "rest"]);
+let nested-benched = select l."file" as "file", l."pkg" as "pkg" from nested-bench-files as l;
+let root-bench-files = capture(from=all-files, path="file", pattern="benches/{*rest}", captures=["rest"]);
+let root-bench-ext = extend(from=root-bench-files, values={"pkg": ""});
+let root-benched = select l."file" as "file", l."pkg" as "pkg" from root-bench-ext as l;
+let bench-files = union(left=nested-benched, right=root-benched);
+let benched-pkgs = project(from=bench-files, columns=["pkg"]);
+let nested-src-files = capture(from=all-files, path="file", pattern="{*pkg}/src/{*rest}", captures=["pkg", "rest"]);
+let nested-src = select l."file" as "file", l."pkg" as "pkg" from nested-src-files as l;
+let root-src-files = capture(from=all-files, path="file", pattern="src/{*rest}", captures=["rest"]);
+let root-src-ext = extend(from=root-src-files, values={"pkg": ""});
+let root-src = select l."file" as "file", l."pkg" as "pkg" from root-src-ext as l;
+let src-files = union(left=nested-src, right=root-src);
+let public-decls = select l."declaration" as "tid" from "visibility" as l where l."text" = "pub";
+let iface-traits-all = select l."id" as "tid", l."name" as "trait_name", l."file" as "file" from "defines" as l where l."kind" = "trait" and glob_any(l."file", "{**/src/**/interface.rs,src/**/interface.rs,**/src/interface.rs,src/interface.rs}");
+let iface-traits-raw = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file" from iface-traits-all as l join public-decls as r on l."tid" = r."tid";
+let iface-traits-pkg = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", r."pkg" as "pkg" from iface-traits-raw as l join src-files as r on l."file" = r."file";
+let benched-iface-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from iface-traits-pkg as l join benched-pkgs as r on l."pkg" = r."pkg";
+let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs}");
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let svc-trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from svc-impls as l join impl-for as r on l."id" = r."id";
+let svc-impl-children = select l."impl_id" as "impl_id", l."file" as "file", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from svc-trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let before-for = select l."impl_id" as "impl_id", l."file" as "file", l."child" as "child" from svc-impl-children as l where l."ord" < l."for_ord";
+let path-types = select * from tree-nodes where kind = "path-type";
+let paths = select * from tree-nodes where kind = "path";
+let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-imp = select l."ptype" as "ptype", r."resolved" as "target" from ptype-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-leaf = replace(from=ptype-res, text="target", pattern="^.*::", replacement="", output="trait_name");
+let svc-impl-traits-raw = select l."file" as "file", r."trait_name" as "trait_name" from before-for as l join ptype-leaf as r on l."child" = r."ptype";
+let svc-impl-traits = select r."pkg" as "pkg", l."trait_name" as "trait_name" from svc-impl-traits-raw as l join src-files as r on l."file" = r."file";
+let owned-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from benched-iface-traits as l join svc-impl-traits as r on l."pkg" = r."pkg" and l."trait_name" = r."trait_name";
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let fn-nodes = select * from tree-nodes where kind = "fn";
+let name-nodes = select * from tree-nodes where kind = "name";
+let trait-child-edges = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from owned-traits as l join "syntax-child" as r on l."tid" = r."parent";
+let trait-lists = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "list" from trait-child-edges as l join assoc-lists as r on l."child" = r."id";
+let trait-fn-edges = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from trait-lists as l join "syntax-child" as r on l."list" = r."parent";
+let trait-fns = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "fn" from trait-fn-edges as l join fn-nodes as r on l."child" = r."id";
+let trait-fn-children = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."child" as "child" from trait-fns as l join "syntax-child" as r on l."fn" = r."parent";
+let trait-fn-nnodes = select l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg", r."id" as "nnode", r."span" as "span" from trait-fn-children as l join name-nodes as r on l."child" = r."id";
+let required-methods = select l."pkg" as "pkg", l."file" as "file", l."span" as "span", l."trait_name" as "trait_name", r."text" as "method_name" from trait-fn-nnodes as l join token-edges as r on l."nnode" = r."parent";
+let bench-idents = select r."pkg" as "pkg", l."text" as "method_name" from tree-tokens as l join bench-files as r on l."file" = r."file" where l."kind" = "ident";
+let bench-scalls-raw = select r."pkg" as "pkg", l."target" as "target" from "static-call" as l join bench-files as r on l."file" = r."file";
+let bench-scalls = replace(from=bench-scalls-raw, text="target", pattern="^.*::", replacement="", output="method_name");
+let bench-scalls-proj = project(from=bench-scalls, columns=["pkg", "method_name"]);
+let bench-refs-raw = select r."pkg" as "pkg", l."target" as "target" from "reference" as l join bench-files as r on l."file" = r."file";
+let bench-refs = replace(from=bench-refs-raw, text="target", pattern="^.*::", replacement="", output="method_name");
+let bench-refs-proj = project(from=bench-refs, columns=["pkg", "method_name"]);
+let bench-called-a = union(left=bench-idents, right=bench-scalls-proj);
+let bench-called = union(left=bench-called-a, right=bench-refs-proj);
+let uncovered = antijoin(left=required-methods, right=bench-called, left-on=["pkg", "method_name"], right-on=["pkg", "method_name"]);
+let findings = project(from=uncovered, columns=["file", "span", "trait_name", "method_name"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "implemented service trait method `{trait_name}::{method_name}` is not exercised by any benchmark/replay file in `benches/`"
+help = "Exercise `{trait_name}::{method_name}` in a workload under `benches/` so replay and benchmark coverage stays complete across the crate's service contract."
+
+[given]
+include = ['src/**/*.rs', 'benches/**/*.rs']
+
+[[scenarios]]
+id = 'benches-cover-all-implemented-service-methods-and-skip-unimplemented-handles'
+scenario = 'A crate whose benches exercise every method of its implemented service trait passes, even when another interface.rs declares an unimplemented handle trait.'
+given.files.'src/tree/interface.rs' = '''
+pub trait TreeHandle {
+    fn unimplemented_elsewhere(&self) -> usize;
+}
+'''
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+    fn check(&self) -> bool;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+    fn check(&self) -> bool { true }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() {
+    let svc = LowerService;
+    let _ = svc.lower();
+    let _ = Lower::check(&svc);
+}
+'''
+
+[[scenarios]]
+id = 'crate-without-benches-passes'
+scenario = 'A crate with no benches/ files is not required to cover its service methods in benches.'
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+}
+'''
+
+[[scenarios]]
+id = 'uncovered-service-method-in-benched-crate-flagged'
+scenario = 'Adding a new method desugar() to an implemented service trait without exercising it in benches/ is reported.'
+given.files.'src/lower/interface.rs' = '''
+pub trait Lower {
+    fn lower(&self) -> usize;
+    fn desugar(&self) -> usize;
+}
+'''
+given.files.'src/lower/service.rs' = '''
+use super::interface::Lower;
+
+pub struct LowerService;
+
+impl Lower for LowerService {
+    fn lower(&self) -> usize { 1 }
+    fn desugar(&self) -> usize { 2 }
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn main() {
+    let svc = LowerService;
+    let _ = svc.lower();
+}
+'''
+then.findings = [
+  { path = 'src/lower/interface.rs', line = 3 },
+]

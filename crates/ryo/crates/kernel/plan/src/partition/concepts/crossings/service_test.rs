@@ -3,7 +3,6 @@
 use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::ExpansionService;
-use crate::expansion::types::ExpansionAccess;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::{compute_rule_cut, compute_subject_scopes};
@@ -18,12 +17,9 @@ use std::collections::BTreeSet;
 #[test]
 fn compute_rule_cut_and_subject_scopes_handle_file_local_rule() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let expanded = ExpansionService::new(Off).expand(ExpandRequest {
+    let ops = OperatorCatalogService::new(Off);
+    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
         pack: &pack,
-        context: &ExpansionAccess {
-            catalog: &CatalogService,
-            operators: &OperatorCatalogService::new(Off),
-        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

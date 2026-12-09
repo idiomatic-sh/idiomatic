@@ -109,7 +109,7 @@ pub(crate) struct Input<'a, T> {
 }
 
 use crate::operator_catalog::concepts::worklist_traversal::schema::{
-    Output, Scheduled, Transition, Traversal,
+    Scheduled, Transition, TransitionOutput, Traversal,
 };
 
 /// Resolve a bound directly through the original cursor.
@@ -375,7 +375,7 @@ pub(crate) fn emit(
     kinds: &[CellKind],
     first: RowNumber,
     keys: &[impl ryo_table::ColumnRead],
-    row: &Output,
+    row: &TransitionOutput,
 ) {
     let prefix = keys.len();
     crate::operator_catalog::concepts::columns::service::append_row(
@@ -645,7 +645,7 @@ pub(crate) fn run(
                         &scratch.root_kinds,
                         first,
                         root_keys,
-                        &Output {
+                        &TransitionOutput {
                             origin,
                             from,
                             to,

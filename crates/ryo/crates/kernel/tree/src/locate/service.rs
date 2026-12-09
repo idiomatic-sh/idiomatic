@@ -13,8 +13,8 @@ use ryo_table::Offset;
 impl From<TreePoint> for PointName {
     fn from(point: TreePoint) -> Self {
         match point {
-            TreePoint::NextFile => point_literal(NEXT_FILE_NAME),
-            TreePoint::LineStarts => point_literal(LINE_STARTS_NAME),
+            TreePoint::NextFile => const { point_literal(NEXT_FILE_NAME) },
+            TreePoint::LineStarts => const { point_literal(LINE_STARTS_NAME) },
         }
     }
 }

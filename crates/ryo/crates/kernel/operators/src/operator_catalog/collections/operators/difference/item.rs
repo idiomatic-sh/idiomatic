@@ -1,5 +1,4 @@
 //! Arguments of the difference operator.
-use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -62,15 +61,11 @@ pub(crate) fn run(
 
 item!(Difference, SetArguments, bind_recipe);
 /// Bind the name and kind mapping before the worker reads either population.
-pub(in crate::operator_catalog::collections::operators) fn bind_recipe<C>(
+pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
     arguments: &SetArguments,
     inputs: &[&Shape],
-    _compare: &C,
     _symbols: &mut impl ryo_symbols::Intern,
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
-where
-    C: ScalarCompare,
-{
+) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     use ryo_table::table::service::columns;
     let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
     let right = by_step(&arguments.written_inputs, inputs, arguments.right)?;

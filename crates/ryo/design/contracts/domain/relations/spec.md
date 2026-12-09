@@ -640,7 +640,7 @@ data and compile-time code and runs nothing. It is its own crate because every l
 outbound/language, plan, programs, ryoql, screen, execute, project, lint, validate) and the catalog needs
 nothing but the table's cell words and the tree's node words. Four concepts sit behind interfaces (`Catalog`,
 `Description`, `Terms`, `Cells`) and one contract (`RowWriter`, the typed row sink a language writes); a crate-private
-concept, `form/`, holds the form, key and extent code so no file passes 400 lines.
+concept, `form/`, holds the form, key and extent code so each file stays well under the 800-line soft guideline.
 
 ## 2. Scope
 
@@ -1066,7 +1066,7 @@ pub enum RelationPromise {
     /// Only a language claiming this capability fills it.
     Optional(OptionalCapability),
 }
-/// One optional capability (44 variants, one per relation declared optional).
+/// One optional capability (45 variants, one per relation declared optional; new capabilities append at the end to preserve existing variant order).
 pub enum OptionalCapability { /* one variant per optional relation */ }
 /// A relation's class (`Code`, `Document`, `Engine`, `Keyed`, `Lexical`, `Literal`, `Manifest`, `Structure`).
 pub enum Class { /* the eight classes */ }
@@ -1297,7 +1297,7 @@ Feature: optional capabilities
     Given every OptionalCapability
     When capability_relation is applied and then promise_of
     Then each answer is Optional with the same capability, and no Baseline relation is reached
-    And 44 distinct optional pairs round-trip and a separate baseline sentinel gives a total of 45
+    And 45 distinct optional pairs round-trip and a separate baseline sentinel gives a total of 46
 
 Feature: no allocation per lookup
 
@@ -1326,6 +1326,18 @@ Feature: the RowWriter contract
     And partial_at for two project files preserves each relation, file, kind and reason exactly once
     And the expected reports equal the local sink's retained reports, including their count
 ```
+
+### 7.1 Optional relation contracts (`filesystem.line`, `document-link`, `impl-block`, `type-bound`)
+
+- **`filesystem.line`** (`Provenance::Engine`, `OptionalCapability::FilesystemLine`, `keys [File, Line]`): optional engine-supplied relation filled on demand in `engine` (PR `#111`) only when a query explicitly reads `"filesystem.line"`, avoiding eager per-line interning of every file in a repository.
+- **`document-link`**, **`impl-block`**, **`type-bound`** (`Provenance::Trees`, optional syntax capabilities): declared in the catalog ready for upcoming Rust and Markdown provider crates after PR `#112`.
+- **`impl-block.kind`**: closed vocabulary column (`"inherent"` vs `"trait"`), with no empty-string sentinel; for `"trait"` impl blocks, `inherits` already provides the implemented trait path.
+- **`type-bound.param` encoding**:
+  - Simple parameter bounds (`fn f<T: Trait>()`): `param` is the written parameter name (`"T"`), `bound` is the written trait path (`"Trait"`).
+  - Complex `where` predicates (`where Vec<T>: Trait`): `param` carries the written bounded type text (`"Vec<T>"`), and `bound` carries the written trait path (`"Trait"`).
+  - `impl Trait` bounds (argument or return position): `param` carries `"impl"` (the anonymous `impl Trait` position), and `bound` carries each written trait path (`"Trait"`).
+  - Higher-ranked trait bounds (`for<'a> Fn(&'a T)`): the `for<'a>` binder is preserved on the written `bound` (or on `param` when attached to a `where` predicate's bounded type, e.g. `for<'a> &'a T`).
+  - Lifetime outlives bounds (`'a: 'b` or `T: 'static`): `param` is the bounded lifetime or type (`"'a"` or `"T"`), and `bound` is the outlived lifetime (`"'b"` or `"'static"`).
 
 ## 8. Performance
 

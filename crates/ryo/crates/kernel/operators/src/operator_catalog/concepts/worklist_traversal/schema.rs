@@ -33,7 +33,7 @@ pub(crate) struct Traversal {
 }
 
 /// One output transition, borrowing its partition prefix directly from the input row.
-pub(crate) struct Output {
+pub(crate) struct TransitionOutput {
     /// Root vertex of this traversal.
     pub origin: CellWord,
     /// Current edge's source.

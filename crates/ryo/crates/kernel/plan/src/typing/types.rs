@@ -2,9 +2,10 @@
 
 use crate::typing::errors::TypingError;
 use ryo_operators::{StepCount, StepScope};
-use ryo_relations::Vocabulary;
+use ryo_relations::{RelationName, Vocabulary, WordBlock};
 use ryo_ryoql::{Attribution, CheckedQuery, ParameterType, QuerySpan, StepName};
-use ryo_table::{CellKind, ColumnName};
+use ryo_table::{CellKind, ColumnName, NameText};
+use std::collections::HashMap;
 /// Why an operator argument cannot be used, displayed inside [`TypingError::BadArgument`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArgumentFault {
@@ -234,23 +235,24 @@ pub(crate) struct SideColumn<'a> {
     pub index: FieldIndex,
 }
 
-/// Borrowed catalog, description, and terms triple implementing [`crate::typing::interface::TypingContext`].
-pub(crate) struct TypingAccess<'a, C, D, T> {
-    /// Built-in relation catalog.
-    pub catalog: &'a C,
-    /// Column descriptions for vocabulary lookup.
-    pub description: &'a D,
-    /// Closed vocabulary terms for `UnknownWord`.
-    pub terms: &'a T,
+/// Pre-resolved closed vocabulary words and owner name for one [`WordBlock`].
+#[derive(Clone, Debug)]
+pub(crate) struct ClosedWordSet {
+    /// Human-readable owner of the closed vocabulary.
+    pub owner: NameText<'static>,
+    /// Allowed word spellings for this block.
+    pub words: Vec<NameText<'static>>,
 }
 
 /// Mutable state for typing one [`CheckedQuery`].
-pub(crate) struct TypingState<'a, E> {
+pub(crate) struct TypingState<'a> {
     /// Checked query being typed.
     pub query: &'a CheckedQuery,
-    /// Catalog, description, and vocabulary lookup context.
-    pub context: &'a E,
-    /// Typed steps pushed so far.
+    /// Pre-resolved catalog relations referenced by `query`.
+    pub catalog_steps: HashMap<RelationName, TypedStep>,
+    /// Pre-resolved closed vocabulary sets referenced by `catalog_steps`.
+    pub closed_words: HashMap<WordBlock, ClosedWordSet>,
+    /// Typed steps pushed so far (hosted declarations first, then query steps).
     pub steps: Vec<TypedStep>,
     /// Historical typed step counter (hosted + statements).
     pub step_count: TypedStepCount,

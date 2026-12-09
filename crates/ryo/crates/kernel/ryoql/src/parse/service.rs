@@ -2,8 +2,8 @@
 use super::{
     interface::Parse,
     types::{
-        ParsedModules, RuleProgram, RuleText, RyoqlPoint, SharedProgram, UnreadFragment,
-        UnreadQuery,
+        ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, SharedProgram,
+        UnreadFragment, UnreadQuery,
     },
 };
 use crate::program::service::indexed;
@@ -12,25 +12,62 @@ use crate::query_tokens::types::{QuerySourceId, QueryView};
 use crate::syntax::interface::Syntax;
 use crate::syntax::service::{query_text_text, sources};
 use crate::syntax::types::QueryModuleCatalog;
-use instrumentation::{Instruments, MeasurementCount, PointName, point_literal};
+use instrumentation::{
+    CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
+    outcome_literal, point_literal,
+};
 use std::collections::BTreeMap;
 
 impl From<RyoqlPoint> for PointName {
     fn from(point: RyoqlPoint) -> Self {
         match point {
-            RyoqlPoint::ParseModules => point_literal(super::constants::PARSE_MODULES_NAME),
-            RyoqlPoint::ParseRules => point_literal(super::constants::PARSE_RULES_NAME),
-            RyoqlPoint::SyntaxRead => point_literal(super::constants::SYNTAX_READ_NAME),
-            RyoqlPoint::SyntaxFragment => point_literal(super::constants::SYNTAX_FRAGMENT_NAME),
-            RyoqlPoint::SyntaxBundle => point_literal(super::constants::SYNTAX_BUNDLE_NAME),
-            RyoqlPoint::SyntaxRoot => point_literal(super::constants::SYNTAX_ROOT_NAME),
-            RyoqlPoint::Check => point_literal(super::constants::CHECK_NAME),
-            RyoqlPoint::CheckParsed => point_literal(super::constants::CHECK_PARSED_NAME),
-            RyoqlPoint::CheckLink => point_literal(super::constants::CHECK_LINK_NAME),
-            RyoqlPoint::CheckInputs => point_literal(super::constants::CHECK_INPUTS_NAME),
-            RyoqlPoint::CheckValidate => point_literal(super::constants::CHECK_VALIDATE_NAME),
-            RyoqlPoint::Locate => point_literal(super::constants::CHECK_LOCATE_NAME),
-            RyoqlPoint::CheckSummary => point_literal(super::constants::CHECK_SUMMARY_NAME),
+            RyoqlPoint::ParseModules => {
+                const { point_literal(super::constants::PARSE_MODULES_NAME) }
+            }
+            RyoqlPoint::ParseRules => const { point_literal(super::constants::PARSE_RULES_NAME) },
+            RyoqlPoint::SyntaxRead => const { point_literal(super::constants::SYNTAX_READ_NAME) },
+            RyoqlPoint::SyntaxFragment => {
+                const { point_literal(super::constants::SYNTAX_FRAGMENT_NAME) }
+            }
+            RyoqlPoint::SyntaxBundle => {
+                const { point_literal(super::constants::SYNTAX_BUNDLE_NAME) }
+            }
+            RyoqlPoint::SyntaxRoot => const { point_literal(super::constants::SYNTAX_ROOT_NAME) },
+            RyoqlPoint::Check => const { point_literal(super::constants::CHECK_NAME) },
+            RyoqlPoint::CheckParsed => const { point_literal(super::constants::CHECK_PARSED_NAME) },
+            RyoqlPoint::CheckLink => const { point_literal(super::constants::CHECK_LINK_NAME) },
+            RyoqlPoint::CheckInputs => const { point_literal(super::constants::CHECK_INPUTS_NAME) },
+            RyoqlPoint::CheckValidate => {
+                const { point_literal(super::constants::CHECK_VALIDATE_NAME) }
+            }
+            RyoqlPoint::Locate => const { point_literal(super::constants::CHECK_LOCATE_NAME) },
+            RyoqlPoint::CheckSummary => {
+                const { point_literal(super::constants::CHECK_SUMMARY_NAME) }
+            }
+        }
+    }
+}
+
+impl From<RyoqlCount> for CountName {
+    fn from(count: RyoqlCount) -> Self {
+        match count {
+            RyoqlCount::RowsIn => const { count_literal(super::constants::ROWS_IN_NAME) },
+            RyoqlCount::RowsOut => const { count_literal(super::constants::ROWS_OUT_NAME) },
+        }
+    }
+}
+
+impl From<RyoqlOutcome> for OutcomeName {
+    fn from(outcome: RyoqlOutcome) -> Self {
+        match outcome {
+            RyoqlOutcome::Accepted => {
+                const { outcome_literal(crate::check::constants::ACCEPTED_NAME) }
+            }
+            RyoqlOutcome::Refused => {
+                const { outcome_literal(crate::check::constants::REFUSED_NAME) }
+            }
+            RyoqlOutcome::Parsed => const { outcome_literal(super::constants::PARSED_NAME) },
+            RyoqlOutcome::Unread => const { outcome_literal(super::constants::UNREAD_NAME) },
         }
     }
 }
@@ -74,11 +111,11 @@ fn counts(
 ) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
-            name: super::constants::ROWS_IN_COUNT,
+            name: RyoqlCount::RowsIn.into(),
             value: input,
         },
         MeasurementCount {
-            name: super::constants::ROWS_OUT_COUNT,
+            name: RyoqlCount::RowsOut.into(),
             value: output,
         },
     ]
@@ -101,9 +138,9 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
         self.instruments.outcome(
             point,
             if result.is_ok() {
-                super::constants::PARSED_OUTCOME
+                RyoqlOutcome::Parsed.into()
             } else {
-                super::constants::UNREAD_OUTCOME
+                RyoqlOutcome::Unread.into()
             },
         );
         self.instruments.leave(
@@ -135,13 +172,11 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
             let outcome = match result {
                 Ok(program) => {
                     parsed += 1;
-                    self.instruments
-                        .outcome(point, super::constants::PARSED_OUTCOME);
+                    self.instruments.outcome(point, RyoqlOutcome::Parsed.into());
                     RuleProgram::Parsed(program.into())
                 }
                 Err(message) => {
-                    self.instruments
-                        .outcome(point, super::constants::UNREAD_OUTCOME);
+                    self.instruments.outcome(point, RyoqlOutcome::Unread.into());
                     RuleProgram::Unread(message.into())
                 }
             };

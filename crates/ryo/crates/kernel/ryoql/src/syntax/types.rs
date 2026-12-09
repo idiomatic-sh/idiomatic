@@ -40,12 +40,21 @@ impl From<SourceDocument> for QueryModuleSource {
     }
 }
 
+/// Deterministic 64-bit content digest computed once when a catalog is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CatalogDigest(pub u64);
+
 /// Immutable module set shared across roots.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QueryModuleCatalog(ModuleIndex);
 /// Private field storage of `QueryModuleCatalog`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ModuleIndex(pub Arc<BTreeMap<QuerySourceId, QueryModuleSource>>);
+#[derive(Clone, Debug)]
+pub(crate) struct ModuleIndex {
+    /// Immutable ordered modules keyed by source id.
+    pub modules: Arc<BTreeMap<QuerySourceId, QueryModuleSource>>,
+    /// Precomputed deterministic content digest for O(1) hashing and fast-path inequality.
+    pub digest: CatalogDigest,
+}
 impl AsRef<ModuleIndex> for QueryModuleCatalog {
     fn as_ref(&self) -> &ModuleIndex {
         &self.0

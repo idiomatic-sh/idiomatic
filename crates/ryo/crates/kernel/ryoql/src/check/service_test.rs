@@ -342,3 +342,109 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
         CheckError::Located { error, .. } if matches!(*error, CheckError::Syntax { .. })
     ));
 }
+
+#[test]
+fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fragment() {
+    let subject = checker(Off);
+    let sugar = concat!(
+        "let traits = select id from \"syntax-tree\" where kind = \"trait\";\n",
+        "let bounds = syntax_path(from=traits, kinds=[\"assoc-item-list\", \"type-bound\"]);\n",
+        "emit bounds subject file key(span);",
+    );
+    let manual = concat!(
+        "let traits = select id from \"syntax-tree\" where kind = \"trait\";\n",
+        "let __syntax_path_bounds_0_edge = select s.id as from, e.child as id from traits as s join \"syntax-child\" as e on s.id = e.parent;\n",
+        "let __syntax_path_bounds_0_kind = select id from \"syntax-tree\" where kind = \"assoc-item-list\";\n",
+        "let __syntax_path_bounds_0_node = select p.from as from, n.id as id from __syntax_path_bounds_0_edge as p join __syntax_path_bounds_0_kind as n on p.id = n.id;\n",
+        "let __syntax_path_bounds_1_edge = select s.from as from, e.child as id from __syntax_path_bounds_0_node as s join \"syntax-child\" as e on s.id = e.parent;\n",
+        "let __syntax_path_bounds_1_kind = select id, file, span, text from \"syntax-tree\" where kind = \"type-bound\";\n",
+        "let bounds = select p.from as from, n.id as id, n.file as file, n.span as span, n.text as text from __syntax_path_bounds_1_edge as p join __syntax_path_bounds_1_kind as n on p.id = n.id;\n",
+        "emit bounds subject file key(span);",
+    );
+    let checked_sugar = subject
+        .check(request(sugar, &catalog(&[])))
+        .expect("sugar query checks cleanly");
+    let checked_manual = subject
+        .check(request(manual, &catalog(&[])))
+        .expect("manual query checks cleanly");
+    assert_eq!(
+        checked_sugar.linked.steps.len(),
+        checked_manual.linked.steps.len()
+    );
+    for (left, right) in checked_sugar
+        .linked
+        .steps
+        .iter()
+        .zip(&checked_manual.linked.steps)
+    {
+        assert_eq!(left.name, right.name);
+        match (&left.expression, &right.expression) {
+            (crate::Expression::Select(left_sel), crate::Expression::Select(right_sel)) => {
+                assert_eq!(left_sel.columns, right_sel.columns);
+                assert_eq!(left_sel.from.reference, right_sel.from.reference);
+                assert_eq!(left_sel.from.alias, right_sel.from.alias);
+                assert_eq!(left_sel.filters.len(), right_sel.filters.len());
+                assert_eq!(
+                    matches!(left_sel.join, crate::Joining::Joined(_)),
+                    matches!(right_sel.join, crate::Joining::Joined(_))
+                );
+            }
+            _ => panic!("desugared and manual steps must both be selects"),
+        }
+    }
+    let summary_sugar = subject.summary(&checked_sugar);
+    let summary_manual = subject.summary(&checked_manual);
+    assert_eq!(summary_sugar.relations, summary_manual.relations);
+    assert_eq!(summary_sugar.operators, summary_manual.operators);
+
+    let param_fragment = concat!(
+        "input roots: relation<id: node>;\n",
+        "output relation<from: node, id: node, file: file, span: span, text: symbol>;\n",
+        "let found = syntax_path(from=$roots, kinds=[\"block\", \"fn\"]);\n",
+        "return found;",
+    );
+    let root = concat!(
+        "import walk from \"walk_param\";\n",
+        "let roots = select id from \"syntax-tree\" where kind = \"mod\";\n",
+        "let hits = walk(roots=roots);\n",
+        "emit hits subject file key(span);",
+    );
+    let checked_param = subject
+        .check(request(root, &catalog(&[("walk_param", param_fragment)])))
+        .expect("fragment syntax_path with from=$roots passes full front check");
+    assert_eq!(checked_param.linked.steps.len(), 7);
+}
+
+#[test]
+fn catalog_identity_uses_deterministic_precomputed_content_digest() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash as _, Hasher as _};
+
+    let first = catalog(&[(
+        "a",
+        "output relation<id: node>; let x = select id from \"syntax-tree\"; return x;",
+    )]);
+    let second = catalog(&[(
+        "a",
+        "output relation<id: node>; let x = select id from \"syntax-tree\"; return x;",
+    )]);
+    let different = catalog(&[(
+        "a",
+        "output relation<id: node>; let y = select id from \"syntax-tree\"; return y;",
+    )]);
+
+    let id_first = crate::syntax::service::identity(&first);
+    let id_second = crate::syntax::service::identity(&second);
+    let id_different = crate::syntax::service::identity(&different);
+
+    assert_eq!(id_first, id_second);
+    assert_ne!(id_first, id_different);
+
+    let hash_of = |value: &crate::CatalogIdentity| {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert_eq!(hash_of(&id_first), hash_of(&id_second));
+    assert_ne!(hash_of(&id_first), hash_of(&id_different));
+}

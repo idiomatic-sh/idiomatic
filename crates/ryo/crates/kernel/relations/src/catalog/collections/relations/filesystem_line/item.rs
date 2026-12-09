@@ -33,7 +33,7 @@ macro_rules! filesystem_line {
             notes Unneeded,
             form Filled(Whole),
             size PerElement,
-            keys [],
+            keys [File, Line],
             columns {
                 /// The file.
                 file File: FileId => File;

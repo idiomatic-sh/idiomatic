@@ -1,5 +1,5 @@
 description = "Production Rust code does not derive integer identities, hash keys, or ordering from raw pointer addresses."
-why = "Casting raw pointers or `as_ptr()` results to integers (`usize`/`isize`/`u64`/`u128`), calling `.addr()` / `.expose_addr()` / `.expose_provenance()` / `ptr::addr_eq`, or reading raw pointers inside `Hash`/`Ord`/`PartialOrd`/`PartialEq` implementations turns nondeterministic memory addresses into program behavior, causing unstable iteration orders and flaky outputs. Use explicit stable domain IDs instead."
+why = "Casting raw pointers or `as_ptr()` results to integers (`usize`/`isize`/`u64`/`u128`/`i64`/`i128`/`u32`/`i32`), transmuting raw pointers, calling `.addr()` / `.expose_addr()` / `.expose_provenance()` / `ptr::addr_eq` / `ptr_eq` / `ptr::eq` / `ptr::hash`, or reading raw pointers inside `Hash`/`Eq`/`Ord`/`PartialOrd`/`PartialEq` implementations turns nondeterministic memory addresses into program behavior, causing unstable iteration orders and flaky outputs. Use explicit stable domain IDs instead."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -17,7 +17,7 @@ let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types
 let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
 let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
 let ptype-leaf = replace(from=ptype-refs, text="target", pattern="^.*::", replacement="", output="leaf_name");
-let int-cast-ids = select l."cast_id" as "cast_id", l."file" as "file", l."span" as "span" from cast-with-as as l join ptype-leaf as r on l."child" = r."ptype" where l."ord" > l."as_ord" and glob_any(r."leaf_name", "{usize,isize,u64,u128,i64,i128}");
+let int-cast-ids = select l."cast_id" as "cast_id", l."file" as "file", l."span" as "span" from cast-with-as as l join ptype-leaf as r on l."child" = r."ptype" where l."ord" > l."as_ord" and glob_any(r."leaf_name", "{usize,isize,u64,u128,i64,i128,u32,i32}");
 let int-cast-lhs = select l."cast_id" as "cast_id", l."file" as "file", l."span" as "span", r."child" as "lhs" from int-cast-ids as l join cast-with-as as r on l."cast_id" = r."cast_id" where r."ord" < r."as_ord";
 let lhs-roots = select l."lhs" as "id" from int-cast-lhs as l;
 let lhs-desc = axis(from=lhs-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
@@ -42,21 +42,32 @@ let call-cast-to-int-raw = select l."file" as "file", l."span" as "span" from lh
 let call-cast-to-int = extend(from=call-cast-to-int-raw, values={"reason": "casts a pointer-returning call to an integer"});
 let addr-mcalls-raw = select l."file" as "file", l."span" as "span" from mcall-named as l where glob_any(l."mname", "{addr,expose_addr,expose_provenance}");
 let addr-mcalls = extend(from=addr-mcalls-raw, values={"reason": "extracts an integer address from a pointer"});
-let addr-eq-raw = select l."file" as "file", l."span" as "span" from scall-stripped as l where l."fn_name" = "addr_eq";
-let addr-eq = extend(from=addr-eq-raw, values={"reason": "compares pointer addresses with `addr_eq`"});
+let ptr-eq-calls-raw = select l."file" as "file", l."span" as "span" from scall-stripped as l where glob_any(l."fn_name", "{addr_eq,ptr_eq}") or glob_any(l."target", "{ptr::eq,std::ptr::eq,core::ptr::eq,::std::ptr::eq,::core::ptr::eq,ptr::hash,std::ptr::hash,core::ptr::hash,::std::ptr::hash,::core::ptr::hash}");
+let ptr-eq-calls = extend(from=ptr-eq-calls-raw, values={"reason": "compares or hashes raw pointer addresses"});
+let transmute-calls = select l."occurrence" as "id", l."file" as "file", l."span" as "span" from scall-stripped as l where glob_any(l."fn_name", "{transmute,transmute_copy}");
+let transmute-roots = select l."id" as "id" from transmute-calls as l;
+let transmute-desc = axis(from=transmute-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let transmute-nodes = select l."id" as "id", l."file" as "file", l."span" as "span", r."related" as "node" from transmute-calls as l join transmute-desc as r on l."id" = r."id";
+let transmute-ptr-a = select l."file" as "file", l."span" as "span" from transmute-nodes as l join ptr-types as r on l."node" = r."id";
+let transmute-ptr-b = select l."file" as "file", l."span" as "span" from transmute-nodes as l join ptr-call-nodes as r on l."node" = r."node";
+let transmute-ptr-raw = union(left=transmute-ptr-a, right=transmute-ptr-b);
+let transmute-ptr = extend(from=transmute-ptr-raw, values={"reason": "transmutes a raw pointer"});
 let impls = select * from tree-nodes where kind = "impl";
 let for-kws = select * from tree-tokens where kind = "for-kw";
 let impl-for = select l."parent" as "impl_id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
 let trait-impls = select l."id" as "impl_id", r."for_ord" as "for_ord" from impls as l join impl-for as r on l."id" = r."impl_id";
 let impl-children = select l."impl_id" as "impl_id", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
-let id-trait-impls = select l."impl_id" as "id" from impl-children as l join ptype-leaf as r on l."child" = r."ptype" where l."ord" < l."for_ord" and glob_any(r."leaf_name", "{Hash,Ord,PartialOrd,PartialEq}");
+let id-trait-impls = select l."impl_id" as "id" from impl-children as l join ptype-leaf as r on l."child" = r."ptype" where l."ord" < l."for_ord" and glob_any(r."leaf_name", "{Hash,Eq,Ord,PartialOrd,PartialEq}");
 let id-impl-desc = axis(from=id-trait-impls, relation="syntax-child", direction=descendant, domain=tree-nodes);
-let ptr-in-id-impl-raw = select r."file" as "file", r."span" as "span" from id-impl-desc as l join ptr-call-nodes as r on l."related" = r."node";
-let ptr-in-id-impl = extend(from=ptr-in-id-impl-raw, values={"reason": "uses raw pointer identity inside a Hash/Ord/Eq implementation"});
+let ptr-call-in-id = select r."file" as "file", r."span" as "span" from id-impl-desc as l join ptr-call-nodes as r on l."related" = r."node";
+let ptr-type-in-id = select r."file" as "file", r."span" as "span" from id-impl-desc as l join ptr-types as r on l."related" = r."id";
+let ptr-in-id-raw = union(left=ptr-call-in-id, right=ptr-type-in-id);
+let ptr-in-id-impl = extend(from=ptr-in-id-raw, values={"reason": "uses raw pointer identity inside a Hash/Ord/Eq implementation"});
 let u1 = union(left=ptr-cast-to-int, right=call-cast-to-int);
-let u2 = union(left=addr-mcalls, right=addr-eq);
+let u2 = union(left=addr-mcalls, right=ptr-eq-calls);
 let u3 = union(left=u1, right=u2);
-let findings = union(left=u3, right=ptr-in-id-impl);
+let u4 = union(left=u3, right=transmute-ptr);
+let findings = union(left=u4, right=ptr-in-id-impl);
 emit findings subject "file" key("span");
 '''
 
@@ -76,7 +87,7 @@ pub fn ok() -> usize {
 
 [[scenarios]]
 id = 'safe-ffi-as-ptr-and-integer-casts-pass'
-scenario = 'Passing slice.as_ptr() to an FFI/helper function and casting plain integers to usize pass.'
+scenario = 'Passing slice.as_ptr() to an FFI/helper function and casting plain integers pass.'
 given.files.'src/ffi.rs' = '''
 pub fn call_ffi(buf: &[u8]) -> *const u8 {
     let ptr = buf.as_ptr();
@@ -87,8 +98,8 @@ pub fn call_ffi(buf: &[u8]) -> *const u8 {
 '''
 
 [[scenarios]]
-id = 'pointer-casts-to-integer-flagged'
-scenario = 'Casting a raw pointer or as_ptr() result to usize/u64 is reported.'
+id = 'pointer-casts-to-integer-and-transmute-flagged'
+scenario = 'Casting a raw pointer or as_ptr() result to usize/u64/u32 or transmuting a raw pointer is reported.'
 given.files.'src/id.rs' = '''
 use std::sync::Arc;
 
@@ -96,8 +107,8 @@ pub fn ref_addr<T>(value: &T) -> usize {
     value as *const T as usize
 }
 
-pub fn wildcard_addr<T>(value: &T) -> usize {
-    value as *const _ as usize
+pub fn wildcard_addr32<T>(value: &T) -> u32 {
+    value as *const _ as u32
 }
 
 pub fn arc_addr<T>(value: &Arc<T>) -> usize {
@@ -107,34 +118,57 @@ pub fn arc_addr<T>(value: &Arc<T>) -> usize {
 pub fn slice_addr(buf: &[u8]) -> u64 {
     buf.as_ptr() as u64
 }
+
+pub fn transmute_addr(buf: &[u8]) -> usize {
+    unsafe { std::mem::transmute::<*const u8, usize>(buf.as_ptr()) }
+}
 '''
 then.findings = [
   { path = 'src/id.rs', line = 4 },
   { path = 'src/id.rs', line = 8 },
   { path = 'src/id.rs', line = 12 },
   { path = 'src/id.rs', line = 16 },
+  { path = 'src/id.rs', line = 20 },
 ]
 
 [[scenarios]]
-id = 'addr-methods-and-addr-eq-flagged'
-scenario = 'Calling .addr(), .expose_provenance(), or std::ptr::addr_eq is reported.'
+id = 'addr-methods-ptr-eq-and-ptr-hash-flagged'
+scenario = 'Calling .addr(), std::ptr::addr_eq, Arc::ptr_eq, std::ptr::eq, or std::ptr::hash is reported.'
 given.files.'src/id.rs' = '''
+use std::hash::Hasher;
+use std::sync::Arc;
+
 pub fn ptr_address(p: *const u8) -> usize {
     p.addr()
 }
 
-pub fn same_ptr(a: *const u8, b: *const u8) -> bool {
+pub fn same_addr(a: *const u8, b: *const u8) -> bool {
     std::ptr::addr_eq(a, b)
+}
+
+pub fn same_arc<T>(a: &Arc<T>, b: &Arc<T>) -> bool {
+    Arc::ptr_eq(a, b)
+}
+
+pub fn same_ptr(a: *const u8, b: *const u8) -> bool {
+    std::ptr::eq(a, b)
+}
+
+pub fn hash_ptr<H: Hasher>(a: *const u8, h: &mut H) {
+    std::ptr::hash(a, h);
 }
 '''
 then.findings = [
-  { path = 'src/id.rs', line = 2 },
-  { path = 'src/id.rs', line = 6 },
+  { path = 'src/id.rs', line = 5 },
+  { path = 'src/id.rs', line = 9 },
+  { path = 'src/id.rs', line = 13 },
+  { path = 'src/id.rs', line = 17 },
+  { path = 'src/id.rs', line = 21 },
 ]
 
 [[scenarios]]
-id = 'as-ptr-inside-hash-or-ord-flagged'
-scenario = 'Calling Arc::as_ptr or slice.as_ptr inside Hash, PartialEq, PartialOrd, or Ord impls is reported.'
+id = 'ptr-calls-and-raw-casts-inside-hash-or-eq-flagged'
+scenario = 'Calling Arc::as_ptr or casting to *const inside Hash, Eq, PartialEq, PartialOrd, or Ord impls is reported.'
 given.files.'src/key.rs' = '''
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -149,7 +183,7 @@ impl Hash for Node {
 
 impl PartialEq for Node {
     fn eq(&self, other: &Self) -> bool {
-        Arc::as_ptr(&self.0) == Arc::as_ptr(&other.0)
+        (self as *const Self) == (other as *const Self)
     }
 }
 '''

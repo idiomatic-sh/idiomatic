@@ -1,20 +1,22 @@
-//! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation.
+//! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation
+//! exercised through the real production [`LoadService`] wiring.
 
-use super::service::assemble_load;
-use super::types::{AssembledLoad, OwnPlanBuild};
+use super::service::seed_dictionary;
 use crate::cases::{
-    MockLower, MockPrepare, assert_refused_ordinals, base, catalog_rel, local_rule, lock,
-    make_plan, plan_rel, prepared_with_refused_rule, simple_rule,
+    MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, assert_refused_ordinals, base, catalog_rel,
+    empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rule, rule_id,
+    simple_rule,
 };
-use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
-use crate::load::service::{absent_word, bases, emit, hosted, plan, programs, symbols};
-use crate::load::types::RuleRefusal;
+use crate::load::interface::Load as _;
+use crate::load::service::{LoadEnv, LoadService, absent_word, bases, emit, hosted, plan, symbols};
+use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
+use instrumentation::Off;
 use ryo_operators::{
-    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, Prepare as _, PreparedProgram,
-    RowsArguments, RuleOrdinal, SharedRows, StepNumber,
+    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RowsArguments,
+    RuleOrdinal, SharedRows, StepNumber,
 };
 use ryo_plan::{
-    Lower as _, PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
+    PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
     UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
 };
 use ryo_relations::{
@@ -22,11 +24,11 @@ use ryo_relations::{
     HostedRelation, Relation, Symbol, Term, Terms, TermsService, WordBlock,
 };
 use ryo_ryoql::{
-    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
+    QueryView, RuleText, SyntaxService,
 };
 use ryo_symbols::{Lookup as _, TextBytes, TextLookup};
-use ryo_table::{ColumnName, Count, NameText};
-use std::collections::HashMap;
+use ryo_table::{ColumnName, NameText};
 use std::sync::atomic::Ordering;
 
 /// Custom [`Terms`] mock returning explicit declared terms.
@@ -65,53 +67,81 @@ impl Terms for SampleTerms {
     }
 }
 
-/// Assemble `plan_data` for emitting `ordinals` with `pre_refused`, `prepare`, and `hosted`.
-fn assemble(
+/// Production [`LoadEnv`] wired with [`SampleTerms`], [`MockLower`], and [`MockPrepare`].
+struct AssemblyTestEnv;
+impl LoadEnv for AssemblyTestEnv {
+    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Lower = MockLower;
+    type Prepare = MockPrepare;
+    type Terms = SampleTerms;
+    type Instruments = Off;
+}
+
+/// Run real [`LoadService::load`] with scripted `plan_data`, rule descriptors, `prepare`, and `hosted`.
+fn load_with_specs(
     plan_data: Plan,
-    ordinals: &[RuleOrdinal],
-    pre_refused: HashMap<RuleOrdinal, RuleRefusal>,
-    prepare: &MockPrepare,
+    specs: &[(RuleOrdinal, RuleRole, RuleText)],
+    prepare: MockPrepare,
     hosted_decls: &[HostedRelation],
-) -> AssembledLoad {
-    let order = ordinals
+) -> LoadedRules {
+    let loader = LoadService::<AssemblyTestEnv>::new(
+        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        MockLower::with_plan(plan_data),
+        prepare,
+        SampleTerms,
+        Off,
+    );
+    let catalog = empty_catalog();
+    let ids: Vec<_> = specs
         .iter()
-        .map(|&ordinal| RuleOrderEntry {
-            ordinal,
-            role: RuleRole::Emits,
+        .map(|(ord, _, _)| rule_id(&format!("rule-{}", u32::from(*ord))))
+        .collect();
+    let sources: Vec<RuleSource<'_>> = specs
+        .iter()
+        .zip(&ids)
+        .map(|((ordinal, role, text), id)| RuleSource {
+            rule: id,
+            role: *role,
+            text,
+            parameters: &[],
+            observes: &[],
+            ordinal: *ordinal,
+            tables: &[],
         })
         .collect();
-    let parsed = ParsedLoad {
-        packs: Vec::new(),
-        pre_refused,
-        order,
-        parsed_count: Count::from(ordinals.len()),
+    let packs = if sources.is_empty() {
+        Vec::new()
+    } else {
+        vec![PackSource {
+            modules: &catalog,
+            rules: &sources,
+        }]
     };
-    let lower = MockLower::empty();
-    assemble_load(
-        plan_data,
-        &parsed,
-        hosted_decls,
-        SampleTerms.declared_terms(),
-        &|plan, worker, dictionary| {
-            lower.logical(plan, std::slice::from_ref(worker), |logical, nodes| {
-                let prepared = prepare.prepare(logical, &[], dictionary);
-                OwnPlanBuild { prepared, nodes }
-            })
-        },
-    )
+    loader.load(LoadRequest {
+        packs: &packs,
+        hosted: hosted_decls,
+        languages: &[],
+    })
 }
 
-/// Assemble an empty load with default mocks.
-fn assemble_empty() -> AssembledLoad {
-    let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
-    assemble(empty, &[], HashMap::new(), &MockPrepare::default(), &[])
-}
-
-/// Build an unread refusal with `message`.
-fn unread(message: &str) -> RuleRefusal {
-    RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::Unread(
-        WrittenText::from(message.to_owned()),
-    )))
+/// Run real [`LoadService::load`] for emitting `ordinals` with valid sample query texts.
+fn load_emitting(
+    plan_data: Plan,
+    ordinals: &[RuleOrdinal],
+    prepare: MockPrepare,
+    hosted_decls: &[HostedRelation],
+) -> LoadedRules {
+    let specs: Vec<_> = ordinals
+        .iter()
+        .map(|&ord| {
+            (
+                ord,
+                RuleRole::Emits,
+                RuleText::Written(SAMPLE_QUERY.to_owned().into()),
+            )
+        })
+        .collect();
+    load_with_specs(plan_data, &specs, prepare, hosted_decls)
 }
 
 /// Build a located `PlanError::Admission` unplanned entry.
@@ -142,8 +172,11 @@ fn adm_unplanned(
 
 #[test]
 fn seed_words_are_the_declared_words() {
-    let asm = assemble_empty();
-    let loaded = programs(asm.symbols, asm.absent, asm.catalogs, asm.entries);
+    let seeded = seed_dictionary(SampleTerms.declared_terms());
+    let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
+    assert_eq!(frozen.text(seeded.absent), TextBytes::from(&b""[..]));
+    let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
+    let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
     let (dict, absent) = (symbols(&loaded), absent_word(&loaded));
     assert_eq!(dict.text(absent), TextBytes::from(&b""[..]));
     assert_ne!(
@@ -160,7 +193,9 @@ fn seed_words_are_the_declared_words() {
 
 #[test]
 fn load_seeds_ordinary_empty_links_and_terms() {
-    let asm = assemble_empty();
+    let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
+    let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
+    let dict = symbols(&loaded);
     for word in [
         &b""[..],
         &b"next-token"[..],
@@ -170,7 +205,7 @@ fn load_seeds_ordinary_empty_links_and_terms() {
         &b"declared-beta"[..],
     ] {
         assert!(matches!(
-            asm.symbols.find(TextBytes::from(word)),
+            dict.find(TextBytes::from(word)),
             TextLookup::Found(_)
         ));
     }
@@ -205,28 +240,21 @@ fn each_rule_keeps_its_load_time_plan() {
         vec![with_bases, no_bases],
         Vec::new(),
     );
-    let asm = assemble(
-        plan_data,
-        &[ord0, ord1],
-        HashMap::new(),
-        &prepare,
-        &hosted_decls,
-    );
-    assert!(asm.refused.is_empty());
-    let loaded = programs(asm.symbols, asm.absent, asm.catalogs, asm.entries);
-    let _p = plan(&loaded, ord0);
+    let loaded = load_emitting(plan_data, &[ord0, ord1], prepare, &hosted_decls);
+    assert!(loaded.refused.is_empty());
+    let _p = plan(&loaded.programs, ord0);
     assert!(matches!(
-        symbols(&loaded).find(TextBytes::from(&b"own-plan-literal"[..])),
-        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(symbols(&loaded).count())
+        symbols(&loaded.programs).find(TextBytes::from(&b"own-plan-literal"[..])),
+        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(symbols(&loaded.programs).count())
     ));
-    assert_eq!(hosted(&loaded, ord0), &[HostedNumber::from(0_u32)]);
-    let bl = bases(&loaded, ord0);
+    assert_eq!(hosted(&loaded.programs, ord0), &[HostedNumber::from(0_u32)]);
+    let bl = bases(&loaded.programs, ord0);
     assert_eq!(bl.len(), 3);
     let pair = |idx: usize| (bl[idx].name.as_ref(), bl[idx].node);
     assert_eq!(pair(0), ("function", PlanNodeId::from(0_u32)));
     assert_eq!(pair(1), ("caller-host", PlanNodeId::from(1_u32)));
     assert_eq!(pair(2), ("function", PlanNodeId::from(0_u32)));
-    assert_eq!(bases(&loaded, ord1), []);
+    assert_eq!(bases(&loaded.programs, ord1), []);
 }
 
 #[test]
@@ -238,11 +266,13 @@ fn compiles_each_pattern_once() {
         simple_rule(ord1, 0, RuleCut::FileLocal),
     ];
     let plan_data = make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new());
-    let asm = assemble(plan_data, &[ord0, ord1], HashMap::new(), &prepare, &[]);
-    assert!(asm.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 2);
-    let loaded = programs(asm.symbols, asm.absent, asm.catalogs, asm.entries);
+    let loaded = load_emitting(plan_data, &[ord0, ord1], prepare.clone(), &[]);
+    assert!(loaded.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 2);
     assert_eq!(
-        (bases(&loaded, ord0).len(), bases(&loaded, ord1).len()),
+        (
+            bases(&loaded.programs, ord0).len(),
+            bases(&loaded.programs, ord1).len()
+        ),
         (1, 1)
     );
 }
@@ -257,11 +287,11 @@ fn load_retains_unrun_operator_refusals() {
         vec![simple_rule(ord, 0, RuleCut::FileLocal)],
         Vec::new(),
     );
-    let asm = assemble(plan_data, &[ord], HashMap::new(), &prepare, &[]);
+    let loaded = load_emitting(plan_data, &[ord], prepare, &[]);
     assert_eq!(
         (
-            asm.refused.len(),
-            asm.refused[0].refusal.to_string().as_str()
+            loaded.refused.len(),
+            loaded.refused[0].refusal.to_string().as_str()
         ),
         (1, "literal row width")
     );
@@ -287,39 +317,21 @@ fn one_bad_rule_refuses_only_itself() {
         ],
         vec![unp_a, unp_b],
     );
-    let asm = assemble(
-        plan_data,
-        &[o_ok, o_err, o_proj, o_a, o_b],
-        HashMap::new(),
-        &prepare,
-        &[],
-    );
-    let refused_ords: Vec<RuleOrdinal> = asm.refused.iter().map(|row| row.rule).collect();
+    let loaded = load_emitting(plan_data, &[o_ok, o_err, o_proj, o_a, o_b], prepare, &[]);
+    let refused_ords: Vec<RuleOrdinal> = loaded.refused.iter().map(|row| row.rule).collect();
     assert_refused_ordinals(&refused_ords, &[o_err, o_proj, o_a, o_b]);
     assert!(
-        matches!(&asm.refused[2].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(1_usize) && origin == &orig_a && *span == span_a)
+        matches!(&loaded.refused[2].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(1_usize) && origin == &orig_a && *span == span_a)
     );
     assert!(
-        matches!(&asm.refused[3].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(2_usize) && origin == &orig_b && *span == span_b)
+        matches!(&loaded.refused[3].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(2_usize) && origin == &orig_b && *span == span_b)
     );
-    let loaded = programs(asm.symbols, asm.absent, asm.catalogs, asm.entries);
-    assert_eq!(bases(&loaded, o_ok).len(), 1);
+    assert_eq!(bases(&loaded.programs, o_ok).len(), 1);
 }
 
 #[test]
 fn observing_rule_reuses_producers() {
     let [o_ok, o_bad, o_obs] = [0_u32, 1, 2].map(RuleOrdinal::from);
-    let entry = |ordinal, role| RuleOrderEntry { ordinal, role };
-    let parsed = ParsedLoad {
-        packs: Vec::new(),
-        pre_refused: HashMap::from([(o_bad, unread("broken producer"))]),
-        order: vec![
-            entry(o_ok, RuleRole::Emits),
-            entry(o_bad, RuleRole::Observed),
-            entry(o_obs, RuleRole::Emits),
-        ],
-        parsed_count: Count::from(2_usize),
-    };
     let line = UnplannedLine {
         alias: PackAlias::from("producer 0".to_owned()),
         reason: PlanLoweringError::Unread(WrittenText::from("broken producer".to_owned())),
@@ -332,23 +344,23 @@ fn observing_rule_reuses_producers() {
             reason: PlanError::UnplannedPack(UnplannedPack { lines: vec![line] }),
         }],
     );
-    let lower = MockLower::empty();
-    let prepare = MockPrepare::default();
-    let asm = assemble_load(
-        plan_data,
-        &parsed,
-        &[],
-        SampleTerms.declared_terms(),
-        &|plan, worker, dictionary| {
-            lower.logical(plan, std::slice::from_ref(worker), |logical, nodes| {
-                let prepared = prepare.prepare(logical, &[], dictionary);
-                OwnPlanBuild { prepared, nodes }
-            })
-        },
-    );
-    assert_eq!((asm.refused.len(), asm.refused[0].rule), (1, o_obs));
+    let specs = [
+        (
+            o_ok,
+            RuleRole::Emits,
+            RuleText::Written(SAMPLE_QUERY.to_owned().into()),
+        ),
+        (o_bad, RuleRole::Observed, RuleText::Missing),
+        (
+            o_obs,
+            RuleRole::Emits,
+            RuleText::Written(SAMPLE_QUERY.to_owned().into()),
+        ),
+    ];
+    let loaded = load_with_specs(plan_data, &specs, MockPrepare::default(), &[]);
+    assert_eq!((loaded.refused.len(), loaded.refused[0].rule), (1, o_obs));
     assert_eq!(
-        asm.refused[0].refusal.to_string(),
+        loaded.refused[0].refusal.to_string(),
         "unplanned producer 0 query not read: broken producer"
     );
 }
@@ -356,7 +368,6 @@ fn observing_rule_reuses_producers() {
 #[test]
 fn load_preserves_request_order_of_refusals() {
     let [o_a, o_b, o_c] = [10_u32, 3, 7].map(RuleOrdinal::from);
-    let pre = HashMap::from([(o_a, unread("bad first")), (o_b, unread("no query"))]);
     let plan_data = make_plan(
         Vec::new(),
         Vec::new(),
@@ -365,14 +376,21 @@ fn load_preserves_request_order_of_refusals() {
             reason: PlanError::MissingEmit,
         }],
     );
-    let asm = assemble(
-        plan_data,
-        &[o_a, o_b, o_c],
-        pre,
-        &MockPrepare::default(),
-        &[],
-    );
-    let ordinals: Vec<RuleOrdinal> = asm.refused.iter().map(|entry| entry.rule).collect();
+    let specs = [
+        (
+            o_a,
+            RuleRole::Emits,
+            RuleText::Written("not valid ryoql".to_owned().into()),
+        ),
+        (o_b, RuleRole::Emits, RuleText::Missing),
+        (
+            o_c,
+            RuleRole::Emits,
+            RuleText::Written(SAMPLE_QUERY.to_owned().into()),
+        ),
+    ];
+    let loaded = load_with_specs(plan_data, &specs, MockPrepare::default(), &[]);
+    let ordinals: Vec<RuleOrdinal> = loaded.refused.iter().map(|entry| entry.rule).collect();
     assert_refused_ordinals(&ordinals, &[o_a, o_b, o_c]);
 }
 
@@ -387,18 +405,11 @@ fn load_accepts_the_rules_it_can_lower_and_names_each_one_it_refuses() {
         vec![simple_rule(ord0, 0, RuleCut::FileLocal)],
         vec![UnplannedRule { rule: ord1, reason }],
     );
-    let asm = assemble(
-        plan_data,
-        &[ord0, ord1],
-        HashMap::new(),
-        &MockPrepare::default(),
-        &[],
-    );
-    assert_eq!((asm.refused.len(), asm.refused[0].rule), (1, ord1));
+    let loaded = load_emitting(plan_data, &[ord0, ord1], MockPrepare::default(), &[]);
+    assert_eq!((loaded.refused.len(), loaded.refused[0].rule), (1, ord1));
     assert_eq!(
-        asm.refused[0].refusal.to_string(),
+        loaded.refused[0].refusal.to_string(),
         "unplanned query unknown step missing"
     );
-    let loaded = programs(asm.symbols, asm.absent, asm.catalogs, asm.entries);
-    assert_eq!(emit(&loaded, ord0).step, StepNumber::from(0_usize));
+    assert_eq!(emit(&loaded.programs, ord0).step, StepNumber::from(0_usize));
 }

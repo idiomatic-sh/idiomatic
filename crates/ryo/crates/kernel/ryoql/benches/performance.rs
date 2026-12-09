@@ -93,6 +93,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::program_text::ProgramTextReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
+    suite.run_corpus_matrix::<suites::program_text::SyntaxPathReplay<ryo_replay::RecordingKit>>(
+        &subject_dir,
+    )?;
     suite.run_corpus_matrix::<suites::remapping::RemappingReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;

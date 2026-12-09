@@ -1,0 +1,75 @@
+//! Semantic cell ordering and validation helpers for ordered-match and as-of keys.
+use super::schema::{Key, SemanticKey};
+use crate::operator_catalog::collections::operators::ordered_match::types::{
+    Part, SignedWord, Spelling,
+};
+use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::{Dictionary, Lookup as _};
+use ryo_table::{CellKind, CellWord, ColumnRead};
+use std::cmp::Ordering;
+
+/// Borrow the semantic value of an already validated cell.
+pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
+    match kind {
+        CellKind::Symbol => Part::Text(Spelling(
+            dictionary
+                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
+                .into(),
+        )),
+        CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
+        CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
+    }
+}
+
+/// Every input symbol must be valid, even when no other key requires comparison.
+pub(crate) fn checked_semantic_key<'a, Cursor>(
+    key: Key<'a, Cursor>,
+    symbols: &'a Dictionary,
+    kinds: &'a [CellKind],
+) -> Result<SemanticKey<'a, Cursor>, OperatorFault>
+where
+    Cursor: ColumnRead,
+{
+    for (&column, &kind) in key.columns.iter().zip(kinds) {
+        if kind == CellKind::Symbol && u64::from(column.at(key.row)) >= u64::from(symbols.count()) {
+            return Err(OperatorFault::ShapeMismatch);
+        }
+    }
+    Ok(SemanticKey {
+        key,
+        symbols,
+        kinds,
+    })
+}
+
+impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let left = self
+            .key
+            .columns
+            .iter()
+            .zip(self.kinds)
+            .map(|(&column, &kind)| part(self.symbols, kind, column.at(self.key.row)));
+        let right = other
+            .key
+            .columns
+            .iter()
+            .zip(other.kinds)
+            .map(|(&column, &kind)| part(other.symbols, kind, column.at(other.key.row)));
+        left.cmp(right)
+    }
+}
+
+impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}

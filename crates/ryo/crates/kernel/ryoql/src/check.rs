@@ -1,5 +1,5 @@
 //! Link and check input declarations, then report program summary and origins.
-mod constants;
+pub(crate) mod constants;
 pub mod errors;
 pub mod interface;
 pub mod service;

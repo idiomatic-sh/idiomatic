@@ -3,15 +3,18 @@
 use crate::lower::concepts::intern::service::placeholder_value;
 use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::constants::{
-    POINT_EXPANSION, POINT_JUDGE, POINT_KIND_CHECK, POINT_LOGICAL, POINT_LOWER, POINT_LOWER_PACK,
-    POINT_PARTITION, POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES,
-    POINT_TYPING, PlanPoint, SYNTHETIC_QUERY,
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ACCEPTED, OUTCOME_REFUSED, POINT_EXPANSION, POINT_JUDGE,
+    POINT_KIND_CHECK, POINT_LOGICAL, POINT_LOWER, POINT_LOWER_PACK, POINT_PARTITION,
+    POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES, POINT_TYPING,
+    PlanCount, PlanOutcome, PlanPoint, SYNTHETIC_QUERY,
 };
 use crate::lower::errors::RuleIdSchemaError;
 use crate::lower::types::{
     DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleIdText, RuleRole, WrittenText,
 };
-use instrumentation::{PointName, point_literal};
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use ryo_operators::RuleOrdinal;
 use ryo_ryoql::{CheckedQuery, RuleProgram, SharedProgram};
 use ryo_table::Shape;
@@ -56,18 +59,36 @@ pub(crate) fn build_judge_pack(query: &CheckedQuery) -> JudgePack {
 impl From<PlanPoint> for PointName {
     fn from(point: PlanPoint) -> Self {
         match point {
-            PlanPoint::Lower => point_literal(POINT_LOWER),
-            PlanPoint::LowerPack => point_literal(POINT_LOWER_PACK),
-            PlanPoint::Expansion => point_literal(POINT_EXPANSION),
-            PlanPoint::Typing => point_literal(POINT_TYPING),
-            PlanPoint::PassUses => point_literal(POINT_PASS_USES),
-            PlanPoint::PassSemijoins => point_literal(POINT_PASS_SEMIJOINS),
-            PlanPoint::PassCounts => point_literal(POINT_PASS_COUNTS),
-            PlanPoint::PassAxes => point_literal(POINT_PASS_AXES),
-            PlanPoint::Partition => point_literal(POINT_PARTITION),
-            PlanPoint::KindCheck => point_literal(POINT_KIND_CHECK),
-            PlanPoint::Logical => point_literal(POINT_LOGICAL),
-            PlanPoint::Judge => point_literal(POINT_JUDGE),
+            PlanPoint::Lower => const { point_literal(POINT_LOWER) },
+            PlanPoint::LowerPack => const { point_literal(POINT_LOWER_PACK) },
+            PlanPoint::Expansion => const { point_literal(POINT_EXPANSION) },
+            PlanPoint::Typing => const { point_literal(POINT_TYPING) },
+            PlanPoint::PassUses => const { point_literal(POINT_PASS_USES) },
+            PlanPoint::PassSemijoins => const { point_literal(POINT_PASS_SEMIJOINS) },
+            PlanPoint::PassCounts => const { point_literal(POINT_PASS_COUNTS) },
+            PlanPoint::PassAxes => const { point_literal(POINT_PASS_AXES) },
+            PlanPoint::Partition => const { point_literal(POINT_PARTITION) },
+            PlanPoint::KindCheck => const { point_literal(POINT_KIND_CHECK) },
+            PlanPoint::Logical => const { point_literal(POINT_LOGICAL) },
+            PlanPoint::Judge => const { point_literal(POINT_JUDGE) },
+        }
+    }
+}
+
+impl From<PlanCount> for CountName {
+    fn from(count: PlanCount) -> Self {
+        match count {
+            PlanCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
+            PlanCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+impl From<PlanOutcome> for OutcomeName {
+    fn from(outcome: PlanOutcome) -> Self {
+        match outcome {
+            PlanOutcome::Accepted => const { outcome_literal(OUTCOME_ACCEPTED) },
+            PlanOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
         }
     }
 }

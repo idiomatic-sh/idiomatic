@@ -1,11 +1,10 @@
 //! Marking passes service over expanded steps: uses, semijoins, counts, axes, and pushdown.
 
 use crate::expansion::types::Steps;
-use crate::lower::constants::PlanPoint;
+use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::passes::concepts::axis_marks::service::mark_axes;
 use crate::passes::concepts::expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
-use crate::passes::constants::ROWS_OUT;
 use crate::passes::interface::Passes;
 use instrumentation::{Instruments, MeasurementCount};
 
@@ -52,7 +51,7 @@ impl<I: Instruments> Passes for PassesService<I> {
 /// Convert a [`MarkCount`] into the `rows_out` measurement counter.
 fn mark_measurement(count: MarkCount) -> MeasurementCount {
     MeasurementCount {
-        name: ROWS_OUT,
+        name: PlanCount::RowsOut.into(),
         value: u64::try_from(count.0).unwrap_or(u64::MAX).into(),
     }
 }

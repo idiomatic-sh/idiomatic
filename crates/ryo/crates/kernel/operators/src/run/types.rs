@@ -252,3 +252,21 @@ pub(crate) enum OperatorsPoint {
     /// Rendering syntax rows.
     Render,
 }
+
+/// Closed set of measurement count names emitted by the operators crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OperatorsCount {
+    /// Rows read by one kernel invocation or logical nodes presented for binding.
+    RowsIn,
+    /// Rows returned by a kernel, provider, or bound nodes returned.
+    RowsOut,
+}
+
+/// Closed set of measurement outcome names emitted by the operators crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OperatorsOutcome {
+    /// The node can be skipped on this file.
+    Empty,
+    /// The worker must continue with this node.
+    Proceed,
+}

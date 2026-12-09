@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod adjacency;
 use super::schema::{Endpoints, GraphScratch};
-use crate::operator_catalog::collections::operators::closure::item::cycles;
+use crate::kernels::concepts::traversal::service::cycles;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -45,9 +45,7 @@ fn repeated_worker_discards_prior_memberships() {
 
 #[test]
 fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
-    use crate::operator_catalog::collections::operators::closure::item::{
-        index_reachable, reachable_from,
-    };
+    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{CellWord, ColumnName, Tables as _};
 
@@ -128,9 +126,7 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
 
 #[test]
 fn reindexing_the_same_origin_discards_prior_destination_positions() {
-    use crate::operator_catalog::collections::operators::closure::item::{
-        index_reachable, reachable_from,
-    };
+    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
     let names = ["source", "destination"].map(|text| ryo_table::ColumnName::from(text.to_owned()));
     let shape: Shape = names
         .clone()
@@ -190,9 +186,7 @@ fn zero_width_projected_results_retain_their_row_count() {
 
 #[test]
 fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
-    use crate::operator_catalog::collections::operators::closure::item::{
-        index_reachable, reachable_from,
-    };
+    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from};
     use ryo_table::ColumnName;
     use std::hash::Hasher as _;
 
@@ -255,9 +249,7 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
 #[test]
 fn empty_edge_table_traverses_and_indexes_once_per_column() {
     use super::schema::Destinations;
-    use crate::operator_catalog::collections::operators::closure::item::{
-        index_reachable, reachable_from, traverse,
-    };
+    use crate::kernels::concepts::traversal::service::{index_reachable, reachable_from, traverse};
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{ColumnName, Tables as _};
 

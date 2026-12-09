@@ -686,7 +686,7 @@ fn clause_intersection() {
 
 /// Read the accepted two-element file through FileTree and its public TreeText interface.
 fn reads_written_file() {
-    let mut tree = ryo_tree::FileTree::default();
+    let mut tree = ryo_tree::FileTree::<instrumentation::Off>::default();
     let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(66));
     writer.enter_node(KindBits::from(3), FieldCode::default(), Offset::from(0));
     writer.decoded_token(KindBits::from(65), FieldCode::from(1), Offset::from(0), Offset::from(1), NameText::from("x"));

@@ -113,11 +113,12 @@ pub(super) const fn capability_relation(capability: OptionalCapability) -> Relat
         OptionalCapability::FlowMember => Relation::FlowMember,
         OptionalCapability::FlowStep => Relation::FlowStep,
         OptionalCapability::AttributePath => Relation::AttributePath,
+        OptionalCapability::ModuleIdentity => Relation::ModuleIdentity,
+        OptionalCapability::ProjectNamespaceMembership => Relation::ProjectNamespaceMembership,
         OptionalCapability::DocumentLink => Relation::DocumentLink,
         OptionalCapability::ImplBlock => Relation::ImplBlock,
         OptionalCapability::TypeBound => Relation::TypeBound,
-        OptionalCapability::ModuleIdentity => Relation::ModuleIdentity,
-        OptionalCapability::ProjectNamespaceMembership => Relation::ProjectNamespaceMembership,
+        OptionalCapability::FilesystemLine => Relation::FilesystemLine,
     }
 }
 

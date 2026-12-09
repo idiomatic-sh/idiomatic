@@ -7,10 +7,10 @@ pub(super) const JOIN_SPELLING: &str = "join";
 pub(super) const SHAPE_POINT: OperatorsPoint = OperatorsPoint::Shape;
 
 /// Node identity used by the start and domain of an axis.
-pub(super) const AXIS_ID: ryo_table::NameText<'static> =
+pub(crate) const AXIS_ID: ryo_table::NameText<'static> =
     ryo_table::table::service::name_literal(b"id");
 /// Destination of a physical parent-to-child edge.
-pub(super) const AXIS_CHILD: ryo_table::NameText<'static> =
+pub(crate) const AXIS_CHILD: ryo_table::NameText<'static> =
     ryo_table::table::service::name_literal(b"child");
 /// Name of the node appended to an axis result.
 pub(super) const AXIS_RELATED: ryo_table::NameText<'static> =

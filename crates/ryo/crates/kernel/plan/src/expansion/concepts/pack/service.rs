@@ -1,35 +1,31 @@
-//! Two-pass pack expansion (producers first, then deferred observers) and rollback.
+//! Pure pack-expansion state helpers: initialization, rollback, rule recording, and emit building.
 
 use crate::expansion::concepts::state::service::{
     col_num, collect_imports, lookup_step, parameter_name, step_binding,
 };
 use crate::expansion::concepts::state::types::{
-    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RelationLen,
-    RollbackMark, ShapeSlot, StepLen,
+    ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
 };
-use crate::expansion::concepts::statements::service::lower_lets;
-use crate::expansion::interface::{ExpandRequest, ExpansionContext};
+use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::{
-    ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
+    ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
 use crate::lower::types::{
     EmitSubject, PackRule, PlanEmit, PlanLoweringError, RuleEmit, RuleRole, WrittenText,
 };
-use ryo_ryoql::check::service::observation_name_text;
-use ryo_ryoql::parse::service::{
-    fragments as parsed_fragments, program as shared_program, text as unread_text,
-};
+use ryo_relations::Relation;
+use ryo_ryoql::WrittenProgram;
+use ryo_ryoql::parse::service::fragments as parsed_fragments;
 use ryo_ryoql::syntax::service::{step_spelling_text, written_parameter_text};
-use ryo_ryoql::{RuleProgram, WrittenProgram};
 use ryo_table::Shape;
 use ryo_tree::Presence;
 
-/// Run the full two-pass expansion (producers first, then deferred observers) for one pack.
-pub(crate) fn expand_pack_inner<E>(request: &ExpandRequest<'_, E>) -> ExpandedPack
-where
-    E: ExpansionContext,
-{
-    let mut expander = PackExpander {
+/// Construct a fresh [`PackExpander`] for one expansion pass.
+pub(crate) fn new_expander<'a>(
+    request: &ExpandRequest<'a>,
+    file_inventory: Option<Relation>,
+) -> PackExpander<'a> {
+    PackExpander {
         steps: Steps::from(StepsInner {
             calls: Vec::new(),
             readers: Vec::new(),
@@ -40,14 +36,7 @@ where
             bases: Vec::new(),
             unwritten: RuleEmit::Unwritten,
             empty_shape: Shape::from(Vec::new()),
-            file_inventory: if let ryo_relations::RelationLookup::Found(rel) =
-                request.context.relation_named(ryo_relations::NameRef::from(
-                    crate::partition::constants::FILE_INVENTORY_NAME,
-                )) {
-                Some(rel)
-            } else {
-                None
-            },
+            file_inventory,
         }),
         numbers: hashbrown::HashTable::new(),
         hasher: hashbrown::DefaultHashBuilder::default(),
@@ -57,50 +46,14 @@ where
         instances: hashbrown::HashMap::new(),
         observed: hashbrown::HashMap::new(),
         observations_open: ObservationVisibility::Closed,
-        context: request.context,
         hosted: request.hosted,
         declared: request.declared,
         bound_observations: request.bound_observations,
-    };
-    let mut rules = Vec::new();
-    let mut unplanned = Vec::new();
-    let mut deferred: Vec<&PackRule> = Vec::new();
-
-    for rule in &request.pack.rules {
-        let mark = RollbackMark {
-            step_count: StepLen(expander.steps.as_ref().calls.len()),
-            relation_count: RelationLen(expander.relations.len()),
-        };
-        let lowered = lower_pack_rule(&mut expander, rule);
-        if let Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(name))) = &lowered
-            && rule.context.observations.iter().any(|obs| {
-                let obs_name: &str = observation_name_text(&obs.name).into();
-                obs_name == name.as_ref()
-            })
-        {
-            rollback(&mut expander, &mark);
-            deferred.push(rule);
-            continue;
-        }
-        record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
-    }
-
-    expander.observations_open = ObservationVisibility::Open;
-    for rule in deferred {
-        let lowered = lower_pack_rule(&mut expander, rule);
-        record_rule(&mut expander, &mut rules, &mut unplanned, rule, lowered);
-    }
-
-    ExpandedPack {
-        steps: expander.steps,
-        relations: expander.relations,
-        rules,
-        unplanned,
     }
 }
 
 /// Roll back all steps, relations, and memo entries created after `mark`.
-fn rollback<E>(expander: &mut PackExpander<'_, E>, mark: &RollbackMark) {
+pub(crate) fn rollback(expander: &mut PackExpander<'_>, mark: &RollbackMark) {
     let step_limit = mark.step_count.0;
     let relation_limit = mark.relation_count.0;
     let inner = expander.steps.as_mut();
@@ -129,8 +82,8 @@ fn rollback<E>(expander: &mut PackExpander<'_, E>, mark: &RollbackMark) {
 }
 
 /// Record a lowered rule outcome into `rules`, `unplanned`, and `Steps.emits`/`emitted`.
-fn record_rule<E>(
-    expander: &mut PackExpander<'_, E>,
+pub(crate) fn record_rule(
+    expander: &mut PackExpander<'_>,
     rules: &mut Vec<ExpandedRule>,
     unplanned: &mut Vec<ExpandedUnplanned>,
     rule: &PackRule,
@@ -162,37 +115,11 @@ fn record_rule<E>(
     }
 }
 
-/// Lower one [`PackRule`] into its [`RuleEmit`], recording any declared observations.
-fn lower_pack_rule<E>(
-    expander: &mut PackExpander<'_, E>,
+/// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
+pub(crate) fn prepare_rule_scope<'p>(
     rule: &PackRule,
-) -> Result<RuleEmit, ExpandedFailure>
-where
-    E: ExpansionContext,
-{
-    match &rule.program {
-        RuleProgram::Parsed(shared) => {
-            let program = shared_program(shared);
-            lower_written_program(expander, rule, program)
-        }
-        RuleProgram::Unread(why) => {
-            let reason: &str = unread_text(why).into();
-            Err(ExpandedFailure::Lowering(PlanLoweringError::Unread(
-                WrittenText::from(reason.to_owned()),
-            )))
-        }
-    }
-}
-
-/// Lower a parsed [`WrittenProgram`] for `rule`.
-fn lower_written_program<E>(
-    expander: &mut PackExpander<'_, E>,
-    rule: &PackRule,
-    program: &WrittenProgram,
-) -> Result<RuleEmit, ExpandedFailure>
-where
-    E: ExpansionContext,
-{
+    program: &'p WrittenProgram,
+) -> Result<ProgramScope<'p>, ExpandedFailure> {
     let mut scope = ProgramScope {
         imports: collect_imports(&program.imports),
         steps: hashbrown::HashMap::new(),
@@ -210,16 +137,19 @@ where
             })?;
         drop(scope.parameters.insert(param, value.clone()));
     }
-    lower_lets(
-        expander,
-        &mut scope,
-        &rule.context,
-        &program.steps,
-        &program.emit_origin,
-    )?;
+    Ok(scope)
+}
+
+/// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
+pub(crate) fn finish_written_program(
+    expander: &mut PackExpander<'_>,
+    scope: &ProgramScope<'_>,
+    rule: &PackRule,
+    program: &WrittenProgram,
+) -> Result<RuleEmit, ExpandedFailure> {
     for obs in &program.observations {
         let step_name = step_binding(step_spelling_text(&obs.step.0));
-        let step = lookup_step(&scope, step_name).map_err(ExpandedFailure::Lowering)?;
+        let step = lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
         let _prev = expander.observed.insert(
             ObservedOutputKey {
                 rule: rule.ordinal,
@@ -229,7 +159,7 @@ where
         );
     }
     let emit_name = step_binding(step_spelling_text(&program.emit.step.0));
-    let emit_step = lookup_step(&scope, emit_name).map_err(ExpandedFailure::Lowering)?;
+    let emit_step = lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
     let inner = expander.steps.as_ref();
     let emit_shape = inner
         .shapes

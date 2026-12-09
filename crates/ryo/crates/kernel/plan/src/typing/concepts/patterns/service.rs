@@ -11,7 +11,6 @@ use crate::typing::concepts::checks::service::{
 };
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
     TypedColumn, TypedStep, TypingState, UniqueArgError,
@@ -37,14 +36,11 @@ struct SourceMatchesOutputs {
 }
 
 /// Type `source-matches`, validating literal regex syntax and named captures via HIR.
-pub(crate) fn type_source_matches<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_source_matches(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     check_unique_args(
         call,
         &[
@@ -146,14 +142,11 @@ where
 }
 
 /// Type `replace`, validating literal regex syntax.
-pub(crate) fn type_replace<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_replace(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let text_name = arg_word(call, SlotName(ARG_TEXT))?;
     let text = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;

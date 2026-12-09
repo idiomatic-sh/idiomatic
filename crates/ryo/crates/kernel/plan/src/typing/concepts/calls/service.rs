@@ -26,7 +26,6 @@ use crate::typing::concepts::reshape::service::type_reshape;
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::constants::OP_SELECT;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::TypingContext;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedColumn, TypedStep, TypingState,
@@ -36,14 +35,11 @@ use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::{CellKind, ColumnName};
 
 /// Type an operator [`Call`] statement.
-pub(crate) fn type_call<E>(
-    state: &TypingState<'_, E>,
+pub(crate) fn type_call(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let op: &str = operation_name_text(&call.name).into();
     match op {
         OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
@@ -71,14 +67,11 @@ where
 }
 
 /// Type `union`, `intersection`, and `difference` (matching columns by name regardless of order).
-fn type_set_op<E>(
-    state: &TypingState<'_, E>,
+fn type_set_op(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let left = call_input(state, call, SlotName(ARG_LEFT))?;
     let right = call_input(state, call, SlotName(ARG_RIGHT))?;
     let same = left.fields.len() == right.fields.len()
@@ -107,14 +100,11 @@ where
 }
 
 /// Type `antijoin`.
-fn type_antijoin<E>(
-    state: &TypingState<'_, E>,
+fn type_antijoin(
+    state: &TypingState<'_>,
     name: &StepName,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let left = call_input(state, call, SlotName(ARG_LEFT))?;
     let right = call_input(state, call, SlotName(ARG_RIGHT))?;
     let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;
@@ -147,15 +137,12 @@ where
 }
 
 /// Type `as-of`, `ordered-match`, and `join`.
-fn type_ordered_or_join<E>(
-    state: &TypingState<'_, E>,
+fn type_ordered_or_join(
+    state: &TypingState<'_>,
     name: &StepName,
     op: OpName<'_>,
     call: &Call,
-) -> Result<TypedStep, TypingError>
-where
-    E: TypingContext,
-{
+) -> Result<TypedStep, TypingError> {
     let left = call_input(state, call, SlotName(ARG_LEFT))?;
     let right = call_input(state, call, SlotName(ARG_RIGHT))?;
     let left_on = arg_words(call, SlotName(ARG_LEFT_ON))?;

@@ -3,7 +3,7 @@
 /// Private sub-concepts for input classification and merged program preparation.
 mod concepts;
 /// Wire names for rule binding measurements.
-mod constants;
+pub(crate) mod constants;
 /// Use-case contract for binding loaded programs on the owner.
 pub mod interface;
 /// Binding service, input classification, merge preparation, and `BoundPrograms` readers.

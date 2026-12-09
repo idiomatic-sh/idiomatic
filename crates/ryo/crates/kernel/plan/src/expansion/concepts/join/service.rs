@@ -1,78 +1,49 @@
-//! Lowering of `join(...)` sugar calls into two-source `Select` steps.
+//! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
 
 use crate::expansion::concepts::arguments::service::constant_string_list;
 use crate::expansion::concepts::filters::service::{aliased_col, fold_expressions, lower_constant};
-use crate::expansion::concepts::relations::service::lower_relation_arg;
-use crate::expansion::concepts::state::service::arg_key_ref;
-use crate::expansion::concepts::state::service::push_step;
 use crate::expansion::concepts::state::types::{
-    AliasText, ArgKeyRef, ColumnText, OperatorSpelling, PackExpander, ProgramScope,
+    AliasText, ArgKeyRef, ColumnText, OperatorSpelling, ProgramScope,
 };
+use crate::expansion::concepts::statements::service::require_named_arg;
 use crate::expansion::constants::{
     ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
 };
-use crate::expansion::interface::ExpansionContext;
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{PlanLoweringError, RuleContext, WrittenText};
+use crate::lower::types::{PlanLoweringError, WrittenText};
 use ryo_operators::{
-    AliasName, Comparator, CountMark, OperatorCall, OperatorName, PlanConstant, PlanExpression,
-    ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource,
-    SelectedColumns, SourceAlias, StepNumber,
+    AliasName, Comparator, CountMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, StepNumber,
 };
-use ryo_ryoql::syntax::service::argument_name_text;
-use ryo_ryoql::{Argument, Attribution, QuerySpan};
+use ryo_ryoql::Argument;
 use ryo_table::ColumnName;
 
-/// Lower a `join(left=..., right=..., left-on=..., right-on=..., output=...)` call into a `Select`.
-pub(crate) fn lower_join_call<E>(
-    expander: &mut PackExpander<'_, E>,
-    scope: &ProgramScope<'_>,
-    context: &RuleContext,
+/// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
+pub(crate) fn lower_join_select(
+    join_word: OperatorSpelling<'_>,
+    left: StepNumber,
+    right: StepNumber,
     arguments: &[Argument],
-    origin: &Attribution,
-    span: QuerySpan,
-) -> Result<StepNumber, ExpandedFailure>
-where
-    E: ExpansionContext,
-{
-    let find_arg = |arg_name: ArgKeyRef<'_>| {
-        arguments
-            .iter()
-            .rev()
-            .find(|arg| arg_key_ref(argument_name_text(&arg.name)) == arg_name)
-            .map(|arg| &arg.value)
-            .ok_or_else(|| {
-                ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
-                    arg_name.0.to_owned(),
-                )))
-            })
-    };
-    let left = lower_relation_arg(
-        expander,
-        scope,
-        context,
-        find_arg(ArgKeyRef(ARG_LEFT))?,
-        origin,
-        span,
-    )?;
-    let right = lower_relation_arg(
-        expander,
-        scope,
-        context,
-        find_arg(ArgKeyRef(ARG_RIGHT))?,
-        origin,
-        span,
-    )?;
-    let left_on = lower_constant(find_arg(ArgKeyRef(ARG_LEFT_ON))?, &scope.parameters)
-        .map_err(ExpandedFailure::Lowering)?;
-    let right_on = lower_constant(find_arg(ArgKeyRef(ARG_RIGHT_ON))?, &scope.parameters)
-        .map_err(ExpandedFailure::Lowering)?;
-    let output = lower_constant(find_arg(ArgKeyRef(ARG_OUTPUT))?, &scope.parameters)
-        .map_err(ExpandedFailure::Lowering)?;
-    let join_word = OperatorSpelling(expander.context.operator_word(OperatorName::Join).into());
-    let call = build_join_select(join_word, left, right, &left_on, &right_on, &output)
-        .map_err(ExpandedFailure::Lowering)?;
-    push_step(expander, call, None, None, origin, span)
+    scope: &ProgramScope<'_>,
+) -> Result<OperatorCall, ExpandedFailure> {
+    let left_on = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    let right_on = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    let output = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    build_join_select(join_word, left, right, &left_on, &right_on, &output)
+        .map_err(ExpandedFailure::Lowering)
 }
 
 /// Construct the two-source [`OperatorCall::Select`] corresponding to `join(...)`.

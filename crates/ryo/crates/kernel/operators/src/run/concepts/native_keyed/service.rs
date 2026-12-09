@@ -12,7 +12,7 @@ use crate::run::types::{NativeExtent, RunPhase};
 use ryo_table::{
     CellWord, ColumnNumber, ColumnRead as _, Position, StoredRead as _, TableColumns, Tables,
 };
-use ryo_tree::TreeRead;
+use ryo_tree::TreeRead as _;
 
 /// An equality between one driver column and a projected native column.
 #[derive(Clone, Copy)]
@@ -115,13 +115,17 @@ pub(crate) fn lookup(
 
 /// Produce the union of matching right rows once. The standard select still consumes each left
 /// occurrence, applies its predicate and projects in its normal order.
-fn positions(
+fn positions<S>(
     probe: &Probe,
     driver: &impl TableColumns,
-    tree: &impl TreeRead,
+    inputs: &impl PlanInputs<S>,
     file: CellWord,
     limit: ryo_table::Count,
-) -> Result<Vec<Position>, OperatorFault> {
+) -> Result<Vec<Position>, OperatorFault>
+where
+    S: Tables,
+{
+    let tree = inputs.tree();
     let mut matched = rustc_hash::FxHashSet::default();
     let mut visited = rustc_hash::FxHashSet::default();
     let visible = |position: Position| {
@@ -241,7 +245,7 @@ where
         NativeExtent::Whole => tree.element_count(),
         NativeExtent::Filled => return Ok(None),
     };
-    let matched = positions(&key, driving, tree, file, limit)?;
+    let matched = positions(&key, driving, run.inputs, file, limit)?;
     let result = crate::run::concepts::native_tables::service::project(
         run.buffers,
         run.inputs,
@@ -258,7 +262,11 @@ where
         file,
         matched.into_iter().map(Ok),
     )?;
-    let reader = crate::run::service::read_held(&run.buffers.as_ref().store, slot, result)?;
-    crate::run::service::count_input(&mut run.rows_in, reader.rows());
+    let reader = crate::run::concepts::inputs::service::read_held(
+        &run.buffers.as_ref().store,
+        slot,
+        result,
+    )?;
+    crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
     Ok(Some(reader))
 }

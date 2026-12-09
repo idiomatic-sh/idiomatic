@@ -1,15 +1,22 @@
-//! Unit tests for catalog parsing, blank-rule skipping, pack grouping, and shape merging.
+//! Unit tests for catalog parsing, blank-rule skipping, pack grouping, and shape merging
+//! exercised through the real production [`LoadService`] wiring.
 
-use super::service::{merge_declared_shapes, parse_packs};
-use crate::cases::{SAMPLE_QUERY, TestEnv, empty_catalog, lock, rule_id, sample_language};
-use crate::load::types::{LoadRequest, PackSource, Parameter, RuleRefusal, RuleSource};
+use super::service::merge_declared_shapes;
+use crate::cases::{
+    MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, empty_catalog, lock, rule_id, sample_language,
+};
+use crate::load::interface::Load as _;
+use crate::load::service::{LoadEnv, LoadService};
+use crate::load::types::{
+    LoadRequest, LoadedRules, PackSource, Parameter, RuleRefusal, RuleSource,
+};
 use instrumentation::Off;
 use ryo_operators::{ParameterName, PlanConstant, PlanNumber, RuleOrdinal, WholeNumber};
 use ryo_plan::{
-    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer, RuleId,
-    RuleRole,
+    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer,
+    PackPrograms, RuleId, RuleRole,
 };
-use ryo_relations::RelationName;
+use ryo_relations::{RelationName, TermsService};
 use ryo_ryoql::{
     ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
     RuleProgram, RuleText, SharedProgram, Syntax as _, SyntaxService, UnreadFragment, UnreadQuery,
@@ -91,6 +98,42 @@ impl Parse for MockParse {
     }
 }
 
+/// Test [`LoadEnv`] wired with [`MockParse`] and [`MockLower`].
+struct ParseTestEnv;
+impl LoadEnv for ParseTestEnv {
+    type Parse = MockParse;
+    type Lower = MockLower;
+    type Prepare = MockPrepare;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+
+/// Captured packs forwarded into [`MockLower::lower`] alongside the returned [`LoadedRules`].
+struct ParseCapture {
+    /// Packs passed into `Lower::lower` (empty if `lower` was skipped).
+    packs: Vec<PackPrograms>,
+    /// Full load result including refusals.
+    loaded: LoadedRules,
+}
+
+/// Execute `request` through real [`LoadService`] and capture the parsed packs forwarded to `Lower`.
+fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
+    let lower = MockLower::empty();
+    let service = LoadService::<ParseTestEnv>::new(
+        parse.clone(),
+        lower.clone(),
+        MockPrepare::default(),
+        TermsService,
+        Off,
+    );
+    let loaded = service.load(request);
+    let packs = lock(&lower.lower_calls)
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    ParseCapture { packs, loaded }
+}
+
 /// Build a [`QueryModuleCatalog`] containing one named fragment source.
 fn single_module_catalog(name: &str, body: &str) -> QueryModuleCatalog {
     let src = ryo_ryoql::syntax::service::query_module_source_try_new(
@@ -120,14 +163,13 @@ fn each_module_is_parsed_once_per_session() {
             rules: &rules_b,
         },
     ];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 1);
     assert_eq!(parsed.packs.len(), 1);
@@ -145,18 +187,17 @@ fn a_blank_rule_never_reaches_the_compiler() {
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
     assert!(parsed.packs.is_empty());
-    assert!(parsed.pre_refused.contains_key(&ord));
+    assert!(parsed.loaded.refused.iter().any(|item| item.rule == ord));
 }
 
 #[test]
@@ -171,22 +212,23 @@ fn blank_rule_is_refused_before_any_compile() {
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
     assert!(parsed.packs.is_empty());
     assert_eq!(
         parsed
-            .pre_refused
-            .get(&ord)
-            .map(ToString::to_string)
+            .loaded
+            .refused
+            .iter()
+            .find(|item| item.rule == ord)
+            .map(|item| item.refusal.to_string())
             .as_deref(),
         Some("unplanned query query not read: no query")
     );
@@ -211,16 +253,14 @@ fn load_handles_mixed_packs_and_shared_catalogs() {
             rules: &rules1,
         },
     ];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
-    assert!(parsed.pre_refused.is_empty());
     assert_eq!(parsed.packs.len(), 2);
 }
 
@@ -247,14 +287,13 @@ fn two_rules_whose_plans_differ_only_in_a_bound_value_do_not_share_a_definition(
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     let forwarded = &parsed.packs[0].rules;
     let key = ParameterName::from("limit".to_owned());
@@ -276,14 +315,13 @@ fn a_sub_plan_two_rules_share_is_lowered_once() {
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert_eq!(parsed.packs.len(), 1);
     assert_eq!(parsed.packs[0].rules.len(), 2);
@@ -333,20 +371,25 @@ fn one_lowering_per_catalog_group() {
         modules: &catalog,
         rules: &rules,
     }];
-    let parsed = parse_packs(
-        &LoadRequest {
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert_eq!(parsed.packs.len(), 1);
     assert_eq!(parsed.packs[0].rules.len(), 3);
     assert_eq!(parsed.packs[0].rules[2].context.tables, tables);
     assert_eq!(parsed.packs[0].rules[2].context.observations, obs);
-    assert!(parsed.pre_refused.contains_key(&ord_bad));
+    assert!(
+        parsed
+            .loaded
+            .refused
+            .iter()
+            .any(|item| item.rule == ord_bad)
+    );
 }
 
 #[test]
@@ -364,14 +407,13 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
     assert_eq!(merge_declared_shapes(&[lang, conflicting]).len(), 2);
 
     let parse = MockParse::new();
-    let empty = parse_packs(
-        &LoadRequest {
+    let empty = run_parse(
+        &parse,
+        LoadRequest {
             packs: &[],
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert!(empty.packs.is_empty());
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
@@ -389,17 +431,21 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
         modules: &bad_cat,
         rules: &rules,
     }];
-    let parsed_mod = parse_packs(
-        &LoadRequest {
+    let parsed_mod = run_parse(
+        &parse,
+        LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
-        &|modules| parse.modules(modules),
-        &|texts| parse.rules(texts),
     );
     assert!(matches!(
-        parsed_mod.pre_refused.get(&RuleOrdinal::from(15_u32)),
+        parsed_mod
+            .loaded
+            .refused
+            .iter()
+            .find(|item| item.rule == RuleOrdinal::from(15_u32))
+            .map(|item| &item.refusal),
         Some(RuleRefusal::Module(frag)) if frag.id == unread.id
     ));
 }

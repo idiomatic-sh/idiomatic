@@ -1,10 +1,11 @@
 //! Per-rule step splitting and reachability counting.
 
-use crate::expansion::service::{append_shared, bases, calls, shape};
+use crate::expansion::concepts::state::service::append_shared;
+use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
 use crate::lower::concepts::split::types::{SplitRuleSteps, VisitState};
 use crate::lower::types::{PlanEmit, RuleEmit};
-use ryo_operators::{OperatorCall, RuleOrdinal, StepCount, StepInputs, StepNumber};
+use ryo_operators::{RuleOrdinal, StepCount, StepNumber};
 use ryo_table::Shape;
 use ryo_tree::Presence;
 use std::collections::HashMap;
@@ -14,7 +15,6 @@ pub(crate) fn split_rule_steps(
     pack_steps: &Steps,
     ordinal: RuleOrdinal,
     rule_emit: &RuleEmit,
-    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
 ) -> SplitRuleSteps {
     let RuleEmit::Written(written) = rule_emit else {
         return SplitRuleSteps {
@@ -23,12 +23,14 @@ pub(crate) fn split_rule_steps(
         };
     };
     let all_calls = calls(pack_steps);
+    let all_inputs = &pack_steps.as_ref().inputs;
     let total = all_calls.len();
-    let reached = reachable_steps(all_calls, written.step, step_inputs);
+    let reached = reachable_steps(all_inputs, written.step);
     let mut shared = SharedSteps::default();
     let mut map = vec![StepNumber::from(0_usize); total];
     let mut shapes = Vec::with_capacity(reached.len());
     let mut step_bases = Vec::with_capacity(reached.len());
+    let mut inputs = Vec::with_capacity(reached.len());
     for &old in &reached {
         let old_idx = usize::from(old);
         let Some(call) = all_calls.get(old_idx) else {
@@ -46,23 +48,31 @@ pub(crate) fn split_rule_steps(
         if new_idx == shapes.len() {
             shapes.push(shape(pack_steps, old).clone());
             step_bases.push(bases(pack_steps, old).to_vec());
+            let remapped_ins = all_inputs.get(old_idx).map_or_else(Vec::new, |old_ins| {
+                old_ins
+                    .iter()
+                    .map(|&src| {
+                        map.get(usize::from(src))
+                            .copied()
+                            .unwrap_or_else(|| StepNumber::from(0_usize))
+                    })
+                    .collect()
+            });
+            inputs.push(remapped_ins);
         }
     }
     let new_calls = shared.steps;
     let new_len = new_calls.len();
-    let mut inputs = Vec::with_capacity(new_len);
     let mut readers = vec![Vec::new(); new_len];
-    for (idx, call) in new_calls.iter().enumerate() {
+    for (idx, ins) in inputs.iter().enumerate() {
         let step_num = StepNumber::from(idx);
-        let ins = step_inputs(call).0;
-        for &src in &ins {
+        for &src in ins {
             if let Some(list) = readers.get_mut(usize::from(src))
                 && !list.contains(&step_num)
             {
                 list.push(step_num);
             }
         }
-        inputs.push(ins);
     }
     let new_emit_step = map
         .get(usize::from(written.step))
@@ -115,12 +125,8 @@ fn empty_steps() -> Steps {
 }
 
 /// Collect sorted step numbers reachable backward from `root`.
-fn reachable_steps(
-    all_calls: &[OperatorCall],
-    root: StepNumber,
-    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
-) -> Vec<StepNumber> {
-    let mut seen = vec![VisitState::Unseen; all_calls.len()];
+fn reachable_steps(all_inputs: &[Vec<StepNumber>], root: StepNumber) -> Vec<StepNumber> {
+    let mut seen = vec![VisitState::Unseen; all_inputs.len()];
     let mut reached = Vec::new();
     let mut stack = vec![root];
     while let Some(step) = stack.pop() {
@@ -133,10 +139,8 @@ fn reachable_steps(
         }
         *slot = VisitState::Seen;
         reached.push(step);
-        if let Some(call) = all_calls.get(idx) {
-            for input in step_inputs(call).0 {
-                stack.push(input);
-            }
+        if let Some(ins) = all_inputs.get(idx) {
+            stack.extend(ins.iter().copied());
         }
     }
     reached.sort_unstable();
@@ -144,12 +148,9 @@ fn reachable_steps(
 }
 
 /// Count distinct steps reachable from `root`.
-pub(crate) fn count_reachable_steps(
-    step_calls: &[OperatorCall],
-    root: StepNumber,
-    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
-) -> StepCount {
-    let mut seen = vec![VisitState::Unseen; step_calls.len()];
+pub(crate) fn count_reachable_steps(steps: &Steps, root: StepNumber) -> StepCount {
+    let all_inputs = &steps.as_ref().inputs;
+    let mut seen = vec![VisitState::Unseen; all_inputs.len()];
     let mut stack = vec![root];
     let mut count = 0_u64;
     while let Some(step) = stack.pop() {
@@ -162,8 +163,8 @@ pub(crate) fn count_reachable_steps(
         }
         *slot = VisitState::Seen;
         count += 1;
-        if let Some(call) = step_calls.get(idx) {
-            stack.extend(step_inputs(call).0);
+        if let Some(ins) = all_inputs.get(idx) {
+            stack.extend(ins.iter().copied());
         }
     }
     StepCount::from(count)

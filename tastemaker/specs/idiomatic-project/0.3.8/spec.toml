@@ -19,6 +19,7 @@ rules = [
   { alias = "no-machine-paths-in-ui", rule = "idiomatic.arch/no-machine-paths-shipped@0.1.0", include = ["**/tests/ui/**/*.rs"], description = "UI compile-fail/compile-pass Rust source cases name no path of one machine (note: `.stderr`/`.snap` files are not parsed by Ryo languages and are verified separately)." },
   { rule = "idiomatic.arch/closed-test-targets@0.1.0", include = ["**/Cargo.toml", "**/tests/**", "Cargo.toml", "tests/**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], params = { allowed-targets = { param = "allowed-test-targets" } }, description = "Every top-level `tests/<stem>.rs` file uses a stem from `allowed-test-targets` and is explicitly declared by a `[[test]]` entry in its crate's `Cargo.toml`." },
   { rule = "idiomatic.arch/markdown-paths-exist@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/.asymptote/**", "**/benchmarks/linters/**"], description = "Every local file or directory link in Markdown documents resolves to an existing path in the repository." },
+  { rule = "idiomatic.arch/replay-corpus-matrix@0.1.0", include = ["**/tests/fixtures/**/case.toml"], params = { corpora = { param = "replay-corpora" } }, description = "Every replay subject directory containing a declared corpus `case.toml` provides a `case.toml` for every corpus in `replay-corpora`." },
   { rule = "idiomatic.arch/readme-blocks-executed@0.2.0", include = ["README.md", "{cli}/tests/readme.rs"], description = "The product README's `console` blocks are run by its README test." },
   { rule = "idiomatic.arch/manifest-placements@0.1.0", include = ["**/tastemaker.toml"], exclude = ["**/tests/fixtures/**", "examples/**"], params = { config-roles = ["idiomatic.arch/asymptote-workspace", "idiomatic.arch/asymptote-config", "idiomatic.arch/asymptote-lock", "idiomatic.arch/tastemaker-lock", "idiomatic.arch/cargo-config", "idiomatic.arch/cargo-workspace", "idiomatic.arch/cargo-lock", "idiomatic.arch/clippy-config", "idiomatic.arch/deny-config", "idiomatic.arch/mutants-config", "idiomatic.arch/nextest-config", "idiomatic.arch/product-readme", "idiomatic.arch/public-api", "idiomatic.arch/build-script", "idiomatic.arch/compile-fail", "idiomatic.arch/ui-case", "idiomatic.arch/ui-stderr", "idiomatic.arch/ui-pass", "idiomatic.arch/doc-page", "idiomatic.arch/allocation-test", "idiomatic.arch/lint-allocation-test", "idiomatic.arch/lint-call-count-test"], manifest-roles = ["idiomatic.ryo/language-tastemaker"], open-manifest-roles = ["idiomatic.ryo/language-tastemaker"], source-extensions = ["rs", "py", "ts", "js", "go"] }, description = "A manifest places files by role patterns: no one-file placement but a config role, and only the workspace manifest, or a manifest a role places, holds entries or opens its directory. The manifests a test reads as input and Tastemaker's examples are not the product's." },
   { rule = "idiomatic.arch/manifest-excludes@0.1.0", include = ["**/tastemaker.toml"], exclude = ["**/tests/fixtures/**", "examples/**"], params = { role-globs = [{ glob = "**/*_test.rs" }, { glob = "**/*_test/**" }, { glob = "**/test.rs" }, { glob = "**/tests.rs" }, { glob = "**/tests/**" }, { glob = "**/tests/bdd.rs" }, { glob = "**/tests/allocation.rs" }, { glob = "**/acceptance.rs" }, { glob = "**/fixtures/**" }, { glob = "**/fixtures.rs" }, { glob = "**/benches/**" }], edge-composition-roles = [{ glob = "cli/Cargo.toml" }, { glob = "cli/build.rs" }, { glob = "cli/src/**" }, { glob = "**/benchmarks/provider/**" }], generated-roles = [{ glob = "**/src/languages.rs" }, { glob = "**/src/tastemaker.toml" }], input-roots = [{ glob = "**/tests/fixtures/**" }], allowlist-keys = [{ definition = "idiomatic.arch/idiomatic-rust", key = "allowed-paths" }, { definition = "idiomatic.arch/idiomatic-rust", key = "heap-accounting-owners" }, { definition = "idiomatic.arch/idiomatic-rust", key = "test-contracts" }, { definition = "idiomatic.ryo/derived-view-acquisition", key = "allowed" }, { definition = "idiomatic.arch/collection-members", key = "except" }], key-roles = [{ key = "heap-accounting-owners", glob = "**/accounting/**" }, { key = "allowed-paths", glob = "**/constants.rs" }, { key = "allowed-paths", glob = "**/errors.rs" }, { key = "allowed-paths", glob = "**/schemas.rs" }], public-roots = ["ryo::", "ryo_sdk::"] }, description = "A manifest excludes and allows files only by role: tests, fixtures, adapters, edges, generated files and test inputs, a heap-accounting owner by its `accounting` concept, and a test contract only on the product's public API." },
@@ -28,6 +29,7 @@ rules = [
 [params]
 cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/idiomatic-sh-ryo` in Ryo), whose README test runs the product README's `console` blocks (`readme-blocks-executed`). A product with no command line passes a name no directory has." }
 allowed-test-targets = { type = "set<string>", description = "Closed set of permitted top-level `tests/<stem>.rs` target stems across workspace crates (e.g. `[\"allocations\", \"bdd\", \"compile_fail\", \"contracts\", \"fit\"]`)." }
+replay-corpora = { type = "list<table>", description = "Declared replay corpus names as single-column rows (`[{ corpus = \"alpha\" }, ...]`) enforced by `replay-corpus-matrix`; `[]` opts out." }
 
 [given]
 files.'Cargo.toml' = '''
@@ -48,7 +50,7 @@ files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"] } },
+  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"], replay-corpora = [] } },
 ]
 '''
 
@@ -1797,7 +1799,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", members = ["demo/crates/x"], dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"] } },
+  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"], replay-corpora = [] } },
 ]
 '''
 given.files.'demo/crates/x/tastemaker.toml' = '''
@@ -1818,7 +1820,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", members = ["demo/crates/x"], dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"] } },
+  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"], replay-corpora = [] } },
 ]
 '''
 given.files.'demo/crates/x/tastemaker.toml' = '''
@@ -3939,4 +3941,20 @@ then.findings = [
   { rule = 'idiomatic.arch/closed-test-targets', path = 'demo/tests/contracts.rs' },
   { rule = 'idiomatic.arch/markdown-paths-exist', path = 'demo/README.md', line = 3 },
   { rule = 'idiomatic.arch/no-machine-paths-shipped', path = 'demo/tests/ui/bad_path.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'replay-corpus-matrix-enforced-when-configured'
+scenario = 'A replay subject missing one of the declared replay-corpora is reported.'
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/idiomatic-project", include = ["demo"], params = { cli = "cli", allowed-test-targets = ["allocations", "bdd", "compile_fail", "contracts", "fit"], replay-corpora = [{ corpus = "alpha" }, { corpus = "beta" }] } },
+]
+'''
+given.files.'demo/tests/fixtures/lower/alpha/case.toml' = 'name = "alpha"'
+then.only = ['idiomatic.arch/replay-corpus-matrix']
+then.findings = [
+  { rule = 'idiomatic.arch/replay-corpus-matrix', path = 'demo/tests/fixtures/lower/alpha/case.toml' },
 ]

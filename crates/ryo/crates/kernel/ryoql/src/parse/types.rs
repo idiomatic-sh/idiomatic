@@ -113,3 +113,25 @@ pub(crate) enum RyoqlPoint {
     /// `ryoql.check.summary`.
     CheckSummary,
 }
+
+/// Measurement count names recorded by `ryoql`'s services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum RyoqlCount {
+    /// `rows_in`.
+    RowsIn,
+    /// `rows_out`.
+    RowsOut,
+}
+
+/// Outcome names recorded by `ryoql`'s services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum RyoqlOutcome {
+    /// `accepted`.
+    Accepted,
+    /// `refused`.
+    Refused,
+    /// `parsed`.
+    Parsed,
+    /// `unread`.
+    Unread,
+}

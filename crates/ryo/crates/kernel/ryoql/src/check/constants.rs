@@ -1,8 +1,6 @@
 //! Names reported by the check service.
 
-/// Instrumentation outcome for `accepted`.
-pub(super) const ACCEPTED_OUTCOME: instrumentation::OutcomeName =
-    instrumentation::outcome_literal(b"accepted");
-/// Instrumentation outcome for `refused`.
-pub(super) const REFUSED_OUTCOME: instrumentation::OutcomeName =
-    instrumentation::outcome_literal(b"refused");
+/// Byte spelling of `accepted`.
+pub(crate) const ACCEPTED_NAME: &[u8; 8] = b"accepted";
+/// Byte spelling of `refused`.
+pub(crate) const REFUSED_NAME: &[u8; 7] = b"refused";

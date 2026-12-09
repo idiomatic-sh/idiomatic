@@ -1,5 +1,4 @@
 //! Arguments of the project operator.
-use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -34,7 +33,7 @@ pub(crate) fn project<W>(
     selected: &[ryo_table::ColumnNumber],
     writer: &mut W,
     seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
-    retained: &mut Vec<ryo_table::RowNumber>,
+    kept: &mut Vec<ryo_table::RowNumber>,
 ) -> Result<(), OperatorFault>
 where
     W: ryo_table::TableWrite,
@@ -44,24 +43,20 @@ where
         seen,
         &cursors(source, selected),
         row_numbers(source.rows())?,
-        retained,
+        kept,
     );
-    writer.gather(source, retained, selected);
+    writer.gather(source, kept, selected);
     Ok(())
 }
 
 item!(Project, ProjectArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
-fn bind_recipe<C>(
+fn bind_recipe(
     arguments: &ProjectArguments,
     inputs: &[&Shape],
-    _compare: &C,
     _symbols: &mut impl ryo_symbols::Intern,
-) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
-where
-    C: ScalarCompare,
-{
+) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     Ok({
         let [input] = inputs else {
             return Err(OperatorFault::MissingInput);

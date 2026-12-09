@@ -1,10 +1,11 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
-use super::service::program;
+use super::service::build_graph;
 use crate::compare::service::CompareService;
 use crate::kernels::service::KernelsService;
-use crate::prepare::service::{emit, input, logical_program, node, shape};
+use crate::prepare::interface::Prepare as _;
+use crate::prepare::service::{PrepareService, emit, input, logical_program, node, shape};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-use crate::{KernelPrepare as _, OperatorCall, ProjectArguments};
+use crate::{OperatorCall, ProjectArguments};
 use instrumentation::Off;
 use ryo_symbols::{FrozenDictionary, intern::service::layer};
 use ryo_table::{CellKind, Shape, ShapeColumn};
@@ -32,14 +33,13 @@ fn binds_logical_projection_graph() {
     );
     emit(&mut logical, 0.into(), n, 0.into());
     let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let prepare = PrepareService::new(kernels, Off);
     let mut symbols = layer(&FrozenDictionary::default());
-    let prepared = program(
-        &logical,
-        &[],
-        &mut symbols,
-        &|graph, id, shapes, words, syms| kernels.prepare(graph, id, shapes, words, syms),
-    )
-    .expect("logical graph binds");
+    let skeleton = build_graph(&logical, &mut symbols).expect("graph builds");
+    assert_eq!(skeleton.as_ref().nodes.len(), 1);
+    let prepared = prepare
+        .prepare(&logical, &[], &mut symbols)
+        .expect("logical graph binds");
     assert_eq!(
         ryo_table::table::service::columns(shape(&prepared, n)).len(),
         1

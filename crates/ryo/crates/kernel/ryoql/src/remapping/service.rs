@@ -6,12 +6,10 @@ use crate::binding::service::unbound_parameter;
 use crate::binding::types::Bindings;
 use crate::linking::errors::LinkingError;
 use crate::linking::service::located;
-use crate::operation_shapes::service::shape_named;
-use crate::program::types::LetStep;
+use crate::operation_shapes::types::ArgumentSlot;
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Call;
 use crate::query_syntax::types::Condition;
-use crate::query_syntax::types::Expression;
 use crate::query_syntax::types::Filter;
 use crate::query_syntax::types::Select;
 use crate::query_syntax::types::SourceReference;
@@ -22,46 +20,12 @@ use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
-use ryo_operators::{OperatorLookup, OperatorWord};
 
 use std::collections::BTreeMap;
 
-/// Rewrites one fragment step's local identities, inputs, parameters, and nested calls.
-pub(crate) fn remap_step(
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
-    step: &mut LetStep,
-    identities: &BTreeMap<StepIdentity, StepIdentity>,
-    bindings: &crate::binding::types::BoundArguments,
-    source: &QuerySourceId,
-    preceding: &[StepName],
-    trace: &[QueryTraceSite],
-) -> Result<(), LinkingError> {
-    let crate::binding::types::BoundArguments { inputs, parameters } = bindings;
-    if let Some(identity) = crate::program::service::identity_of(step.name.1) {
-        step.name.1 = crate::program::service::identified(identities.get(&identity).copied());
-    }
-    match &mut step.expression {
-        Expression::Select(select) => {
-            remap_select(select, identities, inputs, parameters, source, trace)?;
-        }
-        Expression::Call(call) => {
-            remap_call(
-                find_operator,
-                call,
-                bindings,
-                preceding,
-                source,
-                trace,
-                ParameterCheck::Strict,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// Substitutes fragment arguments and resolves relation inputs at a call site.
-pub(crate) fn remap_call(
-    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
+/// Substitutes fragment arguments and resolves relation inputs at a call site using pre-resolved input slots.
+pub(crate) fn remap_call_with_inputs(
+    input_slots: &[ArgumentSlot],
     call: &mut Call,
     bindings: &crate::binding::types::BoundArguments,
     preceding: &[StepName],
@@ -89,7 +53,6 @@ pub(crate) fn remap_call(
     for argument in &mut call.arguments {
         substitute_argument_value(&mut argument.value, parameters);
     }
-    let input_slots = shape_named(find_operator, &call.name).map_or(&[][..], |shape| shape.inputs);
     for argument in &mut call.arguments {
         let is_input = crate::operation_shapes::service::is_input(input_slots, &argument.name)
             == crate::operation_shapes::types::ArgumentRole::Input;
@@ -158,11 +121,12 @@ pub(crate) fn remap_select(
                 ))
             })
         } else {
+            let key = crate::binding::types::FragmentBindingKey(
+                crate::program::service::spelling(&reference.0).into(),
+            );
             inputs
                 .0
-                .get(&crate::binding::types::FragmentBindingKey(
-                    crate::program::service::spelling(&reference.0).into(),
-                ))
+                .get(&key)
                 .and_then(|input| match input {
                     ArgumentValue::Text(name) => {
                         Some(SourceReference::Relation(crate::program::service::owned::<
@@ -182,6 +146,16 @@ pub(crate) fn remap_select(
                     | ArgumentValue::Parameter(_)
                     | ArgumentValue::List(_)
                     | ArgumentValue::Map(_) => None,
+                })
+                .or_else(|| match parameters.0.get(&key) {
+                    Some(ArgumentValue::Text(name)) => {
+                        Some(SourceReference::Relation(crate::program::service::owned::<
+                            crate::syntax::types::WrittenRelation,
+                        >(
+                            crate::program::service::spelling(name).into(),
+                        )))
+                    }
+                    _ => None,
                 })
         };
         if let Some(replacement) = replacement {

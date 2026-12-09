@@ -1,11 +1,9 @@
 //! Unit tests for filter conditions, scalar operand typing, and vocabulary checks.
 
-use crate::cases::check_query;
+use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::checks::service::open_col;
 use crate::typing::concepts::conditions::service::check_conditions;
-use crate::typing::concepts::resolve::service::new_typing_state;
-use crate::typing::types::{ArgWord, TypingAccess};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use crate::typing::types::ArgWord;
 use ryo_ryoql::Expression;
 use ryo_table::CellKind;
 
@@ -16,14 +14,7 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
          emit n subject \"file\" key(\"span\");",
     );
-    let ok_state = new_typing_state(
-        &ok,
-        &TypingAccess {
-            catalog: &CatalogService,
-            description: &DescriptionService,
-            terms: &TermsService,
-        },
-    );
+    let ok_state = typing_state(&ok);
     let Expression::Select(ok_select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
@@ -33,14 +24,7 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
         "let n = select id, file, span from \"syntax-tree\" where kind = 42;\n\
          emit n subject \"file\" key(\"span\");",
     );
-    let bad_state = new_typing_state(
-        &bad,
-        &TypingAccess {
-            catalog: &CatalogService,
-            description: &DescriptionService,
-            terms: &TermsService,
-        },
-    );
+    let bad_state = typing_state(&bad);
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };
