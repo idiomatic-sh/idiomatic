@@ -110,6 +110,12 @@ pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName,
 pub use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
+pub use ryo_relations::catalog::service::name_ref_literal;
+pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
+pub use ryo_relations::row_writer::service::row_kind_literal;
+pub use ryo_relations::terms::service::{
+    reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
+};
 pub use ryo_relations::{
     AbsenceCause, Catalog, CatalogMembership, CatalogService, Cells, CellsService, Column,
     DeclarationKind, DependencyKind, DependencyOrigin, Expansions, FileId, Flag, Integer,
@@ -220,16 +226,23 @@ pub use ryo_relations::{
     visibility::{Visibility, VisibilityColumn, VisibilityRow},
     workspace_member::{WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow},
 };
-pub use ryo_symbols::intern::service::{clear, freeze, layer, seeded, share};
+pub use ryo_symbols::intern::service::{base, clear, freeze, layer, seeded, share};
 pub use ryo_symbols::{
     BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
     TextLookup,
+};
+pub use ryo_table::table::service::{
+    cell_word_from_le_bytes, count_from_le_bytes, name_literal, position_from_le_bytes,
 };
 pub use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead, Count, Half, NameText, Offset,
     Position, RowNumber, TableFill, TableRead,
 };
-pub use ryo_tree::tree_read::service::kind_codes;
+pub use ryo_tree::locate::service::{line_column_from_le_bytes, line_from_le_bytes};
+pub use ryo_tree::tree_read::service::{
+    child_ordinal_from_le_bytes, diagnostic_code_literal, field_code_from_le_bytes,
+    kind_bits_from_le_bytes, kind_codes, property_id_from_le_bytes,
+};
 pub use ryo_tree::tree_write::service::{
     classify_written_fields, finished, structured_writer, writer,
 };
