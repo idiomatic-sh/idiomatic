@@ -28,7 +28,7 @@ pub(crate) enum BitHit {
 
 /// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ScopeTag(pub u32);
+pub(crate) struct ScopeTag(pub u64);
 
 /// Predicate identifier tagging a worker cache slot for one compiled pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

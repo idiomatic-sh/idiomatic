@@ -245,47 +245,46 @@ impl WitnessEvalState {
 }
 
 impl TagSlotTable {
-    /// Looks up or computes the pattern verdict for `(scope, predicate, subject)`.
+    /// Looks up or computes the pattern verdict for `(scope, predicate, subject)`, never caching
+    /// `None` (`Unknown`) outcomes.
     #[must_use = "Inspect the SlotVerdict to decide whether the word matched."]
     pub(crate) fn probe(
         &mut self,
-        scope: Count,
+        scope: ScopeTag,
         predicate: Count,
         subject: TextId,
-        compute: impl FnOnce() -> SlotVerdict,
-    ) -> SlotVerdict {
-        let (Ok(scope_u32), Ok(pred_u32)) = (
-            u32::try_from(usize::from(scope)),
-            u32::try_from(usize::from(predicate)),
-        ) else {
+        compute: impl FnOnce() -> Option<SlotVerdict>,
+    ) -> Option<SlotVerdict> {
+        let Ok(pred_u32) = u32::try_from(usize::from(predicate)) else {
             return compute();
         };
-        if scope_u32 == UNSUPPORTED_SCOPE {
+        if scope.0 == UNSUPPORTED_SCOPE {
             return compute();
         }
         if self.slots.is_empty() {
             self.slots.resize(TAG_CACHE_SLOTS, TaggedSlot::default());
         }
+        let scope_mix = usize::try_from(scope.0 ^ (scope.0 >> 32_u32)).unwrap_or(usize::MAX);
         let subject_usize = usize::try_from(u32::from(subject)).unwrap_or(0_usize);
         let slot_idx = (usize::from(predicate).wrapping_mul(PREDICATE_HASH_MUL)
-            ^ usize::from(scope).wrapping_mul(SCOPE_HASH_MUL)
+            ^ scope_mix.wrapping_mul(SCOPE_HASH_MUL)
             ^ subject_usize)
             & TAG_CACHE_MASK;
         let Some(entry) = self.slots.get_mut(slot_idx) else {
             return compute();
         };
-        let (scope_tag, pred_tag) = (ScopeTag(scope_u32), PredicateTag(pred_u32));
-        if entry.scope == scope_tag && entry.predicate == pred_tag && entry.subject == subject {
-            return entry.outcome;
+        let pred_tag = PredicateTag(pred_u32);
+        if entry.scope == scope && entry.predicate == pred_tag && entry.subject == subject {
+            return Some(entry.outcome);
         }
-        let computed = compute();
+        let computed = compute()?;
         *entry = TaggedSlot {
-            scope: scope_tag,
+            scope,
             predicate: pred_tag,
             subject,
             outcome: computed,
         };
-        computed
+        Some(computed)
     }
 }
 
@@ -850,8 +849,8 @@ where
             Verdict::Run
         } else if has_late_reads {
             Verdict::DeferredEmpty
-        } else if recovered && partials.is_empty() {
-            Verdict::Skip
+        } else if recovered {
+            Verdict::Run
         } else {
             Verdict::DeferredEmpty
         };

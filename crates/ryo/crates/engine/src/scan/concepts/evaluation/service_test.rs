@@ -850,3 +850,321 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
             .all(|outcome| matches!(outcome.answer, RuleAnswer::Empty { .. }))
     );
 }
+
+struct CountingFacts {
+    fill_calls: usize,
+    named_calls: usize,
+}
+
+impl ryo_language::FactSource for CountingFacts {
+    fn completeness(&self) -> ryo_language::FileCompleteness {
+        ryo_language::FileCompleteness {
+            syntax: ryo_language::SyntaxCompleteness::Complete,
+            lexical: ryo_language::SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn fill(
+        &mut self,
+        relation: Relation,
+        _demand: &ryo_language::Demand,
+        words: &mut Dictionary,
+        out: &mut dyn TableFill,
+    ) -> ryo_language::FactAnswer {
+        self.fill_calls += 1_usize;
+        if relation == Relation::Function {
+            let sym = words.intern(TextBytes::from(&b"fn_shared"[..]));
+            let mut c0 = out.take();
+            c0.push(CellWord::from(0_u64));
+            out.column(c0);
+            let mut c1 = out.take();
+            c1.push(CellWord::from(u64::from(u32::from(sym))));
+            out.column(c1);
+            let mut c2 = out.take();
+            c2.push(CellWord::from(0_u64));
+            out.column(c2);
+            let mut c3 = out.take();
+            c3.push(CellWord::from(0_u64));
+            out.column(c3);
+        }
+        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
+    }
+
+    fn fills_are_complete(&mut self) -> ryo_language::FillCompleteness {
+        ryo_language::FillCompleteness::Incomplete
+    }
+
+    fn named(
+        &mut self,
+        request: ryo_language::NamedRequest<'_, '_>,
+        out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>> {
+        self.named_calls += 1_usize;
+        let sym = request.words.intern(TextBytes::from(&b"named_shared"[..]));
+        for sink in out {
+            let mut c0 = sink.take();
+            c0.push(CellWord::from(u64::from(u32::from(sym))));
+            sink.column(c0);
+        }
+        vec![Ok(ryo_language::FileRows::Complete); request.relations.len()]
+    }
+
+    fn notes(
+        &mut self,
+        _tree: &ryo_tree::FileTree,
+        _bytes: ryo_language::ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
+
+    fn render(
+        &mut self,
+        _request: ryo_language::RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<ryo_language::RenderOutcome, ryo_language::WalkError> {
+        Ok(ryo_language::RenderOutcome::NotApplicable)
+    }
+}
+
+fn assert_both_groups_have_shared_function_row(
+    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost>,
+    catalog: &CatalogSnapshot,
+    keys: [GroupKey; 2],
+) {
+    use crate::scan::concepts::file_inputs::types::RelationSlot;
+    use ryo_symbols::{Lookup as _, TextId};
+    use ryo_table::{StoredRead as _, Tables as _};
+
+    let fn_ord = catalog.number_of(Relation::Function);
+
+    if let Some(core_ref) = scratch.core_mut() {
+        for key in keys {
+            let group = core_ref.groups.get(&key).expect("group present");
+            let slot = group
+                .fact_cache
+                .slot(fn_ord)
+                .and_then(std::cell::OnceCell::get)
+                .expect("Function slot populated");
+            let RelationSlot::Table(tbl) = slot else {
+                panic!("expected Table slot for {key:?}");
+            };
+            let reader = core_ref.reader_store.read(tbl);
+            assert_eq!(reader.rows(), RowCount::from(1_usize));
+            let sym_raw = u32::try_from(u64::from(
+                reader.cell(ryo_table::RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
+            ))
+            .unwrap_or(u32::MAX);
+            assert_eq!(
+                <&[u8]>::from(group.dictionary.text(TextId::from(sym_raw))),
+                b"fn_shared"
+            );
+        }
+    }
+}
+
+fn build_single_root_tree() -> ryo_tree::FileTree {
+    use ryo_table::Offset;
+    use ryo_tree::{FileTree, TreeWrite as _};
+
+    let mut tree = FileTree::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(2_usize));
+    sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
+    sink.leave_node(Offset::from(4_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    tree
+}
+
+static TWO_LOAD_NAMED_COLS: [ryo_language::FileColumn; 1] = [ryo_language::FileColumn {
+    name: ryo_relations::catalog::service::name_ref_literal(b"val"),
+    kind: CellKind::Symbol,
+}];
+static TWO_LOAD_NAMED_SCHEMA: ryo_language::FileRelation = ryo_language::FileRelation {
+    name: ryo_relations::catalog::service::name_ref_literal(b"custom.shared"),
+    columns: &TWO_LOAD_NAMED_COLS,
+};
+
+fn open_two_load_scratch<'p>(
+    frozen: &'p FrozenScan<'p, EmptyHost>,
+    places: &'p [BindingPlace],
+) -> ScanScratch<'p, TestStore, LocateService<Off>, EmptyHost> {
+    let visit = FileVisitService::new(
+        Store::default(),
+        EmptyBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    );
+    let core = visit.open_core(frozen, WorkerShare(Count::from(1_usize)), JobRules(places));
+    let open_counters = core.open_counters;
+    ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ())
+}
+
+fn make_two_load_file<'f>(
+    path: SourcePath<'f>,
+    lang: FileLanguage,
+    enabled: &'f [EnabledRule],
+    observe: &'f StubObserve,
+    projects: &'f [EmptyProject],
+    root: &'f RootPath,
+) -> ScanFile<'f, EmptyProject, StubObserve> {
+    ScanFile {
+        file: FileId::from(0_u32),
+        path,
+        language: lang,
+        read: FileRead::Available {
+            bytes: FileBytes::from(&b"demo"[..]),
+            executable: ExecutablePermission::NotExecutable,
+        },
+        rules: EnabledRules {
+            selection: Selection::Individual,
+            rules: enabled,
+        },
+        naming: LanguageNaming::Detected,
+        observe,
+        project_tables: projects,
+        project: ProjectNotes::Unwanted,
+        executable: Ok(ExecutablePermission::NotExecutable),
+        root,
+    }
+}
+
+fn make_two_load_frozen<'p>(
+    lang: FileLanguage,
+    places: &[BindingPlace; 2],
+    bindings: &'p [ScanBinding],
+    paths: &'p [SourcePath<'p>],
+    hosts: &'p [EmptyHost],
+) -> (FrozenScan<'p, EmptyHost>, [GroupKey; 2]) {
+    let keys = [
+        GroupKey {
+            load: Count::from(0_usize),
+            language: lang,
+        },
+        GroupKey {
+            load: Count::from(1_usize),
+            language: lang,
+        },
+    ];
+    let groups = BTreeMap::from([
+        (
+            keys[0],
+            make_group_with_reads(&[(places[0], Some(Relation::Function))]),
+        ),
+        (
+            keys[1],
+            make_group_with_reads(&[(places[1], Some(Relation::Function))]),
+        ),
+    ]);
+    let frozen = FrozenScan::<EmptyHost> {
+        bindings,
+        languages: &[],
+        paths,
+        hosted: hosts,
+        catalog: CatalogSnapshot::capture(&CatalogService),
+        groups,
+        cut_bindings: FxHashSet::default(),
+        open_counters: OpenCounters::default(),
+    };
+    (frozen, keys)
+}
+
+#[test]
+fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
+    use crate::scan::concepts::screening_pass::interface::ScreeningPass as _;
+    use ryo_language::LanguageNumber;
+
+    let lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
+    let places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+    ];
+    let bindings = [
+        binding_spec(0, 0, BindingLayout::NoneNeeded),
+        binding_spec(1, 0, BindingLayout::NoneNeeded),
+    ];
+    let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/shared.ext")]);
+    let (frozen, keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
+    let mut scratch = open_two_load_scratch(&frozen, &places);
+    let tree = build_single_root_tree();
+    let mut facts = CountingFacts {
+        fill_calls: 0_usize,
+        named_calls: 0_usize,
+    };
+    let (mut fact_words, mut named_words) = (
+        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+    );
+    let (notes, fields, mut symbols) = (
+        Bytes::default(),
+        ryo_language::FieldNames(Vec::new()),
+        ryo_language::Symbols::default(),
+    );
+    let mut lent_opt = Some(crate::scan::concepts::rule_eval::types::LentFile {
+        tree: &tree,
+        words: &[],
+        fact_words: &mut fact_words,
+        named_words: &mut named_words,
+        fields: &fields,
+        completeness: ryo_language::FileCompleteness {
+            syntax: ryo_language::SyntaxCompleteness::Complete,
+            lexical: ryo_language::SyntaxCompleteness::Complete,
+        },
+        notes: &notes,
+        facts: &mut facts,
+        symbols: &mut symbols,
+    });
+    let (observe, root) = (
+        StubObserve(ProjectSearchScope::Undeclared),
+        RootPath::from("/repo".to_owned()),
+    );
+    let empty_projects: [EmptyProject; 0] = [];
+    let enabled = [
+        EnabledRule {
+            binding: places[0],
+            syntax: SyntaxGate::AnySyntax,
+            rows: RowKeeping::EveryRow,
+            request: RequestPlace::from(0_u32),
+        },
+        EnabledRule {
+            binding: places[1],
+            syntax: SyntaxGate::AnySyntax,
+            rows: RowKeeping::EveryRow,
+            request: RequestPlace::from(1_u32),
+        },
+    ];
+    let file = make_two_load_file(paths[0], lang, &enabled, &observe, &empty_projects, &root);
+    let demand = FileDemand {
+        named: vec![&TWO_LOAD_NAMED_SCHEMA],
+        ..FileDemand::default()
+    };
+    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    let file_lend = match &mut lent_opt {
+        Some(lf) => crate::scan::concepts::screening_pass::types::FileLend::Lent(lf.as_walk()),
+        None => crate::scan::concepts::screening_pass::types::FileLend::NotLent,
+    };
+    let screened = pass.pass(&file, file_lend, &mut scratch);
+    assert_eq!(screened.rules().len(), 2_usize);
+    assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
+    assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
+
+    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let (mut findings, mut sink) = (FileAnswers::default(), |_: SinkEvent<'_, '_, TestStore>| {
+        Ok(())
+    });
+    let file_named = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
+    eval_svc
+        .evaluate_file_body(
+            &file_named,
+            &demand,
+            lent_opt,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+        )
+        .status
+        .expect("evaluate_file_body succeeds");
+    assert_eq!(facts.fill_calls, 1_usize);
+    assert_eq!(facts.named_calls, 1_usize);
+}

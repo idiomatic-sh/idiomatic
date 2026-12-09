@@ -1,6 +1,7 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::evaluate::types::ScopeTag;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
 use crate::screen::concepts::patterns::types::CompiledPattern;
 use rustc_hash::FxHashMap;
@@ -324,7 +325,7 @@ pub struct WitnessProgram {
     /// Per-binding root plans keyed by [`BindingNumber`].
     pub(crate) by_binding: FxHashMap<BindingNumber, BindingWitnessPlan>,
     /// Scope tag identifying this compiled program in the worker's 4096-slot cache.
-    pub(crate) scope_tag: Count,
+    pub(crate) scope_tag: ScopeTag,
 }
 
 /// Combined domain and need returned by evaluating a step's `Gate`.

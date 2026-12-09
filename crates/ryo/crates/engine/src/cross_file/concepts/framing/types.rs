@@ -4,9 +4,7 @@ use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandov
 use crate::cross_file::concepts::last_reader::types::{
     ReaderTracker, RepeatEligibility, WorkScope,
 };
-use crate::cross_file::concepts::population::types::{
-    ClosedPopulations, CollectedPopulation, ProjectPopulationSlot,
-};
+use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
@@ -27,6 +25,7 @@ use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{Count, Tables};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Index into `CrossFileRun.requests`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -90,8 +89,8 @@ where
     pub joined: &'r JoinedHandovers<S>,
     /// Shared frozen dictionary snapshot of `joined.words`.
     pub shared_words: &'r FrozenDictionary,
-    /// Retained closed project populations (read-only across shards).
-    pub retained: &'r ClosedPopulations<S::Packed>,
+    /// Active run's collected closed project populations indexed by [`ProjectPopulationSlot::Active`].
+    pub active_populations: &'r [Arc<CollectedPopulation<S::Packed>>],
     /// Atomic last-reader tracker releasing carried blocks and frontiers inside shard execution.
     pub tracker: &'r ReaderTracker,
     /// Grouped work entries partitioned into nonempty program groups.

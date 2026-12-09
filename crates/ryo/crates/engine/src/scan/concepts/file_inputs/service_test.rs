@@ -619,3 +619,171 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         }
     }
 }
+
+fn build_embedded_expansion_tree_and_bound(
+    dict: &mut Dictionary,
+    snapshot: &CatalogSnapshot,
+) -> (
+    FileTree,
+    ryo_programs::BoundPrograms,
+    ryo_operators::PlanNodeId,
+) {
+    // Tree with 2 own elements (positions 0, 1) plus 2 embedded expansion elements (positions 2, 3).
+    let mut tree = FileTree::default();
+    {
+        let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+        sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
+        sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+        sink.leave_node(3_u32.into());
+        let _root = sink.embed(
+            0_u32.into(),
+            ryo_tree::EmbeddedText {
+                text: "bar".into(),
+                mapping: ryo_tree::EmbeddedMapping::WholeHost,
+            },
+        );
+        sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
+        sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+        sink.leave_node(3_u32.into());
+        let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+    }
+    let sem_shape = snapshot
+        .shape(Relation::SemanticSyntax)
+        .expect("semantic-syntax shape")
+        .clone();
+    let col_ordinals: Vec<ColumnNumber> = (0_usize
+        ..ryo_table::table::service::columns(&sem_shape).len())
+        .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
+        .collect();
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    let src = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SemanticSyntax,
+        slot: CatalogService.number_of(Relation::SemanticSyntax),
+        form: TreeForm::Elements,
+        columns: &col_ordinals,
+    });
+    ryo_operators::prepare::service::input(&mut logical, src, sem_shape);
+    let call = OperatorCall::Base(RelationInput::from(0_u32));
+    let inputs_list = [src];
+    let base_node = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs_list),
+            scope: StepScope::PerFile,
+        },
+    );
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
+    let bound = ryo_programs::bound_programs(
+        plan,
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Absent, InputSource::Absent],
+        Vec::new(),
+    );
+    (tree, bound, base_node)
+}
+
+#[test]
+fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
+    let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
+    let kind_words = [
+        CellWord::from(u64::from(u32::from(root_kind))),
+        CellWord::from(u64::from(u32::from(tok_kind))),
+    ];
+    let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let (tree, bound, base_node) = build_embedded_expansion_tree_and_bound(&mut dict, &snapshot);
+
+    let mut walk = LanguageWalkSnapshot::default();
+    let _ins_sem = walk.expansions_included.insert(Relation::SemanticSyntax);
+    let _ins_map0 = walk
+        .input_relations
+        .insert(RelationInput::from(0_u32), Relation::SemanticSyntax);
+    let _ins_map1 = walk
+        .input_relations
+        .insert(RelationInput::from(1_u32), Relation::SyntaxTree);
+    let (cache, hosted, view_dict) = (
+        FileFactCache::new(
+            Count::from(CatalogService.all().len()),
+            FillCompleteness::Complete,
+        ),
+        FxHashMap::default(),
+        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+    );
+    let mut file_inputs = FileInputs::<_, NoFactSource> {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("src/macro.src"),
+        source: FileBytes::from(&b"foo"[..]),
+        tree: &tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: None,
+        kind_words: &kind_words,
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &text_kinds,
+        bound: &bound,
+        catalog: &snapshot,
+        reader_store: &reader_store,
+        cache: &cache,
+        provider: None,
+        hosted: &hosted,
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        partial_snapshot: &[],
+        run_words_view: RunWordsView::Borrowed(&view_dict),
+        lazy_buffers: None,
+        refusal_out: None,
+        walk: &walk,
+    };
+    assert!(matches!(
+        file_inputs.native_extent(0_u32.into()),
+        NativeExtent::Whole
+    ));
+    assert!(matches!(
+        file_inputs.native_extent(1_u32.into()),
+        NativeExtent::Own
+    ));
+    let paths = [SourcePath::from("src/macro.src")];
+    let mut resources = FileResources::<NoFactSource> {
+        symbols: &mut dict,
+        paths: &paths,
+        absent,
+        source: FileBytes::from(&b"foo"[..]),
+        facts: None,
+        file_words: None,
+    };
+    let runner = RunService::new(
+        KernelsService::new(CompareService::new(Off), Off),
+        StopsService::new(Off),
+        Off,
+    );
+    runner
+        .run(
+            ryo_programs::bound_plan(&bound),
+            base_node,
+            &mut buffers,
+            &mut file_inputs,
+            &mut resources,
+        )
+        .expect("SemanticSyntax with expansions runs cleanly");
+    let NodeTable::Materialized(tbl) = ryo_operators::run::service::table(&buffers, base_node)
+    else {
+        panic!("expected 4 materialized SemanticSyntax rows");
+    };
+    let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+    assert_eq!(reader.rows(), RowCount::from(4_usize));
+}

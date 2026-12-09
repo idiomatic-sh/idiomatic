@@ -2,16 +2,20 @@
 
 use super::types::{AnswerText, AnswerWord, AnswerWords};
 use ryo_language::SourcePath;
-use ryo_symbols::{TextBytes, TextId};
+use ryo_symbols::TextBytes;
 use ryo_table::CellWord;
 
 #[test]
 fn answer_words_interns_and_reads_symbols_and_paths() {
     let words = AnswerWords::new();
-    let origin = words.with_write(|inner| {
-        inner
-            .insert_symbol_bytes(TextId::from(7_u32), TextBytes::from(&b"alpha"[..]))
+    let (sym_id, origin) = words.with_write(|inner| {
+        let sym = inner
+            .intern_symbol_bytes(TextBytes::from(&b"alpha"[..]))
             .expect("intern symbol");
+        let dup_sym = inner
+            .intern_symbol_bytes(TextBytes::from(&b"alpha"[..]))
+            .expect("dedup symbol");
+        assert_eq!(sym, dup_sym);
         let first = inner
             .intern_path(SourcePath::from("src/a.txt"))
             .expect("intern first path");
@@ -19,12 +23,12 @@ fn answer_words_interns_and_reads_symbols_and_paths() {
             .intern_path(SourcePath::from("src/a.txt"))
             .expect("dedup path");
         assert_eq!(first, dup);
-        first
+        (sym, first)
     });
     let shared = words.clone();
     let guard = shared.read();
     assert_eq!(
-        guard.text(CellWord::from(7_u64)),
+        guard.text(CellWord::from(u64::from(u32::from(sym_id)))),
         AnswerWord::Known(AnswerText::from("alpha".to_owned()))
     );
     assert_eq!(guard.text(CellWord::from(99_u64)), AnswerWord::Unknown);

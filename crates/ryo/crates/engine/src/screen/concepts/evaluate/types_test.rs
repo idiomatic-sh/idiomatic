@@ -2,7 +2,7 @@
 
 use super::constants::UNSUPPORTED_SCOPE;
 use super::types::{
-    BitHit, DistinctWordScan, LiteralPosIndex, SlotVerdict, TagSlotTable, WitnessBitMask,
+    BitHit, DistinctWordScan, LiteralPosIndex, ScopeTag, SlotVerdict, TagSlotTable, WitnessBitMask,
 };
 use ryo_symbols::TextId;
 use ryo_table::{Count, Position};
@@ -40,89 +40,92 @@ fn witness_bit_mask_supports_insert_intersect_unite_and_subtract() {
 fn tag_slot_table_reuses_matching_slot_handles_4096_collision_and_bypasses_unsupported_scope() {
     let mut cache = TagSlotTable::default();
     let mut evaluations = 0_usize;
-    let first = cache.probe(
-        Count::from(1_usize),
-        Count::from(2_usize),
-        TextId::from(10_u32),
-        || {
-            evaluations += 1_usize;
-            SlotVerdict::Matches
-        },
-    );
-    let second = cache.probe(
-        Count::from(1_usize),
-        Count::from(2_usize),
-        TextId::from(10_u32),
-        || {
-            evaluations += 1_usize;
-            SlotVerdict::Misses
-        },
-    );
+    let scope = ScopeTag(0x1234_5678_0000_0001_u64);
+    let first = cache.probe(scope, Count::from(2_usize), TextId::from(10_u32), || {
+        evaluations += 1_usize;
+        Some(SlotVerdict::Matches)
+    });
+    let second = cache.probe(scope, Count::from(2_usize), TextId::from(10_u32), || {
+        evaluations += 1_usize;
+        Some(SlotVerdict::Misses)
+    });
     assert_eq!(
         first,
-        SlotVerdict::Matches,
+        Some(SlotVerdict::Matches),
         "initial probe must compute verdict"
     );
     assert_eq!(
         second,
-        SlotVerdict::Matches,
+        Some(SlotVerdict::Matches),
         "matching tag must hit cached verdict"
     );
     assert_eq!(evaluations, 1_usize, "cached slot must not recompute");
 
     let collided = cache.probe(
-        Count::from(1_usize),
+        scope,
         Count::from(2_usize),
         TextId::from(10_u32 + 4096_u32),
         || {
             evaluations += 1_usize;
-            SlotVerdict::Misses
+            Some(SlotVerdict::Misses)
         },
     );
     assert_eq!(
         collided,
-        SlotVerdict::Misses,
+        Some(SlotVerdict::Misses),
         "colliding ID differing by 4096 must recompute"
     );
     assert_eq!(evaluations, 2_usize, "collision must trigger recomputation");
 
-    let displaced = cache.probe(
-        Count::from(1_usize),
-        Count::from(2_usize),
-        TextId::from(10_u32),
-        || {
-            evaluations += 1_usize;
-            SlotVerdict::Matches
-        },
-    );
+    let displaced = cache.probe(scope, Count::from(2_usize), TextId::from(10_u32), || {
+        evaluations += 1_usize;
+        Some(SlotVerdict::Matches)
+    });
     assert_eq!(
         displaced,
-        SlotVerdict::Matches,
+        Some(SlotVerdict::Matches),
         "displaced slot must recompute after eviction"
     );
     assert_eq!(evaluations, 3_usize, "evicted ID must recompute");
 
-    let unsupported = usize::try_from(UNSUPPORTED_SCOPE).unwrap_or(usize::MAX);
+    // Unknown (None) must NOT be cached and must not overwrite a cached slot.
+    let unknown_a = cache.probe(scope, Count::from(3_usize), TextId::from(77_u32), || {
+        evaluations += 1_usize;
+        None
+    });
+    let unknown_b = cache.probe(scope, Count::from(3_usize), TextId::from(77_u32), || {
+        evaluations += 1_usize;
+        Some(SlotVerdict::Misses)
+    });
+    assert_eq!(unknown_a, None, "unknown outcome must return None");
+    assert_eq!(
+        unknown_b,
+        Some(SlotVerdict::Misses),
+        "unknown outcome must never be cached as Matches"
+    );
+    assert_eq!(evaluations, 5_usize, "unknown outcome must recompute");
+
+    let unsupported = ScopeTag(UNSUPPORTED_SCOPE);
     let _bypass_a = cache.probe(
-        Count::from(unsupported),
+        unsupported,
         Count::from(0_usize),
         TextId::from(1_u32),
         || {
             evaluations += 1_usize;
-            SlotVerdict::Matches
+            Some(SlotVerdict::Matches)
         },
     );
     let _bypass_b = cache.probe(
-        Count::from(unsupported),
+        unsupported,
         Count::from(0_usize),
         TextId::from(1_u32),
         || {
             evaluations += 1_usize;
-            SlotVerdict::Matches
+            Some(SlotVerdict::Matches)
         },
     );
     assert_eq!(
-        evaluations, 5_usize,
+        evaluations, 7_usize,
         "unsupported scope must bypass cache on every probe"
     );
 }

@@ -4,9 +4,10 @@
 use super::interface::HostTables;
 use super::types::{
     CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
-    EngineRelationKind, ExtentBounds, FillWordState, NamedEntry, NamedReadBuffers,
+    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers,
     NamedReadContext, NamedReadResult, WordTranslationCache,
 };
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::{FILE_COLUMN_NAME, NULL_WORD, WRONG_NAMED_TABLE_COUNT};
@@ -209,6 +210,13 @@ impl WordTranslationCache {
         self.own_words.clear();
     }
 
+    /// Clears both base and per-file cached translations when the destination run dictionary resets.
+    pub(crate) fn clear_all(&mut self) {
+        self.base_snapshot = None;
+        self.base_words.clear();
+        self.own_words.clear();
+    }
+
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
     /// snapshot for one validated fill slot.
     pub(crate) fn snapshot(
@@ -258,6 +266,64 @@ impl WordTranslationCache {
         }
         map
     }
+}
+
+/// Copies an already-filled table into another group's buffers, translating `Symbol` cells
+/// from the source group's dictionary into the destination group's dictionary without re-filling.
+#[must_use = "Store the translated table in the destination group's cache or named table map."]
+pub(crate) fn copy_table_across_groups<S>(
+    copy: &GroupTableCopy<'_, S>,
+    dst_buffers: &mut FileBuffers<S>,
+    dst_dict: &mut Dictionary,
+) -> S::Table
+where
+    S: Tables,
+{
+    let reader = copy.reader_store.read(copy.src_table);
+    let row_count = usize::from(reader.rows());
+    let columns = ryo_table::table::service::columns(copy.shape);
+    let prepared = ryo_operators::run::service::prepare(dst_buffers, copy.shape);
+    let mut writer =
+        ryo_operators::run::service::write(dst_buffers, &prepared, RowCount::from(row_count));
+    if row_count == 0_usize {
+        return writer.finish();
+    }
+    let width = columns.len();
+    let mut row_cells = Vec::with_capacity(width);
+    for row_idx in 0_usize..row_count {
+        row_cells.clear();
+        let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+        for (col_idx, col) in columns.iter().enumerate() {
+            let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+            let cell = reader.cell(rn, cn);
+            let translated = if col.kind == CellKind::Symbol {
+                let raw = u64::from(cell);
+                if raw == NULL_WORD {
+                    cell
+                } else if let Ok(src_u32) = u32::try_from(raw) {
+                    let src_id = TextId::from(src_u32);
+                    if copy.src_absent == AbsentWord::Known(src_id) {
+                        match copy.dst_absent {
+                            AbsentWord::Known(dst_id) => {
+                                CellWord::from(u64::from(u32::from(dst_id)))
+                            }
+                            AbsentWord::Missing => CellWord::from(NULL_WORD),
+                        }
+                    } else {
+                        let dst_id = dst_dict.intern(copy.src_dict.text(src_id));
+                        CellWord::from(u64::from(u32::from(dst_id)))
+                    }
+                } else {
+                    CellWord::from(NULL_WORD)
+                }
+            } else {
+                cell
+            };
+            row_cells.push(translated);
+        }
+        writer.row(&row_cells);
+    }
+    writer.finish()
 }
 
 /// Builds the table [`Shape`] of a language-declared [`FileRelation`].
@@ -446,7 +512,12 @@ where
         let start_idx = usize::from(start);
         let end_idx = usize::from(end);
         let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
-        let sym = run_words.intern(TextBytes::from(line_slice));
+        let sym = if core::str::from_utf8(line_slice).is_ok() {
+            run_words.intern(TextBytes::from(line_slice))
+        } else {
+            let normalized = String::from_utf8_lossy(line_slice);
+            run_words.intern(TextBytes::from(normalized.as_bytes()))
+        };
         let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
         let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
         let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);

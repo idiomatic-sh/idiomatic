@@ -77,8 +77,8 @@ pub(crate) struct ClosedPopulationKey {
 pub(crate) enum ProjectPopulationSlot {
     /// Request or rule reads no project relations.
     None,
-    /// Successfully collected population retained in [`ClosedPopulations`] under this key.
-    Cached(ClosedPopulationKey),
+    /// Successfully collected population retained for this active run at this slot index.
+    Active(Count),
     /// Closed collection refused during this call (never stored in [`ClosedPopulations`]).
     Refused(FileRefusal),
 }
@@ -117,6 +117,18 @@ where
     pub observed: Vec<EntryObservation>,
 }
 
+impl<K> fmt::Debug for CollectedPopulation<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(CollectedPopulation))
+            .field(stringify!(tables), &self.tables.len())
+            .field(stringify!(paths), &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// One cached closed project population entry keyed by [`ClosedPopulationKey`].
 pub(crate) struct CachedPopulation<K>
 where
@@ -125,7 +137,7 @@ where
     /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
     pub key: ClosedPopulationKey,
     /// Successfully collected population (refusals are never cached).
-    pub population: CollectedPopulation<K>,
+    pub population: Arc<CollectedPopulation<K>>,
 }
 
 /// Whether a [`PopulationPart`] serves precollected slices or reads live notes during file visits.

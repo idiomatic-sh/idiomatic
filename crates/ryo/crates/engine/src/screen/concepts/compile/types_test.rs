@@ -1,8 +1,8 @@
 //! Tests for witness algebra types and constants.
 
 use super::types::{
-    DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, Polarity, ScreenDomain,
-    ScreenNeed,
+    DOMAIN_ANY, DOMAIN_EMPTY, DomainId, FactAvailability, NEED_ANY, NEED_EMPTY, NeedId, Polarity,
+    ScreenDomain, ScreenNeed,
 };
 
 #[test]
@@ -29,9 +29,14 @@ fn canonical_domain_and_need_indices_are_distinct() {
         ScreenNeed::Empty,
         "Any and Empty needs must differ"
     );
+    assert_ne!(
+        FactAvailability::Available,
+        FactAvailability::Unavailable,
+        "Available and Unavailable fact availability must differ"
+    );
     assert_eq!(
-        Polarity::Positive,
-        Polarity::Positive,
-        "positive polarity must equal itself"
+        format!("{:?}", Polarity::Positive),
+        "Positive",
+        "positive polarity Debug format must be stable"
     );
 }

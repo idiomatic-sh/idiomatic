@@ -7,7 +7,6 @@ use super::types::{
 };
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, publish_locations};
 use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
-use crate::scan::concepts::completeness::service::{EmptinessProof, reachable_partials};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use crate::scan::concepts::crossing_origins::types::{CarryRestriction, CrossingSlot};
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -533,13 +532,6 @@ where
         let reach_start = self
             .instruments
             .enter(ScanPoint::RuleReachablePartials.into());
-        if !partials.is_empty() && carry_error.is_none() {
-            let _reached = reachable_partials(
-                plan,
-                ryo_programs::bound_emit(&target.group.bound, target.binding_num).node,
-                |_| EmptinessProof::NotProved,
-            );
-        }
         self.instruments.leave(reach_start, &[]);
         self.instruments.leave(carry_start, &[]);
 

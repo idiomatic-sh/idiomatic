@@ -1,12 +1,13 @@
 //! Engine relation classification, catalog metadata snapshot, extent bounds, word-translation
 //! caching, and named relation read types.
 
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, Symbols, WalkRequest};
-use ryo_operators::FileBuffers;
+use ryo_operators::{FileBuffers, RelationInput};
 use ryo_relations::{
     FactForm, FileId, LanguageName, NameRef, NodeExtent, Relation, RelationName, RowScope,
     TreeReading,
@@ -75,6 +76,8 @@ pub(crate) struct LanguageWalkSnapshot {
     pub expansions_included: FxHashSet<Relation>,
     /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.
     pub absent_coverage: FxHashSet<Relation>,
+    /// Catalog relation identity per `RelationInput` for tree-supplied `InputSource::Absent` reads.
+    pub input_relations: FxHashMap<RelationInput, Relation>,
 }
 
 /// File extent bounds used to validate provider-written `Node`, `Span`, and `File` columns.
@@ -199,6 +202,25 @@ pub(crate) struct CatalogFillMeta<'a> {
     pub bounds: ExtentBounds,
     /// Reserved symbol-to-run translations for this language.
     pub reserved: &'a ReservedWords,
+}
+
+/// Borrowed source table, schema, and dictionary metadata for copying a filled table across groups.
+pub(crate) struct GroupTableCopy<'a, S>
+where
+    S: Tables,
+{
+    /// Read-only store handle decoding source table cells.
+    pub reader_store: &'a S,
+    /// Source table already filled for the current file.
+    pub src_table: &'a S::Table,
+    /// Table schema describing column cell kinds.
+    pub shape: &'a Shape,
+    /// Source group's run dictionary decoding `CellKind::Symbol` cells.
+    pub src_dict: &'a Dictionary,
+    /// Source group's reserved absent word identity.
+    pub src_absent: AbsentWord,
+    /// Destination group's reserved absent word identity.
+    pub dst_absent: AbsentWord,
 }
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.

@@ -8,7 +8,7 @@ use super::service::{
 use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
-use crate::cross_file::concepts::population::types::{ClosedPopulationKey, ClosedPopulations};
+use crate::cross_file::concepts::population::types::{ClosedPopulations, CollectedPopulation};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
@@ -320,17 +320,16 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         wanted: &wanted,
     };
 
-    let key = svc
+    let pop = svc
         .ensure_closed_population(&mut store, &req, &mut retained)
         .expect("collected ok");
     // Second call with identical key reuses cached entry without calling language again.
-    let _key2 = svc
+    let _pop2 = svc
         .ensure_closed_population(&mut store, &req, &mut retained)
         .expect("cache hit ok");
 
     assert_eq!(lang.calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(missing_calls.load(Ordering::SeqCst), 1_usize);
-    let pop = retained.find(&key).expect("entry present");
     assert_eq!(pop.refused.len(), 2_usize);
     assert_eq!(pop.refused[0].reason.as_ref(), "permission denied");
     assert_eq!(pop.refused[1].reason.as_ref(), "late open failed: b.txt");
@@ -390,7 +389,7 @@ fn collect_once<O>(
     inv_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
-) -> Result<ClosedPopulationKey, FileRefusal>
+) -> Result<Arc<CollectedPopulation<<TestStore as PackTables>::Packed>>, FileRefusal>
 where
     O: FileProject,
 {

@@ -12,7 +12,7 @@ use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::{
     ReaderItem, ReaderTracker, RepeatEligibility, WorkScope,
 };
-use crate::cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulationSlot};
+use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::errors::CrossFileError;
@@ -249,7 +249,6 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         manifests: FxHashMap::default(),
     };
     let shared = FrozenDictionary::default();
-    let retained = ClosedPopulations::new();
     let tracker = ReaderTracker::default();
     let groups = vec![vec![single_work_entry(0_usize, 0_u32, 0_u32)]];
     let stores = Arc::new(Store::default());
@@ -257,7 +256,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         run: &run,
         joined: &joined,
         shared_words: &shared,
-        retained: &retained,
+        active_populations: &[],
         tracker: &tracker,
         groups: &groups,
     };
@@ -429,7 +428,6 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         registered_work: Count::from(2_usize),
     };
     let shared = FrozenDictionary::default();
-    let retained = ClosedPopulations::new();
     let groups = vec![vec![
         single_work_entry(0_usize, 0_u32, 0_u32),
         single_work_entry(1_usize, 1_u32, 1_u32),
@@ -452,7 +450,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         run: &run,
         joined: &joined,
         shared_words: &shared,
-        retained: &retained,
+        active_populations: &[],
         tracker: &tracker,
         groups: &groups,
     };

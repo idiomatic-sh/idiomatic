@@ -257,6 +257,7 @@ where
         let mut tree = std::mem::take(&mut core.visit_tree);
         let mut symbols = std::mem::take(&mut core.visit_symbols);
 
+        let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
             eval: &self.eval,
             file: &file,
@@ -301,6 +302,7 @@ where
             };
         }
         if delivered != 1_usize {
+            findings.rules.truncate(findings_before);
             let counters = match eval_result {
                 Some(res) => res.counters,
                 None => ScanCounters::default(),

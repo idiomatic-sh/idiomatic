@@ -422,7 +422,10 @@ where
 }
 
 /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
-fn seed_joined_words<S>(handed: &[Handover<S>]) -> Dictionary
+fn seed_joined_words<S>(
+    handed: &[Handover<S>],
+    base_prefix: Option<&FrozenDictionary>,
+) -> Dictionary
 where
     S: Tables,
 {
@@ -438,7 +441,10 @@ where
             }
             words
         }
-        None => ryo_symbols::intern::service::seeded(&FrozenDictionary::default()),
+        None => match base_prefix {
+            Some(prefix) => ryo_symbols::intern::service::seeded(prefix),
+            None => ryo_symbols::intern::service::seeded(&FrozenDictionary::default()),
+        },
     }
 }
 
@@ -626,6 +632,7 @@ where
     pub(crate) fn join_handovers<S>(
         &self,
         mut handed: Handovers<S>,
+        base_prefix: Option<&FrozenDictionary>,
         store: &mut S,
     ) -> Result<JoinedHandovers<S>, TableError>
     where
@@ -637,7 +644,7 @@ where
         }
 
         let mut joined = JoinedHandovers {
-            words: seed_joined_words(&handed.0),
+            words: seed_joined_words(&handed.0, base_prefix),
             paths: Vec::new(),
             path_ids: FxHashMap::default(),
             blocks: RwLock::new(FxHashMap::default()),

@@ -13,9 +13,7 @@ use crate::cross_file::concepts::framing::types::{
 use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, ShardPaths};
 use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
-use crate::cross_file::concepts::population::types::{
-    ClosedPopulations, CollectedPopulation, ProjectPopulationSlot,
-};
+use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::service::{ReadinessService, locate_emit_candidates};
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
@@ -66,17 +64,17 @@ where
     }
 }
 
-/// Looks up a rule's retained closed population (or call-local refusal) from `entry.project_slot`.
+/// Looks up a rule's active closed population (or call-local refusal) from `entry.project_slot`.
 fn lookup_population<'r, S>(
-    retained: &'r ClosedPopulations<S::Packed>,
+    active_populations: &'r [Arc<CollectedPopulation<S::Packed>>],
     entry: &WorkEntry,
 ) -> Result<Option<&'r CollectedPopulation<S::Packed>>, FileRefusal>
 where
     S: Tables,
 {
     match &entry.project_slot {
-        ProjectPopulationSlot::Cached(key) => match retained.find(key) {
-            Some(pop) => Ok(Some(pop)),
+        ProjectPopulationSlot::Active(slot) => match active_populations.get(usize::from(*slot)) {
+            Some(pop) => Ok(Some(pop.as_ref())),
             None => Err(FileRefusal::Project(ProjectRefusal::from(format!(
                 "{MSG_MISSING_POPULATION_PREFIX}{PROJECT_RELATION_LABEL}"
             )))),
@@ -269,7 +267,7 @@ where
             ));
         };
 
-        let population = match lookup_population::<F::Store>(data.retained, entry) {
+        let population = match lookup_population::<F::Store>(data.active_populations, entry) {
             Ok(pop) => pop,
             Err(refusal) => return Ok(refused_answer(entry, refusal)),
         };

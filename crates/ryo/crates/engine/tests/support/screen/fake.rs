@@ -14,8 +14,9 @@ use ryo_plan::BindingNumber;
 use ryo_relations::{CatalogService, DescriptionService, Expansions, Relation};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellWord, ColumnNumber, Count, NameText, Offset, RowCount, StoreFactory as _, TableFill as _,
-    Tables as _, WorkerShare,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, RowCount,
+    RowNumber, StoreFactory as _, StoredRead as _, TableColumns as _, TableFill as _, Tables as _,
+    WorkerShare,
 };
 use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
 use std::borrow::Cow;
@@ -296,7 +297,7 @@ where
         self.rows_known
             .get(&relation)
             .copied()
-            .unwrap_or(RowsKnown::NoRows)
+            .unwrap_or(RowsKnown::Unknown)
     }
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
         if let Some(table) = self.tables.get(&relation) {
@@ -310,16 +311,28 @@ where
     fn any_word(
         &self,
         relation: Relation,
-        _column: ColumnNumber,
+        column: ColumnNumber,
         mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
     ) -> WordScan {
-        if self.tables.contains_key(&relation)
-            && let Some(words) = &self.words
-        {
-            for &word_id in words {
-                if test(ScreenWord::Known(word_id)) == WordMatch::Matches {
-                    return WordScan::Matched;
-                }
+        let Some(table) = self.tables.get(&relation) else {
+            return if self.rows_known(relation) == RowsKnown::NoRows {
+                WordScan::NoneMatched
+            } else {
+                WordScan::Unknown
+            };
+        };
+        let reader = self.store.read(table);
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        if col_idx >= usize::from(reader.width()) || reader.kind(column) != CellKind::Symbol {
+            return WordScan::Unknown;
+        }
+        let cursor = reader.column(column);
+        for row_idx in 0_usize..usize::from(reader.rows()) {
+            let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            if let Ok(word_u32) = u32::try_from(u64::from(cursor.at(row)))
+                && test(ScreenWord::Known(TextId::from(word_u32))) == WordMatch::Matches
+            {
+                return WordScan::Matched;
             }
         }
         WordScan::NoneMatched

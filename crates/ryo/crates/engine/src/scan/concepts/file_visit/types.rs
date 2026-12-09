@@ -181,6 +181,8 @@ where
     pub answer_words: AnswerWords,
     /// Per-worker screening scratch (keeps the 4096-slot tagged text memo across files).
     pub screen_scratch: ScreenScratch,
+    /// Whether this file visit interned ephemeral `filesystem.line` text into `dictionary`.
+    pub lines_interned: Presence,
 }
 
 /// Core per-worker state independent of the concrete language worker type `W`.

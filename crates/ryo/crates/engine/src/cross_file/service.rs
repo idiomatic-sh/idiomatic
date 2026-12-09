@@ -11,7 +11,7 @@ use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
-    ClosedPopulations, ProjectPopulation, ProjectPopulationSlot,
+    ClosedPopulations, CollectedPopulation, ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::ProjectCollectService;
 use super::concepts::project_collect::types::ClosedCollectRequest;
@@ -31,7 +31,7 @@ use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
-use ryo_table::{Count, PackTables, StoreFactory, StoredRead as _, WorkerShare};
+use ryo_table::{Count, PackTables, StoreFactory, StoredRead, WorkerShare};
 use ryo_tree::Locate;
 use std::sync::Arc;
 
@@ -171,8 +171,13 @@ where
     }
 }
 
-/// Collected closed project population slots, dependencies, and unread files across requests.
-struct CollectedRequests {
+/// Collected closed project population slots, active handles, dependencies, and unread files.
+struct CollectedRequests<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    /// Run-local handles keeping every population collected in this call alive across evictions.
+    active_populations: Vec<Arc<CollectedPopulation<K>>>,
     /// Closed population resolution per request index.
     pop_slots: Vec<ProjectPopulationSlot>,
     /// Per-request consulted and observed dependency metadata.
@@ -246,10 +251,11 @@ where
         retained: &mut ClosedPopulations<
             <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
         >,
-    ) -> CollectedRequests
+    ) -> CollectedRequests<<<E::Stores as StoreFactory>::Store as PackTables>::Packed>
     where
         O: FileProject,
     {
+        let mut active_populations = Vec::new();
         let mut pop_slots = Vec::with_capacity(run.requests.len());
         let mut dependencies = Vec::new();
         let mut unread = Vec::new();
@@ -261,11 +267,11 @@ where
                     .framing
                     .project_relations_for_rule(req.programs, closed_rule.rule)
                 {
-                    if !wanted.contains(&rel) {
-                        wanted.push(rel);
-                    }
+                    wanted.push(rel);
                 }
             }
+            wanted.sort_unstable();
+            wanted.dedup();
             if wanted.is_empty() {
                 pop_slots.push(ProjectPopulationSlot::None);
                 continue;
@@ -280,21 +286,21 @@ where
                 .project_collect
                 .ensure_closed_population(coord_store, &collect_req, retained)
             {
-                Ok(key) => {
-                    if let Some(pop) = retained.find(&key) {
-                        dependencies.push(RequestDependencies {
+                Ok(pop) => {
+                    dependencies.push(RequestDependencies {
+                        request: req.request,
+                        consulted: pop.consulted.clone(),
+                        observed: pop.observed.clone(),
+                    });
+                    if !pop.refused.is_empty() {
+                        unread.push(RequestUnread {
                             request: req.request,
-                            consulted: pop.consulted.clone(),
-                            observed: pop.observed.clone(),
+                            files: pop.refused.clone().into_boxed_slice(),
                         });
-                        if !pop.refused.is_empty() {
-                            unread.push(RequestUnread {
-                                request: req.request,
-                                files: pop.refused.clone().into_boxed_slice(),
-                            });
-                        }
                     }
-                    pop_slots.push(ProjectPopulationSlot::Cached(key));
+                    let slot = Count::from(active_populations.len());
+                    active_populations.push(pop);
+                    pop_slots.push(ProjectPopulationSlot::Active(slot));
                 }
                 Err(refusal) => {
                     pop_slots.push(ProjectPopulationSlot::Refused(refusal));
@@ -302,6 +308,7 @@ where
             }
         }
         CollectedRequests {
+            active_populations,
             pop_slots,
             dependencies,
             unread,
@@ -346,7 +353,14 @@ where
     {
         let phase_start = self.instruments.enter(CrossFilePoint::CrossFile.into());
         let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));
-        let joined = match self.carry.join_handovers(handed, &mut coord_store) {
+        let base_prefix = run
+            .requests
+            .first()
+            .map(|req| ryo_programs::symbols(req.programs));
+        let joined = match self
+            .carry
+            .join_handovers(handed, base_prefix, &mut coord_store)
+        {
             Ok(joined) => joined,
             Err(_err) => {
                 self.instruments.leave(phase_start, &[]);
@@ -368,7 +382,7 @@ where
                 run: &run,
                 joined: &joined,
                 shared_words: &shared_words,
-                retained,
+                active_populations: &collected.active_populations,
                 tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
             };

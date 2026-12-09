@@ -109,8 +109,10 @@ impl From<PathOrdinal> for u32 {
 /// Lock-protected symbol and path storage shared across all answers published by one worker run.
 #[derive(Debug, Default)]
 pub(crate) struct AnswerWordsStorage {
-    /// Decoded symbol text keyed by run `TextId`.
-    pub symbols: FxHashMap<TextId, StoredText>,
+    /// Distinct retained symbol spellings in assignment order.
+    pub symbols: Vec<StoredText>,
+    /// Reverse lookup from symbol text to compact answer `TextId`.
+    pub symbol_ids: FxHashMap<StoredText, TextId>,
     /// Distinct retained file paths in assignment order.
     pub paths: Vec<StoredText>,
     /// Reverse lookup from path text to compact origin ordinal.

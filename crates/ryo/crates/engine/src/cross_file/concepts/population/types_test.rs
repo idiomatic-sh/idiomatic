@@ -52,18 +52,50 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
         authority: OwnedAuthority::from(ProjectAuthority::Disk(Path::new("/repo"))),
         ..key_a.clone()
     };
-    retained.insert(key_a.clone(), empty_collected());
+    retained.insert(key_a.clone(), Arc::new(empty_collected()));
     assert!(retained.find(&key_a).is_some());
     assert!(retained.find(&key_b).is_none());
     assert_eq!(retained.len(), Count::from(1_usize));
 
-    // Exceeding CLOSED_POPULATION_LIMIT evicts the oldest entries cleanly.
-    for idx in 1_u64..=u64::try_from(CLOSED_POPULATION_LIMIT + 3_usize).unwrap_or(u64::MAX) {
+    // Fill to capacity and promote key_a via find_and_promote so key_a stays hot while cold entries evict.
+    let mut keys = Vec::new();
+    for idx in 1_u64..u64::try_from(CLOSED_POPULATION_LIMIT).unwrap_or(u64::MAX) {
         let key = ClosedPopulationKey {
             inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
             ..key_a.clone()
         };
-        retained.insert(key, empty_collected());
+        retained.insert(key.clone(), Arc::new(empty_collected()));
+        keys.push(key);
+    }
+    assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
+    assert!(retained.find_and_promote(&key_a).is_some());
+
+    // Inserting one more key must evict the oldest cold entry (keys[0]), NOT the promoted key_a.
+    let overflow_key = ClosedPopulationKey {
+        inputs_digest: InventoryInputsDigest([999_u64, 999_u64]),
+        ..key_a.clone()
+    };
+    retained.insert(overflow_key.clone(), Arc::new(empty_collected()));
+    assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
+    assert!(
+        retained.find(&key_a).is_some(),
+        "LRU-promoted hot entry must survive eviction"
+    );
+    assert!(
+        retained.find(&keys[0]).is_none(),
+        "least recently used cold entry must be evicted first"
+    );
+    assert!(retained.find(&overflow_key).is_some());
+
+    // Exceeding CLOSED_POPULATION_LIMIT by a full window evicts key_a cleanly.
+    for idx in
+        1000_u64..1000_u64 + u64::try_from(CLOSED_POPULATION_LIMIT + 3_usize).unwrap_or(u64::MAX)
+    {
+        let key = ClosedPopulationKey {
+            inputs_digest: InventoryInputsDigest([idx + 10_u64, idx]),
+            ..key_a.clone()
+        };
+        retained.insert(key, Arc::new(empty_collected()));
     }
     assert_eq!(retained.len(), Count::from(CLOSED_POPULATION_LIMIT));
     assert!(retained.find(&key_a).is_none());

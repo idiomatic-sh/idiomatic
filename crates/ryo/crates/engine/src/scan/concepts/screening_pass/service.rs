@@ -15,7 +15,7 @@ use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
-use crate::scan::concepts::upfront_fill::service::fill_group_upfront;
+use crate::scan::concepts::upfront_fill::service::{fill_group_upfront, sync_group_fact_cache};
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::Screen;
@@ -507,25 +507,27 @@ where
         F: FactAccess,
     {
         let catalog = &core.shared.state().catalog;
-        let (Some(group), Some(worker_group)) = (
-            core.shared.state().groups.get(&key),
-            core.groups.get_mut(&key),
-        ) else {
+        let Some(group) = core.shared.state().groups.get(&key) else {
             return;
         };
-        let vocab = self.prepare_group_projections::<S, P, O, F>(
-            Count::from(catalog.all.len()),
-            group,
-            ctx,
-            worker_group,
-            lend,
-            &mut GroupProjectionBuffers {
-                file_field_words: &mut core.file_field_words,
-                position_words: &mut core.position_words,
-            },
-        );
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
         let mut verdicts = vec![Verdict::Run; binding_nums.len()];
+        let vocab = {
+            let Some(worker_group) = core.groups.get_mut(&key) else {
+                return;
+            };
+            self.prepare_group_projections::<S, P, O, F>(
+                Count::from(catalog.all.len()),
+                group,
+                ctx,
+                worker_group,
+                lend,
+                &mut GroupProjectionBuffers {
+                    file_field_words: &mut core.file_field_words,
+                    position_words: &mut core.position_words,
+                },
+            )
+        };
         let field_words = match vocab {
             FieldVocabulary::Fixed => group.fixed_field_words.as_slice(),
             FieldVocabulary::PerFile => core.file_field_words.as_slice(),
@@ -545,15 +547,23 @@ where
             reader_store: &core.reader_store,
             hosted: &core.host_by_number,
         };
-        self.run_group_contents::<S, P, O, F>(
-            ctx.file,
-            &binding_nums,
-            &view_inputs,
-            lend_tree(lend, &core.empty_tree),
-            worker_group,
-            &mut verdicts,
-        );
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            self.run_group_contents::<S, P, O, F>(
+                ctx.file,
+                &binding_nums,
+                &view_inputs,
+                lend_tree(lend, &core.empty_tree),
+                worker_group,
+                &mut verdicts,
+            );
+        }
 
+        // Reuse any relations already filled by an earlier load group on this (file, language).
+        sync_group_fact_cache(key, core.shared, &core.reader_store, &mut core.groups);
+
+        let Some(worker_group) = core.groups.get_mut(&key) else {
+            return;
+        };
         let fill_start = self.instruments.enter(ScanPoint::ScanFill.into());
         let lent_file = match lend {
             FileLend::Lent(num_file) => Some(num_file),

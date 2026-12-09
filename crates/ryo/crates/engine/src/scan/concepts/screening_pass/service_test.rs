@@ -285,15 +285,10 @@ fn not_lent_produces_complete_lend_state_and_empty_projections() {
     assert_eq!(fields.as_slice(), []);
 }
 
-#[test]
-fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
-    type TestStore = Store;
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
-    let rel = *CatalogService
-        .all()
-        .iter()
-        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
-        .expect("single-file-column relation");
+fn make_lazy_check_group_and_worker(
+    rel: Relation,
+    factory: &Store,
+) -> (PreparedGroup, GroupWorkerState<Store>) {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
@@ -317,10 +312,8 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let factory = Store::default();
-    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut worker_group = GroupWorkerState::<TestStore> {
-        buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
+    let worker_group = GroupWorkerState::<Store> {
+        buffers: ryo_operators::run::service::open(factory, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::new(
             Count::from(CatalogService.all().len()),
@@ -331,16 +324,35 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
+        lines_interned: ryo_tree::Presence::Absent,
     };
+    (group, worker_group)
+}
+
+#[test]
+fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let rel = *CatalogService
+        .all()
+        .iter()
+        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
+        .expect("single-file-column relation");
+    let factory = Store::default();
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = FxHashMap::default();
     let tree = FileTree::default();
     let empty_tree = FileTree::default();
     let mut facts = LazyCheckFacts { fills: 0_usize };
-    let mut fact_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let notes = Bytes::default();
-    let fields = ryo_language::FieldNames(Vec::new());
-    let mut symbols = Symbols::default();
+    let (mut fact_words, mut named_words) = (
+        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+    );
+    let (notes, fields, mut symbols) = (
+        Bytes::default(),
+        ryo_language::FieldNames(Vec::new()),
+        Symbols::default(),
+    );
     let mut num_file = NumberedFile {
         tree: &tree,
         words: &[],

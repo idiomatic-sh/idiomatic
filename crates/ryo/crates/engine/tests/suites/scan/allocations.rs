@@ -19,7 +19,10 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
-use ryo_operators::{OperatorCall, ProjectArguments, StepNumber};
+use ryo_operators::{
+    Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
+    ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
+};
 use ryo_relations::{FileId, Relation};
 use ryo_table::{ColumnName, Count, WorkerShare};
 
@@ -212,5 +215,144 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     assert!(
         delta < u64::try_from(BASE_ROWS / 2_usize).expect("threshold fits u64"),
         "scan heap blocks must not scale linearly with row/cell count (N={BASE_ROWS} vs 4N={QUAD_ROWS}): base_blocks={base_blocks}, quad_blocks={quad_blocks}, delta={delta}"
+    );
+}
+
+fn build_unique_lines_source(file_idx: usize, line_count: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(line_count * 72_usize);
+    out.extend_from_slice(b"sentinel_hit\n");
+    for line_idx in 1_usize..line_count {
+        let line = format!(
+            "unique_file_{file_idx:04}_line_{line_idx:03}_padding_payload_for_dhat_memory_bound\n"
+        );
+        out.extend_from_slice(line.as_bytes());
+    }
+    out
+}
+
+fn build_line_one_programs() -> ryo_programs::Programs {
+    let line_one_cond = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from("line".to_owned()),
+            alias: SourceAlias::Unwritten,
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Number(
+            PlanNumber::Whole(WholeNumber::from(1_i64)),
+        ))),
+    });
+    let rule_line = local_planned_rule(
+        0_u32,
+        vec![base(0_u32), select_where(0_usize, line_one_cond)],
+        1_usize,
+        "file",
+        0_u32,
+        &["line"],
+    );
+    build_programs(
+        &[catalog_plan_relation(Relation::FilesystemLine)],
+        &[rule_line],
+        &KIND_NAMES,
+    )
+}
+
+#[test]
+fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
+    if !isolated(concat!(
+        module_path!(),
+        "::filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files"
+    )) {
+        return;
+    }
+    let _profiler = dhat::Profiler::builder().testing().build();
+
+    let service = scan_service(Off);
+    let programs = build_line_one_programs();
+    let reqs = ScreenRequirements::default();
+    let loads = [ScanLoad {
+        programs: &programs,
+        requirements: &reqs,
+    }];
+    let bindings = [make_scan_binding(0_u32)];
+    let places = [BindingPlace(Count::from(0_usize))];
+    let targets = [ScanTarget {
+        language: FileLanguage::Unclaimed,
+        bindings: &places,
+    }];
+    let (base_files, quad_files) = (16_usize, 64_usize);
+    let owned_paths: Vec<String> = (0_usize..=quad_files)
+        .map(|idx| format!("src/lines_{idx:03}.txt"))
+        .collect();
+    let paths: Vec<SourcePath<'_>> = owned_paths
+        .iter()
+        .map(|path| SourcePath::from(path.as_str()))
+        .collect();
+    let hosts: [DemoHost; 0] = [];
+    let shared = service.share(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &paths,
+        hosted: &hosts,
+    });
+    let mut scratch = service.open(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+    );
+    let (observe, root, projects) = (
+        DemoFileProject(ProjectSearchScope::Undeclared),
+        RootPath::from("/repo".to_owned()),
+        [DemoProjectTables; 0],
+    );
+    let enabled = [EnabledRule {
+        binding: places[0],
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::EveryRow,
+        request: RequestPlace::from(0_u32),
+    }];
+    let scan_one = |idx: usize, worker_scratch: &mut _| {
+        let source = build_unique_lines_source(idx, 64_usize);
+        let (mut sink, mut answers) = (RecordingSink::default(), FileAnswers::default());
+        let read = FileRead::Available {
+            bytes: FileBytes::from(source.as_slice()),
+            executable: ExecutablePermission::NotExecutable,
+        };
+        let rules = EnabledRules {
+            selection: Selection::Common(SelectionNumber::from(0_u32)),
+            rules: &enabled,
+        };
+        let file = make_scan_file(
+            FileId::from(u32::try_from(idx).expect("idx fits u32")),
+            paths[idx],
+            FileLanguage::Unclaimed,
+            read,
+            rules,
+            &observe,
+            &projects,
+            ProjectNotes::Unwanted,
+            Ok(ExecutablePermission::NotExecutable),
+            &root,
+        );
+        let scan_outcome = service.scan(file, worker_scratch, &mut answers, &mut sink);
+        assert!(scan_outcome.status.is_ok(), "filesystem.line scan ok");
+        assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
+    };
+    for idx in 0_usize..=base_files {
+        scan_one(idx, &mut scratch);
+    }
+    let base_stats = dhat::HeapStats::get();
+    for idx in (base_files + 1_usize)..=quad_files {
+        scan_one(idx, &mut scratch);
+    }
+    let quad_stats = dhat::HeapStats::get();
+    scratch.close();
+    let growth = quad_stats.curr_bytes.saturating_sub(base_stats.curr_bytes);
+    assert!(
+        growth <= 8_192_usize,
+        "filesystem.line must not accumulate retained heap memory across N={base_files} vs 4N={quad_files}: base={} quad={} growth={growth}",
+        base_stats.curr_bytes,
+        quad_stats.curr_bytes,
     );
 }

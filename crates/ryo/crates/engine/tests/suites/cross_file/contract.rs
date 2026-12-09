@@ -383,7 +383,286 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     }
     let (prior_enters, prior_leaves) = log.pair("cross_file.repeats.prior");
     assert!(prior_enters > 0_usize && prior_enters == prior_leaves);
+    assert!(
+        log.count_sum("cross_file.repeats.prior", "rows_out") > 0_u64,
+        "repeat memo check must record at least one actual hit (rows_out > 0)"
+    );
 
     check_receipt_budget_and_sharding(port, &dup_reqs[0], &bindings, &mut retained);
     log.assert_all_balanced();
+}
+
+fn run_single_project_request<C>(
+    svc: &C,
+    req: &CrossFileRequest<'_, DemoHost, DemoFileProject>,
+    bindings: &[crate::subject::ScanBinding],
+    retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
+) where
+    C: crate::subject::CrossFile<Host = DemoHost>,
+    <C::Store as PackTables>::Packed: core::fmt::Debug,
+{
+    let reqs = [CrossFileRequest {
+        programs: req.programs,
+        request: req.request,
+        inputs: ProjectInputs {
+            root: req.inputs.root,
+            authority: req.inputs.authority,
+            root_check: req.inputs.root_check.clone(),
+            inventory: req.inputs.inventory,
+            scope: req.inputs.scope,
+            given_inventory: req.inputs.given_inventory,
+            observe: req.inputs.observe,
+        },
+        rules: req.rules,
+        inventory_files: req.inventory_files,
+        files: req.files,
+        hosted: req.hosted,
+    }];
+    let _ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(Vec::new()),
+            retained,
+        )
+        .expect("single project cross_file request succeeds");
+}
+
+#[test]
+fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru() {
+    let port = DemoLanguagePort::healthy();
+    let svc = cross_file_service(
+        port.clone(),
+        SerialSpread::new(Off),
+        UnboundedBudget::new(Off),
+        Off,
+    );
+    let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
+    let programs = build_programs(
+        &[catalog_plan_relation(Relation::FilePackage)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let (scope, given) = (
+        ProjectSearchScope::Undeclared,
+        GivenProjectInventory::default(),
+    );
+    let obs = DemoFileProject(scope.clone());
+    let bindings = [make_scan_binding(0_u32)];
+    let closed_rules = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+
+    // 70 distinct roots (> CLOSED_POPULATION_LIMIT = 64) in a SINGLE cross_file call.
+    let roots: Vec<RootPath> = (0_usize..70_usize)
+        .map(|idx| RootPath::from(format!("/repo_{idx:03}")))
+        .collect();
+    let inv = [FilePath::from("src/only.ext".to_owned())];
+    let inv_files = [RequestFile::Read {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("src/only.ext"),
+        bytes: FileBytes::from(&b"a"[..]),
+    }];
+    let reqs: Vec<CrossFileRequest<'_, DemoHost, DemoFileProject>> = roots
+        .iter()
+        .enumerate()
+        .map(|(idx, root)| CrossFileRequest {
+            programs: &programs,
+            request: RequestPlace::from(u32::try_from(idx).expect("idx fits u32")),
+            inputs: ProjectInputs {
+                root,
+                authority: ProjectAuthority::Given,
+                root_check: ProjectRoot::Usable,
+                inventory: &inv,
+                scope: &scope,
+                given_inventory: &given,
+                observe: &obs,
+            },
+            rules: &closed_rules,
+            inventory_files: &inv_files,
+            files: &inv_files,
+            hosted: &[],
+        })
+        .collect();
+
+    let mut retained = ClosedPopulations::new();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(reqs.len()),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("70 distinct populations in one cross_file call must succeed");
+
+    assert_eq!(ans.rules.len(), 70_usize);
+    assert_eq!(port.call_count(), 70_usize);
+    for (idx, entry) in ans.rules.iter().enumerate() {
+        assert_rows(
+            &entry.answer,
+            1_usize,
+            &format!("request {idx} must not suffer missing population refusal"),
+        );
+    }
+
+    // Verify LRU promotion on hit: reqs[6] is the oldest remaining entry (6..70); hitting it
+    // promotes it to MRU so inserting reqs[0] evicts reqs[7], NOT reqs[6].
+    let calls_before_hit = port.call_count();
+    run_single_project_request(&svc, &reqs[6], &bindings, &mut retained);
+    assert_eq!(
+        port.call_count(),
+        calls_before_hit,
+        "reqs[6] must be a cache hit"
+    );
+    run_single_project_request(&svc, &reqs[0], &bindings, &mut retained);
+    assert_eq!(port.call_count(), calls_before_hit + 1_usize);
+    run_single_project_request(&svc, &reqs[6], &bindings, &mut retained);
+    assert_eq!(
+        port.call_count(),
+        calls_before_hit + 1_usize,
+        "promoted reqs[6] must survive eviction"
+    );
+    run_single_project_request(&svc, &reqs[7], &bindings, &mut retained);
+    assert_eq!(
+        port.call_count(),
+        calls_before_hit + 2_usize,
+        "cold reqs[7] must have been evicted"
+    );
+}
+
+fn decode_module_identity_rows<S>(
+    answer: &RuleAnswer<S>,
+) -> Vec<(String, String, String, String, String)>
+where
+    S: Tables,
+{
+    let RuleAnswer::Rows { rows, words, .. } = answer else {
+        panic!("expected ModuleIdentity rows, got {answer:?}");
+    };
+    let row_count = usize::from(rows.rows());
+    let dict = words.read();
+    let mut decoded = Vec::with_capacity(row_count);
+    for idx in 0_usize..row_count {
+        let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
+        let unwrap_known = |word: AnswerWord, label: &str| match word {
+            AnswerWord::Known(text) => text.as_ref().to_owned(),
+            AnswerWord::Unknown => panic!("{label} on row {idx} must not be NULL/Unknown"),
+        };
+        decoded.push((
+            unwrap_known(dict.path(rows.cell(row, ColumnNumber::from(0_u32))), "file"),
+            unwrap_known(dict.text(rows.cell(row, ColumnNumber::from(1_u32))), "path"),
+            unwrap_known(
+                dict.text(rows.cell(row, ColumnNumber::from(2_u32))),
+                "module_name",
+            ),
+            unwrap_known(
+                dict.text(rows.cell(row, ColumnNumber::from(3_u32))),
+                "package_name",
+            ),
+            unwrap_known(
+                dict.text(rows.cell(row, ColumnNumber::from(4_u32))),
+                "package_root_name",
+            ),
+        ));
+    }
+    decoded.sort();
+    decoded
+}
+
+#[test]
+fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision() {
+    let port = DemoLanguagePort::healthy();
+    let svc = cross_file_service(port, SerialSpread::new(Off), UnboundedBudget::new(Off), Off);
+    let rule = project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &[]);
+    let programs = build_programs(
+        &[catalog_plan_relation(Relation::ModuleIdentity)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let (root, scope, given) = (
+        RootPath::from("/repo".to_owned()),
+        ProjectSearchScope::Undeclared,
+        GivenProjectInventory::default(),
+    );
+    let obs = DemoFileProject(scope.clone());
+    let inv = [
+        FilePath::from("src/alpha.ext".to_owned()),
+        FilePath::from("src/beta.ext".to_owned()),
+    ];
+    let inv_files = [
+        RequestFile::Read {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("src/alpha.ext"),
+            bytes: FileBytes::from(&b"a"[..]),
+        },
+        RequestFile::Read {
+            file: FileId::from(1_u32),
+            path: SourcePath::from("src/beta.ext"),
+            bytes: FileBytes::from(&b"b"[..]),
+        },
+    ];
+    let bindings = [make_scan_binding(0_u32)];
+    let closed_rules = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let reqs = [CrossFileRequest::<DemoHost, DemoFileProject> {
+        programs: &programs,
+        request: RequestPlace::from(0_u32),
+        inputs: ProjectInputs {
+            root: &root,
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory: &inv,
+            scope: &scope,
+            given_inventory: &given,
+            observe: &obs,
+        },
+        rules: &closed_rules,
+        inventory_files: &inv_files,
+        files: &inv_files,
+        hosted: &[],
+    }];
+    let mut retained = ClosedPopulations::new();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("empty handovers cross_file succeeds");
+
+    let decoded = decode_module_identity_rows(&ans.rules[0].answer);
+    assert_eq!(
+        decoded,
+        vec![
+            (
+                "src/alpha.ext".to_owned(),
+                "pkg.alpha.ext".to_owned(),
+                "alpha.ext".to_owned(),
+                "demo_pkg".to_owned(),
+                "demo_root".to_owned(),
+            ),
+            (
+                "src/beta.ext".to_owned(),
+                "pkg.beta.ext".to_owned(),
+                "beta.ext".to_owned(),
+                "demo_pkg".to_owned(),
+                "demo_root".to_owned(),
+            ),
+        ]
+    );
 }

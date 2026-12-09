@@ -94,17 +94,35 @@ where
         }
     }
 
-    /// Looks up a previously collected population matching `key`.
+    /// Looks up a previously collected population matching `key` without changing recency.
     pub(crate) fn find(&self, key: &ClosedPopulationKey) -> Option<&CollectedPopulation<K>> {
         self.entries
             .iter()
             .find(|entry| &entry.key == key)
-            .map(|entry| &entry.population)
+            .map(|entry| entry.population.as_ref())
     }
 
-    /// Stores or replaces a successfully collected population under `key`, evicting the oldest
-    /// entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
-    pub(crate) fn insert(&mut self, key: ClosedPopulationKey, population: CollectedPopulation<K>) {
+    /// Looks up a previously collected population matching `key`, promoting it to most-recently-used.
+    pub(crate) fn find_and_promote(
+        &mut self,
+        key: &ClosedPopulationKey,
+    ) -> Option<Arc<CollectedPopulation<K>>> {
+        let pos = self.entries.iter().position(|entry| &entry.key == key)?;
+        if let Some(tail) = self.entries.get_mut(pos..) {
+            tail.rotate_left(1_usize);
+        }
+        self.entries
+            .last()
+            .map(|entry| Arc::clone(&entry.population))
+    }
+
+    /// Stores or replaces a successfully collected population under `key`, evicting the least
+    /// recently used entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
+    pub(crate) fn insert(
+        &mut self,
+        key: ClosedPopulationKey,
+        population: Arc<CollectedPopulation<K>>,
+    ) {
         if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
             let _removed = self.entries.remove(pos);
         }

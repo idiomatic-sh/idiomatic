@@ -55,29 +55,36 @@ impl AnswerWordsStorage {
         Ok(ordinal)
     }
 
-    /// Validates UTF-8 and interns a symbol spelling under its source `TextId` if not yet present.
+    /// Validates UTF-8 and interns a symbol spelling by content, returning its answer `TextId`.
     ///
     /// # Errors
     ///
-    /// Returns [`ToolMessage`] if `bytes` is not valid UTF-8.
-    pub(crate) fn insert_symbol_bytes(
+    /// Returns [`ToolMessage`] if `bytes` is not valid UTF-8 or the symbol table overflows `u32`.
+    pub(crate) fn intern_symbol_bytes(
         &mut self,
-        id: TextId,
         bytes: TextBytes<'_>,
-    ) -> Result<(), ToolMessage> {
-        if self.symbols.contains_key(&id) {
-            return Ok(());
-        }
+    ) -> Result<TextId, ToolMessage> {
         let raw: &[u8] = bytes.into();
         let text = core::str::from_utf8(raw).map_err(|err| ToolMessage::from(err.to_string()))?;
-        let _old = self.symbols.insert(id, StoredText::from(text));
-        Ok(())
+        if let Some(&existing) = self.symbol_ids.get(text) {
+            return Ok(existing);
+        }
+        let raw_id =
+            u32::try_from(self.symbols.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
+        let id = TextId::from(raw_id);
+        let key = StoredText::from(text);
+        self.symbols.push(key.clone());
+        let _old = self.symbol_ids.insert(key, id);
+        Ok(id)
     }
 
-    /// Borrows a previously interned symbol text by `TextId`.
+    /// Borrows a previously interned symbol text by answer `TextId`.
     #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
     pub(crate) fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
-        self.symbols.get(&id)
+        match usize::try_from(u32::from(id)) {
+            Ok(idx) => self.symbols.get(idx),
+            Err(_) => None,
+        }
     }
 
     /// Borrows a previously interned path text by [`PathOrdinal`].
@@ -314,9 +321,10 @@ where
             if absent == AbsentWord::Known(sym_id) {
                 return Ok(TypedWord::from(NULL_WORD));
             }
-            dict.insert_symbol_bytes(sym_id, source.text(sym_id))
+            let answer_id = dict
+                .intern_symbol_bytes(source.text(sym_id))
                 .map_err(FileRefusal::Answer)?;
-            Ok(TypedWord::from(u64::from(u32::from(sym_id))))
+            Ok(TypedWord::from(u64::from(u32::from(answer_id))))
         }
         CellKind::Number | CellKind::Span | CellKind::Flag => Ok(TypedWord::from(raw)),
     }

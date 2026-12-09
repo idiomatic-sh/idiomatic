@@ -430,6 +430,36 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
 }
 
 #[test]
+fn recovered_parse_deferred_excluded_binding_returns_run_never_skip() {
+    let screens = fixture_screens();
+    let service = WitnessRunService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let binding = BindingNumber(Count::from(1_usize));
+    let _inserted = scratch.clauses.deferred_excluded.insert(binding);
+    let recovered_file = MockWitnessFile {
+        tree: tree_with_kind(5_u16),
+        parse: ParseRecovery::Recovered,
+        words: Some(vec![TextId::from(1_u32)]),
+        partials: Vec::new(),
+        fact_rows_unknown: false,
+        domain_demand: DomainDemand::Unneeded,
+    };
+    let mut verdicts = [Verdict::Run];
+    service.checks(
+        &screens,
+        &[binding],
+        &recovered_file,
+        &mut scratch,
+        &mut verdicts,
+    );
+    assert_eq!(
+        verdicts,
+        [Verdict::Run],
+        "deferred-excluded binding on a recovered parse must resolve to Verdict::Run, never Skip"
+    );
+}
+
+#[test]
 fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let mut program = WitnessProgram::empty();
     let state = &mut program;

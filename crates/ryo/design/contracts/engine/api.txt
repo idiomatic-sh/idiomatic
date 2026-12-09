@@ -34,7 +34,7 @@ pub fn ryo_engine::scan::interface::WorkerState::open_counters(&self) -> ryo_eng
 pub fn ryo_engine::scan::interface::WorkerState::close(self)
 
 pub struct ryo_engine::scan::concepts::completeness::service::CompletenessService<R, Op>  [derives: Clone, Debug]
-pub fn ryo_engine::scan::concepts::completeness::service::CompletenessService::new(R, Op) -> Self
+pub const fn ryo_engine::scan::concepts::completeness::service::CompletenessService::new(R, Op) -> Self
 pub fn ryo_engine::scan::concepts::completeness::service::CompletenessService::restrict_uncertain<S>(&self, &ryo_operators::prepare::types::PreparedProgram, ryo_operators::prepare::types::PlanNodeId, &[ryo_engine::scan::concepts::completeness::types::IncompleteRead], &mut ryo_operators::run::types::FileBuffers<S>, &mut impl ryo_operators::run::interface::PlanInputs<S>, &mut impl ryo_operators::run::concepts::resources::interface::Resources) -> Result<(), ryo_operators::operator_catalog::types::OperatorFault> where Op: ryo_operators::operator_catalog::interface::OperatorCatalog, R: ryo_operators::run::interface::Run<S>, S: ryo_table::table::interface::Tables
 
 # ---- cross_file ----
@@ -216,20 +216,20 @@ pub fn ryo_engine::cross_file::service::CrossFileService::new(ryo_engine::cross_
 impl<E> ryo_engine::cross_file::interface::CrossFile for ryo_engine::cross_file::service::CrossFileService<E> where E: ryo_engine::cross_file::service::CrossFileEnv
 
 pub struct ryo_engine::cross_file::concepts::budget::service::UnboundedBudget<I>  [derives: Clone, Debug]
-pub fn ryo_engine::cross_file::concepts::budget::service::UnboundedBudget::new(I) -> Self where I: instrumentation::Instruments
+pub const fn ryo_engine::cross_file::concepts::budget::service::UnboundedBudget::new(I) -> Self where I: instrumentation::Instruments
 impl<I> ryo_engine::cross_file::concepts::budget::interface::RuleBudget for ryo_engine::cross_file::concepts::budget::service::UnboundedBudget<I> where I: instrumentation::Instruments
 
 pub struct ryo_engine::cross_file::concepts::spread::service::SerialSpread<I>  [derives: Clone, Debug]
-pub fn ryo_engine::cross_file::concepts::spread::service::SerialSpread::new(I) -> Self where I: instrumentation::Instruments
+pub const fn ryo_engine::cross_file::concepts::spread::service::SerialSpread::new(I) -> Self where I: instrumentation::Instruments
 impl<S, I> ryo_engine::cross_file::concepts::spread::interface::CrossFileSpread<S> for ryo_engine::cross_file::concepts::spread::service::SerialSpread<I> where S: ryo_table::table::interface::Tables, I: instrumentation::Instruments
 
 # TYPES AND CONSTANTS
 
 # ---- screen types ----
-pub struct ryo_engine::screen::concepts::compile::types::WitnessProgram  [derives: Debug]
+pub struct ryo_engine::screen::concepts::compile::types::WitnessProgram  [derives: Clone, Debug]
 pub fn ryo_engine::screen::concepts::compile::types::WitnessProgram::arrange_by(&mut self, impl Fn(ryo_engine::screen::concepts::cost::types::WitnessFamily) -> ryo_table::table::types::Count)
 
-pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Child
 pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Count
 pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Exclusion
@@ -244,12 +244,12 @@ pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Sets
 pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Shape
 pub enum ryo_engine::screen::concepts::cost::types::WitnessFamily::Text
 
-pub enum ryo_engine::screen::concepts::exact::types::LocationColumn  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::screen::concepts::exact::types::LocationColumn  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::concepts::exact::types::LocationColumn::File
 pub enum ryo_engine::screen::concepts::exact::types::LocationColumn::Node
 pub enum ryo_engine::screen::concepts::exact::types::LocationColumn::Span
 
-pub enum ryo_engine::screen::types::Availability  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::screen::types::Availability  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::Availability::Available
 pub enum ryo_engine::screen::types::Availability::Unavailable
 
@@ -269,31 +269,31 @@ pub struct ryo_engine::screen::types::NodeSet<'a>  [derives: Clone, Copy, Debug]
 pub fn ryo_engine::screen::types::NodeSet::iter(&self) -> impl Iterator<Item = ryo_table::table::types::Position> + '_
 pub fn ryo_engine::screen::types::NodeSet::occupancy(&self) -> ryo_engine::screen::types::Occupancy
 
-pub enum ryo_engine::screen::types::Numbering  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::screen::types::Numbering  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::Numbering::Numbered
 pub enum ryo_engine::screen::types::Numbering::Unnumbered
 
-pub enum ryo_engine::screen::types::Occupancy  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::Occupancy  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::Occupancy::Empty
 pub enum ryo_engine::screen::types::Occupancy::Occupied
 
 pub struct ryo_engine::screen::types::Offered { pub numbered: ryo_engine::screen::types::Numbering, pub expands: ryo_relations::catalog::types::Expansions, pub available: ryo_engine::screen::types::Availability, pub absent: ryo_tree::tree_read::types::Presence }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
-pub enum ryo_engine::screen::types::ParseRecovery  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::ParseRecovery  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::ParseRecovery::Whole
 pub enum ryo_engine::screen::types::ParseRecovery::Recovered
 
-pub enum ryo_engine::screen::types::PositionWords<'a>  [derives: Clone, Copy, Debug]
+pub enum ryo_engine::screen::types::PositionWords<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::screen::types::PositionWords::Projected(&'a [ryo_symbols::lookup::types::TextId])
 pub enum ryo_engine::screen::types::PositionWords::NotProjected
 
-pub enum ryo_engine::screen::types::ProjectionCoverage  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::ProjectionCoverage  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::ProjectionCoverage::Complete
 pub enum ryo_engine::screen::types::ProjectionCoverage::Partial
 
 pub struct ryo_engine::screen::types::RelationOffer { pub relation: ryo_relations::catalog::types::Relation, pub offered: ryo_engine::screen::types::Offered }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
-pub enum ryo_engine::screen::types::RowsKnown  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::RowsKnown  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::RowsKnown::Rows
 pub enum ryo_engine::screen::types::RowsKnown::NoRows
 pub enum ryo_engine::screen::types::RowsKnown::Unknown
@@ -312,11 +312,11 @@ pub enum ryo_engine::screen::types::ScreenTarget<'a>  [derives: Clone, Copy, Deb
 pub enum ryo_engine::screen::types::ScreenTarget::Claimed(&'a ryo_engine::screen::types::ScreenLanguage<'a>)
 pub enum ryo_engine::screen::types::ScreenTarget::Unclaimed
 
-pub enum ryo_engine::screen::types::ScreenWord<'a>  [derives: Clone, Copy, Debug]
+pub enum ryo_engine::screen::types::ScreenWord<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 pub enum ryo_engine::screen::types::ScreenWord::Known(ryo_symbols::lookup::types::TextId)
 pub enum ryo_engine::screen::types::ScreenWord::Text(ryo_symbols::lookup::types::TextBytes<'a>)
 
-pub struct ryo_engine::screen::types::Screens  [derives: Clone, Debug]
+pub struct ryo_engine::screen::types::Screens  [derives: Debug]
 pub fn ryo_engine::screen::types::Screens::empty() -> Self
 pub fn ryo_engine::screen::types::Screens::asked_first(&self) -> &[ryo_relations::catalog::types::Relation]
 pub fn ryo_engine::screen::types::Screens::tree_needs(&self, ryo_plan::lower::types::BindingNumber) -> &[ryo_programs::bind::types::TreeNeed]
@@ -324,18 +324,18 @@ pub fn ryo_engine::screen::types::Screens::requirement_programs(&self) -> ryo_ta
 pub fn ryo_engine::screen::types::Screens::contents<F>(&self, &[ryo_plan::lower::types::BindingNumber], &F, &mut ryo_engine::screen::types::ScreenScratch, &mut [ryo_engine::screen::types::Verdict]) where F: ryo_engine::screen::interface::ScreenFile
 pub fn ryo_engine::screen::types::Screens::checks<F>(&self, &[ryo_plan::lower::types::BindingNumber], &F, &mut ryo_engine::screen::types::ScreenScratch, &mut [ryo_engine::screen::types::Verdict]) where F: ryo_engine::screen::interface::ScreenFile
 
-pub enum ryo_engine::screen::types::Verdict  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::Verdict  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::Verdict::Skip
 pub enum ryo_engine::screen::types::Verdict::Run
 pub enum ryo_engine::screen::types::Verdict::Absent
 pub enum ryo_engine::screen::types::Verdict::ExactCandidate
 pub enum ryo_engine::screen::types::Verdict::DeferredEmpty
 
-pub enum ryo_engine::screen::types::WordMatch  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::WordMatch  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::WordMatch::Matches
 pub enum ryo_engine::screen::types::WordMatch::Misses
 
-pub enum ryo_engine::screen::types::WordScan  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::screen::types::WordScan  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::screen::types::WordScan::Matched
 pub enum ryo_engine::screen::types::WordScan::NoneMatched
 pub enum ryo_engine::screen::types::WordScan::Unknown
@@ -351,7 +351,7 @@ pub enum ryo_engine::scan::concepts::answers::types::AdmittedFiles::Listed(&'e [
 
 pub struct ryo_engine::scan::concepts::answers::types::AnswerEmit<'e> { pub bound: &'e ryo_programs::bind::types::BoundEmit, pub rows: ryo_engine::scan::concepts::answers::types::RowKeeping, pub admitted: ryo_engine::scan::concepts::answers::types::AdmittedFiles<'e>, pub origin: ryo_engine::scan::concepts::answers::types::NodeOrigin }  [derives: Clone, Copy, Debug]
 
-pub struct ryo_engine::scan::concepts::answers::types::AnswerPlace { pub line: ryo_tree::locate::types::Line, pub column: ryo_tree::locate::types::LineColumn }  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub struct ryo_engine::scan::concepts::answers::types::AnswerPlace { pub line: ryo_tree::locate::types::Line, pub column: ryo_tree::locate::types::LineColumn }  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 
 pub struct ryo_engine::scan::concepts::answers::types::PublishAnswers<'a, S, L> { pub words: &'a ryo_engine::scan::concepts::answers::types::AnswerWords, pub buffers: &'a mut ryo_operators::run::types::FileBuffers<S>, pub plan: &'a ryo_operators::prepare::types::PreparedProgram, pub emit: ryo_engine::scan::concepts::answers::types::AnswerEmit<'a>, pub absent: ryo_engine::scan::concepts::answers::types::AbsentWord, pub source: &'a L, pub paths: &'a [ryo_language::author::types::SourcePath<'a>] } where S: ryo_table::table::interface::Tables
 impl<S, L> core::fmt::Debug for ryo_engine::scan::concepts::answers::types::PublishAnswers<'_, S, L> where S: ryo_table::table::interface::Tables  [hand-written]
@@ -365,7 +365,7 @@ impl core::convert::From<ryo_engine::scan::concepts::answers::types::AnswerText>
 impl core::convert::AsRef<str> for ryo_engine::scan::concepts::answers::types::AnswerText
 impl core::fmt::Display for ryo_engine::scan::concepts::answers::types::AnswerText
 
-pub enum ryo_engine::scan::concepts::answers::types::AnswerWord  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::concepts::answers::types::AnswerWord  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub enum ryo_engine::scan::concepts::answers::types::AnswerWord::Known(ryo_engine::scan::concepts::answers::types::AnswerText)
 pub enum ryo_engine::scan::concepts::answers::types::AnswerWord::Unknown
 
@@ -377,17 +377,17 @@ pub struct ryo_engine::scan::concepts::answers::types::AnswerWordsRead<'w>  [der
 pub fn ryo_engine::scan::concepts::answers::types::AnswerWordsRead::text(&self, ryo_table::table::types::CellWord) -> ryo_engine::scan::concepts::answers::types::AnswerWord
 pub fn ryo_engine::scan::concepts::answers::types::AnswerWordsRead::path(&self, ryo_table::table::types::CellWord) -> ryo_engine::scan::concepts::answers::types::AnswerWord
 
-pub enum ryo_engine::scan::concepts::answers::types::NodeOrigin  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::concepts::answers::types::NodeOrigin  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::concepts::answers::types::NodeOrigin::File(ryo_relations::cells::types::FileId)
 pub enum ryo_engine::scan::concepts::answers::types::NodeOrigin::InCell
 
-pub enum ryo_engine::scan::concepts::answers::types::RowKeeping  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::concepts::answers::types::RowKeeping  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::concepts::answers::types::RowKeeping::EveryRow
 pub enum ryo_engine::scan::concepts::answers::types::RowKeeping::OnePerKey
 
 pub struct ryo_engine::scan::concepts::completeness::types::IncompleteRead { pub input: ryo_operators::prepare::types::PlanNodeId, pub scope: ryo_engine::scan::concepts::completeness::types::IncompleteScope }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 
-pub enum ryo_engine::scan::concepts::completeness::types::IncompleteScope  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::concepts::completeness::types::IncompleteScope  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::concepts::completeness::types::IncompleteScope::Repository
 pub enum ryo_engine::scan::concepts::completeness::types::IncompleteScope::File(ryo_relations::cells::types::FileId)
 
@@ -395,7 +395,7 @@ pub struct ryo_engine::scan::concepts::crossing_origins::types::CarriedBlock  [d
 impl core::convert::From<u32> for ryo_engine::scan::concepts::crossing_origins::types::CarriedBlock
 impl core::convert::From<ryo_engine::scan::concepts::crossing_origins::types::CarriedBlock> for u32
 
-pub enum ryo_engine::scan::concepts::crossing_origins::types::CarriedInput  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::concepts::crossing_origins::types::CarriedInput  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CarriedInput::Block(ryo_engine::scan::concepts::crossing_origins::types::CarriedBlock)
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CarriedInput::Empty
 
@@ -407,7 +407,7 @@ impl<T> core::marker::Copy for ryo_engine::scan::concepts::crossing_origins::typ
 
 pub struct ryo_engine::scan::concepts::crossing_origins::types::CrossingOutput(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 
-pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier<'a>  [derives: Clone, Copy, Debug]
+pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::Rows { inputs: &'a [ryo_engine::scan::concepts::crossing_origins::types::CarriedInput], partial: &'a [ryo_engine::scan::concepts::outcomes::types::PartialRead] }
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::Empty { partial: &'a [ryo_engine::scan::concepts::outcomes::types::PartialRead] }
 pub enum ryo_engine::scan::concepts::crossing_origins::types::CutFrontier::SyntaxRejected
@@ -418,7 +418,7 @@ impl<O, W> core::fmt::Debug for ryo_engine::scan::concepts::crossing_origins::ty
 
 pub struct ryo_engine::scan::concepts::crossing_origins::types::ProjectFileRead { pub partial: Vec<ryo_engine::scan::concepts::outcomes::types::PartialRead>, pub visit_projects: ryo_table::table::types::Count }  [derives: Clone, Debug, Default, PartialEq, Eq]
 
-pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability::Known
 pub enum ryo_engine::scan::concepts::crossing_origins::types::WitnessAvailability::Unavailable
 
@@ -467,7 +467,7 @@ impl<S> core::fmt::Debug for ryo_engine::scan::concepts::outcomes::types::RuleOu
 pub struct ryo_engine::scan::concepts::outcomes::types::ScanCounters { pub files_lent: ryo_table::table::types::Count, pub skipped: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub certified: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub evaluated: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub productive: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub empty: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub refused: ryo_engine::scan::concepts::outcomes::types::RuleCount, pub step_runs: ryo_operators::run::types::StepCount, pub nodes_made: ryo_operators::run::types::StepCount, pub distinct_pairs: ryo_table::table::types::Count, pub literal_positions: ryo_table::table::types::Count, pub visit_projects: ryo_table::table::types::Count }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl core::default::Default for ryo_engine::scan::concepts::outcomes::types::ScanCounters  [hand-written]
 
-pub struct ryo_engine::scan::concepts::outcomes::types::ScanResult { pub counters: ryo_engine::scan::concepts::outcomes::types::ScanCounters, pub status: Result<(), ryo_engine::scan::errors::ScanError> }  [derives: Debug]
+pub struct ryo_engine::scan::concepts::outcomes::types::ScanResult { pub counters: ryo_engine::scan::concepts::outcomes::types::ScanCounters, pub status: Result<(), ryo_engine::scan::errors::ScanError> }  [derives: Clone, Debug, PartialEq, Eq]
 
 pub struct ryo_engine::scan::concepts::screening_pass::types::LentWalk<'l, 'a, F> { pub tree: &'a ryo_tree::tree_read::types::FileTree, pub words: &'a [ryo_relations::terms::types::Symbol], pub fact_words: &'l mut ryo_symbols::intern::types::Dictionary, pub named_words: &'l mut ryo_symbols::intern::types::Dictionary, pub fields: &'a ryo_language::connection::concepts::vocabulary::types::FieldNames, pub completeness: ryo_language::connection::types::FileCompleteness, pub notes: &'a ryo_language::author::types::Bytes, pub facts: &'l mut F, pub symbols: &'l mut ryo_language::author::concepts::symbol_table::types::Symbols }
 impl<F> core::fmt::Debug for ryo_engine::scan::concepts::screening_pass::types::LentWalk<'_, '_, F>  [hand-written]
@@ -515,7 +515,7 @@ impl core::convert::From<ryo_engine::scan::errors::ProjectRefusal> for String
 impl core::convert::AsRef<str> for ryo_engine::scan::errors::ProjectRefusal
 impl core::fmt::Display for ryo_engine::scan::errors::ProjectRefusal
 
-pub enum ryo_engine::scan::errors::ProviderFault  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::errors::ProviderFault  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::errors::ProviderFault::FileNotVisited
 pub enum ryo_engine::scan::errors::ProviderFault::NodeOfAnotherFile
 pub enum ryo_engine::scan::errors::ProviderFault::NodeOutsideTable
@@ -527,15 +527,15 @@ pub enum ryo_engine::scan::errors::ScanError::NotDelivered
 pub enum ryo_engine::scan::errors::ScanError::Walk(ryo_language::connection::errors::WalkError)
 pub enum ryo_engine::scan::errors::ScanError::ProjectTables(ryo_engine::scan::errors::FileRefusal)
 
-pub enum ryo_engine::scan::types::BindingLayout  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::types::BindingLayout  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::BindingLayout::NoneNeeded
 pub enum ryo_engine::scan::types::BindingLayout::Selected(ryo_table::table::types::Count)
 
 pub struct ryo_engine::scan::types::EnabledRule { pub binding: ryo_engine::scan::concepts::outcomes::types::BindingPlace, pub syntax: ryo_engine::scan::types::SyntaxGate, pub rows: ryo_engine::scan::concepts::answers::types::RowKeeping, pub request: ryo_engine::scan::types::RequestPlace }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
-pub struct ryo_engine::scan::types::EnabledRules<'f> { pub selection: ryo_engine::scan::types::Selection, pub rules: &'f [ryo_engine::scan::types::EnabledRule] }  [derives: Clone, Copy, Debug]
+pub struct ryo_engine::scan::types::EnabledRules<'f> { pub selection: ryo_engine::scan::types::Selection, pub rules: &'f [ryo_engine::scan::types::EnabledRule] }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
-pub enum ryo_engine::scan::types::ExecutablePermission  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::types::ExecutablePermission  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::ExecutablePermission::Executable
 pub enum ryo_engine::scan::types::ExecutablePermission::NotExecutable
 
@@ -543,16 +543,16 @@ pub struct ryo_engine::scan::types::FileBytes<'f>  [derives: Clone, Copy, Debug,
 impl<'f> core::convert::From<&'f [u8]> for ryo_engine::scan::types::FileBytes<'f>
 impl<'f> core::convert::From<ryo_engine::scan::types::FileBytes<'f>> for &'f [u8]
 
-pub enum ryo_engine::scan::types::FileLanguage  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::types::FileLanguage  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::FileLanguage::Claimed(ryo_language::connection::concepts::language_port::types::LanguageNumber)
 pub enum ryo_engine::scan::types::FileLanguage::Unclaimed
 
-pub enum ryo_engine::scan::types::FileRead<'f>  [derives: Clone, Copy, Debug]
+pub enum ryo_engine::scan::types::FileRead<'f>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::scan::types::FileRead::Available { bytes: ryo_engine::scan::types::FileBytes<'f>, executable: ryo_engine::scan::types::ExecutablePermission }
 pub enum ryo_engine::scan::types::FileRead::Missing(&'f ryo_engine::scan::types::InputReadFailure)
 pub enum ryo_engine::scan::types::FileRead::Unreadable(&'f ryo_engine::scan::types::InputReadFailure)
 
-pub struct ryo_engine::scan::types::HostSource { pub supplier: ryo_table::table::types::Count, pub table: ryo_operators::prepare::types::HostedNumber }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub struct ryo_engine::scan::types::HostSource { pub supplier: ryo_table::table::types::Count, pub table: ryo_operators::prepare::types::HostedNumber }  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 
 pub struct ryo_engine::scan::types::InputReadFailure  [derives: Clone, Debug, PartialEq, Eq, Hash]
 impl core::convert::From<String> for ryo_engine::scan::types::InputReadFailure
@@ -560,13 +560,13 @@ impl core::convert::From<ryo_engine::scan::types::InputReadFailure> for String
 impl core::convert::AsRef<str> for ryo_engine::scan::types::InputReadFailure
 impl core::fmt::Display for ryo_engine::scan::types::InputReadFailure
 
-pub struct ryo_engine::scan::types::JobRules<'j>(pub &'j [ryo_engine::scan::concepts::outcomes::types::BindingPlace])  [derives: Clone, Copy, Debug]
+pub struct ryo_engine::scan::types::JobRules<'j>(pub &'j [ryo_engine::scan::concepts::outcomes::types::BindingPlace])  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
-pub enum ryo_engine::scan::types::ManifestRole  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::types::ManifestRole  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::ManifestRole::Manifest
 pub enum ryo_engine::scan::types::ManifestRole::NotManifest
 
-pub enum ryo_engine::scan::types::ProjectNotes  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::scan::types::ProjectNotes  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::ProjectNotes::Wanted { manifest: ryo_engine::scan::types::ManifestRole }
 pub enum ryo_engine::scan::types::ProjectNotes::Unwanted
 
@@ -592,7 +592,7 @@ pub struct ryo_engine::scan::types::ScanLoad<'p> { pub programs: &'p ryo_program
 
 pub struct ryo_engine::scan::types::ScanTarget<'p> { pub language: ryo_engine::scan::types::FileLanguage, pub bindings: &'p [ryo_engine::scan::concepts::outcomes::types::BindingPlace] }  [derives: Clone, Copy, Debug]
 
-pub enum ryo_engine::scan::types::Selection  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::types::Selection  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_engine::scan::types::Selection::Common(ryo_engine::scan::types::SelectionNumber)
 pub enum ryo_engine::scan::types::Selection::Individual
 
@@ -600,12 +600,12 @@ pub struct ryo_engine::scan::types::SelectionNumber  [derives: Clone, Copy, Debu
 impl core::convert::From<u32> for ryo_engine::scan::types::SelectionNumber
 impl core::convert::From<ryo_engine::scan::types::SelectionNumber> for u32
 
-pub enum ryo_engine::scan::types::SyntaxGate  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::scan::types::SyntaxGate  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::scan::types::SyntaxGate::AcceptedOnly
 pub enum ryo_engine::scan::types::SyntaxGate::AnySyntax
 
 # ---- cross_file types and errors ----
-pub enum ryo_engine::cross_file::types::CrossFileOutcome  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::CrossFileOutcome  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 pub enum ryo_engine::cross_file::types::CrossFileOutcome::Fits
 pub enum ryo_engine::cross_file::types::CrossFileOutcome::Exceeds
 pub enum ryo_engine::cross_file::types::CrossFileOutcome::ReadError
@@ -645,15 +645,15 @@ impl<S> core::default::Default for ryo_engine::cross_file::concepts::spread::typ
 pub fn ryo_engine::cross_file::concepts::spread::types::JobAnswers::new() -> Self
 pub fn ryo_engine::cross_file::concepts::spread::types::JobAnswers::append(&mut self, Self)
 
-pub enum ryo_engine::cross_file::errors::CrossFileError  [derives: Clone, Debug, PartialEq, Eq, thiserror::Error]
+pub enum ryo_engine::cross_file::errors::CrossFileError  [derives: Clone, Debug, PartialEq, Eq, Hash, thiserror::Error]
 pub enum ryo_engine::cross_file::errors::CrossFileError::WorkersFailed
 pub enum ryo_engine::cross_file::errors::CrossFileError::MemoryRead(ryo_language::author::types::ToolMessage)
 
-pub enum ryo_engine::cross_file::types::BudgetCheck  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::BudgetCheck  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::cross_file::types::BudgetCheck::Fits
 pub enum ryo_engine::cross_file::types::BudgetCheck::Exceeds
 
-pub struct ryo_engine::cross_file::types::ClosedRule { pub binding: ryo_engine::scan::concepts::outcomes::types::BindingPlace, pub rule: ryo_operators::prepare::types::RuleOrdinal, pub rows: ryo_engine::scan::concepts::answers::types::RowKeeping }  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub struct ryo_engine::cross_file::types::ClosedRule { pub binding: ryo_engine::scan::concepts::outcomes::types::BindingPlace, pub rule: ryo_operators::prepare::types::RuleOrdinal, pub rows: ryo_engine::scan::concepts::answers::types::RowKeeping }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 
 pub struct ryo_engine::cross_file::types::CrossFileAnswer<S> { pub request: ryo_engine::scan::types::RequestPlace, pub rule: ryo_operators::prepare::types::RuleOrdinal, pub answer: ryo_engine::scan::concepts::outcomes::types::RuleAnswer<S>, pub skipped: Box<[ryo_language::author::types::FilePath]>, pub partial: Box<[ryo_engine::cross_file::types::CrossFilePartial]> } where S: ryo_table::table::interface::Tables
 impl<S> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileAnswer<S> where S: ryo_table::table::interface::Tables  [hand-written]
@@ -672,28 +672,28 @@ impl<H, O> core::fmt::Debug for ryo_engine::cross_file::types::CrossFileRun<'_, 
 pub struct ryo_engine::cross_file::types::Handovers<S>(pub Vec<ryo_engine::cross_file::concepts::carry::types::Handover<S>>) where S: ryo_table::table::interface::Tables
 impl<S> core::fmt::Debug for ryo_engine::cross_file::types::Handovers<S> where S: ryo_table::table::interface::Tables  [hand-written]
 
-pub enum ryo_engine::cross_file::types::PartialPlace  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub enum ryo_engine::cross_file::types::PartialPlace  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::cross_file::types::PartialPlace::Repository
 pub enum ryo_engine::cross_file::types::PartialPlace::File(ryo_language::author::types::FilePath)
 
-pub enum ryo_engine::cross_file::types::ProjectAuthority<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::ProjectAuthority<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 pub enum ryo_engine::cross_file::types::ProjectAuthority::Given
 pub enum ryo_engine::cross_file::types::ProjectAuthority::Disk(&'a std::path::Path)
 
 pub struct ryo_engine::cross_file::types::ProjectInputs<'a, O> { pub root: &'a ryo_language::author::types::RootPath, pub authority: ryo_engine::cross_file::types::ProjectAuthority<'a>, pub root_check: ryo_engine::cross_file::types::ProjectRoot, pub inventory: &'a [ryo_language::author::types::FilePath], pub observe: &'a O, pub scope: &'a ryo_language::author::types::ProjectSearchScope, pub given_inventory: &'a ryo_language::author::types::GivenProjectInventory }
 impl<O> core::fmt::Debug for ryo_engine::cross_file::types::ProjectInputs<'_, O>  [hand-written]
 
-pub enum ryo_engine::cross_file::types::ProjectReach  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::ProjectReach  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_engine::cross_file::types::ProjectReach::PerFile
 pub enum ryo_engine::cross_file::types::ProjectReach::WholeProject
 
-pub enum ryo_engine::cross_file::types::ProjectRoot  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_engine::cross_file::types::ProjectRoot  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub enum ryo_engine::cross_file::types::ProjectRoot::Usable
 pub enum ryo_engine::cross_file::types::ProjectRoot::Refused(ryo_language::author::types::ToolMessage)
 
 pub struct ryo_engine::cross_file::types::RequestDependencies { pub request: ryo_engine::scan::types::RequestPlace, pub consulted: Vec<ryo_language::author::types::ProjectDependency>, pub observed: Vec<ryo_language::author::types::EntryObservation> }  [derives: Clone, Debug, PartialEq, Eq]
 
-pub enum ryo_engine::cross_file::types::RequestFile<'r>  [derives: Clone, Debug]
+pub enum ryo_engine::cross_file::types::RequestFile<'r>  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_engine::cross_file::types::RequestFile::Read { file: ryo_relations::cells::types::FileId, path: ryo_language::author::types::SourcePath<'r>, bytes: ryo_engine::scan::types::FileBytes<'r> }
 pub enum ryo_engine::cross_file::types::RequestFile::Unread { file: ryo_relations::cells::types::FileId, refused: ryo_language::connection::concepts::manifest::types::Refused }
 pub enum ryo_engine::cross_file::types::RequestFile::Absent { file: ryo_relations::cells::types::FileId, path: ryo_language::author::types::SourcePath<'r> }

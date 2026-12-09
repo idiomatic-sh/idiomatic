@@ -611,8 +611,41 @@ where
     }
 
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
+        let resolve_tree_extent = |rel: Relation| match self.catalog.tree_reading(rel) {
+            TreeReading::Nodes
+            | TreeReading::Edges
+            | TreeReading::Places
+            | TreeReading::TokenLinks => match self.catalog.fact_form(rel) {
+                Some(FactForm::NodeTable(_)) => {
+                    let expansions = if self.walk.expansions_included.contains(&rel) {
+                        Expansions::Included
+                    } else {
+                        Expansions::Excluded
+                    };
+                    match self.catalog.effective_extent(rel, expansions) {
+                        NodeExtent::Own => NativeExtent::Own,
+                        NodeExtent::Embedded => NativeExtent::Whole,
+                    }
+                }
+                Some(FactForm::Filled { .. }) | None => NativeExtent::Own,
+            },
+            TreeReading::Filled => NativeExtent::Filled,
+        };
         match ryo_programs::input(self.bound, relation) {
-            InputSource::Absent => NativeExtent::Own,
+            InputSource::Absent => match self.walk.input_relations.get(&relation).copied() {
+                Some(rel) => resolve_tree_extent(rel),
+                None => {
+                    if self.walk.expansions_included.iter().any(|&rel| {
+                        matches!(self.catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
+                            && self.catalog.effective_extent(rel, Expansions::Included)
+                                == NodeExtent::Embedded
+                    }) {
+                        NativeExtent::Whole
+                    } else {
+                        NativeExtent::Own
+                    }
+                }
+            },
             InputSource::Named(_) | InputSource::Project(_) | InputSource::Hosted(_) => {
                 NativeExtent::Filled
             }
@@ -624,26 +657,7 @@ where
                 ) {
                     return NativeExtent::Filled;
                 }
-                match self.catalog.tree_reading(rel) {
-                    TreeReading::Nodes
-                    | TreeReading::Edges
-                    | TreeReading::Places
-                    | TreeReading::TokenLinks => match self.catalog.fact_form(rel) {
-                        Some(FactForm::NodeTable(_)) => {
-                            let expansions = if self.walk.expansions_included.contains(&rel) {
-                                Expansions::Included
-                            } else {
-                                Expansions::Excluded
-                            };
-                            match self.catalog.effective_extent(rel, expansions) {
-                                NodeExtent::Own => NativeExtent::Own,
-                                NodeExtent::Embedded => NativeExtent::Whole,
-                            }
-                        }
-                        Some(FactForm::Filled { .. }) | None => NativeExtent::Own,
-                    },
-                    TreeReading::Filled => NativeExtent::Filled,
-                }
+                resolve_tree_extent(rel)
             }
         }
     }

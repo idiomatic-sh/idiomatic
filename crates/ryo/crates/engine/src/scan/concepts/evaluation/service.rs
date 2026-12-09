@@ -2,6 +2,7 @@
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 
 use super::types::{DispatchedRules, EvalFileView};
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{
     BatchPopulation, CarriedBlock, CarryBatch, CarrySource, CutFrontier, FileTablesRequest,
@@ -9,9 +10,12 @@ use crate::scan::concepts::crossing_origins::types::{
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::LazyFillState;
-use crate::scan::concepts::file_relations::service::read_named_tables;
+use crate::scan::concepts::file_relations::service::{
+    copy_table_across_groups, named_shape, read_named_tables,
+};
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, NamedEntry, NamedReadBuffers, NamedReadContext, NamedReadResult,
+    CatalogSnapshot, ExtentBounds, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext,
+    NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, ScanScratch, ScanScratchCore,
@@ -27,6 +31,7 @@ use crate::scan::concepts::rule_dispatch::types::{
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
+use crate::scan::concepts::upfront_fill::service::sync_group_fact_cache;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
@@ -41,6 +46,7 @@ use ryo_language::{
 };
 use ryo_operators::{FileBuffers, OperatorCatalog, Run};
 use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
+use ryo_symbols::Lookup as _;
 use ryo_table::{Count, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
 use std::collections::BTreeMap;
@@ -450,21 +456,119 @@ where
         observe: file.observe,
         bounds,
     };
-    for (&key, worker_group) in &mut core.groups {
-        if key.language == file.language {
-            let mut buffers = NamedReadBuffers {
-                named_words: lent_file.named_words,
-                symbols: lent_file.symbols,
-                run_words: &mut worker_group.dictionary,
-                reserved: &worker_group.reserved,
-                named_cache: &mut worker_group.named_word_cache,
-                buffers: &mut worker_group.buffers,
-            };
-            let res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
-            let _old = group_named.insert(key, res);
-        }
+    let matching_keys: Vec<GroupKey> = core
+        .groups
+        .keys()
+        .copied()
+        .filter(|key| key.language == file.language)
+        .collect();
+    let Some(&first_key) = matching_keys.first() else {
+        return group_named;
+    };
+    let Some(first_group) = core.groups.get_mut(&first_key) else {
+        return group_named;
+    };
+    let mut buffers = NamedReadBuffers {
+        named_words: lent_file.named_words,
+        symbols: lent_file.symbols,
+        run_words: &mut first_group.dictionary,
+        reserved: &first_group.reserved,
+        named_cache: &mut first_group.named_word_cache,
+        buffers: &mut first_group.buffers,
+    };
+    let first_res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
+    let _old = group_named.insert(first_key, first_res);
+
+    if let Some(peer_keys) = matching_keys.get(1_usize..)
+        && !peer_keys.is_empty()
+    {
+        copy_named_results_to_peers(first_key, peer_keys, &demand.named, core, &mut group_named);
     }
     group_named
+}
+
+/// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
+fn copy_named_results_to_peers<S, L, H>(
+    first_key: GroupKey,
+    peer_keys: &[GroupKey],
+    schemas: &[&ryo_language::FileRelation],
+    core: &mut ScanScratchCore<'_, S, L, H>,
+    group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+) where
+    S: Tables,
+{
+    let src_absent = core
+        .shared
+        .state()
+        .groups
+        .get(&first_key)
+        .map_or(AbsentWord::Missing, |group| group.absent);
+    let shapes: FxHashMap<RelationName, ryo_table::Shape> = schemas
+        .iter()
+        .map(|schema| {
+            (
+                RelationName::from(<&str>::from(schema.name).to_owned()),
+                named_shape(schema),
+            )
+        })
+        .collect();
+    for &peer_key in peer_keys {
+        let Some(mut peer_group) = core.groups.remove(&peer_key) else {
+            continue;
+        };
+        if let (Some(src_group), Some(src_res)) =
+            (core.groups.get(&first_key), group_named.get(&first_key))
+        {
+            let dst_absent = core
+                .shared
+                .state()
+                .groups
+                .get(&peer_key)
+                .map_or(AbsentWord::Missing, |group| group.absent);
+            let mut copied = NamedReadResult {
+                tables: Vec::with_capacity(src_res.tables.len()),
+                errors: src_res
+                    .errors
+                    .iter()
+                    .map(|entry| NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: entry.value.clone(),
+                    })
+                    .collect(),
+                partials: src_res
+                    .partials
+                    .iter()
+                    .map(|entry| NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: entry.value.clone(),
+                    })
+                    .collect(),
+            };
+            for entry in &src_res.tables {
+                if let Some(shape) = shapes.get(&entry.relation) {
+                    let copy = GroupTableCopy {
+                        reader_store: &core.reader_store,
+                        src_table: &entry.value,
+                        shape,
+                        src_dict: &src_group.dictionary,
+                        src_absent,
+                        dst_absent,
+                    };
+                    let table = copy_table_across_groups(
+                        &copy,
+                        &mut peer_group.buffers,
+                        &mut peer_group.dictionary,
+                    );
+                    copied.tables.push(NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: table,
+                    });
+                }
+            }
+            let _old_peer = group_named.insert(peer_key, copied);
+        }
+        let _restored = core.groups.insert(peer_key, peer_group);
+    }
 }
 
 /// Releases all per-file tables, resets word translation caches and operator buffers, and
@@ -488,8 +592,20 @@ where
         worker_group
             .fact_cache
             .release_all(&mut worker_group.buffers);
-        worker_group.file_word_cache.clear_file();
-        worker_group.named_word_cache.clear_file();
+        if worker_group.lines_interned == Presence::Present {
+            let base_count =
+                u64::from(ryo_symbols::intern::service::base(&worker_group.dictionary).count());
+            ryo_symbols::intern::service::clear(&mut worker_group.dictionary);
+            worker_group.file_word_cache.clear_all();
+            worker_group.named_word_cache.clear_all();
+            worker_group
+                .screen_scratch
+                .clear_ephemeral_words(base_count);
+            worker_group.lines_interned = Presence::Absent;
+        } else {
+            worker_group.file_word_cache.clear_file();
+            worker_group.named_word_cache.clear_file();
+        }
         ryo_operators::run::service::ended(&mut worker_group.buffers);
     }
     failed_by_group
@@ -722,8 +838,27 @@ where
             findings,
             counters,
         };
+        let multi_load = state
+            .groups
+            .keys()
+            .filter(|key| key.language == loop_ctx.file.language)
+            .count()
+            > 1_usize;
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+            if multi_load
+                && let Some(spec) = state
+                    .shared
+                    .state()
+                    .bindings
+                    .get(usize::from(enabled.binding.0))
+            {
+                let key = GroupKey {
+                    load: spec.load,
+                    language: loop_ctx.file.language,
+                };
+                sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
+            }
             let before_certified = state.counters.certified;
             self.dispatch.evaluate_enabled_rule(
                 Count::from(rule_idx),

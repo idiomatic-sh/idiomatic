@@ -8,9 +8,7 @@ use crate::scan::concepts::answers::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin,
     PublishAnswers,
 };
-use crate::scan::concepts::completeness::service::{
-    CompletenessService, EmptinessProof, covered_empty,
-};
+use crate::scan::concepts::completeness::service::CompletenessService;
 use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::crossing_origins::service::table_row_count;
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -671,7 +669,7 @@ where
     /// Publishes one evaluated file-local emit node into a [`RuleAnswer`].
     fn publish_local_emit<S>(
         &self,
-        mut req: LocalEmitRequest<'_, S>,
+        req: LocalEmitRequest<'_, S>,
         buffers: &mut FileBuffers<S>,
         dictionary: &Dictionary,
         answer_words: &AnswerWords,
@@ -686,12 +684,6 @@ where
         let published = match table_handle {
             NodeTable::Absent | NodeTable::Empty => {
                 let cov_empty_start = self.instruments.enter(ScanPoint::RuleCoveredEmpty.into());
-                if !req.partials.is_empty()
-                    && covered_empty(req.plan, req.emit_desc.node, |_| EmptinessProof::NotProved)
-                        == EmptinessProof::ProvedEmpty
-                {
-                    req.partials.clear();
-                }
                 self.instruments.leave(cov_empty_start, &[]);
                 Ok(None)
             }

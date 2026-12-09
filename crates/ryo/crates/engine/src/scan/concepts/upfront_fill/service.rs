@@ -1,6 +1,7 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
 
 use super::types::{GroupRuleEntry, UpfrontFillContext};
+use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -8,11 +9,15 @@ use crate::scan::concepts::file_inputs::service::fill_catalog_relation;
 use crate::scan::concepts::file_inputs::types::{
     CatalogFillRequest, FillTiming, LentProvider, RelationSlot,
 };
-use crate::scan::concepts::file_relations::service::fill_engine_relation;
-use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, EngineFillRequest, ExtentBounds,
+use crate::scan::concepts::file_relations::service::{
+    copy_table_across_groups, fill_engine_relation,
 };
-use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, GroupTableCopy,
+};
+use crate::scan::concepts::file_visit::types::{
+    FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
+};
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
@@ -22,9 +27,10 @@ use ryo_language::FillCompleteness;
 use ryo_operators::Demand;
 use ryo_plan::BindingNumber;
 use ryo_relations::{FactForm, Relation, RelationName, RowScope};
-use ryo_table::{Count, Shape, Tables};
-use ryo_tree::TreeRead as _;
-use std::cell::RefCell;
+use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
+use ryo_tree::{Presence, TreeRead as _};
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 
 /// Collects catalog relations that must be filled before the checks pass runs.
 #[must_use = "Fill every returned catalog relation before invoking Screen::checks."]
@@ -126,6 +132,104 @@ fn fill_project_witness<S, P, O>(
     }
 }
 
+/// Copies any already-filled catalog or engine relations from peer groups sharing the same
+/// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
+pub(crate) fn sync_group_fact_cache<S, H>(
+    target_key: GroupKey,
+    shared: &FrozenScan<'_, H>,
+    reader_store: &S,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+) where
+    S: Tables,
+{
+    let peer_keys: Vec<GroupKey> = groups
+        .keys()
+        .copied()
+        .filter(|&key| key.language == target_key.language && key != target_key)
+        .collect();
+    if peer_keys.is_empty() {
+        return;
+    }
+    let Some(mut target) = groups.remove(&target_key) else {
+        return;
+    };
+    let catalog = &shared.state().catalog;
+    let dst_absent = shared
+        .state()
+        .groups
+        .get(&target_key)
+        .map_or(AbsentWord::Missing, |group| group.absent);
+    let empty_shape = Shape::from(Vec::new());
+
+    for &rel in catalog.all {
+        let ord = catalog.number_of(rel);
+        if target
+            .fact_cache
+            .slot(ord)
+            .and_then(OnceCell::get)
+            .is_some()
+        {
+            continue;
+        }
+        for &peer_key in &peer_keys {
+            let Some(peer) = groups.get(&peer_key) else {
+                continue;
+            };
+            let Some(peer_slot) = peer.fact_cache.slot(ord).and_then(OnceCell::get) else {
+                continue;
+            };
+            let shape = catalog.shape(rel).unwrap_or(&empty_shape);
+            let src_absent = shared
+                .state()
+                .groups
+                .get(&peer_key)
+                .map_or(AbsentWord::Missing, |group| group.absent);
+            for partial in peer.fact_cache.partials_snapshot() {
+                if partial.catalog_relation() == Some(rel) {
+                    target.fact_cache.record_partial(rel, partial);
+                }
+            }
+            let copied = match peer_slot {
+                RelationSlot::Table(src_tbl) => {
+                    let copy = GroupTableCopy {
+                        reader_store,
+                        src_table: src_tbl,
+                        shape,
+                        src_dict: &peer.dictionary,
+                        src_absent,
+                        dst_absent,
+                    };
+                    let tbl = copy_table_across_groups(
+                        &copy,
+                        &mut target.buffers,
+                        &mut target.dictionary,
+                    );
+                    if catalog.engine_kind(rel) == Some(EngineRelationKind::Line) {
+                        target.lines_interned = Presence::Present;
+                    }
+                    RelationSlot::Table(tbl)
+                }
+                RelationSlot::Absent(_) => {
+                    let prepared = ryo_operators::run::service::prepare(&mut target.buffers, shape);
+                    let empty = ryo_operators::run::service::write(
+                        &mut target.buffers,
+                        &prepared,
+                        RowCount::from(0_usize),
+                    )
+                    .finish();
+                    RelationSlot::Absent(empty)
+                }
+                RelationSlot::Refused(err) => RelationSlot::Refused(err.clone()),
+            };
+            if let Some(cell) = target.fact_cache.slot(ord) {
+                let _set = cell.set(copied);
+            }
+            break;
+        }
+    }
+    let _old = groups.insert(target_key, target);
+}
+
 /// Fills all up-front engine, project witness, and language-provided catalog relations for one group.
 pub(crate) fn fill_group_upfront<S, P, O, F>(
     ctx: &UpfrontFillContext<'_, P, O>,
@@ -146,6 +250,15 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
     let mut provider_fills = Vec::new();
     for rel in upfront {
         if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {
+            let ord = ctx.catalog.number_of(rel);
+            if worker_group
+                .fact_cache
+                .slot(ord)
+                .and_then(OnceCell::get)
+                .is_some()
+            {
+                continue;
+            }
             let res = fill_engine_relation(
                 ctx.catalog,
                 EngineFillRequest {
@@ -158,10 +271,12 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
                 &mut worker_group.buffers,
                 &mut worker_group.dictionary,
             );
+            if engine_kind == EngineRelationKind::Line {
+                worker_group.lines_interned = Presence::Present;
+            }
             if let Some(part) = res.partial {
                 worker_group.fact_cache.record_partial(rel, part);
             }
-            let ord = ctx.catalog.number_of(rel);
             if let Some(cell) = worker_group.fact_cache.slot(ord) {
                 let _set = cell.set(RelationSlot::Table(res.table));
             }

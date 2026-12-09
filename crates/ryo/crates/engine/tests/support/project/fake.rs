@@ -8,18 +8,20 @@ use crate::subject::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    DependencyFingerprint, EntryObservation, FilePath, LanguageConnection, LanguageError,
-    LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
+    ByteSlice, DependencyFingerprint, EntryObservation, FilePath, LanguageConnection,
+    LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
     ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectToRead, RootPath,
-    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+    SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
 };
 use ryo_relations::file_package::FilePackageRow;
+use ryo_relations::module_identity::ModuleIdentityRow;
 use ryo_relations::{
-    CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
+    CatalogService, DescriptionService, FileId, KindVocabularies, Relation, RowWriter, Rows,
 };
+use ryo_table::NameText;
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -34,6 +36,7 @@ type ProjectRun = RunService<KernelsService<CompareService<Off>, Off>, StopsServ
 pub(crate) struct DemoLanguagePort {
     pub calls: Arc<AtomicUsize>,
     pub corrupt_receipt: bool,
+    pub rows_per_file: usize,
 }
 
 impl DemoLanguagePort {
@@ -42,6 +45,7 @@ impl DemoLanguagePort {
         Self {
             calls: Arc::new(AtomicUsize::new(0_usize)),
             corrupt_receipt: false,
+            rows_per_file: 1_usize,
         }
     }
 
@@ -64,19 +68,85 @@ impl LanguagePort for DemoLanguagePort {
     fn project(
         &self,
         project: &ProjectToRead<'_>,
-        _symbols: &mut Symbols,
+        symbols: &mut Symbols,
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
-        for idx in 0..project.files.len() {
+        let wants_file_package =
+            project.wanted.is_empty() || project.wanted.contains(&Relation::FilePackage);
+        let wants_module_identity = project.wanted.contains(&Relation::ModuleIdentity);
+        for (idx, file_path) in project.files.iter().enumerate() {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            Rows::<FilePackageRow>::write(
-                rows,
-                FilePackageRow {
-                    path: file_id,
-                    package: FileId::from(0_u32),
-                },
-            );
+            if wants_file_package {
+                if self.rows_per_file == 1_usize {
+                    Rows::<FilePackageRow>::write(
+                        rows,
+                        FilePackageRow {
+                            path: file_id,
+                            package: FileId::from(0_u32),
+                        },
+                    );
+                } else if idx == 0_usize {
+                    let other_pkg = if project.files.len() > 1_usize {
+                        FileId::from(1_u32)
+                    } else {
+                        FileId::from(0_u32)
+                    };
+                    for row_idx in 0_usize..self.rows_per_file {
+                        Rows::<FilePackageRow>::write(
+                            rows,
+                            FilePackageRow {
+                                path: file_id,
+                                package: if row_idx == 0_usize {
+                                    file_id
+                                } else {
+                                    other_pkg
+                                },
+                            },
+                        );
+                    }
+                } else {
+                    // Only file 0 emits replicated FilePackage rows when rows_per_file > 1.
+                }
+            }
+            if wants_module_identity {
+                let stem = file_path
+                    .as_ref()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(file_path.as_ref());
+                let dotted = format!("pkg.{stem}");
+                let path_sym = SymbolTableService.intern_derived(
+                    symbols,
+                    ByteSlice::default(),
+                    NameText::from(dotted.as_str()),
+                );
+                let mod_sym = SymbolTableService.intern_derived(
+                    symbols,
+                    ByteSlice::default(),
+                    NameText::from(stem),
+                );
+                let pkg_sym = SymbolTableService.intern_derived(
+                    symbols,
+                    ByteSlice::default(),
+                    NameText::from("demo_pkg"),
+                );
+                let root_sym = SymbolTableService.intern_derived(
+                    symbols,
+                    ByteSlice::default(),
+                    NameText::from("demo_root"),
+                );
+                Rows::<ModuleIdentityRow>::write(
+                    rows,
+                    ModuleIdentityRow {
+                        file: file_id,
+                        path: path_sym,
+                        module_name: mod_sym,
+                        package_name: pkg_sym,
+                        package_root_name: root_sym,
+                    },
+                );
+            }
         }
         let observed_entries = if self.corrupt_receipt {
             vec![EntryObservation {

@@ -723,8 +723,11 @@ where
         }
     }
 
-    /// Collects a closed project population on a cache miss or stale hit and inserts only `Ok`
-    /// results into `retained` (refusals are never cached).
+    /// Collects a closed project population on a cache miss or stale hit, promotes fresh hits to
+    /// MRU, and inserts only `Ok` results into `retained` (refusals are never cached).
+    ///
+    /// Returns a shared handle to the collected population so the active `cross_file` run remains
+    /// insulated from subsequent cross-run cache evictions.
     ///
     /// # Errors
     ///
@@ -734,7 +737,7 @@ where
         store: &mut S,
         req: &ClosedCollectRequest<'_, S, O>,
         retained: &mut ClosedPopulations<S::Packed>,
-    ) -> Result<ClosedPopulationKey, FileRefusal>
+    ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
     where
         S: Tables,
         O: FileProject,
@@ -744,13 +747,16 @@ where
             if check_observation_freshness(req.inputs.observe, &cached.observed)
                 == ObservationFreshness::Fresh
             {
-                return Ok(key);
+                if let Some(promoted) = retained.find_and_promote(&key) {
+                    return Ok(promoted);
+                }
+            } else {
+                retained.remove(&key);
             }
-            retained.remove(&key);
         }
-        let collected = self.collect_closed_once(store, req, &key.wanted)?;
-        retained.insert(key.clone(), collected);
-        Ok(key)
+        let collected = Arc::new(self.collect_closed_once(store, req, &key.wanted)?);
+        retained.insert(key, Arc::clone(&collected));
+        Ok(collected)
     }
 
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.

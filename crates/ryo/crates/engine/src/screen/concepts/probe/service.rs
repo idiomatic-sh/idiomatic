@@ -49,27 +49,30 @@ where
     if matches!(pattern.outcome, CompiledOutcome::Refused) {
         return PatternMatch::Unknown;
     }
-    let mut unknown = false;
-    let verdict =
-        eval.tag_cache.probe(
-            state.scope_tag,
-            Count::from(pattern_slot.0),
-            word,
-            || match file.test_text(word, |bytes| match test_pattern(pattern, bytes) {
-                PatternMatch::Matches => WordMatch::Matches,
-                PatternMatch::Misses => WordMatch::Misses,
-                PatternMatch::Unknown => {
-                    unknown = true;
-                    WordMatch::Matches
-                }
-            }) {
-                WordMatch::Matches => SlotVerdict::Matches,
-                WordMatch::Misses => SlotVerdict::Misses,
-            },
-        );
-    if unknown {
+    let Some(verdict) =
+        eval.tag_cache
+            .probe(state.scope_tag, Count::from(pattern_slot.0), word, || {
+                let mut result = None;
+                let _matched: WordMatch =
+                    file.test_text(word, |bytes| match test_pattern(pattern, bytes) {
+                        PatternMatch::Matches => {
+                            result = Some(SlotVerdict::Matches);
+                            WordMatch::Matches
+                        }
+                        PatternMatch::Misses => {
+                            result = Some(SlotVerdict::Misses);
+                            WordMatch::Misses
+                        }
+                        PatternMatch::Unknown => {
+                            result = None;
+                            WordMatch::Misses
+                        }
+                    });
+                result
+            })
+    else {
         return PatternMatch::Unknown;
-    }
+    };
     match (verdict, polarity) {
         (SlotVerdict::Matches, Polarity::Positive) => PatternMatch::Matches,
         (SlotVerdict::Misses, Polarity::Positive) => PatternMatch::Misses,

@@ -382,22 +382,27 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
 
     let bytes_a = group_a.dictionary.text(word_a);
     let bytes_b = group_b.dictionary.text(word_b);
-    group_a
+    let id_a = group_a
         .answer_words
-        .with_write(|inner| inner.insert_symbol_bytes(word_a, bytes_a))
+        .with_write(|inner| inner.intern_symbol_bytes(bytes_a))
         .expect("utf8 a");
-    group_b
+    let id_b = group_b
         .answer_words
-        .with_write(|inner| inner.insert_symbol_bytes(word_b, bytes_b))
+        .with_write(|inner| inner.intern_symbol_bytes(bytes_b))
         .expect("utf8 b");
 
-    let cell = CellWord::from(u64::from(u32::from(word_a)));
     assert_eq!(
-        group_a.answer_words.read().text(cell),
+        group_a
+            .answer_words
+            .read()
+            .text(CellWord::from(u64::from(u32::from(id_a)))),
         AnswerWord::Known(AnswerText::from("alpha".to_owned()))
     );
     assert_eq!(
-        group_b.answer_words.read().text(cell),
+        group_b
+            .answer_words
+            .read()
+            .text(CellWord::from(u64::from(u32::from(id_b)))),
         AnswerWord::Known(AnswerText::from("beta".to_owned()))
     );
 

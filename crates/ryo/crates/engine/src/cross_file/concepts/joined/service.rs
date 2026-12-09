@@ -508,9 +508,10 @@ where
         let mut tmp_writer =
             ryo_operators::run::service::write(buffers, &prepared, RowCount::from(row_count));
         let kinds = self.catalog.kinds(relation);
+        let mut row_cells = Vec::with_capacity(width);
         for row_idx in 0_usize..row_count {
             let rn = ryo_table::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-            let mut row_cells = Vec::with_capacity(width);
+            row_cells.clear();
             for (col_idx, &kind) in kinds.iter().enumerate() {
                 let cn = ryo_table::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                 let raw = packed.cell(rn, cn);

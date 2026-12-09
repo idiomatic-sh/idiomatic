@@ -11,6 +11,7 @@ use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements
 use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::evaluate::types::ScopeTag;
 use crate::screen::concepts::exact::service::{ExactAnalyzer, base_exact_row, build_certificate};
 use crate::screen::concepts::exact::types::ColumnProvenance;
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
@@ -47,7 +48,7 @@ impl WitnessProgram {
             edges: vec![None, None],
             syntax_only: vec![SyntaxOnlyFlag::SyntaxOnly, SyntaxOnlyFlag::SyntaxOnly],
             by_binding: FxHashMap::default(),
-            scope_tag: Count::from(0_usize),
+            scope_tag: ScopeTag(0_u64),
         }
     }
 
@@ -91,7 +92,7 @@ impl WitnessProgram {
 impl CompileState {
     /// Initializes fresh per-compilation state seeded with `scope_tag`.
     #[must_use = "Pass CompileState into WitnessCompiler methods to build a WitnessProgram."]
-    pub(crate) fn with_scope(scope_tag: Count) -> Self {
+    pub(crate) fn with_scope(scope_tag: ScopeTag) -> Self {
         let mut program = WitnessProgram::empty();
         program.scope_tag = scope_tag;
         Self {
@@ -876,7 +877,7 @@ where
         bound: &BoundPrograms,
         admitted: &[AdmittedBinding],
         target: &CompileTarget,
-        scope_tag: Count,
+        scope_tag: ScopeTag,
     ) -> WitnessProgram {
         let input = CompileInput {
             loaded: programs,

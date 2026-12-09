@@ -331,7 +331,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
     // Join in reverse worker order; lexical path order ("a.txt" before "b.txt") still wins!
     let mut coord_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let joined = carry_svc
-        .join_handovers(Handovers(vec![h1, h2]), &mut coord_store)
+        .join_handovers(Handovers(vec![h1, h2]), None, &mut coord_store)
         .expect("join ok");
     assert_eq!(joined.paths.len(), 2_usize);
     assert_eq!(joined.paths[0].as_ref(), "a.txt");
@@ -448,10 +448,10 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 
     let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
     let j1 = carry_svc
-        .join_handovers(Handovers(vec![s1_w0]), &mut coord)
+        .join_handovers(Handovers(vec![s1_w0]), None, &mut coord)
         .expect("join 1");
     let j2 = carry_svc
-        .join_handovers(Handovers(vec![s2_w0, s2_w1]), &mut coord)
+        .join_handovers(Handovers(vec![s2_w0, s2_w1]), None, &mut coord)
         .expect("join 2");
 
     assert_eq!(j1.paths, j2.paths);

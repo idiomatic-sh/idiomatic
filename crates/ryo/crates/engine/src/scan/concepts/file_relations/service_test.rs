@@ -269,6 +269,18 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
             b"a\n\nb\r\n",
             &[(1, 0, 1, b"a"), (2, 2, 2, b""), (3, 3, 4, b"b")],
         ),
+        // Lone CR and trailing CR are preserved in the line body without splitting.
+        (b"a\rb", &[(1, 0, 3, b"a\rb")]),
+        (b"a\r", &[(1, 0, 2, b"a\r")]),
+        // CR-CR-LF strips only the single CR belonging to the CRLF pair.
+        (b"a\r\r\n", &[(1, 0, 2, b"a\r")]),
+        // Non-UTF-8 byte 0xE9 is normalized lossily to U+FFFD while preserving raw byte span.
+        (b"caf\xe9\n", &[(1, 0, 4, "caf\u{FFFD}".as_bytes())]),
+        // UTF-8 BOM is valid UTF-8 and preserved intact at the start of line 1.
+        (
+            b"\xEF\xBB\xBFhello\n",
+            &[(1, 0, 8, "\u{FEFF}hello".as_bytes())],
+        ),
     ];
 
     for &(input, expected) in cases {

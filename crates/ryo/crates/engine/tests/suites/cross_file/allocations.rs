@@ -26,8 +26,9 @@ use ryo_language::{
     SourcePath,
 };
 use ryo_operators::{
-    ColumnSet, FrontierPlace, InputNumber, LogicalNode, PlanInput, PlanInputList, PlanNodeId,
-    Prepare as _, RuleOrdinal, StepNumber, StepScope, SubjectScope,
+    ColumnSet, Comparator, ExpressionColumn, FrontierPlace, InputNumber, LogicalNode,
+    PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _, RowComparison, RuleOrdinal,
+    SourceAlias, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
     Crossing, CrossingBound, Cut, EmitSubject, NodeDemand, Plan, PlanEmit, PlannedRule, RuleCut,
@@ -455,5 +456,137 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     assert!(
         delta < u64::try_from(BASE_CARRY_ROWS / 2_usize).expect("threshold fits u64"),
         "cross_file carried-population heap blocks must not scale linearly with row count (N={BASE_CARRY_ROWS} vs 4N={QUAD_CARRY_ROWS}): base_blocks={base_blocks}, quad_blocks={quad_blocks}, delta={delta}"
+    );
+}
+
+fn measure_project_relation_hit_blocks(
+    programs: &Programs,
+    row_count: usize,
+    root_name: &str,
+) -> u64 {
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let obs = DemoFileProject(scope.clone());
+    let bindings = [make_scan_binding(0_u32)];
+    let closed_rules = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let svc = cross_file_service(
+        DemoLanguagePort {
+            rows_per_file: row_count,
+            ..DemoLanguagePort::healthy()
+        },
+        SerialSpread::new(Off),
+        UnboundedBudget::new(Off),
+        Off,
+    );
+    let root = RootPath::from(root_name.to_owned());
+    let inv = [
+        FilePath::from("src/a.ext".to_owned()),
+        FilePath::from("src/b.ext".to_owned()),
+    ];
+    let inv_files = [
+        RequestFile::Read {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("src/a.ext"),
+            bytes: FileBytes::from(&b"fn_item"[..]),
+        },
+        RequestFile::Read {
+            file: FileId::from(1_u32),
+            path: SourcePath::from("src/b.ext"),
+            bytes: FileBytes::from(&b"fn_item"[..]),
+        },
+    ];
+    let reqs = [CrossFileRequest::<DemoHost, DemoFileProject> {
+        programs,
+        request: RequestPlace::from(0_u32),
+        inputs: ProjectInputs {
+            root: &root,
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory: &inv,
+            scope: &scope,
+            given_inventory: &given,
+            observe: &obs,
+        },
+        rules: &closed_rules,
+        inventory_files: &inv_files,
+        files: &inv_files,
+        hosted: &[],
+    }];
+    let mut retained = ClosedPopulations::new();
+    let _cold = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("cold project cross_file ok");
+    let before = blocks();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("warm project cross_file ok");
+    let used = blocks() - before;
+    assert_rows(&ans.rules[0].answer, 1_usize, "1 matching FilePackage row");
+    drop(ans);
+    used
+}
+
+#[test]
+fn cross_file_project_relation_hit_allocations_scale_sublinearly_across_n_and_4n() {
+    if !isolated(concat!(
+        module_path!(),
+        "::cross_file_project_relation_hit_allocations_scale_sublinearly_across_n_and_4n"
+    )) {
+        return;
+    }
+    let _profiler = dhat::Profiler::builder().testing().build();
+
+    let eq_cond = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from("path".to_owned()),
+            alias: SourceAlias::Unwritten,
+        })),
+        right: Box::new(PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from("package".to_owned()),
+            alias: SourceAlias::Unwritten,
+        })),
+    });
+    let rule = project_planned_rule(
+        0_u32,
+        vec![base(0_u32), select_where(0_usize, eq_cond)],
+        1_usize,
+        "path",
+        0_u32,
+        &[],
+    );
+    let programs = build_programs(
+        &[catalog_plan_relation(Relation::FilePackage)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let base_blocks = measure_project_relation_hit_blocks(&programs, BASE_CARRY_ROWS, "/repo_n");
+    let quad_blocks = measure_project_relation_hit_blocks(&programs, QUAD_CARRY_ROWS, "/repo_4n");
+    // Scaling FilePackage rows 4x (64 -> 256) on a warm ClosedPopulations hit must not
+    // allocate per row or per cell.
+    let delta = quad_blocks.saturating_sub(base_blocks);
+    assert!(
+        delta < u64::try_from(BASE_CARRY_ROWS / 2_usize).expect("threshold fits u64"),
+        "project relation warm evaluation blocks must not scale linearly with row count across N={BASE_CARRY_ROWS} vs 4N={QUAD_CARRY_ROWS}: base={base_blocks}, quad={quad_blocks}, delta={delta}"
     );
 }

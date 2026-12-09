@@ -27,7 +27,7 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Coverage, FileRelation, FillCompleteness};
-use ryo_operators::{RuleOrdinal, TextCarriage};
+use ryo_operators::{BoundSource, OperatorCall, PlanNodeId, RuleOrdinal, TextCarriage};
 use ryo_plan::{BindingNumber, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, TreeNeed};
 use ryo_relations::{Catalog, Expansions, Relation, Terms};
@@ -304,7 +304,7 @@ where
         let mut dict = ryo_symbols::intern::service::seeded(ryo_programs::symbols(load.programs));
         let absent_id = ryo_programs::absent_word(load.programs);
         let absent = AbsentWord::Known(absent_id);
-        let vocab = prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
+        let mut vocab = prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
 
         let mut worker_rules = Vec::with_capacity(places.len());
         let mut place_to_binding = FxHashMap::default();
@@ -335,6 +335,7 @@ where
             },
             &mut dict,
         );
+        Self::populate_walk_input_relations(&bound, places, &place_to_binding, &mut vocab.walk);
 
         let screens = self.prepare_screens.prepare_screens(
             load.programs,
@@ -389,6 +390,60 @@ where
             requirement_bindings: Count::from(requirement_bindings),
             requirement_programs,
         })
+    }
+
+    /// Records catalog `Relation` identity per `RelationInput` so tree-supplied `InputSource::Absent`
+    /// inputs resolve their exact effective node extent under `expansions_included`.
+    fn populate_walk_input_relations(
+        bound: &ryo_programs::BoundPrograms,
+        places: &[BindingPlace],
+        place_to_binding: &FxHashMap<BindingPlace, BindingNumber>,
+        walk: &mut LanguageWalkSnapshot,
+    ) {
+        let bound_plan = ryo_programs::bound_plan(bound);
+        if ryo_operators::prepare::service::demands(bound_plan).is_empty() {
+            return;
+        }
+        let mut stack: Vec<PlanNodeId> = Vec::new();
+        let mut visited: FxHashSet<PlanNodeId> = FxHashSet::default();
+        for &place in places {
+            let Some(&binding_num) = place_to_binding.get(&place) else {
+                continue;
+            };
+            if ryo_programs::reads(bound, binding_num).is_err() {
+                continue;
+            }
+            let emit_node = ryo_programs::bound_emit(bound, binding_num).node;
+            if visited.insert(emit_node) {
+                stack.push(emit_node);
+            }
+            if let RuleCut::Split(split) = ryo_programs::bound_cut(bound, binding_num) {
+                for crossing in &split.crossing {
+                    let node = ryo_programs::node(bound, binding_num, crossing.step);
+                    if visited.insert(node) {
+                        stack.push(node);
+                    }
+                }
+            }
+        }
+        while let Some(node_id) = stack.pop() {
+            if let OperatorCall::Base(rel_input) =
+                ryo_operators::prepare::service::call(bound_plan, node_id)
+            {
+                for source in ryo_operators::prepare::service::sources(bound_plan, node_id) {
+                    if let BoundSource::Tree { relation, .. }
+                    | BoundSource::Catalog { relation, .. } = source
+                    {
+                        let _prev = walk.input_relations.insert(*rel_input, *relation);
+                    }
+                }
+            }
+            for &child in ryo_operators::prepare::service::inputs(bound_plan, node_id) {
+                if visited.insert(child) {
+                    stack.push(child);
+                }
+            }
+        }
     }
 
     /// Runs owner-side call preparation across all `inputs.targets`, partitioned by load.
@@ -493,8 +548,10 @@ where
         let rel_count = Count::from(shared.state().catalog.all.len());
         for (&key, group) in &shared.state().groups {
             let buffers = ryo_operators::run::service::open(&self.stores, share);
-            let mut dictionary = ryo_symbols::intern::service::seeded(&group.dictionary);
-            let reserved = self.build_reserved_words(group, &mut dictionary);
+            let mut base_dict = ryo_symbols::intern::service::seeded(&group.dictionary);
+            let reserved = self.build_reserved_words(group, &mut base_dict);
+            let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
+            let dictionary = ryo_symbols::intern::service::layer(&base_frozen);
             let _old = groups.insert(
                 key,
                 GroupWorkerState {
@@ -506,6 +563,7 @@ where
                     reserved,
                     answer_words: AnswerWords::new(),
                     screen_scratch: ScreenScratch::default(),
+                    lines_interned: Presence::Absent,
                 },
             );
         }

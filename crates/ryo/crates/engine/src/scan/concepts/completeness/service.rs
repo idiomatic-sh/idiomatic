@@ -4,9 +4,11 @@
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::constants::NULL_WORD;
 use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(test)]
+use ryo_operators::Gate;
 use ryo_operators::{
-    FileBuffers, Gate, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
-    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
+    FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
+    PreparedProgram, Resources, Run, RunPhase,
 };
 use ryo_relations::FileId;
 use ryo_table::{
@@ -16,6 +18,7 @@ use ryo_table::{
 use std::collections::BTreeSet;
 
 /// Whether a plan node is proved empty from independently complete empty bases.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EmptinessProof {
     /// Proved empty solely from complete empty inputs.
@@ -325,6 +328,7 @@ fn filter_uncertain_output<S>(
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.
+#[cfg(test)]
 fn prove_empty_nodes(
     plan: &PreparedProgram,
     root: PlanNodeId,
@@ -368,6 +372,7 @@ fn prove_empty_nodes(
 }
 
 /// Reports whether `root` is proved empty by independently complete empty inputs.
+#[cfg(test)]
 #[must_use = "Use covered_empty to clear immaterial partial reads on an empty rule."]
 pub(crate) fn covered_empty(
     plan: &PreparedProgram,
@@ -382,6 +387,7 @@ pub(crate) fn covered_empty(
 }
 
 /// Returns the plan nodes reachable from `root` without traversing proved-empty local nodes.
+#[cfg(test)]
 #[must_use = "Filter partial reads to inputs remaining in the returned reachable set."]
 pub(crate) fn reachable_partials(
     plan: &PreparedProgram,

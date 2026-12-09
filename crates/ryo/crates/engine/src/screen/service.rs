@@ -11,7 +11,7 @@ use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::service::run_checks_pass_unmeasured;
-use super::concepts::evaluate::types::BitWord;
+use super::concepts::evaluate::types::{BitWord, ScopeTag};
 use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
@@ -28,6 +28,8 @@ use ryo_symbols::Intern;
 use ryo_table::{Count, Position};
 use ryo_tree::Presence;
 use std::collections::BTreeSet;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Collaborator environment injected into [`ScreenService`].
@@ -84,7 +86,7 @@ pub struct ScreenService<E: ScreenEnv> {
     compiler: WitnessCompiler<E::Compare, E::Catalog, E::Description, E::Operators>,
     /// Measuring adapter.
     instruments: E::Instruments,
-    /// Per-instance monotonic scope counter tagging each prepared `Screens` for worker caches.
+    /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     next_scope: AtomicU64,
 }
 
@@ -103,13 +105,16 @@ impl<E: ScreenEnv> ScreenService<E> {
             instruments,
         }: ScreenParts<E>,
     ) -> Self {
+        let salt_hash = RandomState::new().hash_one(0_u64);
+        let high_prefix = (salt_hash & u64::from(u32::MAX - 1_u32)) << 32_u32;
+        let initial_scope = high_prefix | 1_u64;
         Self {
             price,
             clauses,
             witness_run,
             compiler: WitnessCompiler::new(compare, catalog, description, operators),
             instruments,
-            next_scope: AtomicU64::new(1_u64),
+            next_scope: AtomicU64::new(initial_scope),
         }
     }
 }
@@ -187,7 +192,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
         let roots_start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
         let raw_scope = self.next_scope.fetch_add(1_u64, Ordering::Relaxed);
-        let scope_tag = Count::from(usize::try_from(raw_scope).unwrap_or(usize::MAX));
+        let scope_tag = ScopeTag(raw_scope);
         let mut program = self.compiler.compile_witness_roots(
             programs,
             bound,
@@ -413,6 +418,16 @@ impl ScreenScratch {
     #[must_use = "Read the last-file distinct pairs delta into execution counters."]
     pub fn distinct_pairs(&self) -> Count {
         self.eval.distinct_pairs
+    }
+
+    /// Clears cached pattern verdicts whose subject `TextId` lies at or above `base_count`,
+    /// keeping allocated capacity and base-dictionary hits intact.
+    pub(crate) fn clear_ephemeral_words(&mut self, base_count: u64) {
+        for slot in &mut self.eval.tag_cache.slots {
+            if u64::from(u32::from(slot.subject)) >= base_count {
+                *slot = super::concepts::evaluate::types::TaggedSlot::default();
+            }
+        }
     }
 }
 

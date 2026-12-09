@@ -277,6 +277,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
+        lines_interned: Presence::Absent,
     };
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),

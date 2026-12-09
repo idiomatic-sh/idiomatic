@@ -285,6 +285,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
+        lines_interned: ryo_tree::Presence::Absent,
     };
     let entries = [GroupRuleEntry {
         rule_index: Count::from(0_usize),
@@ -354,6 +355,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         answer_words: AnswerWords::new(),
         screen_scratch: ScreenScratch::default(),
+        lines_interned: ryo_tree::Presence::Absent,
     }
 }
 

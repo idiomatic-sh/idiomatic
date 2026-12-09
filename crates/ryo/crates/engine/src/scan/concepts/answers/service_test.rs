@@ -287,8 +287,9 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     );
 
     let guard = words.read();
+    let apple_cell = all_rows.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32));
     assert_eq!(
-        guard.text(CellWord::from(u64::from(u32::from(apple)))),
+        guard.text(apple_cell),
         AnswerWord::Known(AnswerText::from("apple".to_owned()))
     );
 }

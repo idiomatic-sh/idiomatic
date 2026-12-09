@@ -7,7 +7,7 @@ pub(crate) const TAG_CACHE_SLOTS: usize = 4096_usize;
 pub(crate) const TAG_CACHE_MASK: usize = TAG_CACHE_SLOTS - 1_usize;
 
 /// Sentinel scope tag marking an empty cache slot or an unsupported scope.
-pub(crate) const UNSUPPORTED_SCOPE: u32 = u32::MAX;
+pub(crate) const UNSUPPORTED_SCOPE: u64 = u64::MAX;
 
 /// Mixing multiplier applied to the predicate index in the tagged cache hash.
 pub(crate) const PREDICATE_HASH_MUL: usize = 0x9e37_79b9_usize;

@@ -450,6 +450,25 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
         s_a.program.scope_tag, s_b.program.scope_tag,
         "consecutive prepare_screens calls on one ScreenService must assign distinct scope tags"
     );
+
+    let other_service = make_service(&kit);
+    let mut dict_c = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
+    let s_c = other_service.prepare_screens(
+        &programs,
+        &reqs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        ScreenTarget::Unclaimed,
+        &mut dict_c,
+    );
+    assert_ne!(
+        s_a.program.scope_tag, s_c.program.scope_tag,
+        "two distinct ScreenService instances must assign distinct salted scope tags"
+    );
+    assert_ne!(
+        s_b.program.scope_tag, s_c.program.scope_tag,
+        "salted scope tags across ScreenService instances must not collide"
+    );
 }
 
 #[test]

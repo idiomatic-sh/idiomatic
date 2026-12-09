@@ -166,10 +166,11 @@ impl Screen for StubScreen {
         _bindings: &[BindingNumber],
         _file: &F,
         _scratch: &mut ScreenScratch,
-        _verdicts: &mut [Verdict],
+        verdicts: &mut [Verdict],
     ) where
         F: ScreenFile,
     {
+        verdicts.fill(Verdict::Skip);
     }
     fn checks<F>(
         &self,
@@ -272,10 +273,46 @@ fn make_scan_file<'a>(
     }
 }
 
+fn make_test_lend_svc() -> FileLendService<
+    ScreeningPassService<StubPassEnv>,
+    StubRunner,
+    OperatorCatalogService<Off>,
+    SymbolTableService,
+    Off,
+> {
+    let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
+    FileLendService::new(
+        pass,
+        StubRunner,
+        OperatorCatalogService::new(Off),
+        SymbolTableService,
+        Off,
+    )
+}
+
+fn make_test_visit_svc() -> FileVisitService<
+    Store,
+    StubBind,
+    StubScreen,
+    LocateService<Off>,
+    CatalogService,
+    TermsService,
+    Off,
+> {
+    FileVisitService::new(
+        Store::default(),
+        StubBind,
+        StubScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    )
+}
+
 #[test]
 fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
-    let programs = empty_programs();
-    let reqs = ScreenRequirements::default();
+    let (programs, reqs) = (empty_programs(), ScreenRequirements::default());
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
@@ -293,17 +330,8 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         language: FileLanguage::Unclaimed,
         bindings: &places,
     }];
-    let hosts: [EmptyHost; 0] = [];
-    let paths = [SourcePath::from("a.src")];
-    let visit = FileVisitService::new(
-        Store::default(),
-        StubBind,
-        StubScreen,
-        LocateService::new(Off),
-        CatalogService,
-        TermsService,
-        Off,
-    );
+    let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("a.src")]);
+    let visit = make_test_visit_svc();
     let shared = visit.share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
@@ -319,9 +347,10 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     );
     let open_counters = core.open_counters;
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ());
-
-    let observe = StubObserve(ProjectSearchScope::Undeclared);
-    let root = RootPath::from("/repo".to_owned());
+    let (observe, root) = (
+        StubObserve(ProjectSearchScope::Undeclared),
+        RootPath::from("/repo".to_owned()),
+    );
     let projects = [StubProject {
         wants_notes: NoteRequest::Wanted,
     }];
@@ -333,42 +362,157 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     }];
     let file = make_scan_file(&enabled, &observe, &projects, &root);
     assert_eq!(effective_notes(&file, &bindings), NoteRequest::Wanted);
-
-    let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
-    let lend_svc = FileLendService::new(
-        pass,
-        StubRunner,
-        OperatorCatalogService::new(Off),
-        SymbolTableService,
-        Off,
-    );
+    let lend_svc = make_test_lend_svc();
     let mut findings = FileAnswers::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
-
-    let wf_none = WorkerFile {
-        file,
-        demand: FileDemand::default(),
-        scratch: &mut scratch,
-        findings: &mut findings,
-        sink: &mut sink,
-    };
     let mut silent = FailingReader { walk_err: None };
-    let silent_res = lend_svc.visit_with_reader(wf_none, &mut silent);
-    assert!(matches!(silent_res.status, Err(ScanError::NotDelivered)));
-
-    let wf_err = WorkerFile {
-        file,
-        demand: FileDemand::default(),
-        scratch: &mut scratch,
-        findings: &mut findings,
-        sink: &mut sink,
-    };
+    assert!(matches!(
+        visit_test_reader(
+            &lend_svc,
+            file,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+            &mut silent
+        )
+        .status,
+        Err(ScanError::NotDelivered)
+    ));
     let mut broken = FailingReader {
         walk_err: Some(WalkError::Unsupported),
     };
-    let broken_res = lend_svc.visit_with_reader(wf_err, &mut broken);
     assert!(matches!(
-        broken_res.status,
+        visit_test_reader(
+            &lend_svc,
+            file,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+            &mut broken
+        )
+        .status,
         Err(ScanError::Walk(WalkError::Unsupported))
     ));
+    let mut double_reader = DoubleDeliveryReader;
+    assert!(matches!(
+        visit_test_reader(
+            &lend_svc,
+            file,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+            &mut double_reader,
+        )
+        .status,
+        Err(ScanError::NotDelivered)
+    ));
+    assert!(findings.rules.is_empty());
+}
+
+fn visit_test_reader<R>(
+    lend_svc: &FileLendService<
+        ScreeningPassService<StubPassEnv>,
+        StubRunner,
+        OperatorCatalogService<Off>,
+        SymbolTableService,
+        Off,
+    >,
+    file: ScanFile<'_, StubProject, StubObserve>,
+    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost>,
+    findings: &mut FileAnswers<TestStore>,
+    sink: &mut dyn FnMut(SinkEvent<'_, '_, TestStore>) -> Result<(), ryo_table::TableError>,
+    reader: &mut R,
+) -> crate::scan::concepts::outcomes::types::ScanResult
+where
+    R: TypedReader,
+{
+    lend_svc.visit_with_reader(
+        WorkerFile {
+            file,
+            demand: FileDemand::default(),
+            scratch,
+            findings,
+            sink,
+        },
+        reader,
+    )
+}
+
+struct DummyFacts;
+impl ryo_language::FactSource for DummyFacts {
+    fn completeness(&self) -> ryo_language::FileCompleteness {
+        ryo_language::FileCompleteness {
+            syntax: ryo_language::SyntaxCompleteness::Complete,
+            lexical: ryo_language::SyntaxCompleteness::Complete,
+        }
+    }
+    fn fill(
+        &mut self,
+        _relation: Relation,
+        _demand: &ryo_operators::Demand,
+        _words: &mut Dictionary,
+        _out: &mut dyn TableFill,
+    ) -> ryo_language::FactAnswer {
+        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
+    }
+    fn fills_are_complete(&mut self) -> ryo_language::FillCompleteness {
+        ryo_language::FillCompleteness::Complete
+    }
+    fn named(
+        &mut self,
+        _request: ryo_language::NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<ryo_language::FileRows, WalkError>> {
+        Vec::new()
+    }
+    fn notes(
+        &mut self,
+        _tree: &FileTree,
+        _source: ryo_language::ByteSlice<'_>,
+        _out: &mut ryo_language::Bytes,
+    ) {
+    }
+    fn render(
+        &mut self,
+        _request: ryo_operators::RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<ryo_operators::RenderOutcome, WalkError> {
+        Ok(ryo_operators::RenderOutcome::NotApplicable)
+    }
+}
+
+struct DoubleDeliveryReader;
+impl TypedReader for DoubleDeliveryReader {
+    fn visit(
+        &mut self,
+        _request: VisitRequest<'_>,
+        tree: &mut FileTree,
+        symbols: &mut Symbols,
+        consume: &mut impl NumberedConsumer,
+    ) -> Result<(), WalkError> {
+        let mut fact_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let notes = ryo_language::Bytes::default();
+        let fields = ryo_language::FieldNames(Vec::new());
+        let mut facts = DummyFacts;
+        for _ in 0_usize..2_usize {
+            consume.consume(
+                ryo_language::NumberedFile {
+                    tree,
+                    words: &[],
+                    fact_words: &mut fact_words,
+                    named_words: &mut named_words,
+                    fields: &fields,
+                    completeness: ryo_language::FileCompleteness {
+                        syntax: ryo_language::SyntaxCompleteness::Complete,
+                        lexical: ryo_language::SyntaxCompleteness::Complete,
+                    },
+                    notes: &notes,
+                    facts: &mut facts,
+                },
+                symbols,
+            );
+        }
+        Ok(())
+    }
 }
