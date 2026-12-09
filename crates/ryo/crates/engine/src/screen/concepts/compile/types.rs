@@ -1,10 +1,10 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactRowState, LocationColumn};
 use crate::screen::concepts::patterns::types::CompiledPattern;
 use rustc_hash::FxHashMap;
-use ryo_operators::{InputNumber, RuleOrdinal};
+use ryo_operators::{InputNumber, PlanNodeId, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_relations::Relation;
 use ryo_symbols::TextId;
@@ -349,6 +349,48 @@ pub(crate) struct TargetOffer {
     pub expands: ryo_relations::Expansions,
     /// Whether the relation can be absent from a file.
     pub absent: Presence,
+}
+
+/// Target relation-offer summary passed into the witness compiler.
+#[derive(Debug)]
+pub(crate) struct CompileTarget {
+    /// Offered availability, expansions, and absence per catalog relation.
+    pub offers: FxHashMap<Relation, TargetOffer>,
+}
+
+/// Compiled node summary combining its node domain, file need, and optional exact row.
+#[derive(Clone, Debug)]
+pub(crate) struct NodeWitness {
+    /// Node domain characterizing surviving tree anchors.
+    pub domain: DomainId,
+    /// File need that must hold for this step to emit any row.
+    pub need: NeedId,
+    /// Optional exact row provenance for certificate generation.
+    pub exact: Option<ExactRowState>,
+    /// Optional fact slot when this step directly reflects a filled relation.
+    pub fact_slot: Option<FactSlot>,
+}
+
+/// Pure data inputs shared across a single compilation pass (zero collaborators).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CompileInput<'a> {
+    /// Loaded programs (provides `FrozenDictionary` spellings).
+    pub loaded: &'a ryo_programs::Programs,
+    /// Merged prepared program.
+    pub plan: &'a ryo_operators::PreparedProgram,
+    /// Target relation offers.
+    pub target: &'a CompileTarget,
+}
+
+/// Pure per-compilation mutable state passed into [`crate::screen::concepts::compile::service::WitnessCompiler`] methods.
+#[derive(Debug)]
+pub(crate) struct CompileState {
+    /// Program being built.
+    pub program: WitnessProgram,
+    /// Map from catalog `Relation` to `FactSlot`.
+    pub fact_by_relation: FxHashMap<Relation, FactSlot>,
+    /// Memoized node compilation results by `PlanNodeId`.
+    pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
 }
 
 impl From<WitnessProgramState> for WitnessProgram {

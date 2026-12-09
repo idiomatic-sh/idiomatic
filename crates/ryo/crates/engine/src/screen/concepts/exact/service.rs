@@ -1,36 +1,429 @@
-//! Exact-certificate derivation from prepared step summaries and output shapes.
+//! Exact-certificate derivation and catalog-backed column provenance analysis.
 
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::types::{
+    ColumnProvenance, ExactColumn, ExactField, ExactRowState, LocationColumn, RowDerivation,
+    TreeDepth,
+};
+use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
+use crate::screen::concepts::clauses::types::{
+    CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
+    DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
+};
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactEligibility, FactSlot, NEED_EMPTY, NeedId, RootCertificate,
-    RootIndex, TargetOffer, WitnessProgram,
+    DOMAIN_ANY, DomainId, ExactEligibility, FactSlot, NEED_EMPTY, RootCertificate, RootIndex,
+    TargetOffer, WitnessProgram,
 };
-use instrumentation::Off;
+use crate::screen::types::{
+    ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::{SourceWords, WordForm};
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Gate, InputNumber, OperatorCatalog as _, OperatorCatalogService,
-    OperatorName, PlanNodeId, PreparedProgram, RowFailure, TreeForm,
+    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCall, PlanNodeId,
+    PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
 };
-use ryo_relations::{Catalog, Expansions, Relation, TreeCoverage};
-use ryo_table::{CellKind, ColumnNumber, Shape};
+use ryo_programs::{BoundPrograms, Programs};
+use ryo_relations::{
+    Catalog, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+};
+use ryo_symbols::{FrozenDictionary, Lookup as _};
+use ryo_table::{CellKind, ColumnNumber, Count, NameText, Shape};
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError};
 
 /// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_TEXT_COLUMN: u32 = 2_u32;
 
-/// Provenance of a tested input column traced backwards through `ColumnOrigin`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ColumnProvenance {
-    /// Unmodified own-tree source text (`TreeForm::Elements`, physical column 2).
-    SourceText,
-    /// Unmodified filled catalog relation column.
-    FactColumn {
-        /// Catalog relation supplying the column.
+/// Sub-service owning the injected `Catalog` collaborator for provenance and relation queries.
+#[derive(Debug)]
+pub(crate) struct ExactAnalyzer<Cat> {
+    /// Injected catalog lookup collaborator.
+    catalog: Cat,
+}
+
+impl<Cat> ExactAnalyzer<Cat>
+where
+    Cat: Catalog,
+{
+    /// Constructs an exact analyzer owning its `Catalog` collaborator.
+    #[must_use = "Store ExactAnalyzer inside WitnessCompiler to query catalog provenance."]
+    pub(crate) const fn new(catalog: Cat) -> Self {
+        Self { catalog }
+    }
+
+    /// Reports whether `relation` covers the file's own syntax tree under `expands`.
+    #[must_use = "Inspect TreeCoverage before attaching exact or source-text witnesses."]
+    pub(crate) fn covers_own_tree(&self, relation: Relation, expands: Expansions) -> TreeCoverage {
+        self.catalog.covers_own_tree_for(relation, expands)
+    }
+
+    /// Returns the tree reading form of `relation`.
+    #[must_use = "Inspect TreeReading to classify syntax nodes, edges, or token links."]
+    pub(crate) fn tree_reading(&self, relation: Relation) -> TreeReading {
+        self.catalog.tree_reading(relation)
+    }
+
+    /// Returns the row scope of `relation`.
+    #[must_use = "Inspect RowScope to separate file-scoped facts from project-scoped facts."]
+    pub(crate) fn scope_of(&self, relation: Relation) -> RowScope {
+        self.catalog.scope_of(relation)
+    }
+
+    /// Returns the fact form of `relation`.
+    #[must_use = "Inspect FactForm to check key columns and filled-relation eligibility."]
+    pub(crate) fn fact_form(&self, relation: Relation) -> FactForm {
+        self.catalog.fact_form(relation)
+    }
+
+    /// Resolves the physical key column ordinal for a keyed filled relation, when present.
+    #[must_use = "Store the key column ordinal on WitnessFact for node-domain evaluation."]
+    pub(crate) fn key_column_for(
+        &self,
         relation: Relation,
-        /// Physical column ordinal in that catalog relation.
+        form: FactForm,
+    ) -> Option<ColumnNumber> {
+        match form {
+            FactForm::Filled {
+                key: FilledKey::Unique(col) | FilledKey::Many(col),
+                ..
+            } => {
+                let pos = self
+                    .catalog
+                    .columns(relation)
+                    .iter()
+                    .position(|&candidate| candidate == col)?;
+                u32::try_from(pos).ok().map(ColumnNumber::from)
+            }
+            FactForm::Filled {
+                key: FilledKey::Whole,
+                ..
+            }
+            | FactForm::NodeTable(_) => None,
+        }
+    }
+
+    /// Reads the cell kind of `column` from `source`'s input shape rather than the consumer's output shape.
+    #[must_use = "Use the input column's CellKind to classify path versus text tests."]
+    pub(crate) fn input_column_kind(
+        &self,
+        plan: &PreparedProgram,
+        source: &BoundSource,
         column: ColumnNumber,
-    },
-    /// Derived (`ColumnOrigin::Made`) or non-text/other column.
-    Other,
+    ) -> Option<CellKind> {
+        let idx = usize::try_from(u32::from(column)).ok()?;
+        match source {
+            BoundSource::Node(upstream) => {
+                let cols = ryo_table::table::service::columns(
+                    ryo_operators::prepare::service::shape(plan, *upstream),
+                );
+                cols.get(idx).map(|col| col.kind)
+            }
+            BoundSource::Catalog { relation, .. } => {
+                self.catalog.kinds(*relation).get(idx).copied()
+            }
+            BoundSource::Tree {
+                relation, columns, ..
+            } => {
+                let phys = physical_column(columns, column)?;
+                let phys_idx = usize::try_from(u32::from(phys)).ok()?;
+                self.catalog.kinds(*relation).get(phys_idx).copied()
+            }
+            BoundSource::Other => None,
+        }
+    }
+
+    /// Traces `(input, column)` of `node` through `ColumnOrigin` to prove source-text or fact origin.
+    #[must_use = "Inspect ColumnProvenance before attaching text or fact witnesses."]
+    pub(crate) fn trace_column_provenance(
+        &self,
+        plan: &PreparedProgram,
+        mut node: PlanNodeId,
+        mut input: InputNumber,
+        mut column: ColumnNumber,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> ColumnProvenance {
+        let mut visited = FxHashSet::default();
+        while visited.insert((node, input, column)) {
+            let sources = ryo_operators::prepare::service::sources(plan, node);
+            match sources.get(usize::from(input)) {
+                Some(BoundSource::Tree {
+                    relation,
+                    form: TreeForm::Elements,
+                    columns,
+                    ..
+                }) => {
+                    let expands = offers
+                        .get(relation)
+                        .map_or(Expansions::Included, |item| item.expands);
+                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                        == TreeCoverage::OwnTree;
+                    if own_tree
+                        && physical_column(columns, column)
+                            == Some(ColumnNumber::from(TREE_TEXT_COLUMN))
+                    {
+                        return ColumnProvenance::SourceText;
+                    }
+                    return ColumnProvenance::Other;
+                }
+                Some(BoundSource::Catalog { relation, .. }) => {
+                    return ColumnProvenance::FactColumn {
+                        relation: *relation,
+                        column,
+                    };
+                }
+                Some(BoundSource::Node(upstream)) => {
+                    let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
+                    let Ok(col_idx) = usize::try_from(u32::from(column)) else {
+                        return ColumnProvenance::Other;
+                    };
+                    match up_summary.columns.get(col_idx) {
+                        Some(ColumnOrigin::Input {
+                            input: up_in,
+                            column: up_col,
+                        }) => {
+                            node = *upstream;
+                            input = *up_in;
+                            column = *up_col;
+                        }
+                        Some(ColumnOrigin::Made) | None => return ColumnProvenance::Other,
+                    }
+                }
+                Some(
+                    BoundSource::Tree {
+                        form: TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks,
+                        ..
+                    }
+                    | BoundSource::Other,
+                )
+                | None => return ColumnProvenance::Other,
+            }
+        }
+        ColumnProvenance::Other
+    }
+
+    /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
+    pub(crate) fn cached_rule_requirements(
+        &self,
+        cache: &ScreenRequirements,
+        programs: &Programs,
+        rule: RuleOrdinal,
+        target: ScreenTarget<'_>,
+    ) -> CachedRequirementLookup {
+        let slot = {
+            let mut guard = cache
+                .as_ref()
+                .programs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(
+                guard
+                    .entry(rule)
+                    .or_insert_with(|| Arc::new(ProgramRequirementSlot::default())),
+            )
+        };
+        let target_key = match target {
+            ScreenTarget::Claimed(lang) => TargetCacheKey::Claimed(lang.language),
+            ScreenTarget::Unclaimed => TargetCacheKey::Unclaimed,
+        };
+        let mut target_guard = slot
+            .by_target
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = target_guard.get(&target_key) {
+            return CachedRequirementLookup {
+                requirements: Arc::clone(existing),
+                inserted: InsertionState::Reused,
+            };
+        }
+        let computed = Arc::new(self.derive_rule_requirements(programs, rule, target));
+        let _old = target_guard.insert(target_key, Arc::clone(&computed));
+        CachedRequirementLookup {
+            requirements: computed,
+            inserted: InsertionState::Inserted,
+        }
+    }
+
+    /// Derives conservative unbound content clauses for one loaded rule against `target`.
+    fn derive_rule_requirements(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+        target: ScreenTarget<'_>,
+    ) -> RuleRequirements {
+        let ScreenTarget::Claimed(language) = target else {
+            return RuleRequirements::default();
+        };
+        let plan = ryo_programs::program_plan(programs, rule);
+        let symbols = ryo_programs::symbols(programs);
+        let emit = ryo_programs::program_emit(programs, rule);
+        let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
+        let offers = language_offers(language);
+        let raw_list = self.collect_word_clauses(
+            plan,
+            root_node,
+            symbols,
+            &offers,
+            &mut FxHashMap::default(),
+            &mut FxHashSet::default(),
+        );
+        if raw_list.items.is_empty() {
+            return RuleRequirements::default();
+        }
+        let mut kept_words = ClauseList::default();
+        if let SourceWords::Declared { identifier, .. } = language.words {
+            let all_spellings: Vec<ClauseSpelling> = raw_list
+                .items
+                .iter()
+                .flat_map(|clause| clause.0.iter().cloned())
+                .collect();
+            let candidates: Vec<NameText<'_>> = all_spellings
+                .iter()
+                .map(|word| NameText::from(word.0.as_ref()))
+                .collect();
+            let mut forms = vec![WordForm::NotIdentifier; candidates.len()];
+            identifier.classify(&candidates, &mut forms);
+            let allowed: FxHashSet<ClauseSpelling> = all_spellings
+                .into_iter()
+                .zip(forms)
+                .filter_map(|(word, form)| (form == WordForm::Identifier).then_some(word))
+                .collect();
+            for clause in raw_list.items {
+                if clause.0.iter().all(|word| allowed.contains(word)) {
+                    kept_words.push_clause(clause);
+                }
+            }
+        }
+        RuleRequirements {
+            unsatisfiable: UnsatisfiableFlag::Satisfiable,
+            shape: ClauseList::default(),
+            words: kept_words,
+        }
+    }
+
+    /// Walks a rule's own prepared graph to derive conjunctive/disjunctive literal word clauses.
+    pub(crate) fn collect_word_clauses(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        symbols: &FrozenDictionary,
+        offers: &FxHashMap<Relation, TargetOffer>,
+        memo: &mut FxHashMap<PlanNodeId, ClauseList>,
+        active: &mut FxHashSet<PlanNodeId>,
+    ) -> ClauseList {
+        if let Some(cached) = memo.get(&node) {
+            return cached.clone();
+        }
+        if !active.insert(node) {
+            return ClauseList::default();
+        }
+        let sources = ryo_operators::prepare::service::sources(plan, node);
+        let summary = ryo_operators::prepare::service::summary(plan, node);
+        let mut out = match &summary.gate {
+            Gate::Always => ClauseList::default(),
+            Gate::AllOf(required) => {
+                let mut acc = ClauseList::default();
+                for &input_num in &required.0 {
+                    if let Some(BoundSource::Node(upstream)) = sources.get(usize::from(input_num)) {
+                        let sub = self
+                            .collect_word_clauses(plan, *upstream, symbols, offers, memo, active);
+                        acc.include(&sub);
+                    }
+                }
+                acc
+            }
+            Gate::AnyOf(branches) => {
+                let mut iter = branches.0.iter();
+                let Some(&first_num) = iter.next() else {
+                    let _removed = active.remove(&node);
+                    let _old = memo.insert(node, ClauseList::default());
+                    return ClauseList::default();
+                };
+                let mut acc = match sources.get(usize::from(first_num)) {
+                    Some(BoundSource::Node(upstream)) => {
+                        self.collect_word_clauses(plan, *upstream, symbols, offers, memo, active)
+                    }
+                    Some(
+                        BoundSource::Tree { .. } | BoundSource::Catalog { .. } | BoundSource::Other,
+                    )
+                    | None => ClauseList::default(),
+                };
+                for &branch_num in iter {
+                    let sub = match sources.get(usize::from(branch_num)) {
+                        Some(BoundSource::Node(upstream)) => self
+                            .collect_word_clauses(plan, *upstream, symbols, offers, memo, active),
+                        Some(
+                            BoundSource::Tree { .. }
+                            | BoundSource::Catalog { .. }
+                            | BoundSource::Other,
+                        )
+                        | None => ClauseList::default(),
+                    };
+                    acc = acc.either(&sub);
+                }
+                acc
+            }
+        };
+        for test in &summary.tests {
+            if test.function != Function::GlobAny
+                || test.literals.is_empty()
+                || self.trace_column_provenance(plan, node, test.input, test.column, offers)
+                    != ColumnProvenance::SourceText
+            {
+                continue;
+            }
+            let mut alts = BTreeSet::new();
+            let mut all_plain = true;
+            for &word_id in &test.literals {
+                let bytes: &[u8] = symbols.text(word_id).into();
+                if let Ok(spelling) = core::str::from_utf8(bytes)
+                    && !spelling.is_empty()
+                    && is_wildcard_free(bytes)
+                {
+                    let _inserted = alts.insert(ClauseSpelling(Box::from(spelling)));
+                } else {
+                    all_plain = false;
+                    break;
+                }
+            }
+            if all_plain && !alts.is_empty() {
+                out.include(&ClauseList::singleton(RawClause(Arc::new(alts))));
+            }
+        }
+        let _removed = active.remove(&node);
+        let _old = memo.insert(node, out.clone());
+        out
+    }
+
+    /// Derives and caches unbound prerequisite clauses for all admitted bindings.
+    #[must_use = "Pass the derived requirements into bind_clause_atoms to intern clause atoms."]
+    pub(crate) fn derive_binding_requirements(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[ClauseBinding],
+        target: ScreenTarget<'_>,
+    ) -> DerivedRequirements {
+        let mut entries = Vec::with_capacity(admitted.len());
+        let mut insertions = 0_usize;
+        for entry in admitted {
+            if ryo_programs::reads(bound, entry.binding).is_err() {
+                continue;
+            }
+            let lookup = self.cached_rule_requirements(requirements, programs, entry.rule, target);
+            if lookup.inserted == InsertionState::Inserted {
+                insertions = insertions.saturating_add(1_usize);
+            }
+            entries.push(DerivedBindingRequirements {
+                binding: entry.binding,
+                requirements: lookup.requirements,
+            });
+        }
+        DerivedRequirements {
+            entries,
+            insertions: Count::from(insertions),
+        }
+    }
 }
 
 /// Maps a projected tree column ordinal to its physical native column ordinal.
@@ -44,122 +437,6 @@ pub(crate) fn physical_column(
     }
     let idx = usize::try_from(u32::from(column)).ok()?;
     columns.get(idx).copied()
-}
-
-/// Reads the cell kind of `column` from `source`'s input shape rather than the consumer's output shape.
-#[must_use = "Use the input column's CellKind to classify path versus text tests."]
-pub(crate) fn input_column_kind<Cat>(
-    plan: &PreparedProgram,
-    source: &BoundSource,
-    column: ColumnNumber,
-    catalog: &Cat,
-) -> Option<CellKind>
-where
-    Cat: Catalog,
-{
-    let idx = usize::try_from(u32::from(column)).ok()?;
-    match source {
-        BoundSource::Node(upstream) => {
-            let cols = ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
-                plan, *upstream,
-            ));
-            cols.get(idx).map(|col| col.kind)
-        }
-        BoundSource::Catalog { relation, .. } => catalog.kinds(*relation).get(idx).copied(),
-        BoundSource::Tree {
-            relation, columns, ..
-        } => {
-            let phys = physical_column(columns, column)?;
-            let phys_idx = usize::try_from(u32::from(phys)).ok()?;
-            catalog.kinds(*relation).get(phys_idx).copied()
-        }
-        BoundSource::Other => None,
-    }
-}
-
-/// Traces `(input, column)` of `node` through `ColumnOrigin` to prove source-text or fact origin.
-#[must_use = "Inspect ColumnProvenance before attaching text or fact witnesses."]
-pub(crate) fn trace_column_provenance<Cat>(
-    plan: &PreparedProgram,
-    mut node: PlanNodeId,
-    mut input: InputNumber,
-    mut column: ColumnNumber,
-    offers: &FxHashMap<Relation, TargetOffer>,
-    catalog: &Cat,
-) -> ColumnProvenance
-where
-    Cat: Catalog,
-{
-    let mut visited = FxHashSet::default();
-    while visited.insert((node, input, column)) {
-        let sources = ryo_operators::prepare::service::sources(plan, node);
-        match sources.get(usize::from(input)) {
-            Some(BoundSource::Tree {
-                relation,
-                form: TreeForm::Elements,
-                columns,
-                ..
-            }) => {
-                let expands = offers
-                    .get(relation)
-                    .map_or(Expansions::Included, |item| item.expands);
-                let own_tree =
-                    catalog.covers_own_tree_for(*relation, expands) == TreeCoverage::OwnTree;
-                if own_tree
-                    && physical_column(columns, column)
-                        == Some(ColumnNumber::from(TREE_TEXT_COLUMN))
-                {
-                    return ColumnProvenance::SourceText;
-                }
-                return ColumnProvenance::Other;
-            }
-            Some(BoundSource::Catalog { relation, .. }) => {
-                return ColumnProvenance::FactColumn {
-                    relation: *relation,
-                    column,
-                };
-            }
-            Some(BoundSource::Node(upstream)) => {
-                let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
-                let Ok(col_idx) = usize::try_from(u32::from(column)) else {
-                    return ColumnProvenance::Other;
-                };
-                match up_summary.columns.get(col_idx) {
-                    Some(ColumnOrigin::Input {
-                        input: up_in,
-                        column: up_col,
-                    }) => {
-                        node = *upstream;
-                        input = *up_in;
-                        column = *up_col;
-                    }
-                    Some(ColumnOrigin::Made) | None => return ColumnProvenance::Other,
-                }
-            }
-            Some(
-                BoundSource::Tree {
-                    form: TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks,
-                    ..
-                }
-                | BoundSource::Other,
-            )
-            | None => return ColumnProvenance::Other,
-        }
-    }
-    ColumnProvenance::Other
-}
-
-/// Intermediate exact-row provenance for one prepared node.
-#[derive(Clone, Debug)]
-pub(crate) struct ExactRowState {
-    /// Node domain equal to this step's exact anchor positions.
-    pub nodes: DomainId,
-    /// Optional exclusion guard that must fail for this exact set to hold.
-    pub guard: NeedId,
-    /// Per-column location provenance in output column order.
-    pub columns: Box<[ExactColumn]>,
-    /// Whether any non-location column is still present in the row.
-    pub derivation: RowDerivation,
 }
 
 /// Maps a table `CellKind` to its [`ExactField`] when unambiguous.
@@ -252,40 +529,39 @@ pub(crate) fn base_exact_row(
 /// Returns true only for single-input identity-preserving steps allowed to propagate exact rows.
 fn is_identity_preserving_step(plan: &PreparedProgram, node: PlanNodeId) -> bool {
     let call = ryo_operators::prepare::service::call(plan, node);
-    match OperatorCatalogService::new(Off).name(call) {
-        OperatorName::Project | OperatorName::Order | OperatorName::Extend => true,
-        OperatorName::Antijoin
-        | OperatorName::AsOf
-        | OperatorName::Axis
-        | OperatorName::Base
-        | OperatorName::Capture
-        | OperatorName::Closure
-        | OperatorName::Cycles
-        | OperatorName::Difference
-        | OperatorName::FitsRendered
-        | OperatorName::Follow
-        | OperatorName::GroupCount
-        | OperatorName::GroupDigest
-        | OperatorName::GroupMax
-        | OperatorName::GroupMin
-        | OperatorName::GroupOrdinal
-        | OperatorName::Intersection
-        | OperatorName::Join
-        | OperatorName::OrderedDfs
-        | OperatorName::OrderedMatch
-        | OperatorName::Prefixes
-        | OperatorName::Rank
-        | OperatorName::RenderSyntax
-        | OperatorName::Replace
-        | OperatorName::Rows
-        | OperatorName::Select
-        | OperatorName::SourceMatches
-        | OperatorName::SpanBetween
-        | OperatorName::SpanBounds
-        | OperatorName::SubtreeClass
-        | OperatorName::Union
-        | OperatorName::Words
-        | OperatorName::Worklist => false,
+    match call {
+        OperatorCall::Project(_) | OperatorCall::Order(_) | OperatorCall::Extend(_) => true,
+        OperatorCall::Antijoin(_)
+        | OperatorCall::AsOf(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::Base(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::Difference(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupCount(_)
+        | OperatorCall::GroupDigest(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupOrdinal(_)
+        | OperatorCall::Intersection(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::Select(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Union(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => false,
     }
 }
 

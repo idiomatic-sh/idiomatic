@@ -1,139 +1,487 @@
-//! Step-level witness compiler translating `PreparedProgram` steps into witness domains and needs.
+// ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one WitnessCompiler impl.
+//! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
 
-use super::schema::{
-    add_domain_inst, add_need_inst, build_fact_entry, build_pattern_key, combine_gate_witnesses,
-    exact_literal_glob,
-};
 use super::types::{
-    DOMAIN_ANY, DOMAIN_EMPTY, DomainId, FactAvailability, FactSlot, GateWitness, NEED_ANY,
-    NEED_EMPTY, NeedId, PatternSlot, Polarity, ScreenDomain, ScreenNeed, TargetOffer,
-    WitnessProgram,
+    BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
+    DOMAIN_EMPTY, DomainId, ExactEligibility, FactAvailability, FactColumnFilter, FactSlot,
+    GateWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex,
+    ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    WitnessProgramState,
 };
+use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
+use crate::screen::concepts::compact::service::compact_and_optimize;
+use crate::screen::concepts::cost::service::schedule_program;
+use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::service::{
-    ColumnProvenance, ExactRowState, base_exact_row, input_column_kind, propagate_exact_row,
-    trace_column_provenance,
+    ExactAnalyzer, base_exact_row, build_certificate, propagate_exact_row,
 };
-use crate::screen::concepts::patterns::service::{compile_pattern, pattern_validity};
-use crate::screen::concepts::patterns::types::{PatternKey, PatternMemo, PatternValidity};
+use crate::screen::concepts::exact::types::{ColumnProvenance, ExactRowState};
+use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
+use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
+use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
+use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
-use ryo_operators::{BoundSource, Compare, PlanNodeId, PreparedProgram, StepTest, TreeForm};
-use ryo_programs::Programs;
-use ryo_relations::{Catalog, Description, Expansions, Relation, TreeCoverage, TreeReading};
-use ryo_table::CellKind;
-use ryo_tree::Presence;
+use ryo_operators::{
+    BoundSource, Compare, Function, Gate, InputNumber, LiteralText, PlanNodeId, StepTest, TreeForm,
+};
+use ryo_plan::{Cut, RuleCut};
+use ryo_programs::{BoundPrograms, Programs};
+use ryo_relations::{
+    Catalog, Class, Description, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage,
+    TreeReading,
+};
+use ryo_symbols::{FrozenDictionary, Lookup as _};
+use ryo_table::{CellKind, Count};
+use ryo_tree::{KindBits, Presence};
+use std::collections::BTreeSet;
 
-/// Target relation-offer summary passed into the witness compiler.
+impl WitnessProgram {
+    /// Constructs an empty witness program containing only canonical `Any` and `Empty` slots.
+    #[must_use = "Use the empty WitnessProgram when no rules are admitted."]
+    pub(crate) fn empty() -> Self {
+        Self::from(WitnessProgramState {
+            domains: vec![ScreenDomain::Any, ScreenDomain::Empty],
+            needs: vec![ScreenNeed::Any, ScreenNeed::Empty],
+            facts: Vec::new(),
+            patterns: Vec::new(),
+            roots: Vec::new(),
+            exact: Vec::new(),
+            edges: vec![None, None],
+            syntax_only: vec![SyntaxOnlyFlag::SyntaxOnly, SyntaxOnlyFlag::SyntaxOnly],
+            by_binding: FxHashMap::default(),
+            scope_tag: Count::from(0_usize),
+        })
+    }
+
+    /// Orders tests by family cost, visiting exact outputs first, then roots, compacting and grouping.
+    pub fn arrange_by(&mut self, price: impl Fn(WitnessFamily) -> Count) {
+        let state = self.as_mut();
+        let need_costs = schedule_program(state, price);
+        compact_and_optimize(state, &need_costs);
+    }
+
+    /// Collects every `FactSlot` referenced by `domain` into `slots` (sorted and deduplicated).
+    pub(crate) fn collect_fact_slots(&self, domain: DomainId, slots: &mut Vec<FactSlot>) {
+        let mut stack = vec![domain];
+        while let Some(current) = stack.pop() {
+            match self.as_ref().domains.get(current.0) {
+                Some(ScreenDomain::Fact { slot, .. } | ScreenDomain::FactMatching { slot, .. }) => {
+                    slots.push(*slot);
+                }
+                Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
+                    stack.extend([*left, *right]);
+                }
+                Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                    stack.push(*inner);
+                }
+                Some(
+                    ScreenDomain::Any
+                    | ScreenDomain::Empty
+                    | ScreenDomain::HasParent
+                    | ScreenDomain::Kind(_)
+                    | ScreenDomain::Text(_)
+                    | ScreenDomain::TextMatching { .. },
+                )
+                | None => {}
+            }
+        }
+        slots.sort_unstable();
+        slots.dedup();
+    }
+}
+
+impl CompileState {
+    /// Initializes fresh per-compilation state seeded with `scope_tag`.
+    #[must_use = "Pass CompileState into WitnessCompiler methods to build a WitnessProgram."]
+    pub(crate) fn with_scope(scope_tag: Count) -> Self {
+        let mut program = WitnessProgram::empty();
+        program.as_mut().scope_tag = scope_tag;
+        Self {
+            program,
+            fact_by_relation: FxHashMap::default(),
+            nodes: FxHashMap::default(),
+        }
+    }
+}
+
+/// Simplifies and interns one node domain instruction inside `program`.
+pub(crate) fn add_domain_inst(program: &mut WitnessProgram, domain: ScreenDomain) -> DomainId {
+    match domain {
+        ScreenDomain::Any => return DOMAIN_ANY,
+        ScreenDomain::Empty => return DOMAIN_EMPTY,
+        ScreenDomain::Both { left, right } if left == DOMAIN_EMPTY || right == DOMAIN_EMPTY => {
+            return DOMAIN_EMPTY;
+        }
+        ScreenDomain::Both { left, right } if left == DOMAIN_ANY || left == right => {
+            return right;
+        }
+        ScreenDomain::Both { left, right } if right == DOMAIN_ANY => return left,
+        ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
+            return right;
+        }
+        ScreenDomain::Either { left, right } if right == DOMAIN_EMPTY => return left,
+        ScreenDomain::HasParent
+        | ScreenDomain::Kind(_)
+        | ScreenDomain::Text(_)
+        | ScreenDomain::TextMatching { .. }
+        | ScreenDomain::Fact { .. }
+        | ScreenDomain::FactMatching { .. }
+        | ScreenDomain::Both { .. }
+        | ScreenDomain::Either { .. }
+        | ScreenDomain::Parents(_)
+        | ScreenDomain::Children(_) => {}
+    }
+    let state = program.as_mut();
+    let id = DomainId(state.domains.len());
+    state.domains.push(domain);
+    id
+}
+
+/// Simplifies and interns one file need instruction inside `program`.
+pub(crate) fn add_need_inst(program: &mut WitnessProgram, need: ScreenNeed) -> NeedId {
+    match need {
+        ScreenNeed::Any => return NEED_ANY,
+        ScreenNeed::Empty => return NEED_EMPTY,
+        ScreenNeed::Some(domain) if domain == DOMAIN_ANY => return NEED_ANY,
+        ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => return NEED_EMPTY,
+        ScreenNeed::Both { left, right } if left == NEED_EMPTY || right == NEED_EMPTY => {
+            return NEED_EMPTY;
+        }
+        ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => return right,
+        ScreenNeed::Both { left, right } if right == NEED_ANY => return left,
+        ScreenNeed::Either { left, right } if left == NEED_ANY || right == NEED_ANY => {
+            return NEED_ANY;
+        }
+        ScreenNeed::Either { left, right } if left == NEED_EMPTY || left == right => {
+            return right;
+        }
+        ScreenNeed::Either { left, right } if right == NEED_EMPTY => return left,
+        ScreenNeed::Some(_)
+        | ScreenNeed::Both { .. }
+        | ScreenNeed::Either { .. }
+        | ScreenNeed::Terms { .. }
+        | ScreenNeed::PathMatches { .. }
+        | ScreenNeed::SyntaxMatches { .. }
+        | ScreenNeed::RowExists(_)
+        | ScreenNeed::FactColumnMatches { .. }
+        | ScreenNeed::InvalidPattern(_) => {}
+    }
+    let state = program.as_mut();
+    let id = NeedId(state.needs.len());
+    state.needs.push(need);
+    id
+}
+
+/// Combines upstream `(domain, need)` pairs according to `Gate`.
+pub(crate) fn combine_gate_witnesses(
+    program: &mut WitnessProgram,
+    gate: &Gate,
+    inputs: &[GateWitness],
+) -> GateWitness {
+    match gate {
+        Gate::Always => GateWitness {
+            domain: DOMAIN_ANY,
+            need: NEED_ANY,
+        },
+        Gate::AllOf(required) => {
+            let mut acc_need = NEED_ANY;
+            let mut acc_dom = DOMAIN_ANY;
+            let mut first = true;
+            for &input_num in &required.0 {
+                if let Some(item) = inputs.get(usize::from(input_num)) {
+                    acc_need = add_need_inst(
+                        program,
+                        ScreenNeed::Both {
+                            left: acc_need,
+                            right: item.need,
+                        },
+                    );
+                    if first {
+                        acc_dom = item.domain;
+                        first = false;
+                    } else if acc_dom != item.domain {
+                        acc_dom = DOMAIN_ANY;
+                    } else {
+                        // Equal domains stay narrowed.
+                    }
+                }
+            }
+            GateWitness {
+                domain: acc_dom,
+                need: acc_need,
+            }
+        }
+        Gate::AnyOf(branches) => {
+            let mut acc_need = NEED_EMPTY;
+            let mut acc_dom = DOMAIN_EMPTY;
+            for &input_num in &branches.0 {
+                if let Some(item) = inputs.get(usize::from(input_num)) {
+                    acc_need = add_need_inst(
+                        program,
+                        ScreenNeed::Either {
+                            left: acc_need,
+                            right: item.need,
+                        },
+                    );
+                    acc_dom = add_domain_inst(
+                        program,
+                        ScreenDomain::Either {
+                            left: acc_dom,
+                            right: item.domain,
+                        },
+                    );
+                }
+            }
+            GateWitness {
+                domain: acc_dom,
+                need: acc_need,
+            }
+        }
+    }
+}
+
+/// Returns the exact literal spelling when `test` is a single wildcard-free glob.
+#[must_use = "Use the returned PatternText for a direct ScreenDomain::Text literal filter."]
+pub(crate) fn exact_literal_glob(
+    test: &StepTest,
+    symbols: &FrozenDictionary,
+) -> Option<PatternText> {
+    if test.function != Function::GlobAny || test.literals.len() != 1_usize {
+        return None;
+    }
+    let word = *test.literals.first()?;
+    let raw: &[u8] = symbols.text(word).into();
+    if raw
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+    {
+        return None;
+    }
+    Some(PatternText(
+        String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
+    ))
+}
+
+/// Extracts a [`PatternKey`] from a static `StepTest` when it uses glob or regex matching.
+#[must_use = "Compile the returned PatternKey into the WitnessProgram pattern table."]
+pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> Option<PatternKey> {
+    match test.function {
+        Function::GlobAny => {
+            let mut globs = Vec::with_capacity(test.literals.len());
+            for &word in &test.literals {
+                let raw: &[u8] = symbols.text(word).into();
+                globs.push(LiteralText::from(String::from_utf8_lossy(raw).into_owned()));
+            }
+            if globs.is_empty() {
+                None
+            } else {
+                Some(PatternKey::Globs(globs.into_boxed_slice()))
+            }
+        }
+        Function::Matches => {
+            let first = *test.literals.first()?;
+            let raw: &[u8] = symbols.text(first).into();
+            Some(PatternKey::Regex(PatternText(
+                String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
+            )))
+        }
+        Function::StartsWith
+        | Function::EndsWith
+        | Function::Camel
+        | Function::Concat
+        | Function::FloatTextGreaterOrEqual
+        | Function::IntegerSuccessor
+        | Function::Kebab
+        | Function::Lower
+        | Function::NaturalLess
+        | Function::NumericGreaterOrEqual
+        | Function::Pascal
+        | Function::Snake => None,
+    }
+}
+
+/// Borrowed context for applying one static `StepTest` onto a node's gate witness.
+#[derive(Clone, Copy)]
+struct StepTestTarget<'a> {
+    /// Plan node owning `test`.
+    node: PlanNodeId,
+    /// Static predicate being attached.
+    test: &'a StepTest,
+    /// Bound input source referenced by `test.input`.
+    source: &'a BoundSource,
+    /// Compiled witness for that input source.
+    witness: &'a NodeWitness,
+}
+
+/// Borrowed context for compiling a split binding's crossing roots.
+struct SplitBindingInput<'a> {
+    /// Bound programs table.
+    bound: &'a BoundPrograms,
+    /// Admitted rule/binding pair.
+    entry: AdmittedBinding,
+    /// Frontier cut descriptor.
+    split: &'a Cut,
+    /// Filled relations read by this binding.
+    filled_reads: Box<[Relation]>,
+    /// Whether this binding has declared or hosted late reads.
+    has_late_reads: Presence,
+}
+
+/// Constructed preparation sub-service owning `PatternCompiler`, `ExactAnalyzer`, and `Description`.
 #[derive(Debug)]
-pub(crate) struct CompileTarget {
-    /// Offered availability, expansions, and absence per catalog relation.
-    pub offers: FxHashMap<Relation, TargetOffer>,
+pub(crate) struct WitnessCompiler<C, Cat, Desc> {
+    /// Owned pattern compiler and shared pattern memo.
+    patterns: PatternCompiler<C>,
+    /// Owned catalog-backed provenance analyzer.
+    exact: ExactAnalyzer<Cat>,
+    /// Owned relation description lookup.
+    description: Desc,
 }
 
-/// Compiled node summary combining its node domain, file need, and optional exact row.
-#[derive(Clone, Debug)]
-pub(crate) struct NodeWitness {
-    /// Node domain characterizing surviving tree anchors.
-    pub domain: DomainId,
-    /// File need that must hold for this step to emit any row.
-    pub need: NeedId,
-    /// Optional exact row provenance for certificate generation.
-    pub exact: Option<ExactRowState>,
-    /// Optional fact slot when this step directly reflects a filled relation.
-    pub fact_slot: Option<FactSlot>,
-}
-
-/// Stateful compiler walking `PreparedProgram` bottom-up without matching `OperatorCall`.
-pub(crate) struct WitnessBuilder<'a, C, Cat, Desc> {
-    /// Program being built.
-    pub program: WitnessProgram,
-    /// Loaded programs (provides `FrozenDictionary` spellings).
-    pub loaded: &'a Programs,
-    /// Merged prepared program.
-    pub plan: &'a PreparedProgram,
-    /// Target relation offers.
-    pub target: &'a CompileTarget,
-    /// Shared pattern memo.
-    pub memo: &'a PatternMemo,
-    /// Injected pattern compiler.
-    pub compare: &'a C,
-    /// Injected catalog lookup.
-    pub catalog: &'a Cat,
-    /// Injected relation description lookup.
-    pub description: &'a Desc,
-    /// Map from catalog `Relation` to `FactSlot`.
-    pub fact_by_relation: FxHashMap<Relation, FactSlot>,
-    /// Memoized node compilation results by `PlanNodeId`.
-    pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
-}
-
-impl<C, Cat, Desc> WitnessBuilder<'_, C, Cat, Desc>
+impl<C, Cat, Desc> WitnessCompiler<C, Cat, Desc>
 where
     C: Compare,
     Cat: Catalog,
     Desc: Description,
 {
-    /// Interns a node domain instruction, returning its [`DomainId`].
-    pub(crate) fn add_domain(&mut self, domain: ScreenDomain) -> DomainId {
-        add_domain_inst(&mut self.program, domain)
+    /// Constructs a witness compiler owning its injected preparation collaborators.
+    #[must_use = "Store WitnessCompiler inside ScreenService to prepare witness programs and clauses."]
+    pub(crate) fn new(compare: C, catalog: Cat, description: Desc) -> Self {
+        Self {
+            patterns: PatternCompiler::new(compare),
+            exact: ExactAnalyzer::new(catalog),
+            description,
+        }
     }
 
-    /// Interns a file need instruction, returning its [`NeedId`].
-    pub(crate) fn add_need(&mut self, need: ScreenNeed) -> NeedId {
-        add_need_inst(&mut self.program, need)
+    /// Reports whether `relation` is a file-scoped provider-filled relation to ask before checks.
+    #[must_use = "Include eligible provider-filled relations in asked_first."]
+    pub(crate) fn is_provider_filled_for_file(&self, relation: Relation) -> bool {
+        self.exact.scope_of(relation) == RowScope::File
+            && self.description.class_of(relation) != Class::Engine
+            && matches!(self.exact.fact_form(relation), FactForm::Filled { .. })
     }
 
-    /// Compiles and records a pattern in `WitnessProgram`.
-    fn add_pattern(&mut self, key: &PatternKey) -> PatternSlot {
-        let compiled = compile_pattern(self.memo, key, self.compare);
-        let state = self.program.as_mut();
-        let slot = PatternSlot(state.patterns.len());
-        state.patterns.push(compiled);
+    /// Derives and caches unbound prerequisite clauses for all admitted bindings.
+    #[must_use = "Pass the derived requirements into bind_clause_atoms to build the ClauseTable."]
+    pub(crate) fn derive_binding_requirements(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[ClauseBinding],
+        target: ScreenTarget<'_>,
+    ) -> DerivedRequirements {
+        self.exact
+            .derive_binding_requirements(programs, requirements, bound, admitted, target)
+    }
+
+    /// Builds the [`WitnessFact`] descriptor for `relation` using owned catalog and description collaborators.
+    fn build_fact_entry(&self, relation: Relation, offer: Option<TargetOffer>) -> WitnessFact {
+        let available = offer.map_or(FactAvailability::Available, |item| item.available);
+        let absent = offer.map_or(Presence::Present, |item| item.absent);
+        let scope = self.exact.scope_of(relation);
+        let family = if scope == RowScope::Project {
+            WitnessFamily::Project
+        } else if self.description.class_of(relation) == Class::Engine {
+            WitnessFamily::Row
+        } else {
+            WitnessFamily::Fact
+        };
+        let form = self.exact.fact_form(relation);
+        let key_column = self.exact.key_column_for(relation, form);
+        let exact = if matches!(
+            form,
+            FactForm::Filled {
+                key: FilledKey::Unique(_),
+                ..
+            }
+        ) && scope == RowScope::File
+            && available == FactAvailability::Available
+        {
+            ExactEligibility::Eligible
+        } else {
+            ExactEligibility::Ineligible
+        };
+        WitnessFact {
+            relation,
+            family,
+            key_column,
+            available,
+            absent,
+            exact,
+        }
+    }
+
+    /// Compiles and records a pattern in `state.program`.
+    fn add_pattern(&self, state: &mut CompileState, key: &PatternKey) -> PatternSlot {
+        let compiled = self.patterns.compile(key);
+        let prog = state.program.as_mut();
+        let slot = PatternSlot(prog.patterns.len());
+        prog.patterns.push(compiled);
         slot
     }
 
-    /// Ensures a catalog `Relation` has a [`FactSlot`] in `WitnessProgram`.
-    fn fact_slot(&mut self, relation: Relation) -> FactSlot {
-        if let Some(&existing) = self.fact_by_relation.get(&relation) {
+    /// Ensures a catalog `Relation` has a [`FactSlot`] in `state.program`.
+    fn fact_slot(
+        &self,
+        state: &mut CompileState,
+        target: &CompileTarget,
+        relation: Relation,
+    ) -> FactSlot {
+        if let Some(&existing) = state.fact_by_relation.get(&relation) {
             return existing;
         }
-        let offer = self.target.offers.get(&relation).copied();
-        let entry = build_fact_entry(relation, offer, self.catalog, self.description);
-        let state = self.program.as_mut();
-        let slot = FactSlot(state.facts.len());
-        state.facts.push(entry);
-        let _old = self.fact_by_relation.insert(relation, slot);
+        let offer = target.offers.get(&relation).copied();
+        let entry = self.build_fact_entry(relation, offer);
+        let prog = state.program.as_mut();
+        let slot = FactSlot(prog.facts.len());
+        prog.facts.push(entry);
+        let _old = state.fact_by_relation.insert(relation, slot);
         slot
     }
 
     /// Compiles one `BoundSource` leaf into a [`NodeWitness`].
-    fn compile_source(&mut self, source: &BoundSource, shape: &ryo_table::Shape) -> NodeWitness {
+    fn compile_source(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        source: &BoundSource,
+        shape: &ryo_table::Shape,
+    ) -> NodeWitness {
         match source {
-            BoundSource::Node(target) => self.compile_node(*target),
+            BoundSource::Node(upstream) => self.compile_node(state, input, *upstream),
             BoundSource::Tree { relation, form, .. } => {
-                let expands = self
+                let expands = input
                     .target
                     .offers
                     .get(relation)
                     .map_or(Expansions::Included, |item| item.expands);
                 let own_tree =
-                    self.catalog.covers_own_tree_for(*relation, expands) == TreeCoverage::OwnTree;
-                let domain = match (self.catalog.tree_reading(*relation), form) {
+                    self.exact.covers_own_tree(*relation, expands) == TreeCoverage::OwnTree;
+                let domain = match (self.exact.tree_reading(*relation), form) {
                     (TreeReading::Edges, _) | (_, TreeForm::Edges) => {
-                        let has_parent = self.add_domain(ScreenDomain::HasParent);
-                        let parents = self.add_domain(ScreenDomain::Parents(has_parent));
-                        let _children = self.add_domain(ScreenDomain::Children(parents));
+                        let has_parent =
+                            add_domain_inst(&mut state.program, ScreenDomain::HasParent);
+                        let parents =
+                            add_domain_inst(&mut state.program, ScreenDomain::Parents(has_parent));
+                        let _children =
+                            add_domain_inst(&mut state.program, ScreenDomain::Children(parents));
                         has_parent
                     }
                     (TreeReading::Nodes | TreeReading::Places, _)
                     | (_, TreeForm::Elements | TreeForm::Places) => DOMAIN_ANY,
                     (TreeReading::TokenLinks | TreeReading::Filled, TreeForm::TokenLinks) => {
-                        let slot = self.fact_slot(*relation);
-                        self.add_domain(ScreenDomain::Fact { slot, filter: None })
+                        let slot = self.fact_slot(state, input.target, *relation);
+                        add_domain_inst(
+                            &mut state.program,
+                            ScreenDomain::Fact { slot, filter: None },
+                        )
                     }
                 };
-                let need = self.add_need(ScreenNeed::Some(domain));
+                let need = add_need_inst(&mut state.program, ScreenNeed::Some(domain));
                 let exact = if own_tree {
-                    base_exact_row(source, shape, domain, &self.program)
+                    base_exact_row(source, shape, domain, &state.program)
                 } else {
                     None
                 };
@@ -145,8 +493,8 @@ where
                 }
             }
             BoundSource::Catalog { relation, .. } => {
-                let slot = self.fact_slot(*relation);
-                let fact = self.program.as_ref().facts.get(slot.0);
+                let slot = self.fact_slot(state, input.target, *relation);
+                let fact = state.program.as_ref().facts.get(slot.0);
                 if fact.is_some_and(|item| {
                     item.available == FactAvailability::Unavailable
                         && item.absent == Presence::Absent
@@ -159,12 +507,15 @@ where
                     };
                 }
                 let domain = if fact.is_some_and(|item| item.key_column.is_some()) {
-                    self.add_domain(ScreenDomain::Fact { slot, filter: None })
+                    add_domain_inst(
+                        &mut state.program,
+                        ScreenDomain::Fact { slot, filter: None },
+                    )
                 } else {
                     DOMAIN_ANY
                 };
-                let need = self.add_need(ScreenNeed::RowExists(slot));
-                let exact = base_exact_row(source, shape, domain, &self.program);
+                let need = add_need_inst(&mut state.program, ScreenNeed::RowExists(slot));
+                let exact = base_exact_row(source, shape, domain, &state.program);
                 NodeWitness {
                     domain,
                     need,
@@ -183,38 +534,45 @@ where
 
     /// Applies one static `StepTest` from `StepSummary` onto `(domain, need)`.
     fn apply_step_test(
-        &mut self,
-        node: PlanNodeId,
-        test: &StepTest,
-        source: &BoundSource,
-        input_witness: &NodeWitness,
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        step_test: StepTestTarget<'_>,
         gate: &mut GateWitness,
-        exact_valid: &mut PatternValidity,
-    ) {
-        let col_kind = input_column_kind(self.plan, source, test.column, self.catalog);
-        let provenance = trace_column_provenance(
-            self.plan,
+    ) -> PatternValidity {
+        let StepTestTarget {
+            node,
+            test,
+            source,
+            witness: input_witness,
+        } = step_test;
+        let col_kind = self
+            .exact
+            .input_column_kind(input.plan, source, test.column);
+        let provenance = self.exact.trace_column_provenance(
+            input.plan,
             node,
             test.input,
             test.column,
-            &self.target.offers,
-            self.catalog,
+            &input.target.offers,
         );
-        let symbols = ryo_programs::symbols(self.loaded);
+        let symbols = ryo_programs::symbols(input.loaded);
         if col_kind != Some(CellKind::File)
             && provenance == ColumnProvenance::SourceText
             && let Some(literal) = exact_literal_glob(test, symbols)
         {
-            let text_dom = self.add_domain(ScreenDomain::Text(literal));
-            gate.domain = self.add_domain(ScreenDomain::Both {
-                left: gate.domain,
-                right: text_dom,
-            });
-            return;
+            let text_dom = add_domain_inst(&mut state.program, ScreenDomain::Text(literal));
+            gate.domain = add_domain_inst(
+                &mut state.program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: text_dom,
+                },
+            );
+            return PatternValidity::Valid;
         }
         let Some(pattern_key) = build_pattern_key(test, symbols) else {
-            *exact_valid = PatternValidity::Refused;
-            return;
+            return PatternValidity::Refused;
         };
         let can_attach = col_kind == Some(CellKind::File)
             || provenance == ColumnProvenance::SourceText
@@ -222,14 +580,13 @@ where
                 provenance,
                 ColumnProvenance::FactColumn { relation, .. }
                     if input_witness.fact_slot.is_some()
-                        && self.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
+                        && state.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
             );
         if !can_attach {
-            *exact_valid = PatternValidity::Refused;
-            return;
+            return PatternValidity::Refused;
         }
-        let pat_slot = self.add_pattern(&pattern_key);
-        if self
+        let pat_slot = self.add_pattern(state, &pattern_key);
+        if state
             .program
             .as_ref()
             .patterns
@@ -237,100 +594,62 @@ where
             .map_or(PatternValidity::Refused, pattern_validity)
             == PatternValidity::Refused
         {
-            *exact_valid = PatternValidity::Refused;
-            let invalid = self.add_need(ScreenNeed::InvalidPattern(pat_slot));
-            gate.need = self.add_need(ScreenNeed::Both {
-                left: gate.need,
-                right: invalid,
-            });
-            return;
+            let invalid = add_need_inst(&mut state.program, ScreenNeed::InvalidPattern(pat_slot));
+            gate.need = add_need_inst(
+                &mut state.program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: invalid,
+                },
+            );
+            return PatternValidity::Refused;
         }
         if col_kind == Some(CellKind::File) {
-            *exact_valid = PatternValidity::Refused;
-            let path_need = self.add_need(ScreenNeed::PathMatches {
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            });
-            gate.need = self.add_need(ScreenNeed::Both {
-                left: gate.need,
-                right: path_need,
-            });
+            let path_need = add_need_inst(
+                &mut state.program,
+                ScreenNeed::PathMatches {
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            );
+            gate.need = add_need_inst(
+                &mut state.program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: path_need,
+                },
+            );
+            PatternValidity::Refused
         } else {
-            self.attach_pattern(
+            let mut exact_valid = PatternValidity::Valid;
+            attach_pattern(
+                &mut state.program,
                 pat_slot,
                 provenance,
                 input_witness.fact_slot,
                 gate,
-                exact_valid,
+                &mut exact_valid,
             );
-        }
-    }
-
-    /// Attaches a compiled non-path pattern onto `(domain, need)` according to column provenance.
-    fn attach_pattern(
-        &mut self,
-        pat_slot: PatternSlot,
-        provenance: ColumnProvenance,
-        fact_slot: Option<FactSlot>,
-        gate: &mut GateWitness,
-        exact_valid: &mut PatternValidity,
-    ) {
-        if let ColumnProvenance::FactColumn { column, .. } = provenance
-            && let Some(slot) = fact_slot
-        {
-            let m_need = self.add_need(ScreenNeed::FactColumnMatches {
-                slot,
-                column,
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            });
-            gate.need = self.add_need(ScreenNeed::Both {
-                left: gate.need,
-                right: m_need,
-            });
-            let m_dom = self.add_domain(ScreenDomain::FactMatching {
-                slot,
-                column,
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            });
-            gate.domain = self.add_domain(ScreenDomain::Both {
-                left: gate.domain,
-                right: m_dom,
-            });
-        } else if provenance == ColumnProvenance::SourceText {
-            let m_dom = self.add_domain(ScreenDomain::TextMatching {
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            });
-            gate.domain = self.add_domain(ScreenDomain::Both {
-                left: gate.domain,
-                right: m_dom,
-            });
-            let m_need = self.add_need(ScreenNeed::SyntaxMatches {
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            });
-            gate.need = self.add_need(ScreenNeed::Both {
-                left: gate.need,
-                right: m_need,
-            });
-        } else {
-            *exact_valid = PatternValidity::Refused;
+            exact_valid
         }
     }
 
     /// Compiles one `PlanNodeId` in the merged `PreparedProgram` bottom-up.
-    pub(crate) fn compile_node(&mut self, node: PlanNodeId) -> NodeWitness {
-        if let Some(cached) = self.nodes.get(&node) {
+    pub(crate) fn compile_node(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        node: PlanNodeId,
+    ) -> NodeWitness {
+        if let Some(cached) = state.nodes.get(&node) {
             return cached.clone();
         }
-        let shape = ryo_operators::prepare::service::shape(self.plan, node);
-        let sources = ryo_operators::prepare::service::sources(self.plan, node);
-        let summary = ryo_operators::prepare::service::summary(self.plan, node);
+        let shape = ryo_operators::prepare::service::shape(input.plan, node);
+        let sources = ryo_operators::prepare::service::sources(input.plan, node);
+        let summary = ryo_operators::prepare::service::summary(input.plan, node);
         let compiled_inputs: Vec<NodeWitness> = sources
             .iter()
-            .map(|src| self.compile_source(src, shape))
+            .map(|src| self.compile_source(state, input, src, shape))
             .collect();
         let input_gates: Vec<GateWitness> = compiled_inputs
             .iter()
@@ -339,25 +658,38 @@ where
                 need: item.need,
             })
             .collect();
-        let mut gate = combine_gate_witnesses(&mut self.program, &summary.gate, &input_gates);
+        let mut gate = combine_gate_witnesses(&mut state.program, &summary.gate, &input_gates);
         let mut exact_valid = PatternValidity::Valid;
         for test in &summary.tests {
             if let (Some(src), Some(input_w)) = (
                 sources.get(usize::from(test.input)),
                 compiled_inputs.get(usize::from(test.input)),
             ) {
-                self.apply_step_test(node, test, src, input_w, &mut gate, &mut exact_valid);
+                let target_test = StepTestTarget {
+                    node,
+                    test,
+                    source: src,
+                    witness: input_w,
+                };
+                if self.apply_step_test(state, input, target_test, &mut gate)
+                    == PatternValidity::Refused
+                {
+                    exact_valid = PatternValidity::Refused;
+                }
             } else {
                 exact_valid = PatternValidity::Refused;
             }
         }
         let GateWitness { domain, mut need } = gate;
         if domain != DOMAIN_ANY {
-            let some_dom = self.add_need(ScreenNeed::Some(domain));
-            need = self.add_need(ScreenNeed::Both {
-                left: need,
-                right: some_dom,
-            });
+            let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(domain));
+            need = add_need_inst(
+                &mut state.program,
+                ScreenNeed::Both {
+                    left: need,
+                    right: some_dom,
+                },
+            );
         }
         let fact_slot = if compiled_inputs.len() == 1_usize {
             compiled_inputs.first().and_then(|item| item.fact_slot)
@@ -377,7 +709,7 @@ where
             {
                 compiled_inputs.first().and_then(|item| item.exact.clone())
             } else {
-                propagate_exact_row(self.plan, node, domain, &input_exact)
+                propagate_exact_row(input.plan, node, domain, &input_exact)
             }
         } else {
             None
@@ -388,7 +720,262 @@ where
             exact,
             fact_slot,
         };
-        let _old = self.nodes.insert(node, witness.clone());
+        let _old = state.nodes.insert(node, witness.clone());
         witness
+    }
+
+    /// Compiles a split rule's crossing roots and optional single-origin domain roots.
+    fn compile_split_binding(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        split_in: SplitBindingInput<'_>,
+    ) {
+        let SplitBindingInput {
+            bound,
+            entry,
+            split,
+            filled_reads,
+            has_late_reads,
+        } = split_in;
+        let bound_crossings = ryo_programs::crossings(bound, entry.binding);
+        let mut roots = Vec::with_capacity(split.crossing.len());
+        let mut domain_roots = Vec::new();
+        for (cross_idx, crossing) in split.crossing.iter().enumerate() {
+            let cross_node = ryo_programs::node(bound, entry.binding, crossing.step);
+            let mut witness = self.compile_node(state, input, cross_node);
+            if let Some(bound_cross) = bound_crossings.get(cross_idx)
+                && let Some(fact_slot) = witness.fact_slot
+            {
+                for key in &bound_cross.keys {
+                    let f_dom = add_domain_inst(
+                        &mut state.program,
+                        ScreenDomain::Fact {
+                            slot: fact_slot,
+                            filter: Some(FactColumnFilter {
+                                column: key.column,
+                                literals: vec![key.word].into_boxed_slice(),
+                            }),
+                        },
+                    );
+                    let f_need = add_need_inst(&mut state.program, ScreenNeed::Some(f_dom));
+                    witness.need = add_need_inst(
+                        &mut state.program,
+                        ScreenNeed::Both {
+                            left: witness.need,
+                            right: f_need,
+                        },
+                    );
+                }
+            }
+            let root_idx = RootIndex(state.program.as_ref().roots.len());
+            state.program.as_mut().roots.push(witness.need);
+            roots.push(root_idx);
+            if let Some(domain_step) = single_domain_step(&crossing.bound) {
+                let dom_node = ryo_programs::node(bound, entry.binding, domain_step);
+                let dom_witness = self.compile_node(state, input, dom_node);
+                let dom_root = RootIndex(state.program.as_ref().roots.len());
+                state.program.as_mut().roots.push(dom_witness.need);
+                domain_roots.push(CrossingDomainRoot {
+                    input: InputNumber::from(cross_idx),
+                    root: dom_root,
+                });
+            }
+        }
+        let _old = state.program.as_mut().by_binding.insert(
+            entry.binding,
+            BindingWitnessPlan {
+                rule: entry.rule,
+                roots: roots.into_boxed_slice(),
+                crossing_count: Count::from(split.crossing.len()),
+                domain_roots: domain_roots.into_boxed_slice(),
+                filled_reads,
+                has_late_reads,
+            },
+        );
+    }
+
+    /// Compiles one admitted binding into `state.program`.
+    fn compile_binding(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        bound: &BoundPrograms,
+        entry: AdmittedBinding,
+    ) {
+        let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
+            return;
+        };
+        let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
+        let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        match ryo_programs::bound_cut(bound, entry.binding) {
+            RuleCut::FileLocal => {
+                let emit = ryo_programs::bound_emit(bound, entry.binding);
+                let witness = self.compile_node(state, input, emit.node);
+                let root_idx = RootIndex(state.program.as_ref().roots.len());
+                state.program.as_mut().roots.push(witness.need);
+                if let Some(exact_row) = &witness.exact
+                    && let Some(cert) = build_certificate(&state.program, root_idx, exact_row)
+                {
+                    state.program.as_mut().exact.push(cert);
+                }
+                let _old = state.program.as_mut().by_binding.insert(
+                    entry.binding,
+                    BindingWitnessPlan {
+                        rule: entry.rule,
+                        roots: vec![root_idx].into_boxed_slice(),
+                        crossing_count: Count::from(0_usize),
+                        domain_roots: Box::new([]),
+                        filled_reads,
+                        has_late_reads,
+                    },
+                );
+            }
+            RuleCut::ProjectOnly => {
+                let _old = state.program.as_mut().by_binding.insert(
+                    entry.binding,
+                    BindingWitnessPlan {
+                        rule: entry.rule,
+                        roots: Box::new([]),
+                        crossing_count: Count::from(0_usize),
+                        domain_roots: Box::new([]),
+                        filled_reads,
+                        has_late_reads,
+                    },
+                );
+            }
+            RuleCut::Split(split) => {
+                self.compile_split_binding(
+                    state,
+                    input,
+                    SplitBindingInput {
+                        bound,
+                        entry,
+                        split,
+                        filled_reads,
+                        has_late_reads,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Compiles all admitted bindings into a [`WitnessProgram`] seeded with `scope_tag`.
+    #[must_use = "Arrange, finalize certificates, and store the compiled WitnessProgram in Screens."]
+    pub(crate) fn compile_witness_roots(
+        &self,
+        programs: &Programs,
+        bound: &BoundPrograms,
+        admitted: &[AdmittedBinding],
+        target: &CompileTarget,
+        scope_tag: Count,
+    ) -> WitnessProgram {
+        let input = CompileInput {
+            loaded: programs,
+            plan: ryo_programs::bound_plan(bound),
+            target,
+        };
+        let mut state = CompileState::with_scope(scope_tag);
+        let _kind_witness = ScreenDomain::Kind(KindBits::from(0_u16));
+        for &entry in admitted {
+            self.compile_binding(&mut state, input, bound, entry);
+        }
+        state.program
+    }
+
+    /// Collects the ordered set of provider-filled file relations referenced by `program`.
+    #[must_use = "Store the asked_first relations on Screens for pre-checks provider filling."]
+    pub(crate) fn collect_asked_first(&self, program: &WitnessProgram) -> Box<[Relation]> {
+        let mut asked_first = BTreeSet::new();
+        for fact in &program.as_ref().facts {
+            if fact.available == FactAvailability::Available
+                && self.is_provider_filled_for_file(fact.relation)
+            {
+                let _inserted = asked_first.insert(fact.relation);
+            }
+        }
+        asked_first.into_iter().collect()
+    }
+}
+
+/// Attaches a compiled non-path pattern onto `(domain, need)` according to column provenance.
+fn attach_pattern(
+    program: &mut WitnessProgram,
+    pat_slot: PatternSlot,
+    provenance: ColumnProvenance,
+    fact_slot: Option<FactSlot>,
+    gate: &mut GateWitness,
+    exact_valid: &mut PatternValidity,
+) {
+    if let ColumnProvenance::FactColumn { column, .. } = provenance
+        && let Some(slot) = fact_slot
+    {
+        let m_need = add_need_inst(
+            program,
+            ScreenNeed::FactColumnMatches {
+                slot,
+                column,
+                pattern: pat_slot,
+                polarity: Polarity::Positive,
+            },
+        );
+        gate.need = add_need_inst(
+            program,
+            ScreenNeed::Both {
+                left: gate.need,
+                right: m_need,
+            },
+        );
+        let m_dom = add_domain_inst(
+            program,
+            ScreenDomain::FactMatching {
+                slot,
+                column,
+                pattern: pat_slot,
+                polarity: Polarity::Positive,
+            },
+        );
+        gate.domain = add_domain_inst(
+            program,
+            ScreenDomain::Both {
+                left: gate.domain,
+                right: m_dom,
+            },
+        );
+    } else if provenance == ColumnProvenance::SourceText {
+        let m_dom = add_domain_inst(
+            program,
+            ScreenDomain::TextMatching {
+                pattern: pat_slot,
+                polarity: Polarity::Positive,
+            },
+        );
+        gate.domain = add_domain_inst(
+            program,
+            ScreenDomain::Both {
+                left: gate.domain,
+                right: m_dom,
+            },
+        );
+        let m_need = add_need_inst(
+            program,
+            ScreenNeed::SyntaxMatches {
+                pattern: pat_slot,
+                polarity: Polarity::Positive,
+            },
+        );
+        gate.need = add_need_inst(
+            program,
+            ScreenNeed::Both {
+                left: gate.need,
+                right: m_need,
+            },
+        );
+    } else {
+        *exact_valid = PatternValidity::Refused;
     }
 }

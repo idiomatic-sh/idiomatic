@@ -1,6 +1,7 @@
 //! Tests for witness family pricing types.
 
-use super::types::{TestPrice, WitnessFamily, default_family_cost, family_bit};
+use super::service::{default_family_cost, family_bit};
+use super::types::{TestPrice, WitnessFamily};
 
 #[test]
 fn default_prices_order_logic_and_shape_before_facts_and_schedule() {

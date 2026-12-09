@@ -1,36 +1,34 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 
 use super::concepts::clauses::interface::Clauses;
-use super::concepts::clauses::service::{bind_all_clauses, run_contents_pass};
+use super::concepts::clauses::service::{bind_clause_atoms, run_contents_pass_unmeasured};
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
-use super::concepts::compile::service::CompileTarget;
-use super::concepts::compile::types::{FactAvailability, TargetOffer, WitnessProgram};
-use super::concepts::cost::interface::Price;
-use super::concepts::evaluate::interface::WitnessRun;
-use super::concepts::evaluate::service::run_checks_pass;
-use super::concepts::patterns::types::PatternMemo;
-use super::concepts::roots::service::{AdmittedBinding, CompileContext, compile_witness_program};
-use super::constants::{
-    ROWS_IN, ROWS_OUT, SCREEN_CHECKS, SCREEN_CONTENTS, SCREEN_PREPARE, SCREEN_PREPARE_BIND_CLAUSES,
-    SCREEN_PREPARE_LIVE, SCREEN_PREPARE_PROOF,
+use super::concepts::compile::service::WitnessCompiler;
+use super::concepts::compile::types::{
+    CompileTarget, FactAvailability, TargetOffer, WitnessProgram,
 };
+use super::concepts::cost::interface::Price;
+use super::concepts::evaluate::constants::BITS_PER_WORD;
+use super::concepts::evaluate::interface::WitnessRun;
+use super::concepts::evaluate::service::run_checks_pass_unmeasured;
+use super::concepts::evaluate::types::BitWord;
+use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
-    Availability, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, ScreensState, Verdict,
+    Availability, LocatedNodes, NodeSet, NodeSetState, Occupancy, ScreenCount, ScreenPoint,
+    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, ScreensState, Verdict,
 };
-use instrumentation::{CountAmount, Instruments, MeasurementCount, Off};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::{Compare, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{Catalog, Description, Relation};
 use ryo_symbols::Intern;
-use ryo_table::Count;
+use ryo_table::{Count, Position};
+use ryo_tree::Presence;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Process-global monotonic scope counter tagging each prepared `Screens` for worker caches.
-static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1_u64);
 
 /// Collaborator environment injected into [`ScreenService`].
 pub trait ScreenEnv: Send + Sync {
@@ -50,7 +48,7 @@ pub trait ScreenEnv: Send + Sync {
     type Instruments: Instruments;
 }
 
-/// Concrete [`Screen`] service holding its injected collaborators and shared pattern memo.
+/// Concrete [`Screen`] service holding its injected collaborators and per-instance scope counter.
 #[derive(Debug)]
 pub struct ScreenService<E: ScreenEnv> {
     /// Cost-ordering strategy for witness programs.
@@ -59,16 +57,12 @@ pub struct ScreenService<E: ScreenEnv> {
     clauses: E::Clauses,
     /// Checks-pass strategy.
     witness_run: E::WitnessRun,
-    /// Literal comparison compiler.
-    compare: E::Compare,
-    /// Catalog lookup.
-    catalog: E::Catalog,
-    /// Relation description lookup.
-    description: E::Description,
+    /// Constructed witness and requirement compiler owning `Compare`, `Catalog`, and `Description`.
+    compiler: WitnessCompiler<E::Compare, E::Catalog, E::Description>,
     /// Measuring adapter.
     instruments: E::Instruments,
-    /// Thread-safe per-key memo of compiled regexes and grouped glob lists.
-    pattern_memo: PatternMemo,
+    /// Per-instance monotonic scope counter tagging each prepared `Screens` for worker caches.
+    next_scope: AtomicU64,
 }
 
 impl<E: ScreenEnv> ScreenService<E> {
@@ -87,24 +81,38 @@ impl<E: ScreenEnv> ScreenService<E> {
             price,
             clauses,
             witness_run,
-            compare,
-            catalog,
-            description,
+            compiler: WitnessCompiler::new(compare, catalog, description),
             instruments,
-            pattern_memo: PatternMemo::default(),
+            next_scope: AtomicU64::new(1_u64),
         }
     }
+}
+
+/// Builds a single `rows_in` count array for instrumentation.
+fn in_count(input: Count) -> [MeasurementCount; 1] {
+    [MeasurementCount {
+        name: ScreenCount::RowsIn.into(),
+        value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
+    }]
+}
+
+/// Builds a single `rows_out` count array for instrumentation.
+fn out_count(output: Count) -> [MeasurementCount; 1] {
+    [MeasurementCount {
+        name: ScreenCount::RowsOut.into(),
+        value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
+    }]
 }
 
 /// Builds a two-element `rows_in` / `rows_out` count array for instrumentation.
 fn io_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
     [
         MeasurementCount {
-            name: ROWS_IN,
+            name: ScreenCount::RowsIn.into(),
             value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
         },
         MeasurementCount {
-            name: ROWS_OUT,
+            name: ScreenCount::RowsOut.into(),
             value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
         },
     ]
@@ -120,13 +128,14 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
         target: ScreenTarget<'_>,
         words: &mut impl Intern,
     ) -> Screens {
-        let start = self.instruments.enter(SCREEN_PREPARE);
+        let start = self.instruments.enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
             let counts = io_counts(Count::from(0_usize), Count::from(0_usize));
             self.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
+        let live_start = self.instruments.enter(ScreenPoint::PrepareLive.into());
         let mut distinct_rules = BTreeSet::new();
         let mut witness_bindings = Vec::new();
         let mut clause_bindings = Vec::new();
@@ -141,45 +150,56 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
                 }
             }
         }
+        let compile_target = build_compile_target(target);
+        let live_counts = in_count(Count::from(witness_bindings.len()));
+        self.instruments.leave(live_start, &live_counts);
         if witness_bindings.is_empty() {
             let counts = io_counts(Count::from(admitted.len()), Count::from(0_usize));
             self.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let live_start = self.instruments.enter(SCREEN_PREPARE_LIVE);
-        let compile_target = build_compile_target(target);
-        let raw_scope = NEXT_SCOPE.fetch_add(1_u64, Ordering::Relaxed);
+        let roots_start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
+        let raw_scope = self.next_scope.fetch_add(1_u64, Ordering::Relaxed);
         let scope_tag = Count::from(usize::try_from(raw_scope).unwrap_or(usize::MAX));
-        let compile_ctx = CompileContext {
+        let mut program = self.compiler.compile_witness_roots(
             programs,
             bound,
-            admitted: &witness_bindings,
-            target: &compile_target,
-            memo: &self.pattern_memo,
-            compare: &self.compare,
-            catalog: &self.catalog,
-            description: &self.description,
+            &witness_bindings,
+            &compile_target,
             scope_tag,
-        };
-        let mut compiled = compile_witness_program(&compile_ctx);
-        self.instruments.leave(live_start, &[]);
+        );
+        self.instruments.leave(roots_start, &[]);
 
-        let proof_start = self.instruments.enter(SCREEN_PREPARE_PROOF);
-        self.price.arrange(&mut compiled.program);
-        self.instruments.leave(proof_start, &[]);
+        let proof_start = self.instruments.enter(ScreenPoint::PrepareProof.into());
+        let certified_roots = finalize_exact_certificates(&mut program);
+        let proof_counts = out_count(certified_roots);
+        self.instruments.leave(proof_start, &proof_counts);
 
-        let bind_start = self.instruments.enter(SCREEN_PREPARE_BIND_CLAUSES);
-        let prepared_clauses = bind_all_clauses(
+        self.price.arrange(&mut program);
+
+        let bind_clauses_start = self
+            .instruments
+            .enter(ScreenPoint::PrepareBindClauses.into());
+        let derived = self.compiler.derive_binding_requirements(
             programs,
             requirements,
             bound,
             &clause_bindings,
             target,
-            words,
         );
-        self.instruments.leave(bind_start, &[]);
+        let bind_clause_counts = in_count(Count::from(derived.entries.len()));
+        self.instruments
+            .leave(bind_clauses_start, &bind_clause_counts);
 
+        let bind_atoms_start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
+        let prepared_clauses = bind_clause_atoms(&derived, bound, target, words);
+        self.instruments.leave(bind_atoms_start, &[]);
+
+        let rows_start = self
+            .instruments
+            .enter(ScreenPoint::PrepareRowsAndSkips.into());
+        let asked_first = self.compiler.collect_asked_first(&program);
         let mut tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>> = FxHashMap::default();
         for item in &witness_bindings {
             let Ok(reads) = ryo_programs::reads(bound, item.binding) else {
@@ -196,6 +216,8 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             }
             let _old = tree_needs.insert(item.binding, merged.into_iter().collect());
         }
+        let rows_counts = out_count(Count::from(program.as_ref().roots.len()));
+        self.instruments.leave(rows_start, &rows_counts);
 
         let counts = io_counts(
             Count::from(admitted.len()),
@@ -203,9 +225,9 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
         );
         self.instruments.leave(start, &counts);
         Screens::from(ScreensState {
-            program: compiled.program,
+            program,
             clauses: prepared_clauses.table,
-            asked_first: compiled.asked_first,
+            asked_first,
             tree_needs,
             requirement_programs: prepared_clauses.insertions,
         })
@@ -221,16 +243,8 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
     ) where
         F: ScreenFile,
     {
-        let start = self.instruments.enter(SCREEN_CONTENTS);
         self.clauses
             .contents(screens, bindings, file, scratch, verdicts);
-        let surviving = verdicts
-            .iter()
-            .take(bindings.len())
-            .filter(|&&verdict| verdict != Verdict::Skip)
-            .count();
-        let counts = io_counts(Count::from(bindings.len()), Count::from(surviving));
-        self.instruments.leave(start, &counts);
     }
 
     fn checks<F>(
@@ -243,16 +257,8 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
     ) where
         F: ScreenFile,
     {
-        let start = self.instruments.enter(SCREEN_CHECKS);
         self.witness_run
             .checks(screens, bindings, file, scratch, verdicts);
-        let surviving = verdicts
-            .iter()
-            .take(bindings.len())
-            .filter(|&&verdict| verdict == Verdict::Run)
-            .count();
-        let counts = io_counts(Count::from(bindings.len()), Count::from(surviving));
-        self.instruments.leave(start, &counts);
     }
 }
 
@@ -280,6 +286,115 @@ fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
             }
             CompileTarget { offers }
         }
+    }
+}
+
+/// Iterator over set bit positions within one 64-bit word.
+struct BitWordIter {
+    /// Starting position index of this word (`word_idx * 64`).
+    base: Count,
+    /// Remaining unread set bits.
+    bits: BitWord,
+}
+
+impl Iterator for BitWordIter {
+    type Item = Position;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.bits.0 == 0_u64 {
+            return None;
+        }
+        let tz = usize::try_from(self.bits.0.trailing_zeros()).unwrap_or(0_usize);
+        self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
+        let pos = u32::try_from(usize::from(self.base).saturating_add(tz)).unwrap_or(u32::MAX);
+        Some(Position::from(pos))
+    }
+}
+
+impl<'a> NodeSet<'a> {
+    /// Constructs a `NodeSet` over a borrowed bitset word slice.
+    #[must_use = "Return NodeSet inside LocatedNodes to expose proved positions."]
+    pub(crate) fn from_words(words: &'a [BitWord]) -> Self {
+        Self::from(NodeSetState { words })
+    }
+
+    /// Yields each position once, in ascending order.
+    pub fn iter(&self) -> impl Iterator<Item = Position> + '_ {
+        self.as_ref()
+            .words
+            .iter()
+            .enumerate()
+            .flat_map(|(word_idx, word)| BitWordIter {
+                base: Count::from(word_idx.saturating_mul(BITS_PER_WORD)),
+                bits: *word,
+            })
+    }
+
+    /// Reports whether the set holds any position.
+    #[must_use = "Inspect occupancy before preparing rows for an ExactCandidate verdict."]
+    pub fn occupancy(&self) -> Occupancy {
+        if self.as_ref().words.iter().any(|word| word.0 != 0_u64) {
+            Occupancy::Occupied
+        } else {
+            Occupancy::Empty
+        }
+    }
+}
+
+impl ScreenScratch {
+    /// For an `Absent` rule: per carried input, whether this file has none.
+    #[must_use = "Inspect the returned Presence slice to skip absent carried inputs."]
+    pub fn absent(&self, binding: BindingNumber) -> &[Presence] {
+        self.as_ref()
+            .absent
+            .get(&binding)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
+    pub fn located<'a>(
+        &'a self,
+        screens: &'a Screens,
+        binding: BindingNumber,
+    ) -> impl Iterator<Item = LocatedNodes<'a>> {
+        let masks = self
+            .as_ref()
+            .exact
+            .get(&binding)
+            .map_or(&[][..], Vec::as_slice);
+        let prog_state = screens.as_ref().program.as_ref();
+        let roots = prog_state
+            .by_binding
+            .get(&binding)
+            .map_or(&[][..], |plan| plan.roots.as_ref());
+        roots
+            .iter()
+            .zip(masks.iter())
+            .filter_map(|(root_idx, mask)| {
+                let Ok(cert_pos) = prog_state
+                    .exact
+                    .binary_search_by_key(root_idx, |cert| cert.root)
+                else {
+                    return None;
+                };
+                let cert = prog_state.exact.get(cert_pos)?;
+                Some(LocatedNodes {
+                    columns: &cert.columns,
+                    nodes: NodeSet::from_words(&mask.words),
+                })
+            })
+    }
+
+    /// New positions indexed on demand in this file; reset at entry and counts only extensions.
+    #[must_use = "Read the last-file literal position delta into execution counters."]
+    pub fn literal_positions(&self) -> Count {
+        self.as_ref().eval.literal_positions.scanned_delta
+    }
+
+    /// Whole bindings reaching witness evaluation after exclusion, before testing all exact roots.
+    #[must_use = "Read the last-file distinct pairs delta into execution counters."]
+    pub fn distinct_pairs(&self) -> Count {
+        self.as_ref().eval.distinct_pairs
     }
 }
 
@@ -327,7 +442,7 @@ impl Screens {
     ) where
         F: ScreenFile,
     {
-        let _survivors = run_contents_pass(self, bindings, file, scratch, verdicts, &Off);
+        run_contents_pass_unmeasured(self, bindings, file, scratch, verdicts);
     }
 
     /// Runs the built-in checks pass directly so external `WitnessRun` strategies can delegate to it.
@@ -340,6 +455,6 @@ impl Screens {
     ) where
         F: ScreenFile,
     {
-        let _survivors = run_checks_pass(self, bindings, file, scratch, verdicts, &Off);
+        run_checks_pass_unmeasured(self, bindings, file, scratch, verdicts);
     }
 }

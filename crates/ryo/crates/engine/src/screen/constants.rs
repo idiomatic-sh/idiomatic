@@ -1,63 +1,64 @@
-//! Wire names for screen measuring points, counts, and per-binding outcomes.
+//! Wire-name byte-slice constants for screen measuring points, counts, and per-binding outcomes.
 
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+/// Wire name for owner-side screen preparation (`ScreenService::prepare_screens`).
+pub(crate) const POINT_PREPARE_SCREENS: &[u8] = b"screen.prepare_screens";
 
-/// Measuring point for owner-side screen preparation.
-pub(crate) const SCREEN_PREPARE: PointName = point_literal(b"screen.prepare");
+/// Wire name for live-root discovery during preparation.
+pub(crate) const POINT_PREPARE_LIVE: &[u8] = b"screen.prepare.live";
 
-/// Measuring point for the per-file contents pass.
-pub(crate) const SCREEN_CONTENTS: PointName = point_literal(b"screen.contents");
+/// Wire name for exact certificate finalization during preparation.
+pub(crate) const POINT_PREPARE_PROOF: &[u8] = b"screen.prepare.proof";
 
-/// Measuring point for the per-file witness checks pass.
-pub(crate) const SCREEN_CHECKS: PointName = point_literal(b"screen.checks");
+/// Wire name for rows-and-skips demand collection (`asked_first` and `tree_needs`).
+pub(crate) const POINT_PREPARE_ROWS_AND_SKIPS: &[u8] = b"screen.prepare.rows_and_skips";
 
-/// Measuring point for the witness runner strategy.
-pub(crate) const SCREEN_WITNESS_RUN: PointName = point_literal(b"screen.witness.run");
+/// Wire name for witness root compilation during preparation.
+pub(crate) const POINT_PREPARE_ROOTS: &[u8] = b"screen.prepare.roots";
 
-/// Measuring point for the content-clauses strategy.
-pub(crate) const SCREEN_CLAUSES: PointName = point_literal(b"screen.clauses");
+/// Wire name for witness test-pricing arrangement (`PriceService::arrange`).
+pub(crate) const POINT_PREPARE_ARRANGE: &[u8] = b"screen.prepare.arrange";
 
-/// Measuring point for the witness test-pricing strategy.
-pub(crate) const SCREEN_PRICE: PointName = point_literal(b"screen.price");
+/// Wire name for content-clause requirement derivation during preparation.
+pub(crate) const POINT_PREPARE_BIND_CLAUSES: &[u8] = b"screen.prepare.bind_clauses";
 
-/// Sub-phase point for live-root discovery during preparation.
-pub(crate) const SCREEN_PREPARE_LIVE: PointName = point_literal(b"screen.prepare.live");
+/// Wire name for content-clause atom interning during preparation.
+pub(crate) const POINT_PREPARE_BIND_ATOMS: &[u8] = b"screen.prepare.bind_atoms";
 
-/// Sub-phase point for exact certificate construction during preparation.
-pub(crate) const SCREEN_PREPARE_PROOF: PointName = point_literal(b"screen.prepare.proof");
+/// Wire name for the per-file contents pass (`ClausesService::contents`).
+pub(crate) const POINT_SCREEN_CONTENTS: &[u8] = b"screen.screen.contents";
 
-/// Sub-phase point for binding content clauses during preparation.
-pub(crate) const SCREEN_PREPARE_BIND_CLAUSES: PointName =
-    point_literal(b"screen.prepare.bind_clauses");
+/// Wire name for populating file projections during contents screening.
+pub(crate) const POINT_CONTENTS_POPULATE: &[u8] = b"screen.contents.populate";
 
-/// Sub-phase point for populating file projections during contents screening.
-pub(crate) const SCREEN_CONTENTS_POPULATE: PointName = point_literal(b"screen.contents.populate");
+/// Wire name for the per-file witness checks pass (`WitnessRunService::checks`).
+pub(crate) const POINT_SCREEN_CHECKS: &[u8] = b"screen.screen.checks";
 
-/// Sub-phase point for evaluating witness expressions during checks.
-pub(crate) const SCREEN_CHECKS_WITNESS: PointName = point_literal(b"screen.checks.witness");
+/// Wire name for row-guard evaluation during checks.
+pub(crate) const POINT_CHECKS_ROW_GUARDS: &[u8] = b"screen.checks.row_guards";
 
-/// Sub-phase point for evaluating exact certificates during checks.
-pub(crate) const SCREEN_CHECKS_EXACT: PointName = point_literal(b"screen.checks.exact");
+/// Wire name for witness expression evaluation during checks.
+pub(crate) const POINT_CHECKS_WITNESS: &[u8] = b"screen.checks.witness";
 
-/// Measurement count name for input bindings or rules.
-pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");
+/// Wire name for exact certificate evaluation during checks.
+pub(crate) const POINT_CHECKS_EXACT: &[u8] = b"screen.checks.exact";
 
-/// Measurement count name for surviving bindings or prepared rules.
-pub(crate) const ROWS_OUT: CountName = count_literal(b"rows_out");
+/// Wire name for input binding or rule count.
+pub(crate) const COUNT_ROWS_IN: &[u8] = b"rows_in";
 
-/// Outcome label for bindings left to run.
-pub(crate) const OUTCOME_RUN: OutcomeName = outcome_literal(b"run");
+/// Wire name for surviving binding or prepared rule count.
+pub(crate) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
 
-/// Outcome label for cross-file bindings with absent local inputs.
-pub(crate) const OUTCOME_ABSENT: OutcomeName = outcome_literal(b"absent");
+/// Wire name for the `Run` per-binding verdict outcome.
+pub(crate) const OUTCOME_RUN: &[u8] = b"run";
 
-/// Outcome label for bindings retired early as empty.
-pub(crate) const OUTCOME_SKIP: OutcomeName = outcome_literal(b"skip");
+/// Wire name for the `Absent` per-binding verdict outcome.
+pub(crate) const OUTCOME_ABSENT: &[u8] = b"absent";
 
-/// Outcome label for bindings offering certified exact nodes.
-pub(crate) const OUTCOME_EXACT_CANDIDATE: OutcomeName = outcome_literal(b"exact_candidate");
+/// Wire name for the `Skip` per-binding verdict outcome.
+pub(crate) const OUTCOME_SKIP: &[u8] = b"skip";
 
-/// Outcome label for bindings proposed empty pending late coverage.
-pub(crate) const OUTCOME_DEFERRED_EMPTY: OutcomeName = outcome_literal(b"deferred_empty");
+/// Wire name for the `ExactCandidate` per-binding verdict outcome.
+pub(crate) const OUTCOME_EXACT_CANDIDATE: &[u8] = b"exact_candidate";
+
+/// Wire name for the `DeferredEmpty` per-binding verdict outcome.
+pub(crate) const OUTCOME_DEFERRED_EMPTY: &[u8] = b"deferred_empty";

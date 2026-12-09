@@ -130,14 +130,17 @@ fn make_projected_file(
 fn assert_screen_points(log: &PointLog) {
     log.assert_all_balanced();
     for point in [
-        "screen.prepare",
+        "screen.prepare_screens",
         "screen.prepare.live",
+        "screen.prepare.roots",
         "screen.prepare.proof",
+        "screen.prepare.arrange",
         "screen.prepare.bind_clauses",
-        "screen.contents",
-        "screen.clauses",
-        "screen.checks",
-        "screen.witness.run",
+        "screen.prepare.bind_atoms",
+        "screen.prepare.rows_and_skips",
+        "screen.screen.contents",
+        "screen.screen.checks",
+        "screen.checks.row_guards",
         "screen.checks.witness",
         "screen.checks.exact",
     ] {

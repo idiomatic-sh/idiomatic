@@ -242,23 +242,37 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
         .lock()
         .map_or_else(|_| Vec::new(), |guard| guard.clone());
     assert!(
-        events.iter().any(|entry| entry == "enter:screen.prepare")
-            && events.iter().any(|entry| entry == "leave:screen.prepare")
-            && events.iter().any(|entry| entry == "enter:screen.contents")
-            && events.iter().any(|entry| entry == "leave:screen.contents")
-            && events.iter().any(|entry| entry == "enter:screen.checks")
-            && events.iter().any(|entry| entry == "leave:screen.checks"),
-        "ScreenService must enter and leave prepare, contents, and checks points"
+        events
+            .iter()
+            .any(|entry| entry == "enter:screen.prepare_screens")
+            && events
+                .iter()
+                .any(|entry| entry == "leave:screen.prepare_screens")
+            && events
+                .iter()
+                .any(|entry| entry == "enter:screen.screen.contents")
+            && events
+                .iter()
+                .any(|entry| entry == "leave:screen.screen.contents")
+            && events
+                .iter()
+                .any(|entry| entry == "enter:screen.screen.checks")
+            && events
+                .iter()
+                .any(|entry| entry == "leave:screen.screen.checks"),
+        "ScreenService must enter and leave prepare_screens, screen.contents, and screen.checks points"
     );
     let outcomes = kit
         .outcomes
         .lock()
         .map_or_else(|_| Vec::new(), |guard| guard.clone());
     assert!(
-        outcomes.iter().any(|entry| entry == "screen.clauses:run")
+        outcomes
+            .iter()
+            .any(|entry| entry == "screen.screen.contents:run")
             && outcomes
                 .iter()
-                .any(|entry| entry == "screen.witness.run:run"),
+                .any(|entry| entry == "screen.screen.checks:run"),
         "ClausesService and WitnessRunService must emit per-binding outcomes"
     );
 }
@@ -324,8 +338,8 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
     assert!(
         outcomes
             .iter()
-            .any(|entry| entry == "screen.witness.run:deferred_empty"),
-        "WitnessRunService must emit screen.witness.run:deferred_empty outcome"
+            .any(|entry| entry == "screen.screen.checks:deferred_empty"),
+        "WitnessRunService must emit screen.screen.checks:deferred_empty outcome"
     );
 }
 

@@ -1,7 +1,7 @@
-//! Tests for `PriceService` witness test ordering.
+//! Tests for `PriceService` witness test ordering and family classification.
 
 use super::interface::Price as _;
-use super::service::PriceService;
+use super::service::{PriceService, domain_family, need_family};
 use crate::screen::concepts::compile::types::{
     DomainId, ExactEligibility, FactAvailability, FactSlot, NeedId, ScreenDomain, ScreenNeed,
     WitnessFact, WitnessProgram,
@@ -10,6 +10,26 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
 use ryo_relations::{Catalog as _, CatalogService};
 use ryo_tree::{KindBits, Presence};
+
+#[test]
+fn domain_and_need_families_classify_shape_and_logic() {
+    let kind_dom = ScreenDomain::Kind(KindBits::from(1_u16));
+    assert_eq!(
+        domain_family(&kind_dom, &[]),
+        WitnessFamily::Shape,
+        "Kind domain must belong to WitnessFamily::Shape"
+    );
+    assert_eq!(
+        need_family(&ScreenNeed::Some(DomainId(0_usize)), &[kind_dom], &[]),
+        WitnessFamily::Shape,
+        "Some(Kind) need must inherit WitnessFamily::Shape"
+    );
+    assert_eq!(
+        need_family(&ScreenNeed::Any, &[], &[]),
+        WitnessFamily::Logic,
+        "Any need must belong to WitnessFamily::Logic"
+    );
+}
 
 #[test]
 fn arrangement_preserves_tests_and_orders_cheaper_first() {

@@ -1,10 +1,20 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
 
+use super::constants::{
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
+    OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS,
+    POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE, POINT_PREPARE_BIND_ATOMS,
+    POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_LIVE, POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS,
+    POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
+    POINT_SCREEN_CONTENTS,
+};
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::WitnessProgram;
-use crate::screen::concepts::evaluate::constants::BITS_PER_WORD;
 use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use crate::screen::concepts::exact::types::LocationColumn;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use rustc_hash::FxHashMap;
 use ryo_language::{LanguageNumber, SourceWords};
 use ryo_operators::RuleOrdinal;
@@ -12,9 +22,110 @@ use ryo_plan::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::{Expansions, Relation};
 use ryo_symbols::{TextBytes, TextId};
-use ryo_table::{Count, NameText, Position};
+use ryo_table::{Count, NameText};
 use ryo_tree::Presence;
 use std::sync::{Arc, Mutex};
+
+/// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScreenPoint {
+    /// Whole `ScreenService::prepare_screens` call.
+    PrepareScreens,
+    /// Live-root discovery during preparation.
+    PrepareLive,
+    /// Exact certificate finalization during preparation.
+    PrepareProof,
+    /// Rows-and-skips demand collection (`asked_first` and `tree_needs`).
+    PrepareRowsAndSkips,
+    /// Witness root compilation during preparation.
+    PrepareRoots,
+    /// Witness test-pricing arrangement (`PriceService::arrange`).
+    PrepareArrange,
+    /// Content-clause requirement derivation during preparation.
+    PrepareBindClauses,
+    /// Content-clause atom interning during preparation.
+    PrepareBindAtoms,
+    /// Per-file contents pass (`ClausesService::contents`).
+    ScreenContents,
+    /// File projection population during contents screening.
+    ContentsPopulate,
+    /// Per-file witness checks pass (`WitnessRunService::checks`).
+    ScreenChecks,
+    /// Row-guard evaluation during checks.
+    ChecksRowGuards,
+    /// Witness expression evaluation during checks.
+    ChecksWitness,
+    /// Exact certificate evaluation during checks.
+    ChecksExact,
+}
+
+impl From<ScreenPoint> for PointName {
+    fn from(value: ScreenPoint) -> Self {
+        match value {
+            ScreenPoint::PrepareScreens => const { point_literal(POINT_PREPARE_SCREENS) },
+            ScreenPoint::PrepareLive => const { point_literal(POINT_PREPARE_LIVE) },
+            ScreenPoint::PrepareProof => const { point_literal(POINT_PREPARE_PROOF) },
+            ScreenPoint::PrepareRowsAndSkips => {
+                const { point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
+            }
+            ScreenPoint::PrepareRoots => const { point_literal(POINT_PREPARE_ROOTS) },
+            ScreenPoint::PrepareArrange => const { point_literal(POINT_PREPARE_ARRANGE) },
+            ScreenPoint::PrepareBindClauses => const { point_literal(POINT_PREPARE_BIND_CLAUSES) },
+            ScreenPoint::PrepareBindAtoms => const { point_literal(POINT_PREPARE_BIND_ATOMS) },
+            ScreenPoint::ScreenContents => const { point_literal(POINT_SCREEN_CONTENTS) },
+            ScreenPoint::ContentsPopulate => const { point_literal(POINT_CONTENTS_POPULATE) },
+            ScreenPoint::ScreenChecks => const { point_literal(POINT_SCREEN_CHECKS) },
+            ScreenPoint::ChecksRowGuards => const { point_literal(POINT_CHECKS_ROW_GUARDS) },
+            ScreenPoint::ChecksWitness => const { point_literal(POINT_CHECKS_WITNESS) },
+            ScreenPoint::ChecksExact => const { point_literal(POINT_CHECKS_EXACT) },
+        }
+    }
+}
+
+/// Closed vocabulary of screen measurement count names mapped to `instrumentation::CountName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScreenCount {
+    /// Input rules, bindings, or guards count.
+    RowsIn,
+    /// Surviving rules, bindings, roots, or certificates count.
+    RowsOut,
+}
+
+impl From<ScreenCount> for CountName {
+    fn from(value: ScreenCount) -> Self {
+        match value {
+            ScreenCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
+            ScreenCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of per-binding screen outcomes mapped to `instrumentation::OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ScreenOutcome {
+    /// Binding left to run.
+    Run,
+    /// Cross-file binding with absent local inputs.
+    Absent,
+    /// Binding retired early as empty.
+    Skip,
+    /// Binding offering certified exact nodes.
+    ExactCandidate,
+    /// Binding proposed empty pending late coverage.
+    DeferredEmpty,
+}
+
+impl From<ScreenOutcome> for OutcomeName {
+    fn from(value: ScreenOutcome) -> Self {
+        match value {
+            ScreenOutcome::Run => const { outcome_literal(OUTCOME_RUN) },
+            ScreenOutcome::Absent => const { outcome_literal(OUTCOME_ABSENT) },
+            ScreenOutcome::Skip => const { outcome_literal(OUTCOME_SKIP) },
+            ScreenOutcome::ExactCandidate => const { outcome_literal(OUTCOME_EXACT_CANDIDATE) },
+            ScreenOutcome::DeferredEmpty => const { outcome_literal(OUTCOME_DEFERRED_EMPTY) },
+        }
+    }
+}
 
 /// The screen's answer for one rule binding on one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -85,6 +196,7 @@ pub enum Numbering {
     /// It is not.
     Unnumbered,
 }
+
 /// Whether a language fills a relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Availability {
@@ -93,6 +205,7 @@ pub enum Availability {
     /// It does not.
     Unavailable,
 }
+
 /// Whether a node set is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Occupancy {
@@ -102,58 +215,26 @@ pub enum Occupancy {
     Occupied,
 }
 
+/// Private backing storage for [`NodeSet`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NodeSetState<'a> {
+    /// Borrowed bitset words encoding present tree positions.
+    pub words: &'a [BitWord],
+}
+
 /// A borrowed set of tree positions; opaque, so no bit mask crosses the boundary.
 #[derive(Clone, Copy, Debug)]
-pub struct NodeSet<'a>(&'a [BitWord]);
+pub struct NodeSet<'a>(NodeSetState<'a>);
 
-impl<'a> NodeSet<'a> {
-    /// Constructs a `NodeSet` over a borrowed bitset word slice.
-    #[must_use = "Return NodeSet inside LocatedNodes to expose proved positions."]
-    pub(crate) const fn from_words(words: &'a [BitWord]) -> Self {
-        Self(words)
-    }
-
-    /// Yields each position once, in ascending order.
-    pub fn iter(&self) -> impl Iterator<Item = Position> + '_ {
-        self.0
-            .iter()
-            .enumerate()
-            .flat_map(|(word_idx, word)| BitWordIter {
-                base: Count::from(word_idx.saturating_mul(BITS_PER_WORD)),
-                bits: *word,
-            })
-    }
-
-    /// Reports whether the set holds any position.
-    #[must_use = "Inspect occupancy before preparing rows for an ExactCandidate verdict."]
-    pub fn occupancy(&self) -> Occupancy {
-        if self.0.iter().any(|word| word.0 != 0_u64) {
-            Occupancy::Occupied
-        } else {
-            Occupancy::Empty
-        }
+impl<'a> From<NodeSetState<'a>> for NodeSet<'a> {
+    fn from(value: NodeSetState<'a>) -> Self {
+        Self(value)
     }
 }
 
-/// Iterator over set bit positions within one 64-bit word.
-struct BitWordIter {
-    /// Starting position index of this word (`word_idx * 64`).
-    base: Count,
-    /// Remaining unread set bits.
-    bits: BitWord,
-}
-
-impl Iterator for BitWordIter {
-    type Item = Position;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.bits.0 == 0_u64 {
-            return None;
-        }
-        let tz = usize::try_from(self.bits.0.trailing_zeros()).unwrap_or(0_usize);
-        self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
-        let pos = u32::try_from(usize::from(self.base).saturating_add(tz)).unwrap_or(u32::MAX);
-        Some(Position::from(pos))
+impl<'a> AsRef<NodeSetState<'a>> for NodeSet<'a> {
+    fn as_ref(&self) -> &NodeSetState<'a> {
+        &self.0
     }
 }
 
@@ -185,6 +266,7 @@ pub enum ProjectionCoverage {
     /// Some items may be missing.
     Partial,
 }
+
 /// Whether the language read the file whole or recovered its tree from syntax errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ParseRecovery {
@@ -193,6 +275,7 @@ pub enum ParseRecovery {
     /// Incomplete syntax recovered by the reader; suppress the witness pass.
     Recovered,
 }
+
 /// Runtime contribution of a successfully installed crossing projection to the absence mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DomainDemand {
@@ -201,6 +284,7 @@ pub enum DomainDemand {
     /// Declined, absent, or undemanded projection leaves the bit alone.
     Unneeded,
 }
+
 /// The result of lending a fact table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Facts<R> {
@@ -209,6 +293,7 @@ pub enum Facts<R> {
     /// The relation cannot be read here; the screen never skips on it.
     Unknown,
 }
+
 /// The answer of `ScreenFile::words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionWords<'a> {
@@ -217,6 +302,7 @@ pub enum PositionWords<'a> {
     /// One word per tree position.
     Projected(&'a [TextId]),
 }
+
 /// The answer of `ScreenFile::rows_known`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowsKnown {
@@ -227,6 +313,7 @@ pub enum RowsKnown {
     /// Not known without filling.
     Unknown,
 }
+
 /// The answer of `ScreenFile::any_word`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WordScan {
@@ -237,6 +324,7 @@ pub enum WordScan {
     /// Not known without filling.
     Unknown,
 }
+
 /// The answer of the test `any_word` is handed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WordMatch {
@@ -345,55 +433,5 @@ impl AsRef<ScreenScratchState> for ScreenScratch {
 impl AsMut<ScreenScratchState> for ScreenScratch {
     fn as_mut(&mut self) -> &mut ScreenScratchState {
         &mut self.0
-    }
-}
-
-impl ScreenScratch {
-    /// For an `Absent` rule: per carried input, whether this file has none.
-    #[must_use = "Inspect the returned Presence slice to skip absent carried inputs."]
-    pub fn absent(&self, binding: BindingNumber) -> &[Presence] {
-        self.0.absent.get(&binding).map_or(&[], Vec::as_slice)
-    }
-
-    /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
-    pub fn located<'a>(
-        &'a self,
-        screens: &'a Screens,
-        binding: BindingNumber,
-    ) -> impl Iterator<Item = LocatedNodes<'a>> {
-        let masks = self.0.exact.get(&binding).map_or(&[][..], Vec::as_slice);
-        let prog_state = screens.0.program.as_ref();
-        let roots = prog_state
-            .by_binding
-            .get(&binding)
-            .map_or(&[][..], |plan| plan.roots.as_ref());
-        roots
-            .iter()
-            .zip(masks.iter())
-            .filter_map(|(root_idx, mask)| {
-                let Ok(cert_pos) = prog_state
-                    .exact
-                    .binary_search_by_key(root_idx, |cert| cert.root)
-                else {
-                    return None;
-                };
-                let cert = prog_state.exact.get(cert_pos)?;
-                Some(LocatedNodes {
-                    columns: &cert.columns,
-                    nodes: NodeSet::from_words(&mask.words),
-                })
-            })
-    }
-
-    /// New positions indexed on demand in this file; reset at entry and counts only extensions.
-    #[must_use = "Read the last-file literal position delta into execution counters."]
-    pub fn literal_positions(&self) -> Count {
-        self.0.eval.literal_positions.scanned_delta
-    }
-
-    /// Whole bindings reaching witness evaluation after exclusion, before testing all exact roots.
-    #[must_use = "Read the last-file distinct pairs delta into execution counters."]
-    pub fn distinct_pairs(&self) -> Count {
-        self.0.eval.distinct_pairs
     }
 }

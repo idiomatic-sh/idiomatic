@@ -1,71 +1,237 @@
-//! Per-file contents-pass evaluation service over deduplicated clauses.
+//! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
 
+use super::constants::{CLAUSE_CAP, FIELD_PREFIX, KIND_PREFIX};
 use super::interface::Clauses;
-use super::schema::{
-    InsertionState, cached_rule_requirements, intern_shape_clause, intern_word_clause,
-};
 use super::types::{
-    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseBinding, ClauseTable,
-    CutStatus, EarlyRetireEligibility, FieldProjectionState, FieldWordKey, UnsatisfiableFlag,
+    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseList,
+    ClauseSpelling, ClauseTable, CutStatus, DerivedRequirements, EarlyRetireEligibility,
+    FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, PreparedClauses, RawClause,
+    UnsatisfiableFlag,
 };
+use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
 use crate::screen::concepts::evaluate::types::BitHit;
-use crate::screen::constants::{
-    OUTCOME_RUN, OUTCOME_SKIP, ROWS_IN, ROWS_OUT, SCREEN_CLAUSES, SCREEN_CONTENTS_POPULATE,
-};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    PositionWords, ProjectionCoverage, ScreenRequirements, ScreenScratch, ScreenTarget, Screens,
-    Verdict,
+    Availability, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage, ScreenOutcome,
+    ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_plan::{BindingNumber, RuleCut};
-use ryo_programs::{BoundPrograms, Programs, TreeNeed};
+use ryo_programs::{BoundPrograms, TreeNeed};
 use ryo_relations::Relation;
-use ryo_symbols::Intern;
-use ryo_table::Count;
-use ryo_tree::{FieldCode, Presence, TreeRead as _};
+use ryo_symbols::{Intern, TextBytes, TextId};
+use ryo_table::{Count, NameText};
+use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
-/// Output of binding all admitted rules' prerequisite clauses for one target.
-#[derive(Debug)]
-pub(crate) struct PreparedClauses {
-    /// Shared immutable clause table.
-    pub table: ClauseTable,
-    /// Additional `TreeNeed`s contributed by bound clauses per binding.
-    pub extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>>,
-    /// Count of fresh rule-requirement cache insertions performed.
-    pub insertions: Count,
+impl ClauseList {
+    /// Constructs a list holding a single disjunctive clause.
+    #[must_use = "Use the singleton ClauseList to build rule prerequisites."]
+    pub(crate) fn singleton(clause: RawClause) -> Self {
+        Self {
+            items: vec![clause],
+        }
+    }
+
+    /// Merges all clauses from `other`, keeping canonical order and capping at [`CLAUSE_CAP`].
+    pub(crate) fn include(&mut self, other: &Self) {
+        if other.items.is_empty() {
+            return;
+        }
+        self.items.extend(other.items.iter().cloned());
+        self.normalize();
+    }
+
+    /// Appends one clause and re-normalizes.
+    pub(crate) fn push_clause(&mut self, clause: RawClause) {
+        self.items.push(clause);
+        self.normalize();
+    }
+
+    /// Combines two union branches into one disjunctive requirement when both branches are constrained.
+    #[must_use = "Use the combined ClauseList for a union step's file prerequisites."]
+    pub(crate) fn either(&self, other: &Self) -> Self {
+        match (self.items.first(), other.items.first()) {
+            (Some(left), Some(right)) if left == right => Self::singleton(left.clone()),
+            (Some(left), Some(right)) => {
+                let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
+                Self::singleton(RawClause(Arc::new(merged)))
+            }
+            (None, _) | (_, None) => Self::default(),
+        }
+    }
+
+    /// Sorts clauses by ascending alternative count, deduplicates, and truncates to [`CLAUSE_CAP`].
+    pub(crate) fn normalize(&mut self) {
+        self.items.sort_unstable_by(|left, right| {
+            left.0
+                .len()
+                .cmp(&right.0.len())
+                .then_with(|| left.cmp(right))
+        });
+        self.items.dedup();
+        self.items.truncate(CLAUSE_CAP);
+    }
 }
 
-/// Binds prerequisite clauses for all admitted bindings and interns clause words before freeze.
+impl FileClauseState {
+    /// Clears all per-file clause state and advances the file stamp.
+    pub(crate) fn reset_file(&mut self, shape_count: Count, word_count: Count) {
+        self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
+        self.shape_answers.clear();
+        self.shape_answers
+            .resize(usize::from(shape_count), ClauseAnswer::Unknown);
+        self.word_answers.clear();
+        self.word_answers
+            .resize(usize::from(word_count), ClauseAnswer::Unknown);
+        self.fields_loaded = FieldProjectionState::Unloaded;
+        self.present_fields.clear();
+        self.deferred_excluded.clear();
+    }
+}
+
+/// Builds an offer map from `language.relations` for provenance checks.
+pub(crate) fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
+    language
+        .relations
+        .iter()
+        .map(|entry| {
+            let available = match entry.offered.available {
+                Availability::Available => FactAvailability::Available,
+                Availability::Unavailable => FactAvailability::Unavailable,
+            };
+            (
+                entry.relation,
+                TargetOffer {
+                    available,
+                    expands: entry.offered.expands,
+                    absent: entry.offered.absent,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Returns true when `bytes` contains no glob metacharacters.
+pub(crate) fn is_wildcard_free(bytes: &[u8]) -> bool {
+    !bytes
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+}
+
+/// Deduplicates and packs one unbound shape clause into a `KindsPresent` bitmap and field list.
+pub(crate) fn intern_shape_clause(
+    raw: &RawClause,
+    kinds_vocab: &[NameText<'static>],
+    fields_vocab: &[NameText<'static>],
+    out: &mut Vec<BoundShapeClause>,
+    dedup: &mut FxHashMap<RawClause, ClauseId>,
+) -> ClauseId {
+    if let Some(&existing) = dedup.get(raw) {
+        return existing;
+    }
+    let mut kind_codes = Vec::new();
+    let mut field_codes = Vec::new();
+    let mut has_unknown = Presence::Absent;
+    for spelling in raw.0.iter() {
+        let raw_text = spelling.0.as_ref();
+        if let Some(kind_name) = raw_text.strip_prefix(KIND_PREFIX) {
+            if let Some(code) = kinds_vocab
+                .iter()
+                .position(|&candidate| <&str>::from(candidate) == kind_name)
+                .and_then(|pos| match u16::try_from(pos) {
+                    Ok(val) => Some(KindBits::from(val)),
+                    Err(_) => None,
+                })
+            {
+                kind_codes.push(code);
+            } else {
+                has_unknown = Presence::Present;
+            }
+        } else if let Some(field_name) = raw_text.strip_prefix(FIELD_PREFIX) {
+            if let Some(code) = fields_vocab
+                .iter()
+                .position(|&candidate| <&str>::from(candidate) == field_name)
+                .and_then(|pos| match u16::try_from(pos) {
+                    Ok(val) => Some(FieldCode::from(val)),
+                    Err(_) => None,
+                })
+            {
+                field_codes.push(code);
+            } else {
+                has_unknown = Presence::Present;
+            }
+        } else {
+            has_unknown = Presence::Present;
+        }
+    }
+    let has_kinds = if kind_codes.is_empty() {
+        Presence::Absent
+    } else {
+        Presence::Present
+    };
+    let kinds: KindsPresent = kind_codes.into_iter().collect();
+    let id = ClauseId(out.len());
+    out.push(BoundShapeClause {
+        id,
+        kinds,
+        has_kinds,
+        fields: field_codes.into_boxed_slice(),
+        has_unknown,
+    });
+    let _old = dedup.insert(raw.clone(), id);
+    id
+}
+
+/// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
+pub(crate) fn intern_word_clause(
+    raw: &RawClause,
+    words: &mut impl Intern,
+    out: &mut Vec<BoundWordClause>,
+    dedup: &mut FxHashMap<RawClause, ClauseId>,
+) -> ClauseId {
+    if let Some(&existing) = dedup.get(raw) {
+        return existing;
+    }
+    let mut ids = Vec::with_capacity(raw.0.len());
+    for spelling in raw.0.iter() {
+        let id: TextId = words.intern(TextBytes::from(spelling.0.as_bytes()));
+        ids.push(id);
+    }
+    let id = ClauseId(out.len());
+    out.push(BoundWordClause {
+        id,
+        words: ids.into_boxed_slice(),
+        has_unknown: Presence::Absent,
+    });
+    let _old = dedup.insert(raw.clone(), id);
+    id
+}
+
+/// Interns derived shape and word clause atoms into a shared [`ClauseTable`] before dictionary freeze.
 #[must_use = "Store the bound ClauseTable and merge extra_tree_needs into Screens."]
-pub(crate) fn bind_all_clauses(
-    programs: &Programs,
-    requirements: &ScreenRequirements,
+pub(crate) fn bind_clause_atoms(
+    derived: &DerivedRequirements,
     bound: &BoundPrograms,
-    admitted: &[ClauseBinding],
     target: ScreenTarget<'_>,
     words: &mut impl Intern,
 ) -> PreparedClauses {
     let mut table = ClauseTable::default();
     let (mut shape_dedup, mut word_dedup) = (FxHashMap::default(), FxHashMap::default());
     let mut extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>> = FxHashMap::default();
-    let mut insertions = 0_usize;
     let (kinds_vocab, fields_vocab) = match target {
         ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
         ScreenTarget::Unclaimed => (&[][..], &[][..]),
     };
-    for entry in admitted {
+    for entry in &derived.entries {
         let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
             continue;
         };
-        let lookup = cached_rule_requirements(requirements, programs, entry.rule, target);
-        if lookup.inserted == InsertionState::Inserted {
-            insertions = insertions.saturating_add(1_usize);
-        }
-        let mut shape_ids = Vec::with_capacity(lookup.requirements.shape.items.len());
+        let mut shape_ids = Vec::with_capacity(entry.requirements.shape.items.len());
         let mut needs_fields = false;
-        for raw_shape in &lookup.requirements.shape.items {
+        for raw_shape in &entry.requirements.shape.items {
             let cid = intern_shape_clause(
                 raw_shape,
                 kinds_vocab,
@@ -82,8 +248,8 @@ pub(crate) fn bind_all_clauses(
             }
             shape_ids.push(cid);
         }
-        let mut word_ids = Vec::with_capacity(lookup.requirements.words.items.len());
-        for raw_word in &lookup.requirements.words.items {
+        let mut word_ids = Vec::with_capacity(entry.requirements.words.items.len());
+        for raw_word in &entry.requirements.words.items {
             word_ids.push(intern_word_clause(
                 raw_word,
                 words,
@@ -122,7 +288,7 @@ pub(crate) fn bind_all_clauses(
         let _old = table.by_binding.insert(
             entry.binding,
             BindingClausePlan {
-                unsatisfiable: lookup.requirements.unsatisfiable,
+                unsatisfiable: entry.requirements.unsatisfiable,
                 shape_clauses: shape_ids.into_boxed_slice(),
                 word_clauses: word_ids.into_boxed_slice(),
                 early_retire,
@@ -135,72 +301,7 @@ pub(crate) fn bind_all_clauses(
     PreparedClauses {
         table,
         extra_tree_needs,
-        insertions: Count::from(insertions),
-    }
-}
-
-/// Default [`Clauses`] service implementing the pre-fill contents pass.
-#[derive(Clone, Debug)]
-pub struct ClausesService<I> {
-    /// Measuring adapter injected at composition time.
-    instruments: I,
-}
-
-impl<I> ClausesService<I>
-where
-    I: Instruments,
-{
-    /// Builds the contents-pass service with its measuring kit.
-    #[must_use = "Constructing ClausesService has no effect unless handed to ScreenService or Clauses::contents is called."]
-    pub fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I> Clauses for ClausesService<I>
-where
-    I: Instruments,
-{
-    fn contents<F>(
-        &self,
-        screens: &Screens,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-        let start = self.instruments.enter(SCREEN_CLAUSES);
-        let surviving = run_contents_pass(
-            screens,
-            bindings,
-            file,
-            scratch,
-            verdicts,
-            &self.instruments,
-        );
-        for verdict in verdicts.iter().take(bindings.len()) {
-            let outcome = match verdict {
-                Verdict::Skip => OUTCOME_SKIP,
-                Verdict::Run
-                | Verdict::Absent
-                | Verdict::ExactCandidate
-                | Verdict::DeferredEmpty => OUTCOME_RUN,
-            };
-            self.instruments.outcome(SCREEN_CLAUSES, outcome);
-        }
-        let counts = [
-            MeasurementCount {
-                name: ROWS_IN,
-                value: CountAmount::from(u64::try_from(bindings.len()).unwrap_or(u64::MAX)),
-            },
-            MeasurementCount {
-                name: ROWS_OUT,
-                value: CountAmount::from(u64::try_from(usize::from(surviving)).unwrap_or(u64::MAX)),
-            },
-        ];
-        self.instruments.leave(start, &counts);
+        insertions: derived.insertions,
     }
 }
 
@@ -227,16 +328,30 @@ where
     clause_state.fields_loaded = FieldProjectionState::Loaded;
 }
 
-/// Evaluates one deduplicated shape clause once per file, respecting projection completeness.
-fn shape_clause_missing<F, I>(
+/// Reports whether evaluating `clause` requires projecting field words for this file first.
+fn clause_needs_field_load<F>(clause: &BoundShapeClause, file: &F, scratch: &ScreenScratch) -> bool
+where
+    F: ScreenFile,
+{
+    if let Some(&cached) = scratch.as_ref().clauses.shape_answers.get(clause.id.0)
+        && cached != ClauseAnswer::Unknown
+    {
+        return false;
+    }
+    clause.has_unknown == Presence::Absent
+        && !clause.fields.is_empty()
+        && file.complete().fields == ProjectionCoverage::Complete
+        && scratch.as_ref().clauses.fields_loaded == FieldProjectionState::Unloaded
+}
+
+/// Evaluates one deduplicated shape clause once per file after any needed field projection.
+fn eval_shape_clause_loaded<F>(
     clause: &BoundShapeClause,
     file: &F,
     scratch: &mut ScreenScratch,
-    instruments: &I,
 ) -> ClauseAnswer
 where
     F: ScreenFile,
-    I: Instruments,
 {
     if let Some(&cached) = scratch.as_ref().clauses.shape_answers.get(clause.id.0)
         && cached != ClauseAnswer::Unknown
@@ -262,9 +377,6 @@ where
         } else if complete.fields != ProjectionCoverage::Complete {
             false
         } else {
-            let pop_start = instruments.enter(SCREEN_CONTENTS_POPULATE);
-            project_present_fields(file, scratch);
-            instruments.leave(pop_start, &[]);
             let field_words = file.field_words();
             clause.fields.iter().all(|&code| {
                 let code_idx = usize::from(u16::from(code));
@@ -331,67 +443,204 @@ where
     answer
 }
 
-/// Executes the pre-fill contents pass over `bindings` and returns the count left `Run`.
-pub(crate) fn run_contents_pass<F, I>(
-    screens: &Screens,
-    bindings: &[BindingNumber],
-    file: &F,
-    scratch: &mut ScreenScratch,
-    verdicts: &mut [Verdict],
-    instruments: &I,
-) -> Count
-where
-    F: ScreenFile,
-    I: Instruments,
-{
-    let clause_table = &screens.as_ref().clauses;
+/// Resets per-file clause scratch buffers ahead of a contents pass.
+fn reset_contents_scratch(clause_table: &ClauseTable, scratch: &mut ScreenScratch) {
     scratch.as_mut().clauses.reset_file(
         Count::from(clause_table.shape_clauses.len()),
         Count::from(clause_table.word_clauses.len()),
     );
     scratch.as_mut().eval.distinct_words.clear();
+}
+
+/// Applies the contents exclusion decision for one binding and returns whether it survives.
+fn record_binding_verdict(
+    binding: BindingNumber,
+    plan: &BindingClausePlan,
+    excluded: bool,
+    partials: &[Relation],
+    scratch: &mut ScreenScratch,
+    verdict: &mut Verdict,
+) -> bool {
+    if excluded {
+        if plan.early_retire == EarlyRetireEligibility::Eligible && partials.is_empty() {
+            *verdict = Verdict::Skip;
+            false
+        } else {
+            let _inserted = scratch.as_mut().clauses.deferred_excluded.insert(binding);
+            *verdict = Verdict::Run;
+            true
+        }
+    } else {
+        *verdict = Verdict::Run;
+        true
+    }
+}
+
+/// Executes the pure unmeasured pre-fill contents pass for direct `Screens::contents` delegation.
+pub(crate) fn run_contents_pass_unmeasured<F>(
+    screens: &Screens,
+    bindings: &[BindingNumber],
+    file: &F,
+    scratch: &mut ScreenScratch,
+    verdicts: &mut [Verdict],
+) where
+    F: ScreenFile,
+{
+    let clause_table = &screens.as_ref().clauses;
+    reset_contents_scratch(clause_table, scratch);
     let partials = file.read_in_part();
-    let mut survivors = 0_usize;
 
     for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
         let Some(plan) = clause_table.by_binding.get(&binding) else {
             *verdict = Verdict::Run;
-            survivors = survivors.saturating_add(1_usize);
             continue;
         };
         if plan.cut == CutStatus::Cut || plan.filled_reads.iter().any(|rel| partials.contains(rel))
         {
             *verdict = Verdict::Run;
-            survivors = survivors.saturating_add(1_usize);
             continue;
         }
         let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
             || plan.shape_clauses.iter().any(|&cid| {
-                clause_table.shape_clauses.get(cid.0).is_some_and(|cl| {
-                    shape_clause_missing(cl, file, scratch, instruments) == ClauseAnswer::Missing
+                clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
+                    if clause_needs_field_load(clause, file, scratch) {
+                        project_present_fields(file, scratch);
+                    }
+                    eval_shape_clause_loaded(clause, file, scratch) == ClauseAnswer::Missing
                 })
             });
-        let excluded = if shape_excluded {
-            true
-        } else {
-            plan.word_clauses.iter().any(|&cid| {
-                clause_table.word_clauses.get(cid.0).is_some_and(|cl| {
-                    word_clause_missing(cl, file, scratch) == ClauseAnswer::Missing
+        let excluded = shape_excluded
+            || plan.word_clauses.iter().any(|&cid| {
+                clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
+                    word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
                 })
-            })
-        };
-        if excluded {
-            if plan.early_retire == EarlyRetireEligibility::Eligible && partials.is_empty() {
-                *verdict = Verdict::Skip;
-            } else {
-                let _inserted = scratch.as_mut().clauses.deferred_excluded.insert(binding);
+            });
+        let _survived = record_binding_verdict(binding, plan, excluded, partials, scratch, verdict);
+    }
+}
+
+/// Default [`Clauses`] service implementing the pre-fill contents pass.
+#[derive(Clone, Debug)]
+pub struct ClausesService<I> {
+    /// Measuring adapter injected at composition time.
+    instruments: I,
+}
+
+impl<I> ClausesService<I>
+where
+    I: Instruments,
+{
+    /// Builds the contents-pass service with its measuring kit.
+    #[must_use = "Constructing ClausesService has no effect unless handed to ScreenService or Clauses::contents is called."]
+    pub fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Evaluates one shape clause, entering `screen.contents.populate` if field projection runs.
+    fn shape_clause_missing<F>(
+        &self,
+        clause: &BoundShapeClause,
+        file: &F,
+        scratch: &mut ScreenScratch,
+    ) -> ClauseAnswer
+    where
+        F: ScreenFile,
+    {
+        if clause_needs_field_load(clause, file, scratch) {
+            let pop_start = self.instruments.enter(ScreenPoint::ContentsPopulate.into());
+            project_present_fields(file, scratch);
+            self.instruments.leave(pop_start, &[]);
+        }
+        eval_shape_clause_loaded(clause, file, scratch)
+    }
+
+    /// Executes the instrumented contents pass over `bindings`, returning the count left `Run`.
+    fn run_contents_pass<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) -> Count
+    where
+        F: ScreenFile,
+    {
+        let clause_table = &screens.as_ref().clauses;
+        reset_contents_scratch(clause_table, scratch);
+        let partials = file.read_in_part();
+        let mut survivors = 0_usize;
+
+        for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
+            let Some(plan) = clause_table.by_binding.get(&binding) else {
                 *verdict = Verdict::Run;
                 survivors = survivors.saturating_add(1_usize);
+                continue;
+            };
+            if plan.cut == CutStatus::Cut
+                || plan.filled_reads.iter().any(|rel| partials.contains(rel))
+            {
+                *verdict = Verdict::Run;
+                survivors = survivors.saturating_add(1_usize);
+                continue;
             }
-        } else {
-            *verdict = Verdict::Run;
-            survivors = survivors.saturating_add(1_usize);
+            let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
+                || plan.shape_clauses.iter().any(|&cid| {
+                    clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
+                        self.shape_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
+                    })
+                });
+            let excluded = shape_excluded
+                || plan.word_clauses.iter().any(|&cid| {
+                    clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
+                        word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
+                    })
+                });
+            if record_binding_verdict(binding, plan, excluded, partials, scratch, verdict) {
+                survivors = survivors.saturating_add(1_usize);
+            }
         }
+        Count::from(survivors)
     }
-    Count::from(survivors)
+}
+
+impl<I> Clauses for ClausesService<I>
+where
+    I: Instruments,
+{
+    fn contents<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+        let start = self.instruments.enter(ScreenPoint::ScreenContents.into());
+        let surviving = self.run_contents_pass(screens, bindings, file, scratch, verdicts);
+        for verdict in verdicts.iter().take(bindings.len()) {
+            let outcome = match verdict {
+                Verdict::Skip => ScreenOutcome::Skip,
+                Verdict::Run
+                | Verdict::Absent
+                | Verdict::ExactCandidate
+                | Verdict::DeferredEmpty => ScreenOutcome::Run,
+            };
+            self.instruments
+                .outcome(ScreenPoint::ScreenContents.into(), outcome.into());
+        }
+        let counts = [
+            MeasurementCount {
+                name: ScreenCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(bindings.len()).unwrap_or(u64::MAX)),
+            },
+            MeasurementCount {
+                name: ScreenCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(usize::from(surviving)).unwrap_or(u64::MAX)),
+            },
+        ];
+        self.instruments.leave(start, &counts);
+    }
 }

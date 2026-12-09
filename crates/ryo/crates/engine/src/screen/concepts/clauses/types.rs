@@ -1,9 +1,9 @@
 //! Content-screen clause types, bitmaps, deduplicated tables, and per-file state.
 
-use super::constants::CLAUSE_CAP;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
+use ryo_programs::TreeNeed;
 use ryo_relations::Relation;
 use ryo_symbols::TextId;
 use ryo_table::Count;
@@ -30,58 +30,6 @@ pub(crate) struct ClauseList {
     pub items: Vec<RawClause>,
 }
 
-impl ClauseList {
-    /// Constructs a list holding a single disjunctive clause.
-    #[must_use = "Use the singleton ClauseList to build rule prerequisites."]
-    pub(crate) fn singleton(clause: RawClause) -> Self {
-        Self {
-            items: vec![clause],
-        }
-    }
-
-    /// Merges all clauses from `other`, keeping canonical order and capping at [`CLAUSE_CAP`].
-    pub(crate) fn include(&mut self, other: &Self) {
-        if other.items.is_empty() {
-            return;
-        }
-        self.items.extend(other.items.iter().cloned());
-        self.normalize();
-    }
-
-    /// Appends one clause and re-normalizes.
-    pub(crate) fn push_clause(&mut self, clause: RawClause) {
-        self.items.push(clause);
-        self.normalize();
-    }
-
-    /// Combines two union branches into one disjunctive requirement when both branches are constrained.
-    #[must_use = "Use the combined ClauseList for a union step's file prerequisites."]
-    pub(crate) fn either(&self, other: &Self) -> Self {
-        match (self.items.first(), other.items.first()) {
-            (Some(left), Some(right)) if Arc::ptr_eq(&left.0, &right.0) || left == right => {
-                Self::singleton(left.clone())
-            }
-            (Some(left), Some(right)) => {
-                let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
-                Self::singleton(RawClause(Arc::new(merged)))
-            }
-            (None, _) | (_, None) => Self::default(),
-        }
-    }
-
-    /// Sorts clauses by ascending alternative count, deduplicates, and truncates to [`CLAUSE_CAP`].
-    pub(crate) fn normalize(&mut self) {
-        self.items.sort_unstable_by(|left, right| {
-            left.0
-                .len()
-                .cmp(&right.0.len())
-                .then_with(|| left.cmp(right))
-        });
-        self.items.dedup();
-        self.items.truncate(CLAUSE_CAP);
-    }
-}
-
 /// Unbound file prerequisites derived once per `(rule, target)` and cached in `ScreenRequirements`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RuleRequirements {
@@ -101,6 +49,53 @@ pub(crate) enum UnsatisfiableFlag {
     Satisfiable,
     /// No file in this target can satisfy the prerequisites.
     Unsatisfiable,
+}
+
+/// Result of retrieving or computing cached requirements for one `(rule, target)`.
+#[derive(Clone, Debug)]
+pub(crate) struct CachedRequirementLookup {
+    /// Cached unbound prerequisites.
+    pub requirements: Arc<RuleRequirements>,
+    /// Whether this call inserted a newly computed entry (counted in `requirement_programs`).
+    pub inserted: InsertionState,
+}
+
+/// Whether a cache lookup performed a fresh insertion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InsertionState {
+    /// Newly computed and inserted.
+    Inserted,
+    /// Reused an already cached entry.
+    Reused,
+}
+
+/// Pairing of an admitted binding with its cached unbound prerequisites.
+#[derive(Clone, Debug)]
+pub(crate) struct DerivedBindingRequirements {
+    /// Admitted binding number.
+    pub binding: BindingNumber,
+    /// Cached unbound prerequisites for the binding's owning rule.
+    pub requirements: Arc<RuleRequirements>,
+}
+
+/// Output of deriving and caching unbound prerequisite clauses before atom interning.
+#[derive(Clone, Debug)]
+pub(crate) struct DerivedRequirements {
+    /// Per-binding cached requirements ready for shape/word atom interning.
+    pub entries: Vec<DerivedBindingRequirements>,
+    /// Count of fresh rule-requirement cache insertions performed.
+    pub insertions: Count,
+}
+
+/// Output of binding all admitted rules' prerequisite clauses for one target.
+#[derive(Debug)]
+pub(crate) struct PreparedClauses {
+    /// Shared immutable clause table.
+    pub table: ClauseTable,
+    /// Additional `TreeNeed`s contributed by bound clauses per binding.
+    pub extra_tree_needs: FxHashMap<BindingNumber, Vec<TreeNeed>>,
+    /// Count of fresh rule-requirement cache insertions performed.
+    pub insertions: Count,
 }
 
 /// Whether a binding can retire directly as `Skip` during the contents pass.
@@ -231,20 +226,4 @@ pub(crate) struct FileClauseState {
     pub present_fields: FxHashSet<FieldWordKey>,
     /// Bindings proved excluded in `contents` that were deferred to `checks` until after fill.
     pub deferred_excluded: FxHashSet<BindingNumber>,
-}
-
-impl FileClauseState {
-    /// Clears all per-file clause state and advances the file stamp.
-    pub(crate) fn reset_file(&mut self, shape_count: Count, word_count: Count) {
-        self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
-        self.shape_answers.clear();
-        self.shape_answers
-            .resize(usize::from(shape_count), ClauseAnswer::Unknown);
-        self.word_answers.clear();
-        self.word_answers
-            .resize(usize::from(word_count), ClauseAnswer::Unknown);
-        self.fields_loaded = FieldProjectionState::Unloaded;
-        self.present_fields.clear();
-        self.deferred_excluded.clear();
-    }
 }

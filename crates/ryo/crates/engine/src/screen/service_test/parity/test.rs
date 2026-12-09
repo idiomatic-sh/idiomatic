@@ -254,13 +254,12 @@ fn answered_rows_equal_evaluated_rows() {
 }
 
 #[test]
-fn two_screen_service_instances_assign_distinct_process_global_scope_tags() {
-    let (_svc, programs, bound, _, _) = build_parity_suite();
-    let (svc_a, svc_b) = (new_screen_service(), new_screen_service());
+fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
+    let (service, programs, bound, _, _) = build_parity_suite();
     let mut dict_a = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
     let mut dict_b = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
     let reqs = ScreenRequirements::default();
-    let s_a = svc_a.prepare_screens(
+    let s_a = service.prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -268,7 +267,7 @@ fn two_screen_service_instances_assign_distinct_process_global_scope_tags() {
         ScreenTarget::Unclaimed,
         &mut dict_a,
     );
-    let s_b = svc_b.prepare_screens(
+    let s_b = service.prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -279,7 +278,7 @@ fn two_screen_service_instances_assign_distinct_process_global_scope_tags() {
     assert_ne!(
         s_a.as_ref().program.as_ref().scope_tag,
         s_b.as_ref().program.as_ref().scope_tag,
-        "two ScreenService instances must never collide on pattern-cache scope tags"
+        "consecutive prepare_screens calls on one ScreenService must assign distinct scope tags"
     );
 }
 

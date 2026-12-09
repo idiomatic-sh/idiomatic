@@ -1,10 +1,13 @@
-//! Tests for witness algebra domain and need builder simplification.
+//! Tests for witness algebra compilation, arrangement, compaction, and B3 provenance.
 
-use super::service::{CompileTarget, WitnessBuilder};
+use super::service::{WitnessCompiler, add_domain_inst, add_need_inst};
 use super::types::{
-    DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY, ScreenDomain, ScreenNeed, WitnessProgram,
+    CompileInput, CompileState, CompileTarget, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId,
+    ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
+    ScreenDomain, ScreenNeed, StepDirection, WitnessFact, WitnessProgram,
 };
-use crate::screen::concepts::patterns::types::PatternMemo;
+use crate::screen::concepts::cost::service::default_family_cost;
+use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
@@ -15,72 +18,189 @@ use ryo_operators::{
     TreeForm, TreeInput,
 };
 use ryo_programs::LoadEntry;
-use ryo_relations::{CatalogService, DescriptionService, Relation};
+use ryo_relations::{Catalog as _, CatalogService, DescriptionService, Relation};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
-use ryo_tree::KindBits;
+use ryo_tree::{KindBits, Presence};
 
 #[test]
 fn witness_builder_simplifies_identity_and_empty_combinators() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
-    let plan = PreparedProgram::default();
-    let target = CompileTarget {
-        offers: FxHashMap::default(),
-    };
-    let memo = PatternMemo::default();
-    let compare = CompareService::new(Off);
-    let mut builder = WitnessBuilder {
-        program: WitnessProgram::empty(),
-        loaded: &programs,
-        plan: &plan,
-        target: &target,
-        memo: &memo,
-        compare: &compare,
-        catalog: &CatalogService,
-        description: &DescriptionService,
-        fact_by_relation: FxHashMap::default(),
-        nodes: FxHashMap::default(),
-    };
-    let kind_dom = builder.add_domain(ScreenDomain::Kind(KindBits::from(2_u16)));
+    let mut program = WitnessProgram::empty();
+    let kind_dom = add_domain_inst(&mut program, ScreenDomain::Kind(KindBits::from(2_u16)));
     assert_eq!(
-        builder.add_domain(ScreenDomain::Both {
-            left: DOMAIN_ANY,
-            right: kind_dom,
-        }),
+        add_domain_inst(
+            &mut program,
+            ScreenDomain::Both {
+                left: DOMAIN_ANY,
+                right: kind_dom,
+            },
+        ),
         kind_dom,
         "Both(ANY, d) must simplify to d"
     );
     assert_eq!(
-        builder.add_domain(ScreenDomain::Both {
-            left: DOMAIN_EMPTY,
-            right: kind_dom,
-        }),
+        add_domain_inst(
+            &mut program,
+            ScreenDomain::Both {
+                left: DOMAIN_EMPTY,
+                right: kind_dom,
+            },
+        ),
         DOMAIN_EMPTY,
         "Both(EMPTY, d) must simplify to EMPTY"
     );
-    let some_kind = builder.add_need(ScreenNeed::Some(kind_dom));
+    let some_kind = add_need_inst(&mut program, ScreenNeed::Some(kind_dom));
     assert_eq!(
-        builder.add_need(ScreenNeed::Either {
-            left: NEED_ANY,
-            right: some_kind,
-        }),
+        add_need_inst(
+            &mut program,
+            ScreenNeed::Either {
+                left: NEED_ANY,
+                right: some_kind,
+            },
+        ),
         NEED_ANY,
         "Either(ANY, n) must simplify to ANY"
     );
     assert_eq!(
-        builder.add_need(ScreenNeed::Both {
-            left: NEED_EMPTY,
-            right: some_kind,
-        }),
+        add_need_inst(
+            &mut program,
+            ScreenNeed::Both {
+                left: NEED_EMPTY,
+                right: some_kind,
+            },
+        ),
         NEED_EMPTY,
         "Both(EMPTY, n) must simplify to EMPTY"
+    );
+}
+
+#[test]
+fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
+    let mut program = WitnessProgram::empty();
+    if let Some(&rel) = CatalogService.all().first() {
+        program.as_mut().facts.push(WitnessFact {
+            relation: rel,
+            family: WitnessFamily::Fact,
+            key_column: None,
+            available: FactAvailability::Available,
+            absent: Presence::Present,
+            exact: ExactEligibility::Ineligible,
+        });
+    }
+    let state = program.as_mut();
+    let fact_dom = DomainId(state.domains.len());
+    state.domains.push(ScreenDomain::Fact {
+        slot: FactSlot(0_usize),
+        filter: None,
+    });
+    let kind_dom = DomainId(state.domains.len());
+    state
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(3_u16)));
+    state.domains.push(ScreenDomain::HasParent);
+
+    let expensive_need = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Some(fact_dom));
+    let cheap_need = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Some(kind_dom));
+    let both_need = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Both {
+        left: expensive_need,
+        right: cheap_need,
+    });
+    state.roots.push(both_need);
+
+    program.arrange_by(default_family_cost);
+    let root_id = program
+        .as_ref()
+        .roots
+        .first()
+        .copied()
+        .unwrap_or(NeedId(0_usize));
+    let ordered = matches!(
+        program.as_ref().needs.get(root_id.0),
+        Some(ScreenNeed::Both { left, right })
+            if matches!(
+                program.as_ref().needs.get(left.0),
+                Some(ScreenNeed::Some(dom))
+                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Kind(_)))
+            ) && matches!(
+                program.as_ref().needs.get(right.0),
+                Some(ScreenNeed::Some(dom))
+                    if matches!(program.as_ref().domains.get(dom.0), Some(ScreenDomain::Fact { .. }))
+            )
+    );
+    assert!(
+        ordered,
+        "cheaper Kind check must be scheduled before Fact check"
+    );
+    assert!(
+        !program.as_ref().domains.contains(&ScreenDomain::HasParent),
+        "unreachable domains must be compacted away"
+    );
+}
+
+#[test]
+fn arrange_by_groups_associative_chains_and_compiles_lazy_edges() {
+    let mut program = WitnessProgram::empty();
+    let state = program.as_mut();
+    let kind_a = DomainId(state.domains.len());
+    state
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
+    let kind_b = DomainId(state.domains.len());
+    state
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(2_u16)));
+    let children_b = DomainId(state.domains.len());
+    state.domains.push(ScreenDomain::Children(kind_b));
+    let both_dom = DomainId(state.domains.len());
+    state.domains.push(ScreenDomain::Both {
+        left: kind_a,
+        right: children_b,
+    });
+    let need_a = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Some(kind_a));
+    let need_b = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Some(kind_b));
+    let need_c = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Some(both_dom));
+    let pair_ab = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Both {
+        left: need_a,
+        right: need_b,
+    });
+    let triple = NeedId(state.needs.len());
+    state.needs.push(ScreenNeed::Both {
+        left: pair_ab,
+        right: need_c,
+    });
+    state.roots.push(triple);
+
+    program.arrange_by(default_family_cost);
+    let root_id = program
+        .as_ref()
+        .roots
+        .first()
+        .copied()
+        .unwrap_or(NeedId(0_usize));
+    assert!(
+        matches!(
+            program.as_ref().needs.get(root_id.0),
+            Some(ScreenNeed::Terms {
+                kind: ConjunctionKind::All,
+                terms
+            }) if terms.len() == 3_usize
+        ),
+        "three-term single-use Both chain must fold into Need::Terms"
+    );
+    let has_lazy_edge =
+        program.as_ref().edges.iter().flatten().any(|edge| {
+            edge.direction == StepDirection::ToParent && edge.reach == ReachMode::Direct
+        });
+    assert!(
+        has_lazy_edge,
+        "Both(Kind, Children(Kind)) must compile a lazy parent edge"
     );
 }
 
@@ -267,31 +387,25 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let target = CompileTarget {
         offers: FxHashMap::default(),
     };
-    let memo = PatternMemo::default();
-    let compare = CompareService::new(Off);
-    let mut builder = WitnessBuilder {
-        program: WitnessProgram::empty(),
+    let compiler =
+        WitnessCompiler::new(CompareService::new(Off), CatalogService, DescriptionService);
+    let mut state = CompileState::with_scope(Count::from(1_usize));
+    let input = CompileInput {
         loaded: &programs,
         plan: &plan,
         target: &target,
-        memo: &memo,
-        compare: &compare,
-        catalog: &CatalogService,
-        description: &DescriptionService,
-        fact_by_relation: FxHashMap::default(),
-        nodes: FxHashMap::default(),
     };
 
-    let w_reordered = builder.compile_node(n_reordered);
+    let w_reordered = compiler.compile_node(&mut state, input, n_reordered);
     assert!(
         matches!(
-            builder.program.as_ref().domains.get(w_reordered.domain.0),
+            state.program.as_ref().domains.get(w_reordered.domain.0),
             Some(ScreenDomain::Text(pat)) if pat.0.as_ref() == "target_fn"
         ),
         "B3: reordered output putting File at index 2 must still read input col 2 as source text"
     );
     assert!(
-        !builder
+        !state
             .program
             .as_ref()
             .needs
@@ -300,7 +414,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         "B3: must not misclassify input text column as PathMatches due to output shape"
     );
 
-    let w_derived = builder.compile_node(n_derived);
+    let w_derived = compiler.compile_node(&mut state, input, n_derived);
     assert_eq!(
         w_derived.domain, DOMAIN_ANY,
         "B3: derived lower(text) glob must NEVER attach ScreenDomain::Text or TextMatching"

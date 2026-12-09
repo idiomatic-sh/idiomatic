@@ -1,9 +1,6 @@
 //! Witness test pricing contract and default implementation.
 
 pub mod interface;
-pub(crate) mod schema;
-#[cfg(test)]
-mod schema_test;
 pub mod service;
 #[cfg(test)]
 mod service_test;

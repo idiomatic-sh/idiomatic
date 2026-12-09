@@ -1,7 +1,9 @@
 //! Tests for exact-certificate derivation.
 
-use super::service::{ExactRowState, build_certificate, field_from_kind, propagate_exact_row};
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::service::{build_certificate, field_from_kind, propagate_exact_row};
+use super::types::{
+    ExactColumn, ExactField, ExactRowState, LocationColumn, RowDerivation, TreeDepth,
+};
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };

@@ -21,6 +21,71 @@ use ryo_symbols::TextBytes;
 use ryo_table::Position;
 use std::sync::{Arc, OnceLock};
 
+/// Sub-service owning the injected `Compare` collaborator and thread-safe pattern memo.
+#[derive(Debug)]
+pub(crate) struct PatternCompiler<C> {
+    /// Injected pattern comparison compiler.
+    compare: C,
+    /// Per-key lock-free initialization memo of compiled matchers.
+    memo: PatternMemo,
+}
+
+impl<C> PatternCompiler<C>
+where
+    C: Compare,
+{
+    /// Constructs a pattern compiler owning its `Compare` collaborator and empty memo.
+    #[must_use = "Store PatternCompiler inside WitnessCompiler to compile regex and glob patterns."]
+    pub(crate) fn new(compare: C) -> Self {
+        Self {
+            compare,
+            memo: PatternMemo::default(),
+        }
+    }
+
+    /// Compiles one pattern key using the owned `Compare` collaborator.
+    fn compile_key(&self, key: &PatternKey) -> CompiledOutcome {
+        match key {
+            PatternKey::Regex(text) => {
+                let bytes = TextBytes::from(text.0.as_bytes());
+                match self.compare.bind(Function::Matches, bytes) {
+                    Ok(bound) => CompiledOutcome::Ready(Arc::new(CompiledMatcher::Regex(bound))),
+                    Err(_) => CompiledOutcome::Refused,
+                }
+            }
+            PatternKey::Globs(globs) => match self.compare.bind_globs(globs) {
+                Ok(comparison) => {
+                    let gate = build_literal_gate(globs);
+                    CompiledOutcome::Ready(Arc::new(CompiledMatcher::Globs { comparison, gate }))
+                }
+                Err(_) => CompiledOutcome::Refused,
+            },
+        }
+    }
+
+    /// Looks up or initializes the compiled matcher for `key`, releasing the memo lock before compiling.
+    #[must_use = "Use the compiled pattern to evaluate witnesses or invalidate certificates."]
+    pub(crate) fn compile(&self, key: &PatternKey) -> CompiledPattern {
+        let slot = match self.memo.entries.lock() {
+            Ok(mut guard) => {
+                let entry = guard
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(OnceLock::new()));
+                Arc::clone(entry)
+            }
+            Err(poisoned) => {
+                let mut guard = poisoned.into_inner();
+                let entry = guard
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(OnceLock::new()));
+                Arc::clone(entry)
+            }
+        };
+        let outcome = slot.get_or_init(|| self.compile_key(key)).clone();
+        CompiledPattern { outcome }
+    }
+}
+
 /// Extracts the longest required literal substring from a brace-free ASCII glob.
 #[must_use = "Inspect the extracted literal to decide whether a fast gate can be built."]
 pub(crate) fn required_literal(pattern: GlobPatternText<'_>) -> Option<GlobLiteral<'_>> {
@@ -81,52 +146,6 @@ fn build_literal_gate(patterns: &[LiteralText]) -> Option<Regex> {
         return None;
     };
     Some(compiled)
-}
-
-/// Compiles one pattern key using the injected `Compare` service.
-fn compile_key(key: &PatternKey, compare: &impl Compare) -> CompiledOutcome {
-    match key {
-        PatternKey::Regex(text) => {
-            let bytes = TextBytes::from(text.0.as_bytes());
-            match compare.bind(Function::Matches, bytes) {
-                Ok(bound) => CompiledOutcome::Ready(Arc::new(CompiledMatcher::Regex(bound))),
-                Err(_) => CompiledOutcome::Refused,
-            }
-        }
-        PatternKey::Globs(globs) => match compare.bind_globs(globs) {
-            Ok(comparison) => {
-                let gate = build_literal_gate(globs);
-                CompiledOutcome::Ready(Arc::new(CompiledMatcher::Globs { comparison, gate }))
-            }
-            Err(_) => CompiledOutcome::Refused,
-        },
-    }
-}
-
-/// Looks up or initializes the compiled matcher for `key`, releasing the memo lock before compiling.
-#[must_use = "Use the compiled pattern to evaluate witnesses or invalidate certificates."]
-pub(crate) fn compile_pattern(
-    memo: &PatternMemo,
-    key: &PatternKey,
-    compare: &impl Compare,
-) -> CompiledPattern {
-    let slot = match memo.entries.lock() {
-        Ok(mut guard) => {
-            let entry = guard
-                .entry(key.clone())
-                .or_insert_with(|| Arc::new(OnceLock::new()));
-            Arc::clone(entry)
-        }
-        Err(poisoned) => {
-            let mut guard = poisoned.into_inner();
-            let entry = guard
-                .entry(key.clone())
-                .or_insert_with(|| Arc::new(OnceLock::new()));
-            Arc::clone(entry)
-        }
-    };
-    let outcome = slot.get_or_init(|| compile_key(key, compare)).clone();
-    CompiledPattern { outcome }
 }
 
 /// Evaluates a byte slice against a compiled matcher, applying the literal gate before `holds`.
