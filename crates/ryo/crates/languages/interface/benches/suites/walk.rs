@@ -614,7 +614,40 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);
     let project = EmptyProject(ProjectSearchScope::Undeclared);
-    let _boxed_reader = black_box(walk.open());
+    let mut boxed_reader = walk.open();
+    if let Some((first_path, first_source)) = inputs.first() {
+        let mut probe_tree = FileTree::default();
+        let mut probe_symbols = Symbols::default();
+        let mut visited_elements = 0_usize;
+        let probe_req = WalkRequest {
+            path: SourcePath::from(first_path.as_str()),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(first_source.as_slice()),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
+            fields: FieldRequest::Unwanted,
+        };
+        let visit_res = boxed_reader.visit(
+            probe_req,
+            needs,
+            &[],
+            &project,
+            &mut probe_tree,
+            &mut probe_symbols,
+            &mut |file, _symbols| {
+                visited_elements = usize::from(file.tree.element_count());
+            },
+        );
+        assert_eq!(
+            visit_res,
+            Ok(()),
+            "erased NumberedReader visits first synthetic file cleanly"
+        );
+        assert_eq!(
+            visited_elements, 6_usize,
+            "erased NumberedReader populates all six synthetic tree elements"
+        );
+    }
     let mut reader = walk.open_typed();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();

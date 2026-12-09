@@ -8,10 +8,11 @@ use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
     ExpansionId, ExpansionMarks as _, Files as _, Flag, FloatBits, FloatBuffer, Flow as _,
     FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL, NameNote,
-    NameText, Names as _, Noted, Notes as _, ObservedEntries, Offset, Position, PreparedShapes,
-    ProjectContext as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent,
-    ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath, SymbolTable as _, SymbolText,
-    Symbols, TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
+    NameText, Names as _, Noted, Notes as _, ObservedEntries, Offset, PlaceLookup, Position,
+    PreparedShapes, PrimaryFileRole, ProjectContext as _, PropertyId, ReportText, RetainedKeyIndex,
+    ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath,
+    SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
+    WrittenTarget,
 };
 use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -612,6 +613,89 @@ fn index_shapes_and_keys(
     (classed, distinct)
 }
 
+/// Verifies per-element structural reads, composite names, notes, and decoded lookups for one file.
+fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: ByteSlice<'_>) {
+    let reads = AuthorService::element_reads();
+    let sym_svc = AuthorService::symbol_table();
+    let name_svc = AuthorService::names();
+    let note_svc = AuthorService::notes();
+    let decoded_svc = AuthorService::decoded();
+
+    assert_eq!(
+        usize::from(reads.diagnostic_count(elements)),
+        reads.diagnostics(elements).count(),
+        "diagnostic_count matches diagnostics iterator length"
+    );
+    let mut noted_any = false;
+    let total_elements = u32::from(reads.end_of(elements));
+    for pos in reads.positions(elements) {
+        let start = reads.start_at(elements, pos);
+        let end = reads.end_at(elements, pos);
+        assert!(
+            u32::from(start) <= u32::from(end),
+            "element span start precedes or equals end"
+        );
+        let flags = reads.flags_at(elements, pos);
+        let last = reads.last_at(elements, pos);
+        assert!(
+            u32::from(last) >= u32::from(pos) && u32::from(last) <= total_elements,
+            "last_at bounds subtree within element table"
+        );
+        let ordinal = reads.ordinal_at(elements, pos);
+        assert!(
+            u32::from(ordinal) <= total_elements,
+            "ordinal_at stays within element table"
+        );
+        let parent = reads.parent_at(elements, pos);
+        assert!(
+            u32::from(parent) <= u32::from(pos),
+            "parent_at precedes or equals child position"
+        );
+        let first_tok = reads.first_token_text(elements, pos);
+        assert_eq!(
+            (flags, first_tok),
+            (
+                reads.flags_at(elements, pos),
+                reads.first_token_text(elements, pos)
+            ),
+            "flags_at and first_token_text are deterministic"
+        );
+        let text = reads.text_at(elements, pos);
+        if text != NO_SYMBOL {
+            let start_name = name_svc.begin_name(symbols);
+            name_svc.push_name(symbols, source, text);
+            name_svc.push_text(symbols, NameText::from("::ref"));
+            let composite = name_svc.end_name(symbols, source, start_name);
+            note_svc.note_word(symbols, CellWord::from(u64::from(u32::from(composite))));
+            noted_any = true;
+            assert!(
+                matches!(
+                    sym_svc.text_of(symbols, source, composite),
+                    SymbolText::Text(spelled) if <&str>::from(spelled).ends_with("::ref")
+                ),
+                "composite symbol text preserves appended suffix"
+            );
+        }
+        let decoded: DecodedText<'_> = decoded_svc.decoded_at(elements, pos);
+        assert!(
+            matches!(decoded, DecodedText::Unrecorded | DecodedText::Text(_)),
+            "decoded_at yields a valid DecodedText variant"
+        );
+        let prop: DecodedText<'_> = decoded_svc.property_at(elements, pos, PropertyId::from(8_u16));
+        assert!(
+            matches!(prop, DecodedText::Unrecorded | DecodedText::Text(_)),
+            "property_at yields a valid DecodedText variant"
+        );
+    }
+    if noted_any {
+        assert_eq!(
+            note_svc.has_noted_words(symbols),
+            Noted::Words,
+            "has_noted_words reports Words after note_word"
+        );
+    }
+}
+
 /// Exercises `NamesService`, `NotesService`, `SymbolTableService`, `TargetsService`,
 /// `DecodedService`, and `FlowService` for one corpus file.
 fn exercise_file_services(
@@ -620,9 +704,7 @@ fn exercise_file_services(
     file: &FixtureFile,
     fixed_names: &[String],
 ) -> (u64, u64, u64) {
-    let reads = AuthorService::element_reads();
     let sym_svc = AuthorService::symbol_table();
-    let name_svc = AuthorService::names();
     let note_svc = AuthorService::notes();
     let target_svc = AuthorService::targets();
     let decoded_svc = AuthorService::decoded();
@@ -632,38 +714,16 @@ fn exercise_file_services(
     for (idx, fixed) in fixed_names.iter().enumerate() {
         let code = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
         let sym = sym_svc.vocabulary_symbol(symbols, source, code, NameText::from(fixed.as_str()));
-        note_svc.set_note(
-            symbols,
-            sym,
-            NameNote::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+        let expected_note = NameNote::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        note_svc.set_note(symbols, sym, expected_note);
+        assert_eq!(
+            note_svc.note_of(symbols, sym),
+            expected_note,
+            "note_of returns note stored by set_note"
         );
-        let _read_note = black_box(note_svc.note_of(symbols, sym));
     }
 
-    let _diag_count = black_box(reads.diagnostic_count(elements));
-    let _diag_items = black_box(reads.diagnostics(elements).count());
-    for pos in reads.positions(elements) {
-        let _start = black_box(reads.start_at(elements, pos));
-        let _end = black_box(reads.end_at(elements, pos));
-        let _flags = black_box(reads.flags_at(elements, pos));
-        let _last = black_box(reads.last_at(elements, pos));
-        let _ordinal = black_box(reads.ordinal_at(elements, pos));
-        let _parent = black_box(reads.parent_at(elements, pos));
-        let _first_tok = black_box(reads.first_token_text(elements, pos));
-        let text = reads.text_at(elements, pos);
-        if text != NO_SYMBOL {
-            let start = name_svc.begin_name(symbols);
-            name_svc.push_name(symbols, source, text);
-            name_svc.push_text(symbols, NameText::from("::ref"));
-            let composite = name_svc.end_name(symbols, source, start);
-            note_svc.note_word(symbols, CellWord::from(u64::from(u32::from(composite))));
-            let _spelling: SymbolText<'_> = black_box(sym_svc.text_of(symbols, source, composite));
-        }
-        let _decoded: DecodedText<'_> = black_box(decoded_svc.decoded_at(elements, pos));
-        let _prop: DecodedText<'_> =
-            black_box(decoded_svc.property_at(elements, pos, PropertyId::from(8_u16)));
-    }
-    let _noted: Noted = black_box(note_svc.has_noted_words(symbols));
+    verify_file_elements(elements, symbols, source);
 
     let mut inside_targets = 0_u64;
     let located = SourcePath::from(file.path.as_str());
@@ -672,14 +732,22 @@ fn exercise_file_services(
         if target_svc.reach_of(written) == TargetReach::Inside {
             inside_targets = inside_targets.saturating_add(1_u64);
         }
-        let _resolved = black_box(target_svc.resolve_target(located, written));
+        let resolved = target_svc.resolve_target(located, written);
+        assert!(
+            !resolved.as_ref().is_empty(),
+            "resolve_target yields non-empty path"
+        );
     }
 
     let mut exact_floats = 0_u64;
     let mut float_buf = FloatBuffer::default();
     for (written, bits_raw) in &file.floats {
         let bits = FloatBits::from(*bits_raw);
-        let _canonical = black_box(decoded_svc.binary64_text(bits, &mut float_buf));
+        let canonical = decoded_svc.binary64_text(bits, &mut float_buf);
+        assert!(
+            !<&str>::from(canonical).is_empty(),
+            "binary64_text produces non-empty canonical spelling"
+        );
         if decoded_svc.exact_digits(NameText::from(written.as_str()), bits) == Flag::Raised {
             exact_floats = exact_floats.saturating_add(1_u64);
         }
@@ -698,14 +766,78 @@ fn emit_gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
     AuthorService::builders().token(builder, KindBits::from(3_u16), from, to);
 }
 
+/// Builds a scratch lossless tree, attaches a formatted scalar property, and exercises expansion marks.
+fn build_lossless_scratch(
+    scratch_elements: &mut Elements,
+    scratch_symbols: &mut Symbols,
+    source: ByteSlice<'_>,
+    source_len: usize,
+) -> Offset {
+    let builders = AuthorService::builders();
+    let marks = AuthorService::expansion_marks();
+    let trees_svc = AuthorService::trees();
+    let end_offset = Offset::from(u32::try_from(source_len).unwrap_or(u32::MAX));
+    let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
+    let mut tb = builders.table_builder(scratch_elements, scratch_symbols, source);
+    let mut gap = emit_gap;
+    {
+        let mut lossless = trees_svc.lossless(&mut tb, Offset::from(0_u32));
+        trees_svc.lossless_enter(
+            &mut lossless,
+            KindBits::from(0_u16),
+            Offset::from(0_u32),
+            &mut gap,
+        );
+        trees_svc.lossless_token(
+            &mut lossless,
+            KindBits::from(1_u16),
+            Offset::from(0_u32),
+            mid_offset,
+            &mut gap,
+        );
+        trees_svc.lossless_decoded_token(
+            &mut lossless,
+            KindBits::from(2_u16),
+            mid_offset,
+            end_offset,
+            NameText::from("decoded"),
+            &mut gap,
+        );
+        trees_svc.fill_to(&mut lossless, end_offset, &mut gap);
+        trees_svc.lossless_leave(&mut lossless, end_offset, &mut gap);
+    }
+    builders.enter_node(&mut tb, KindBits::from(0_u16), Offset::from(0_u32));
+    let formatted = builders.node_property_fmt(
+        &mut tb,
+        PropertyId::from(1_u16),
+        format_args!("fmt-{source_len}"),
+    );
+    assert_eq!(formatted, Ok(()), "node_property_fmt succeeds on open node");
+    builders.leave_node(&mut tb, mid_offset);
+    marks.adopt(&mut tb, Position::from(0_u32));
+    builders.token(
+        &mut tb,
+        KindBits::from(1_u16),
+        Offset::from(0_u32),
+        mid_offset,
+    );
+    marks.release(&mut tb);
+    marks.mark_expansion(
+        &mut tb,
+        Position::from(0_u32),
+        Position::from(0_u32),
+        ExpansionId::from(1_u32),
+    );
+    mid_offset
+}
+
 /// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
 /// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContext::receipt`,
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
-    let builders = AuthorService::builders();
+    let decoded_svc = AuthorService::decoded();
     let reads = AuthorService::element_reads();
-    let marks = AuthorService::expansion_marks();
     let files_svc = AuthorService::files();
     let name_svc = AuthorService::names();
     let project_ctx = AuthorService::project_context();
@@ -713,69 +845,54 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let trees_svc = AuthorService::trees();
 
     let source = ByteSlice::from(file.source.as_slice());
-    let _readable = black_box(trees_svc.readable_text(source));
-    let _role = black_box(files_svc.primary_role_from_manifests(
+    let readable = trees_svc.readable_text(source);
+    assert!(
+        <&str>::from(readable.0).len() <= file.source.len(),
+        "readable_text prefix cannot exceed raw source bytes"
+    );
+    let role = files_svc.primary_role_from_manifests(
         SourcePath::from(file.path.as_str()),
         [ManifestName::literal(b"Cargo.toml")].into_iter(),
-    ));
+    );
+    let expected_role = if file.path.ends_with("Cargo.toml") {
+        PrimaryFileRole::Configuration
+    } else {
+        PrimaryFileRole::Source
+    };
+    assert_eq!(
+        role, expected_role,
+        "primary_role_from_manifests classifies manifest vs source role"
+    );
     let observed_entries = ObservedEntries::default();
-    let _receipt = black_box(project_ctx.receipt(&observed_entries));
+    let receipt = project_ctx.receipt(&observed_entries);
+    assert!(
+        receipt.is_empty(),
+        "empty ObservedEntries yields empty receipt"
+    );
 
     let mut scratch_elements = Elements::default();
     let mut scratch_symbols = Symbols::default();
     sym_svc.clear_symbols(&mut scratch_symbols);
-    let end_offset = Offset::from(u32::try_from(file.source.len()).unwrap_or(u32::MAX));
-    let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
-    {
-        let mut tb = builders.table_builder(&mut scratch_elements, &mut scratch_symbols, source);
-        let mut gap = emit_gap;
-        {
-            let mut lossless = trees_svc.lossless(&mut tb, Offset::from(0_u32));
-            trees_svc.lossless_enter(
-                &mut lossless,
-                KindBits::from(0_u16),
-                Offset::from(0_u32),
-                &mut gap,
-            );
-            trees_svc.lossless_token(
-                &mut lossless,
-                KindBits::from(1_u16),
-                Offset::from(0_u32),
-                mid_offset,
-                &mut gap,
-            );
-            trees_svc.lossless_decoded_token(
-                &mut lossless,
-                KindBits::from(2_u16),
-                mid_offset,
-                end_offset,
-                NameText::from("decoded"),
-                &mut gap,
-            );
-            trees_svc.fill_to(&mut lossless, end_offset, &mut gap);
-            trees_svc.lossless_leave(&mut lossless, end_offset, &mut gap);
-        }
-        let _formatted = black_box(builders.node_property_fmt(
-            &mut tb,
-            PropertyId::from(1_u16),
-            format_args!("fmt-{}", file.source.len()),
-        ));
-        marks.adopt(&mut tb, Position::from(0_u32));
-        builders.token(
-            &mut tb,
-            KindBits::from(1_u16),
-            Offset::from(0_u32),
-            mid_offset,
-        );
-        marks.release(&mut tb);
-        marks.mark_expansion(
-            &mut tb,
-            Position::from(0_u32),
-            Position::from(0_u32),
-            ExpansionId::from(1_u32),
-        );
-    }
-    let _scratch_end = black_box(reads.end_of(&scratch_elements));
+    let mid_offset = build_lossless_scratch(
+        &mut scratch_elements,
+        &mut scratch_symbols,
+        source,
+        file.source.len(),
+    );
+    let scratch_end = reads.end_of(&scratch_elements);
+    assert!(
+        u32::from(scratch_end) >= 4_u32,
+        "lossless scratch build records root, tokens, and property node"
+    );
+    let expected_prop = format!("fmt-{}", file.source.len());
+    let has_formatted_prop = reads.positions(&scratch_elements).any(|pos| {
+        decoded_svc.property_at(&scratch_elements, pos, PropertyId::from(1_u16))
+            == DecodedText::Text(NameText::from(expected_prop.as_str()))
+    });
+    assert!(
+        has_formatted_prop,
+        "node_property_fmt scalar value round-trips via decoded::property_at"
+    );
     let start = name_svc.begin_name(&scratch_symbols);
     name_svc.push_span(
         &mut scratch_symbols,
@@ -783,17 +900,41 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         Offset::from(0_u32),
         mid_offset,
     );
-    let _span_sym = black_box(name_svc.end_name(&mut scratch_symbols, source, start));
-    let _derived = black_box(name_svc.derived_of(&scratch_symbols));
+    name_svc.push_text(&mut scratch_symbols, NameText::from("::span"));
+    let span_sym = name_svc.end_name(&mut scratch_symbols, source, start);
+    assert_ne!(
+        span_sym, NO_SYMBOL,
+        "push_span + push_text interns a non-empty derived symbol"
+    );
+    assert!(
+        matches!(
+            sym_svc.text_of(&scratch_symbols, source, span_sym),
+            SymbolText::Text(spelled) if <&str>::from(spelled).ends_with("::span")
+        ),
+        "derived symbol text ends with appended ::span suffix"
+    );
+    let derived = name_svc.derived_of(&scratch_symbols);
+    assert!(
+        <&[u8]>::from(derived.as_slice()).len() >= "::span".len(),
+        "derived arena retains pushed span + suffix bytes"
+    );
     let places = name_svc.places_of(&scratch_symbols);
-    let _place = black_box(sym_svc.place_of(
+    let expected_place = places
+        .first()
+        .copied()
+        .map_or(PlaceLookup::NoFilePlace, PlaceLookup::Found);
+    let place = sym_svc.place_of(
         Name {
             hash: TextHash::from(0_u64),
             place: PlaceNumber::from(0_u32),
         },
         places,
         &scratch_symbols,
-    ));
+    );
+    assert_eq!(
+        place, expected_place,
+        "place_of resolves place 0 against places_of slice"
+    );
 }
 
 /// Replay `AuthorService` across all files in each of the four standard corpora.

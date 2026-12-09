@@ -10,12 +10,25 @@ use ryo_table::{
     TableRead, TableWrite, WorkerShare,
 };
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Stable store fill take point name observed by unit tests.
 const POINT_FILL_TAKE: PointName = point_literal(b"store.fill.take");
 /// Stable store fill column point name observed by unit tests.
 const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
+
+/// Panics loudly with `message` when an unimplemented fake operation or broken invariant is hit.
+pub(crate) fn fail_fake(message: &'static str) -> ! {
+    panic!("{message}")
+}
+
+/// Locks `mutex` or fails loudly if poisoned.
+pub(crate) fn lock_mutex<'m, T>(mutex: &'m Mutex<T>, label: &'static str) -> MutexGuard<'m, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(_) => fail_fake(label),
+    }
+}
 
 /// Opens a single-worker pooled `Store` wired with `instruments`.
 pub(crate) fn open_worker<I>(instruments: I) -> Store<I>
@@ -39,8 +52,6 @@ pub(crate) struct Contents {
     pub shape: Arc<Shape>,
     /// One value vector per column.
     pub columns: Vec<Vec<CellWord>>,
-    /// Recycled empty column buffers carried inside pooled `Contents` shells.
-    pub spares: Vec<Vec<CellWord>>,
     /// Logical row count.
     pub rows: usize,
     /// Lazy equality postings for each column.
@@ -59,10 +70,15 @@ impl ColumnRead for TestCursor<'_> {
     #[inline]
     fn at(&self, row: RowNumber) -> CellWord {
         let index = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+        assert!(
+            index < self.0.len(),
+            "TestCursor::at row {index} out of bounds for column length {}",
+            self.0.len(),
+        );
         self.0
             .get(index)
             .copied()
-            .unwrap_or_else(|| CellWord::from(0_u64))
+            .unwrap_or_else(|| fail_fake("TestCursor::at row out of bounds"))
     }
 }
 
@@ -89,9 +105,16 @@ impl StoredRead for TestReader<'_> {
 
     fn kind(&self, column: ColumnNumber) -> CellKind {
         let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        columns(&self.0.shape)
-            .get(index)
-            .map_or(CellKind::Number, |col| col.kind)
+        let declared = columns(&self.0.shape);
+        assert!(
+            index < declared.len(),
+            "TestReader::kind column {index} out of bounds for width {}",
+            declared.len(),
+        );
+        declared.get(index).map_or_else(
+            || fail_fake("TestReader::kind column out of bounds"),
+            |col| col.kind,
+        )
     }
 
     fn rows(&self) -> RowCount {
@@ -111,7 +134,15 @@ impl TableColumns for TestReader<'_> {
 
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
         let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        TestCursor(self.0.columns.get(index).map_or(&[], Vec::as_slice))
+        assert!(
+            index < self.0.columns.len(),
+            "TestReader::column {index} out of bounds for width {}",
+            self.0.columns.len(),
+        );
+        TestCursor(self.0.columns.get(index).map_or_else(
+            || fail_fake("TestReader::column out of bounds"),
+            Vec::as_slice,
+        ))
     }
 }
 
@@ -123,11 +154,20 @@ impl TableRead for TestReader<'_> {
 
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let ordinal = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let Some(slot) = self.postings().get(ordinal) else {
-            return MatchedRows(&[]);
-        };
+        assert!(
+            ordinal < self.0.columns.len(),
+            "TestReader::rows_of column {ordinal} out of bounds for width {}",
+            self.0.columns.len(),
+        );
+        let slot = self
+            .postings()
+            .get(ordinal)
+            .unwrap_or_else(|| fail_fake("TestReader::rows_of postings slot missing"));
         let table = slot.get_or_init(|| {
-            let slice = self.0.columns.get(ordinal).map_or(&[][..], Vec::as_slice);
+            let slice = self.0.columns.get(ordinal).map_or_else(
+                || fail_fake("TestReader::rows_of column missing"),
+                Vec::as_slice,
+            );
             let mut map = Postings::new();
             for (row_idx, &word) in slice.iter().enumerate() {
                 let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
@@ -203,7 +243,7 @@ impl ExactSizeIterator for DistinctKeys {}
 
 /// Column-buffered writer and `TableFill` sink recycling buffers back to the worker pool on drop.
 pub(crate) struct TestWriter<I: Instruments> {
-    /// Prepared shape owned by this writer (cloned only on `finish` / `filled` if no recycled table exists).
+    /// Prepared shape owned by this writer (resolved from `self.shapes` on publish).
     shape_id: usize,
     /// Declared column width of the shape.
     width: usize,
@@ -211,51 +251,53 @@ pub(crate) struct TestWriter<I: Instruments> {
     room: usize,
     /// Columns written so far.
     columns: Vec<Vec<CellWord>>,
-    /// Cleared column buffers ready to hand out from `TableFill::take`.
-    spares: Vec<Vec<CellWord>>,
     /// Recycled `Arc<Contents>` shell reused on `publish_table` or returned on `Drop`.
     recycled: Option<Arc<Contents>>,
     /// Logical row count written via `TableWrite::row` or `TableFill::column`.
     rows: usize,
     /// Shared shape registry for finishing without per-write `Shape` clones.
     shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
-    /// Shared table shell pool returning buffers on `Drop`.
+    /// Worker-local O(1) pool of recycled table shells.
     pool: Arc<Mutex<Vec<Arc<Contents>>>>,
+    /// Worker-local O(1) pool of cleared column value buffers stored inside one `Contents` carrier.
+    buffers: Arc<Mutex<Contents>>,
     /// Measuring kit recording `store.fill.take` and `store.fill.column`.
     instruments: I,
 }
 
 impl<I: Instruments> Drop for TestWriter<I> {
     fn drop(&mut self) {
-        if self.columns.capacity() == 0_usize
-            && self.columns.is_empty()
-            && self.spares.is_empty()
-            && self.recycled.is_none()
+        if self.columns.capacity() == 0_usize && self.columns.is_empty() && self.recycled.is_none()
         {
             return;
         }
         let mut cols = std::mem::take(&mut self.columns);
-        let mut spares = std::mem::take(&mut self.spares);
-        for mut column in cols.drain(..) {
-            column.clear();
-            spares.push(column);
-        }
-        let mut handle = self.recycled.take().unwrap_or_else(|| {
-            Arc::new(Contents {
-                shape: self.shape(),
-                columns: Vec::new(),
-                spares: Vec::new(),
-                rows: 0_usize,
-                indices: OnceLock::new(),
-            })
-        });
-        if let Some(slot) = Arc::get_mut(&mut handle) {
-            slot.columns = cols;
-            slot.spares = spares;
-            slot.rows = 0_usize;
-            if let Ok(mut pool) = self.pool.lock() {
-                pool.push(handle);
+        if !cols.is_empty() {
+            let mut buffers = lock_mutex(&self.buffers, "TestWriter::drop buffers mutex poisoned");
+            for mut column in cols.drain(..) {
+                if column.capacity() > 0_usize {
+                    column.clear();
+                    buffers.columns.push(column);
+                }
             }
+        }
+        if let Some(mut handle) = self.recycled.take()
+            && let Some(slot) = Arc::get_mut(&mut handle)
+        {
+            slot.columns = cols;
+            slot.rows = 0_usize;
+            lock_mutex(&self.pool, "TestWriter::drop pool mutex poisoned").push(handle);
+        } else if cols.capacity() > 0_usize {
+            lock_mutex(&self.pool, "TestWriter::drop pool mutex poisoned").push(Arc::new(
+                Contents {
+                    shape: self.shape(),
+                    columns: cols,
+                    rows: 0_usize,
+                    indices: OnceLock::new(),
+                },
+            ));
+        } else {
+            // No shell and no retained column vector capacity to recycle.
         }
     }
 }
@@ -263,27 +305,28 @@ impl<I: Instruments> Drop for TestWriter<I> {
 impl<I: Instruments> TestWriter<I> {
     /// Returns the shared shape handle from the registry for `self.shape_id`.
     pub(crate) fn shape(&self) -> Arc<Shape> {
-        if let Ok(shapes) = self.shapes.lock()
-            && let Some(shape) = shapes.get(self.shape_id)
-        {
-            return Arc::clone(shape);
-        }
-        Arc::new(Shape::from(Vec::new()))
+        let shapes = lock_mutex(&self.shapes, "TestWriter::shape registry mutex poisoned");
+        assert!(
+            self.shape_id < shapes.len(),
+            "prepared shape {} not found in registry (len {})",
+            self.shape_id,
+            shapes.len(),
+        );
+        shapes
+            .get(self.shape_id)
+            .map_or_else(|| fail_fake("prepared shape missing"), Arc::clone)
     }
 
     /// Publishes `cols` and `rows` into a recycled or fresh `TestTable`.
     pub(crate) fn publish_table(&mut self, cols: Vec<Vec<CellWord>>, rows: usize) -> TestTable {
-        let spares = std::mem::take(&mut self.spares);
         let candidate = self.recycled.take().or_else(|| {
-            let mut pool = self.pool.lock().ok()?;
-            pool.pop()
+            lock_mutex(&self.pool, "TestWriter::publish_table pool mutex poisoned").pop()
         });
         if let Some(mut handle) = candidate
             && let Some(slot) = Arc::get_mut(&mut handle)
         {
             slot.shape = self.shape();
             slot.columns = cols;
-            slot.spares = spares;
             slot.rows = rows;
             slot.indices = OnceLock::new();
             return TestTable(handle);
@@ -291,7 +334,6 @@ impl<I: Instruments> TestWriter<I> {
         TestTable(Arc::new(Contents {
             shape: self.shape(),
             columns: cols,
-            spares,
             rows,
             indices: OnceLock::new(),
         }))
@@ -301,20 +343,9 @@ impl<I: Instruments> TestWriter<I> {
 impl<I: Instruments> TableFill for TestWriter<I> {
     fn take(&mut self) -> Vec<CellWord> {
         let start = self.instruments.enter(POINT_FILL_TAKE);
-        let mut buf = self
-            .spares
+        let mut buf = lock_mutex(&self.buffers, "TableFill::take buffers mutex poisoned")
+            .columns
             .pop()
-            .or_else(|| {
-                let mut pool = self.pool.lock().ok()?;
-                for entry in pool.iter_mut().rev() {
-                    if let Some(slot) = Arc::get_mut(entry)
-                        && let Some(spare) = slot.spares.pop()
-                    {
-                        return Some(spare);
-                    }
-                }
-                None
-            })
             .unwrap_or_default();
         buf.clear();
         if self.room > buf.capacity() {
@@ -338,6 +369,13 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
     type Table = TestTable;
 
     fn row(&mut self, cells: &[CellWord]) {
+        assert_eq!(
+            cells.len(),
+            self.width,
+            "TestWriter::row width {} does not match shape width {}",
+            cells.len(),
+            self.width,
+        );
         if self.columns.is_empty() {
             for _ in 0..self.width {
                 let buf = self.take();
@@ -355,8 +393,15 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
     }
 
     fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
+        assert_eq!(
+            columns.len(),
+            self.width,
+            "TestWriter::gather width {} does not match shape width {}",
+            columns.len(),
+            self.width,
+        );
         if self.columns.is_empty() {
-            for _ in 0..columns.len() {
+            for _ in 0..self.width {
                 let buf = self.take();
                 self.columns.push(buf);
             }
@@ -371,13 +416,18 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
     fn append(&mut self, from: &impl TableColumns) {
         let width = usize::from(from.width());
         let rows = usize::from(from.rows());
+        assert_eq!(
+            width, self.width,
+            "TestWriter::append width {width} does not match shape width {}",
+            self.width,
+        );
         if self.columns.is_empty() {
             for _ in 0..width {
                 let buf = self.take();
                 self.columns.push(buf);
             }
         }
-        for (col_idx, dst) in self.columns.iter_mut().take(width).enumerate() {
+        for (col_idx, dst) in self.columns.iter_mut().enumerate() {
             let col = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             let cursor = from.column(col);
             dst.extend((0..rows).map(|row_idx| {
@@ -392,7 +442,18 @@ impl<I: Instruments> TableWrite for TestWriter<I> {
         if cols.is_empty() {
             cols.resize_with(self.width, Vec::new);
         }
+        assert_eq!(
+            cols.len(),
+            self.width,
+            "TestWriter::finish column count {} does not match shape width {}",
+            cols.len(),
+            self.width,
+        );
         let rows = cols.first().map_or(0_usize, Vec::len);
+        assert!(
+            cols.iter().all(|column| column.len() == rows),
+            "TestWriter::finish encountered unequal column lengths",
+        );
         self.publish_table(cols, rows)
     }
 }
@@ -412,12 +473,24 @@ impl<I: Instruments> AnswerWrite for TestWriter<I> {
     }
 }
 
+/// Creates an empty `Contents` carrier backing the O(1) cleared-buffer stack.
+fn empty_buffer_carrier() -> Contents {
+    Contents {
+        shape: Arc::new(Shape::from(Vec::new())),
+        columns: Vec::new(),
+        rows: 0_usize,
+        indices: OnceLock::new(),
+    }
+}
+
 /// Worker-local pooled mock `Tables` store parameterized by `I: Instruments`.
 pub(crate) struct Store<I: Instruments> {
-    /// Prepared shapes indexed by `PreparedShape`.
+    /// Shared prepared shapes indexed by `PreparedShape` across factory and workers.
     pub shapes: Arc<Mutex<Vec<Arc<Shape>>>>,
-    /// Shared recycled table shells carrying cleared column buffers.
+    /// Worker-local O(1) pool of recycled table shells.
     pub pool: Arc<Mutex<Vec<Arc<Contents>>>>,
+    /// Worker-local O(1) pool of cleared column value buffers stored inside one `Contents` carrier.
+    pub buffers: Arc<Mutex<Contents>>,
     /// Measuring kit forwarded to `TestWriter` for `store.fill.*` observations.
     pub instruments: I,
 }
@@ -428,28 +501,33 @@ impl<I: Instruments> Store<I> {
         Self {
             shapes: Arc::new(Mutex::new(Vec::new())),
             pool: Arc::new(Mutex::new(Vec::new())),
+            buffers: Arc::new(Mutex::new(empty_buffer_carrier())),
             instruments,
         }
     }
 
     /// Opens a `TestWriter` for `shape` with an optional row-capacity `room`.
     pub(crate) fn open_writer(&self, shape: PreparedShape, room: usize) -> TestWriter<I> {
-        let width = self
-            .shapes
-            .lock()
-            .ok()
-            .and_then(|shapes| shapes.get(shape.0).map(|entry| columns(entry).len()))
-            .unwrap_or(0_usize);
-        let mut recycled = self.pool.lock().ok().and_then(|mut pool| pool.pop());
-        let (mut cols, spares) = if let Some(handle) = recycled.as_mut()
+        let width = {
+            let shapes = lock_mutex(&self.shapes, "Store::open_writer shape mutex poisoned");
+            assert!(
+                shape.0 < shapes.len(),
+                "prepared shape {} not found in registry (len {})",
+                shape.0,
+                shapes.len(),
+            );
+            shapes.get(shape.0).map_or_else(
+                || fail_fake("prepared shape missing"),
+                |entry| columns(entry).len(),
+            )
+        };
+        let mut recycled = lock_mutex(&self.pool, "Store::open_writer pool mutex poisoned").pop();
+        let mut cols = if let Some(handle) = recycled.as_mut()
             && let Some(slot) = Arc::get_mut(handle)
         {
-            (
-                std::mem::take(&mut slot.columns),
-                std::mem::take(&mut slot.spares),
-            )
+            std::mem::take(&mut slot.columns)
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
         cols.clear();
         if width > cols.capacity() {
@@ -460,11 +538,11 @@ impl<I: Instruments> Store<I> {
             width,
             room,
             columns: cols,
-            spares,
             recycled,
             rows: 0_usize,
             shapes: Arc::clone(&self.shapes),
             pool: Arc::clone(&self.pool),
+            buffers: Arc::clone(&self.buffers),
             instruments: self.instruments.clone(),
         }
     }
@@ -474,6 +552,11 @@ impl<I: Instruments> StoreFactory for Store<I> {
     type Store = Self;
 
     fn worker(&self, _share: WorkerShare) -> Self {
-        Self::new(self.instruments.clone())
+        Self {
+            shapes: Arc::clone(&self.shapes),
+            pool: Arc::new(Mutex::new(Vec::new())),
+            buffers: Arc::new(Mutex::new(empty_buffer_carrier())),
+            instruments: self.instruments.clone(),
+        }
     }
 }

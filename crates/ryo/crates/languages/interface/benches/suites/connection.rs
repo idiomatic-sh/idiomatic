@@ -821,9 +821,19 @@ where
         return 0_u64;
     };
     let port = linked(Languages(vec![connection]), kit.clone());
-    let _connections = black_box(port.connections().len());
+    assert_eq!(
+        port.connections().len(),
+        1_usize,
+        "linked port exposes the registered connection"
+    );
     let linked_count = u64::try_from(port.linked().0.len()).unwrap_or(u64::MAX);
-    let _vocabs = black_box(port.kind_vocabularies());
+    assert_eq!(linked_count, 1_u64, "linked language list has one entry");
+    let vocabs = port.kind_vocabularies();
+    assert_eq!(
+        vocabs.0.len(),
+        1_usize,
+        "kind_vocabularies matches registered language count"
+    );
     let manifests: Vec<ManifestFile> = fixture
         .manifests
         .iter()
@@ -846,7 +856,19 @@ where
         })
         .collect();
     if let Some(first_manifest) = manifests.first() {
-        let _reading: ManifestReading = black_box(port.reads_manifest(&first_manifest.path));
+        let reading: ManifestReading = port.reads_manifest(&first_manifest.path);
+        let expected_reading = if MANIFEST_NAMES
+            .iter()
+            .any(|name| first_manifest.path.as_ref().ends_with(<&str>::from(*name)))
+        {
+            ManifestReading::Read
+        } else {
+            ManifestReading::NotRead
+        };
+        assert_eq!(
+            reading, expected_reading,
+            "reads_manifest agrees with declared MANIFEST_NAMES"
+        );
     }
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
@@ -863,9 +885,18 @@ where
         notes: &notes,
         wanted: &[],
     };
-    let _entries = black_box(port.project_entries(&to_read));
+    let entries = port.project_entries(&to_read);
+    assert_eq!(
+        entries.0.len(),
+        manifests.len(),
+        "project_entries collects every corpus manifest"
+    );
     let mut row_sink = ProjectFileRows::new();
-    let _answer = black_box(port.project(&to_read, symbols, &mut row_sink));
+    let answer = port.project(&to_read, symbols, &mut row_sink);
+    assert!(
+        matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
+        "linked port project resolves cleanly without refusals"
+    );
     linked_count
 }
 

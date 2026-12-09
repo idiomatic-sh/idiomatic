@@ -1,6 +1,10 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
 
 /// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
+#[expect(
+    clippy::panic,
+    reason = "local test double fails loudly on unimplemented Tables methods or broken invariants"
+)]
 #[path = "../tests/support/tables/fake.rs"]
 mod store_table;
 /// Replay cases and Divan growth workloads for `author`, `connection`, `project`, and `walk`.

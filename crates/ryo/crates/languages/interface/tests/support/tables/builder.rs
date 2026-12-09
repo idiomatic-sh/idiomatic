@@ -1,6 +1,9 @@
 //! `PackTables` and `Tables` implementations for the local pooled mock `Store`.
 
-use super::{DistinctKeys, PreparedShape, Store, TestReader, TestTable, TestWriter};
+use super::{
+    Contents, DistinctKeys, PreparedShape, Store, TestReader, TestTable, TestWriter, fail_fake,
+    lock_mutex,
+};
 use instrumentation::Instruments;
 use ryo_table::{
     CellWord, ColumnNumber, FileRenumbering, KeyReach, PackTables, PackedColumn,
@@ -9,6 +12,29 @@ use ryo_table::{
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Compares row `left_row` of `left` against row `right_row` of `right` lexicographically in place.
+fn compare_rows(
+    left: &Contents,
+    left_row: usize,
+    right: &Contents,
+    right_row: usize,
+) -> std::cmp::Ordering {
+    for (left_col, right_col) in left.columns.iter().zip(right.columns.iter()) {
+        let ord = left_col.get(left_row).cmp(&right_col.get(right_row));
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+/// Returns row indices of `contents` sorted lexicographically by row cells without copying cells.
+fn sorted_row_order(contents: &Contents) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..contents.rows).collect();
+    order.sort_unstable_by(|&lhs, &rhs| compare_rows(contents, lhs, contents, rhs));
+    order
+}
 
 impl<I: Instruments> PackTables for Store<I> {
     type Table = TestTable;
@@ -23,11 +49,11 @@ impl<I: Instruments> PackTables for Store<I> {
 
     fn pack(
         &mut self,
-        table: &Self::Table,
+        _table: &Self::Table,
         _origin: CellWord,
         _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<Self::Packed, TableError> {
-        Ok(table.clone())
+        fail_fake("PackTables::pack is not implemented in the language test fake")
     }
 }
 
@@ -56,14 +82,10 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
     }
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
-        let id = if let Ok(mut shapes) = self.shapes.lock() {
-            let next = shapes.len();
-            shapes.push(Arc::new(shape.clone()));
-            next
-        } else {
-            0_usize
-        };
-        PreparedShape(id)
+        let mut shapes = lock_mutex(&self.shapes, "Tables::prepare shape mutex poisoned");
+        let next = shapes.len();
+        shapes.push(Arc::new(shape.clone()));
+        PreparedShape(next)
     }
 
     fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer {
@@ -84,10 +106,8 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
 
     fn filled(&mut self, mut fill: Self::Filler) -> Result<Self::Validated, TableError> {
         let mut cols = std::mem::take(&mut fill.columns);
-        if cols.is_empty() {
-            cols.resize_with(fill.width, Vec::new);
-        }
-        if cols.len() != fill.width {
+        let rows = cols.first().map_or(0_usize, Vec::len);
+        if rows > 0_usize && cols.len() != fill.width {
             let filled = cols.len();
             fill.columns = cols;
             return Err(TableError::WrongColumnCount {
@@ -95,10 +115,20 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
                 shape: fill.width.into(),
             });
         }
-        let rows = cols.first().map_or(0_usize, Vec::len);
         if cols.iter().any(|column| column.len() != rows) {
             fill.columns = cols;
             return Err(TableError::UnequalColumnLengths);
+        }
+        if cols.len() > fill.width {
+            let filled = cols.len();
+            fill.columns = cols;
+            return Err(TableError::WrongColumnCount {
+                filled: filled.into(),
+                shape: fill.width.into(),
+            });
+        }
+        if rows == 0_usize && cols.len() < fill.width {
+            cols.resize_with(fill.width, Vec::new);
         }
         Ok(fill.publish_table(cols, rows))
     }
@@ -110,18 +140,25 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
         TestReader(&slot.0)
     }
 
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
+    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {
+        fail_fake("Tables::bind_words is not implemented in the language test fake")
+    }
 
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
         slot.clone()
     }
 
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
-        table
+    fn distinct(&mut self, _table: Self::Table) -> Self::Table {
+        fail_fake("Tables::distinct is not implemented in the language test fake")
     }
 
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
         let ordinal = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        assert!(
+            ordinal < table.0.columns.len(),
+            "Tables::each_key column {ordinal} out of bounds for width {}",
+            table.0.columns.len(),
+        );
         let unique: BTreeSet<CellWord> = table
             .0
             .columns
@@ -137,10 +174,19 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
     }
 
     fn same_rows(&self, left: &Self::Table, right: &Self::Table) -> PopulationEquality {
-        if left.0.shape == right.0.shape
-            && left.0.rows == right.0.rows
-            && left.0.columns == right.0.columns
-        {
+        if left.0.shape != right.0.shape || left.0.rows != right.0.rows {
+            return PopulationEquality::Different;
+        }
+        if left.0.columns == right.0.columns {
+            return PopulationEquality::Same;
+        }
+        let left_order = sorted_row_order(&left.0);
+        let right_order = sorted_row_order(&right.0);
+        let equal = left_order
+            .into_iter()
+            .zip(right_order)
+            .all(|(lhs, rhs)| compare_rows(&left.0, lhs, &right.0, rhs).is_eq());
+        if equal {
             PopulationEquality::Same
         } else {
             PopulationEquality::Different
@@ -149,34 +195,36 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
 
     fn release(&mut self, mut table: Self::Table) {
         if let Some(slot) = Arc::get_mut(&mut table.0) {
-            for mut column in slot.columns.drain(..) {
-                column.clear();
-                slot.spares.push(column);
+            if !slot.columns.is_empty() {
+                let mut buffers =
+                    lock_mutex(&self.buffers, "Tables::release buffers mutex poisoned");
+                for mut column in slot.columns.drain(..) {
+                    if column.capacity() > 0_usize {
+                        column.clear();
+                        buffers.columns.push(column);
+                    }
+                }
             }
             slot.rows = 0_usize;
-            if let Ok(mut pool) = self.pool.lock() {
-                pool.push(table.0);
-            }
+            lock_mutex(&self.pool, "Tables::release pool mutex poisoned").push(table.0);
         }
     }
 
     fn renumber(
         &mut self,
-        packed: Self::Packed,
+        _packed: Self::Packed,
         _files: FileRenumbering<'_>,
         _words: WordRenumbering<'_>,
     ) -> Self::Packed {
-        packed
+        fail_fake("Tables::renumber is not implemented in the language test fake")
     }
 
     fn population(
         &mut self,
-        shape: &Self::Prepared,
+        _shape: &Self::Prepared,
         _pieces: &[&Self::Packed],
     ) -> Result<Self::Table, TableError> {
-        let mut writer = self.open_writer(*shape, 0_usize);
-        let cols = vec![Vec::new(); writer.width];
-        Ok(writer.publish_table(cols, 0_usize))
+        fail_fake("Tables::population is not implemented in the language test fake")
     }
 
     fn write_answers(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::AnswerWriter {
@@ -185,14 +233,14 @@ impl<I: Instruments> ryo_table::Tables for Store<I> {
 
     fn pieces<'t>(
         &self,
-        table: &'t Self::Table,
+        _table: &'t Self::Table,
         _column: ColumnNumber,
         _key: CellWord,
     ) -> Self::Pieces<'t>
     where
         Self: 't,
     {
-        std::iter::once(TestReader(&table.0))
+        fail_fake("Tables::pieces is not implemented in the language test fake")
     }
 
     fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {

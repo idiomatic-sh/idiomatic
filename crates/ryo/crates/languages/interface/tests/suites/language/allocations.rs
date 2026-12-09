@@ -1,7 +1,5 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 
-use crate::catalog_shape;
-use crate::isolated;
 use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
@@ -19,7 +17,8 @@ use crate::subject::{
     TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
     WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_table::{RowCount, StoredRead as _, TableColumns as _, TableWrite as _, Tables};
+use crate::{blocks, catalog_shape, isolated};
+use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use std::path::Path;
 
 /// Number of paired warm-up iterations before measuring.
@@ -211,7 +210,7 @@ impl FileProject for NoProject {
     }
 }
 
-/// Consumer filling `Relation::Function` into a local pooled table writer.
+/// Consumer filling `Relation::Function` through the full production `write_filled -> fill -> filled -> bound -> read -> release` lifecycle.
 struct PooledFunctionConsumer<'s, T>
 where
     T: Tables,
@@ -220,9 +219,7 @@ where
     store: &'s mut T,
     /// Prepared 4-column shape of `Relation::Function`.
     shape: &'s T::Prepared,
-    /// Whether to materialize and inspect the table (enabled on warmup, disabled during pure fill measurement).
-    verify_rows: bool,
-    /// Number of rows filled on the most recent verified file.
+    /// Number of rows filled on the most recent file.
     last_rows: usize,
     /// Whether the most recent tree recorded `SyntaxAcceptance::Accepted`.
     last_accepted: bool,
@@ -240,7 +237,7 @@ where
     {
         self.last_accepted = file.tree.acceptance_of() == SyntaxAcceptance::Accepted;
         self.last_diagnostics = usize::from(file.tree.syntax_error_count());
-        let mut writer = self.store.write(self.shape, RowCount::from(4_usize));
+        let mut writer = self.store.write_filled(self.shape);
         let ans = file.facts.fill(
             Relation::Function,
             &Demand::Exists,
@@ -252,30 +249,29 @@ where
             FactAnswer::Answered(FillExtent::Asked),
             "function fills"
         );
-        if self.verify_rows {
-            let table = writer.finish();
-            let reader = self.store.read(&table);
-            let rows = usize::from(reader.rows());
-            if rows > 0_usize {
-                let _first = reader
-                    .column(ColumnNumber::from(0_u32))
-                    .at(RowNumber::from(0_u32));
-            }
-            self.last_rows = rows;
-            self.store.release(table);
-        }
+        let slot = self.store.filled(writer).expect("validated fill");
+        let table = self.store.bound(&slot);
+        let reader = self.store.read(&table);
+        let rows = usize::from(reader.rows());
+        assert_eq!(rows, 2_usize, "two function tokens written");
+        let _first = reader
+            .column(ColumnNumber::from(0_u32))
+            .at(RowNumber::from(0_u32));
+        self.last_rows = rows;
+        drop(slot);
+        self.store.release(table);
     }
 }
 
 /// Runs `step` `count` times, returning total DHAT heap blocks allocated or `None` on failure.
 fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
-    let before = dhat::HeapStats::get().total_blocks;
+    let before = blocks();
     for _ in 0..count {
         if !step() {
             return None;
         }
     }
-    Some(dhat::HeapStats::get().total_blocks - before)
+    Some(blocks() - before)
 }
 
 /// Runs the parser-only baseline over `source` into `tree`.
@@ -312,7 +308,6 @@ fn held(language: AllocatingLanguage) -> bool {
     let mut consumer = PooledFunctionConsumer {
         store: &mut store,
         shape: &prepared,
-        verify_rows: true,
         last_rows: 0_usize,
         last_accepted: false,
         last_diagnostics: 0_usize,
@@ -339,7 +334,6 @@ fn held(language: AllocatingLanguage) -> bool {
     assert!(consumer.last_accepted, "syntax acceptance recorded");
     assert_eq!(consumer.last_diagnostics, 1_usize, "metadata diagnostic");
 
-    consumer.verify_rows = false;
     let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
         reader
             .visit(

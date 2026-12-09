@@ -760,6 +760,8 @@ Places with deliberately no point (per cell, row, element or token; measured out
 inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `reads_manifest` of one path;
 `Languages::reads` (which language reads a path); the author library's 14 unit services.
 
+The nine provider-emitted points (`language.walk.{syntax,tree,model,recognize,finished}`, `language.projection.<relation>`, and `language.project.{context,manifest,spread}`) live on the crate-private `LanguagePoint` enum under `#[cfg(test)]` (with `dead_code = "deny"` and zero lint suppressions) and are verified by unit and contract tests in this crate until the language adapter crates arrive and emit them in production code.
+
 ## 10. Decisions
 
 | # | Decision | Outcome | State | Why |

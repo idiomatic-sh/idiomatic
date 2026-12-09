@@ -7,6 +7,15 @@ use instrumentation::{
 use ryo_relations::Relation;
 
 /// Stable measuring points entered by the language contract and services.
+///
+/// The nine provider-emitted variants (`WalkSyntax`, `WalkTree`, `WalkModel`,
+/// `WalkRecognize`, `WalkFinished`, `Projection`, `ProjectContext`,
+/// `ProjectManifest`, and `ProjectSpread`) are gated behind `#[cfg(test)]`
+/// because `LanguagePoint` is crate-private (`dead_code = "deny"` and
+/// `no-lint-suppressions` forbid unused non-test variants) and those points are
+/// emitted by language adapter crates rather than by `ryo_language` itself;
+/// their wire spellings are verified by unit and contract tests until the
+/// language adapter crates arrive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LanguagePoint {
     /// Reading a walk's static vocabulary once at link.
