@@ -9,9 +9,9 @@ source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Validate ruff corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [operations]
-"validate.validate" = 2
-"validate.check" = 2
-"validate.judge" = 2
+"validate.validate" = 3
+"validate.check" = 3
+"validate.judge" = 3
 
 [[files]]
 path = "controls/deprecated_cfg_attr.ryoql"
@@ -24,9 +24,14 @@ roles = ["input"]
 sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 
 [[files]]
+path = "controls/unknown_kind.ryoql"
+roles = ["input"]
+sha256 = "46e1132bb80e60ffc9f4a2bbc4582c64826e3dc0b3a8b64add8b551db695b79c"
+
+[[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2929b246c6ea31d69806fe64368054c798e96a27c6123f3e8e958dbdc67ceb9c"
+sha256 = "1ad9c9b6f841c74d05ba506b08672bcd0414a2d45a0c6eb84371254ed4917893"
 
 [[files]]
 path = "fragments.list"
@@ -81,7 +86,7 @@ sha256 = "5f20d147dd6b55ee2bcc51945a197dc14cec4fbdf1d36e591a593942110f47cf"
 [[files]]
 path = "roots.list"
 roles = ["input"]
-sha256 = "27871aa26092de22902c52172794e9079f379f8bb251acc992456d750d5312c2"
+sha256 = "b9bfd138552e349372c9de5da83b900f23ae4a11f88d65fb27355ae7e77dbaf3"
 
 [[files]]
 path = "rule.ryoql"
@@ -91,26 +96,26 @@ sha256 = "8c0c31aae5dc897dddc7aed98b1281b7d990954d18cde371f76baa0a5e875db7"
 [[points]]
 operation = "validate.validate"
 point = "validate.validate"
-calls = 2
+calls = 3
 counts = {}
-outcomes = { valid = 2 }
+outcomes = { valid = 2, unknown_kind = 1 }
 
 [[points]]
 operation = "validate.validate"
 point = "validate.validate.kinds"
-calls = 2
+calls = 3
 counts = {}
 
 [[points]]
 operation = "validate.validate"
 point = "validate.validate.check"
-calls = 2
+calls = 3
 counts = {}
 
 [[points]]
 operation = "validate.validate"
 point = "validate.validate.judge"
-calls = 2
+calls = 3
 counts = {}
 
 [[points]]
@@ -120,25 +125,7 @@ calls = 2
 counts = {}
 
 [[points]]
-operation = "validate.check"
-point = "validate.validate.check"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.summary"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
+operation = "validate.validate"
 point = "validate.validate.locate"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.judge"
-point = "validate.validate.judge"
-calls = 2
+calls = 1
 counts = {}

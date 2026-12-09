@@ -1,30 +1,30 @@
 //! Replay the `judge` outbound port (`judge`) across all four corpora.
 
 use crate::inbound::use_cases::validate::{
-    check_service, expected_lines, load_inputs, lower_service, matches_rows,
+    BenchLowerEnv, check_service, expected_lines, load_inputs, lower_service, matches_rows,
 };
 use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, PlanError};
+use ryo_plan::{JudgedQuery, LowerService, PlanError};
 use ryo_relations::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Check as _, CheckedQuery};
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::outbound::judge::interface::JudgePort;
+use ryo_validate::outbound::judge::interface::JudgePort as _;
 use std::marker::PhantomData;
 
 /// Replay case measuring `JudgePort::judge` via `factory::plan`.
 pub(crate) struct JudgeReplay<I>(PhantomData<I>);
 
-/// Prepared state for [`JudgeReplay`].
+/// Prepared state for [`JudgeReplay`], keeping the lower service concrete for static dispatch.
 pub(crate) struct JudgeInput<I: Instruments> {
-    /// Metered judge adapter bound to the active recording kit.
-    adapter: Box<dyn JudgePort>,
+    /// Underlying lowering service wrapped by `factory::plan` in `run`.
+    service: Option<LowerService<BenchLowerEnv>>,
+    /// Active recording kit.
+    kit: I,
     /// Front-checked queries prepared outside timing.
     checked: Vec<CheckedQuery>,
     /// Corpus syntax kind vocabulary.
     kinds: KindVocabularies,
-    /// Marker retaining `I`.
-    _kit: PhantomData<I>,
 }
 
 /// Expected oracle rows for [`JudgeReplay`].
@@ -65,10 +65,10 @@ impl<I: Instruments + 'static> ReplayCase<I> for JudgeReplay<I> {
         let rows = expected_lines(capture, "JUDGE\t")?;
         Ok(Preparation {
             prepared: JudgeInput {
-                adapter: Box::new(judge_adapter(lower_service(), kit)),
+                service: Some(lower_service()),
+                kit,
                 checked,
                 kinds: inputs.kinds,
-                _kit: PhantomData,
             },
             expected: JudgeExpected {
                 rows,
@@ -78,10 +78,14 @@ impl<I: Instruments + 'static> ReplayCase<I> for JudgeReplay<I> {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let Some(service) = state.service.take() else {
+            return Vec::new();
+        };
+        let adapter = judge_adapter(service, state.kit.clone());
         state
             .checked
             .iter()
-            .map(|query| state.adapter.judge(query, &state.kinds))
+            .map(|query| adapter.judge(query, &state.kinds))
             .collect()
     }
 

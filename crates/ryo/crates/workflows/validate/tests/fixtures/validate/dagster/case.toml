@@ -106,7 +106,7 @@ sha256 = "36696fd062f47109246a6957c9ba0b3ab36227e887417934d0b0aebb75b0da30"
 [[files]]
 path = "named-schema.capture"
 roles = ["input"]
-sha256 = "ac6f6992c6a55a4fde0aae6fb7997d024b6bbed1bf20882f0a9f47db64acbcda"
+sha256 = "7e1537da2ef16365d3dba67c7267d1fee1c58ba62ce631492facf44844bc00d0"
 
 [[files]]
 path = "roots.list"
@@ -146,29 +146,5 @@ counts = {}
 [[points]]
 operation = "validate.validate"
 point = "validate.validate.summary"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.check"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.summary"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.locate"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.judge"
-point = "validate.validate.judge"
 calls = 2
 counts = {}

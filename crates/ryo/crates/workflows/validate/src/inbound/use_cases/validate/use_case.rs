@@ -1,8 +1,8 @@
 //! The `validate` use case implementation, environment trait, and default edge environment.
 
-use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase;
+use super::service::{attributed_origin, merge_named_declarations};
 use super::types::{ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest};
 use crate::outbound::check::interface::CheckPort;
 use crate::outbound::judge::interface::JudgePort;
@@ -11,13 +11,8 @@ use core::marker::PhantomData;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_language::LanguagePort;
 use ryo_plan::PlanError;
-use ryo_relations::RelationName;
-use ryo_ryoql::syntax::service::{query_source_id_text, root, sites};
-use ryo_ryoql::{
-    Attribution, ByteOffset, CheckError, NamedRelationSchema, QueryRequest, QuerySpan, QueryView,
-    RefusedQuery,
-};
-use ryo_table::{ColumnName, ShapeColumn};
+use ryo_ryoql::syntax::service::root;
+use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
 
 /// Static collaborators supplied together so each request uses the same ports and kit.
 pub trait ValidateEnv: Send + Sync {
@@ -32,8 +27,14 @@ pub trait ValidateEnv: Send + Sync {
 }
 
 /// Default zero-sized environment selecting four concrete collaborators for SDK and CLI compositions.
-#[derive(Debug)]
 pub struct ValidatePorts<C, J, L, I>(PhantomData<fn(C, J, L, I)>);
+
+impl<C, J, L, I> fmt::Debug for ValidatePorts<C, J, L, I> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ValidatePorts))
+            .finish_non_exhaustive()
+    }
+}
 
 impl<C: CheckPort, J: JudgePort, L: LanguagePort, I: Instruments> ValidateEnv
     for ValidatePorts<C, J, L, I>
@@ -86,22 +87,7 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
             end: ByteOffset::from(<&str>::from(root(&request.text)).len()),
         };
 
-        let mut named = request.named;
-        for connection in self.language.connections() {
-            for declared in connection.walk().named_declarations() {
-                named.push(NamedRelationSchema {
-                    name: RelationName::from(<&str>::from(declared.name).to_owned()),
-                    columns: declared
-                        .columns
-                        .iter()
-                        .map(|column| ShapeColumn {
-                            name: ColumnName::from(<&str>::from(column.name).to_owned()),
-                            kind: column.kind,
-                        })
-                        .collect(),
-                });
-            }
-        }
+        let named = merge_named_declarations(request.named, self.language.connections());
 
         let asked = QueryRequest {
             text: request.text,
@@ -110,16 +96,28 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
             named,
         };
 
-        let checked = self
-            .check
-            .check(asked)
-            .map_err(|error| ValidateError::Refused {
-                error: RefusedQuery::from(error),
-            })?;
+        let check_start = self
+            .instruments
+            .enter(PointName::from(ValidatePoint::Check));
+        let checked_result = self.check.check(asked);
+        self.instruments.leave(check_start, &[]);
+        let checked = checked_result.map_err(|error| ValidateError::Refused {
+            error: RefusedQuery::from(error),
+        })?;
 
-        match self.judge.judge(&checked, &kinds) {
+        let judge_start = self
+            .instruments
+            .enter(PointName::from(ValidatePoint::Judge));
+        let judged_result = self.judge.judge(&checked, &kinds);
+        self.instruments.leave(judge_start, &[]);
+
+        match judged_result {
             Ok(judged) => {
+                let summary_start = self
+                    .instruments
+                    .enter(PointName::from(ValidatePoint::Summary));
                 let summary = self.check.summary(&checked);
+                self.instruments.leave(summary_start, &[]);
                 Ok(ValidateReport {
                     relations: summary.relations,
                     operators: summary.operators,
@@ -130,42 +128,27 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
                 error: RefusedQuery::from(error),
             }),
             Err(PlanError::UnknownKind(unknown)) => {
+                let locate_start = self
+                    .instruments
+                    .enter(PointName::from(ValidatePoint::Locate));
                 let origin = self
                     .check
                     .locate(&checked, QueryView::from(unknown.word.as_ref()));
+                self.instruments.leave(locate_start, &[]);
                 let reason = PlanError::UnknownKind(unknown).to_string().into();
-                let span = match &origin {
-                    Attribution::Located(place)
-                        if <&str>::from(query_source_id_text(&place.source_id)).as_bytes()
-                            != ANONYMOUS_SOURCE
-                            || !sites(&place.trace).is_empty() =>
-                    {
-                        place.span
-                    }
-                    Attribution::Located(_) | Attribution::Unlocated => whole,
-                };
+                let span = attributed_origin(&origin).map_or(whole, |place| place.span);
                 Err(ValidateError::UnknownKind {
                     reason,
                     origin,
                     span,
                 })
             }
-            Err(PlanError::Admission {
-                step,
-                origin,
-                span,
-                fault,
-            }) => {
-                let message = PlanError::Admission {
-                    step,
-                    origin: Attribution::Unlocated,
-                    span,
-                    fault,
-                }
-                .to_string()
-                .into();
+            Err(refusal @ PlanError::Admission { span, .. }) => {
+                let message = refusal.to_string().into();
                 let mut error = RefusedQuery::from(CheckError::Invalid { span, message });
-                error.origin = origin;
+                if let PlanError::Admission { origin, .. } = refusal {
+                    error.origin = origin;
+                }
                 Err(ValidateError::Uncompilable { error })
             }
             Err(

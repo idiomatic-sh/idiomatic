@@ -1556,8 +1556,6 @@ allowed-paths = [
   "crates/kernel/relations/src/cases.rs",
   "crates/workflows/validate/src/cases.rs",
   "crates/workflows/validate/src/inbound/use_cases/validate/constants.rs",
-  "crates/workflows/validate/src/outbound/check/adapters/ryoql/constants.rs",
-  "crates/workflows/validate/src/outbound/judge/adapters/plan/constants.rs",
   "crates/workflows/validate/src/outbound/*/fixtures/*.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
@@ -2416,7 +2414,7 @@ features = ["idiomatic-instrumentation/fixtures", "idiomatic-sh-benchmark-contra
 [[rules]]
 rule = "idiomatic.ryo/contract-fixture-surface"
 include = ["crates/**/src/**/*.rs"]
-exclude = ["crates/workflows/*/src/outbound/*/fixtures/fake.rs"]
+exclude = ["crates/workflows/validate/src/outbound/*/fixtures/fake.rs"]
 
 [[rules]]
 rule = "idiomatic.arch/no-fixtures-feature"
@@ -2588,7 +2586,7 @@ include = ["crates/kernel/symbols"]
 [[rules]]
 rule = "idiomatic.ryo/must-use-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "crates/languages/**/*.rs", "benchmarks/**/*.rs"]
-exclude = ["crates/workflows/*/src/outbound/*/factory.rs"]
+exclude = ["crates/workflows/validate/src/outbound/*/factory.rs"]
 
 [[rules]]
 rule = "idiomatic.ryo/nonblank-ignore-reason"

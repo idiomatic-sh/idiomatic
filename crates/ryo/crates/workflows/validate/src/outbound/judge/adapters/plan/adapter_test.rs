@@ -122,6 +122,7 @@ fn judge_adapter_forwards_verdict() {
                         languages: vec![LanguageName::from(String::from("demo"))],
                     })),
                     Err(PlanError::Unplanned(PlanLoweringError::UnnamedColumn)),
+                    Err(PlanError::MissingEmit),
                 ]
                 .into(),
             ),
@@ -168,8 +169,11 @@ fn judge_adapter_forwards_verdict() {
         Err(PlanError::Unplanned(PlanLoweringError::UnnamedColumn))
     ));
 
+    let seventh = adapter.judge(&checked, &kinds);
+    assert!(matches!(&seventh, Err(PlanError::MissingEmit)));
+
     let seen = observed.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(seen.len(), 6);
+    assert_eq!(seen.len(), 7);
     for (seen_checked, seen_kinds) in seen.iter() {
         assert_eq!(*seen_checked, checked);
         assert_eq!(*seen_kinds, kinds);

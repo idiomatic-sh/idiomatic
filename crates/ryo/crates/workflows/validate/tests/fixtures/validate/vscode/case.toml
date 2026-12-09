@@ -103,27 +103,3 @@ operation = "validate.validate"
 point = "validate.validate.summary"
 calls = 2
 counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.check"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.summary"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.check"
-point = "validate.validate.locate"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "validate.judge"
-point = "validate.validate.judge"
-calls = 2
-counts = {}

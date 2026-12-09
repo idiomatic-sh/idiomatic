@@ -1,9 +1,86 @@
 //! The `check` port's fake runs the port's contract.
 
+use super::super::super::interface::CheckPort as _;
 use super::super::contract::check;
-use super::CheckFake;
+use super::{CheckFake, LocatePolicy, real_check_service};
+use ryo_ryoql::{
+    Attribution, ByteOffset, Check as _, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan,
+    QueryTrace, QueryView, RyoQlQuery,
+};
 
 #[test]
 fn passes_contract() {
-    check(&CheckFake::contract());
+    check(&CheckFake::in_memory());
+}
+
+#[test]
+fn scripted_locate_honors_word_and_exhausted_check_panics() {
+    let checked = real_check_service()
+        .check(QueryRequest {
+            text: RyoQlQuery::try_from(QueryView::from(
+                "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);",
+            ))
+            .expect("query parses"),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            named: Vec::new(),
+        })
+        .expect("query checks");
+
+    let expected = Attribution::Located(QueryOrigin {
+        source_id: QuerySourceId::from(QueryView::from("rules/check.ryoql")),
+        span: QuerySpan {
+            start: ByteOffset::from(3_usize),
+            end: ByteOffset::from(12_usize),
+        },
+        trace: QueryTrace::from(Vec::new()),
+    });
+    let scripted = CheckFake::scripted_with_locate(
+        None,
+        Vec::new(),
+        Vec::new(),
+        LocatePolicy::ByWord(vec![(String::from("target_kind"), expected.clone())]),
+    );
+    let words = scripted.located_words();
+    let fake = scripted.into_fake();
+
+    assert_eq!(
+        fake.locate(&checked, QueryView::from("target_kind")),
+        expected
+    );
+    assert_eq!(
+        fake.locate(&checked, QueryView::from("other_kind")),
+        Attribution::Unlocated
+    );
+    assert_eq!(
+        *words
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        vec![String::from("target_kind"), String::from("other_kind")]
+    );
+
+    let exhausted =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(fake.check(QueryRequest {
+            text: RyoQlQuery::try_from(QueryView::from(
+                "let nodes = select id from \"syntax-tree\";\nemit nodes subject id key(id);",
+            ))
+            .expect("query parses"),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            named: Vec::new(),
+        }));
+        }));
+    assert!(
+        exhausted.is_err(),
+        "exhausted CheckFake::scripted check must panic loudly"
+    );
+
+    let exhausted_summary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(fake.summary(&checked));
+    }));
+    assert!(
+        exhausted_summary.is_err(),
+        "exhausted CheckFake::scripted summary must panic loudly"
+    );
 }

@@ -19,15 +19,20 @@ use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_operators::OperatorCatalogService;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
+use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{Lower as _, LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
-    CatalogService, KindVocabularies, KindVocabulary, KindWord, LanguageName, RowWriter,
+    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
+    RowWriter, TermsService,
 };
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::types::{
@@ -57,24 +62,19 @@ struct BddInstruments;
 
 impl Instruments for BddInstruments {
     type Start = ();
-
     fn enter(&self, _point: PointName) -> Self::Start {}
-
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
-
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// Syntax environment for building real `CheckedQuery` values in BDD steps.
 struct BddSyntaxEnv;
-
 impl SyntaxEnv for BddSyntaxEnv {
     type Instruments = BddInstruments;
 }
 
 /// Check environment for building real `CheckedQuery` values in BDD steps.
 struct BddCheckEnv;
-
 impl CheckEnv for BddCheckEnv {
     type Syntax = SyntaxService<BddSyntaxEnv>;
     type Catalog = CatalogService;
@@ -82,17 +82,48 @@ impl CheckEnv for BddCheckEnv {
     type Instruments = BddInstruments;
 }
 
-/// Builds a checked query for [`QUERY_TEXT`].
-fn checked_query() -> CheckedQuery {
-    let checker = CheckService::<BddCheckEnv>::new(
+/// Lowering environment for exercising real multi-fault judge priority in BDD steps.
+struct BddLowerEnv;
+impl LowerEnv for BddLowerEnv {
+    type Compare = CompareService<BddInstruments>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<BddInstruments>;
+    type Passes = PassesService<BddInstruments>;
+    type Partition = PartitionService<BddInstruments>;
+    type Instruments = BddInstruments;
+}
+
+/// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
+fn bdd_check_service() -> CheckService<BddCheckEnv> {
+    CheckService::new(
         SyntaxService::new(BddInstruments),
         CatalogService,
         OperatorCatalogService::new(BddInstruments),
         BddInstruments,
-    );
-    checker
+    )
+}
+
+/// Builds a real `LowerService` for multi-fault acceptance scenarios.
+fn bdd_lower_service() -> LowerService<BddLowerEnv> {
+    LowerService::new(LowerParts {
+        compare: CompareService::new(BddInstruments),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(BddInstruments),
+        passes: PassesService::new(BddInstruments),
+        partition: PartitionService::new(BddInstruments),
+        instruments: BddInstruments,
+    })
+}
+
+/// Builds a checked query for `query`.
+fn check_bundle(query: RyoQlQuery) -> CheckedQuery {
+    bdd_check_service()
         .check(QueryRequest {
-            text: RyoQlQuery::try_from(QueryView::from(QUERY_TEXT)).expect("BDD query parses"),
+            text: query,
             hosted: Vec::new(),
             observations: Vec::new(),
             named: Vec::new(),
@@ -100,16 +131,21 @@ fn checked_query() -> CheckedQuery {
         .expect("BDD query checks")
 }
 
+/// Parses standalone query text into `RyoQlQuery`.
+fn standalone_query(source: &str) -> RyoQlQuery {
+    RyoQlQuery::try_from(QueryView::from(source)).expect("BDD query parses")
+}
+
 /// Scripted `CheckPort` fake for BDD scenarios.
 struct BddCheck {
-    /// Shared call log.
+    /// Shared cross-port call sequence log.
     log: Arc<Mutex<Vec<&'static str>>>,
-    /// FIFO check responses.
+    /// Queued front-check outcomes.
     answers: Mutex<VecDeque<Result<CheckedQuery, CheckError>>>,
-    /// Summary returned on success.
+    /// Queued query summaries for valid requests.
     summary: Mutex<VecDeque<QuerySummary>>,
-    /// Attribution returned by `locate`.
-    place: Attribution,
+    /// Fixed location override, or `None` to delegate to real `CheckService::locate`.
+    place: Option<Attribution>,
 }
 
 impl CheckPort for BddCheck {
@@ -134,28 +170,30 @@ impl CheckPort for BddCheck {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
-            .unwrap_or_else(|| QuerySummary {
-                relations: Vec::new(),
-                operators: Vec::new(),
-            })
+            .expect("BDD summary response available")
     }
 
-    fn locate(&self, _checked: &CheckedQuery, _word: QueryView<'_>) -> Attribution {
+    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push("locate");
-        self.place.clone()
+        match &self.place {
+            Some(place) => place.clone(),
+            None => bdd_check_service().locate(checked, word),
+        }
     }
 }
 
-/// Scripted `JudgePort` fake for BDD scenarios.
+/// Scripted or real `JudgePort` fake for BDD scenarios.
 struct BddJudge {
-    /// Shared call log.
+    /// Shared cross-port call sequence log.
     log: Arc<Mutex<Vec<&'static str>>>,
-    /// FIFO judge responses.
+    /// When `true`, delegates to real `LowerService::judge`.
+    use_real: bool,
+    /// Queued scripted judge outcomes.
     answers: Mutex<VecDeque<Result<JudgedQuery, PlanError>>>,
-    /// Captured `(CheckedQuery, KindVocabularies)` pairs.
+    /// Captured `(CheckedQuery, KindVocabularies)` inputs observed by `judge`.
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
@@ -173,19 +211,23 @@ impl JudgePort for BddJudge {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((checked.clone(), kinds.clone()));
-        self.answers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("BDD judge response available")
+        if self.use_real {
+            bdd_lower_service().judge(checked, kinds)
+        } else {
+            self.answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .expect("BDD judge response available")
+        }
     }
 }
 
 /// Scripted `LanguagePort` fake for BDD scenarios.
 struct BddLanguage {
-    /// Shared call log.
+    /// Shared cross-port call sequence log.
     log: Arc<Mutex<Vec<&'static str>>>,
-    /// Returned kind vocabularies.
+    /// Linked language kind vocabularies returned to `validate`.
     kinds: KindVocabularies,
 }
 
@@ -239,7 +281,6 @@ impl LanguagePort for BddLanguage {
 
 /// Acceptance environment wiring the local BDD fakes.
 struct BddEnv;
-
 impl ValidateEnv for BddEnv {
     type Check = BddCheck;
     type Judge = BddJudge;
@@ -249,7 +290,11 @@ impl ValidateEnv for BddEnv {
 
 /// Runs the configured scenario in `world` and captures verdict, log, and observed judge inputs.
 fn run_scenario(world: &mut Behavior) {
-    let checked = checked_query();
+    let query = world
+        .query
+        .clone()
+        .unwrap_or_else(|| standalone_query(QUERY_TEXT));
+    let checked = check_bundle(query.clone());
     let check_result = match world.check_error.clone() {
         Some(err) => Err(err),
         None => Ok(checked.clone()),
@@ -273,13 +318,20 @@ fn run_scenario(world: &mut Behavior) {
             }]
             .into(),
         ),
-        place: world
-            .locate_origin
-            .clone()
-            .unwrap_or(Attribution::Unlocated),
+        place: if world.use_real_locate {
+            None
+        } else {
+            Some(
+                world
+                    .locate_origin
+                    .clone()
+                    .unwrap_or(Attribution::Unlocated),
+            )
+        },
     };
     let judge = BddJudge {
         log: Arc::clone(&log),
+        use_real: world.use_real_judge,
         answers: Mutex::new(vec![judge_result].into()),
         observed: Arc::clone(&observed),
     };
@@ -290,7 +342,7 @@ fn run_scenario(world: &mut Behavior) {
     let service = ValidateUseCaseImpl::<BddEnv>::new(check, judge, language, BddInstruments);
     let request = ValidateRequest {
         observations: world.observations.clone(),
-        text: RyoQlQuery::try_from(QueryView::from(QUERY_TEXT)).expect("BDD query parses"),
+        text: query,
         named: Vec::new(),
         hosted: Vec::new(),
     };
@@ -304,13 +356,13 @@ fn run_scenario(world: &mut Behavior) {
         .clone_from(&observed.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
-/// Configures a valid query judged with 3 steps.
+/// Configures a passing check and a judge answering 3 steps.
 #[given("a check port that accepts the query and a judge port that answers 3 steps")]
 fn given_valid_three_steps(world: &mut Behavior) {
     world.judge_steps = Some(3_u64);
 }
 
-/// Configures a front-check refusal.
+/// Configures a front-check `CheckError` refusal.
 #[given("a check port that answers a CheckError")]
 fn given_check_error(world: &mut Behavior) {
     world.check_error = Some(CheckError::Invalid {
@@ -322,25 +374,24 @@ fn given_check_error(world: &mut Behavior) {
     });
 }
 
-/// Configures a judge typed-check refusal.
-#[given("a judge port that answers PlanError::Refused")]
-fn given_judge_refused(world: &mut Behavior) {
-    world.judge_error = Some(PlanError::Refused(CheckError::Invalid {
-        span: QuerySpan {
-            start: ByteOffset::from(10_usize),
-            end: ByteOffset::from(15_usize),
-        },
-        message: RefusalMessage::from(String::from("typed check refused")),
-    }));
+/// Configures a judge `PlanError` variant (`Refused`, `Unplanned`, or `MissingEmit`).
+#[given(expr = "a judge port that answers {word}")]
+fn given_judge_error(world: &mut Behavior, variant: String) {
+    world.judge_error = match variant.as_str() {
+        "PlanError::Refused" => Some(PlanError::Refused(CheckError::Invalid {
+            span: QuerySpan {
+                start: ByteOffset::from(10_usize),
+                end: ByteOffset::from(15_usize),
+            },
+            message: RefusalMessage::from(String::from("typed check refused")),
+        })),
+        "PlanError::Unplanned" => Some(PlanError::Unplanned(PlanLoweringError::UnnamedColumn)),
+        "PlanError::MissingEmit" => Some(PlanError::MissingEmit),
+        other => panic!("unexpected plan error variant {other}"),
+    };
 }
 
-/// Configures an uncompilable judge failure (`MissingEmit`).
-#[given("a judge port that answers PlanError::Unplanned or PlanError::MissingEmit")]
-fn given_judge_missing_emit(world: &mut Behavior) {
-    world.judge_error = Some(PlanError::MissingEmit);
-}
-
-/// Configures an `UnknownKind` refusal from the judge.
+/// Configures a judge `PlanError::UnknownKind` refusal.
 #[given("a judge port that answers PlanError::UnknownKind for a word")]
 fn given_judge_unknown_kind(world: &mut Behavior) {
     world.judge_error = Some(PlanError::UnknownKind(UnknownKind {
@@ -349,69 +400,88 @@ fn given_judge_unknown_kind(world: &mut Behavior) {
     }));
 }
 
-/// Configures a `Located` attribution inside a module.
+/// Configures a located origin inside a named module.
 #[given(expr = "the local check port supplies {word} for in exactly one place in a module")]
 fn given_locate_module(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Located", "module example expects Located");
+    let span = QuerySpan {
+        start: ByteOffset::from(8_usize),
+        end: ByteOffset::from(20_usize),
+    };
     world.locate_origin = Some(Attribution::Located(QueryOrigin {
         source_id: QuerySourceId::from(QueryView::from("modules/rule.ryoql")),
-        span: QuerySpan {
-            start: ByteOffset::from(8_usize),
-            end: ByteOffset::from(20_usize),
-        },
+        span,
         trace: QueryTrace::from(Vec::new()),
     }));
+    world.expected_unknown_span = Some(span);
 }
 
-/// Configures a `Located` attribution inside the root document.
+/// Configures a root query with one occurrence of the unknown kind.
 #[given(expr = "the local check port supplies {word} for in exactly one place in the root")]
 fn given_locate_root(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Located", "root example expects Located");
-    let checked = checked_query();
-    world.locate_origin = Some(Attribution::Located(QueryOrigin {
-        source_id: checked.source,
-        span: QuerySpan {
-            start: ByteOffset::from(40_usize),
-            end: ByteOffset::from(62_usize),
-        },
-        trace: QueryTrace::from(Vec::new()),
-    }));
+    let root_text = "let nodes = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nemit nodes subject id key(id);";
+    world.query = Some(standalone_query(root_text));
+    world.root_len = Some(root_text.len());
+    world.use_real_locate = true;
+    world.expected_unknown_span = Some(QuerySpan {
+        start: ByteOffset::from(0_usize),
+        end: ByteOffset::from(root_text.len()),
+    });
 }
 
-/// Configures an `Unlocated` attribution when the word is absent.
+/// Configures a root query with zero occurrences of the unknown kind.
 #[given(expr = "the local check port supplies {word} for nowhere")]
 fn given_locate_nowhere(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Unlocated", "absent example expects Unlocated");
-    world.locate_origin = Some(Attribution::Unlocated);
+    let root_text =
+        "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);";
+    world.query = Some(standalone_query(root_text));
+    world.root_len = Some(root_text.len());
+    world.use_real_locate = true;
+    world.expected_unknown_span = Some(QuerySpan {
+        start: ByteOffset::from(0_usize),
+        end: ByteOffset::from(root_text.len()),
+    });
 }
 
-/// Configures an `Unlocated` attribution when the word appears multiple times.
+/// Configures a root query comparing the unknown kind twice.
 #[given(expr = "the local check port supplies {word} for more than once")]
 fn given_locate_multiple(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Unlocated", "ambiguous example expects Unlocated");
-    world.locate_origin = Some(Attribution::Unlocated);
+    let root_text = "let first = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nlet second = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nemit first subject id key(id);";
+    world.query = Some(standalone_query(root_text));
+    world.root_len = Some(root_text.len());
+    world.use_real_locate = true;
+    world.expected_unknown_span = Some(QuerySpan {
+        start: ByteOffset::from(0_usize),
+        end: ByteOffset::from(root_text.len()),
+    });
 }
 
-/// Configures an empty kind vocabulary (no linked language).
+/// Configures empty linked language vocabularies.
 #[given("a language port with empty kind vocabularies")]
 fn given_empty_vocabularies(world: &mut Behavior) {
     world.kinds = Vec::new();
     world.judge_steps = Some(2_u64);
 }
 
-/// Configures a typed refusal supplied by the judge.
-#[given("the judge port supplies a typed refusal")]
-fn given_typed_refusal(world: &mut Behavior) {
-    world.judge_error = Some(PlanError::Refused(CheckError::Invalid {
-        span: QuerySpan {
-            start: ByteOffset::from(12_usize),
-            end: ByteOffset::from(24_usize),
-        },
-        message: RefusalMessage::from(String::from("first typed fault")),
-    }));
+/// Configures a real query containing both a missing column and an unknown kind.
+#[given("a query with both a typed fault and an unknown kind")]
+fn given_multi_fault_query(world: &mut Behavior) {
+    let source = "let nodes = select missing_col, kind from \"syntax-tree\" where kind = \"bogus_kind\";\nemit nodes subject id key(id);";
+    world.query = Some(standalone_query(source));
+    world.root_len = Some(source.len());
+    world.kinds = vec![KindVocabulary {
+        language: LanguageName::from(String::from("demo")),
+        kinds: vec![KindWord::from(String::from("function_item"))],
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    }];
+    world.use_real_judge = true;
 }
 
-/// Configures a request carrying bound observations together with linked kinds.
+/// Configures bound observations and linked language kinds.
 #[given("a request with observations and a language port with kinds")]
 fn given_observed_with_kinds(world: &mut Behavior) {
     world.observations = vec![BoundObservationInput {
@@ -431,32 +501,32 @@ fn given_observed_with_kinds(world: &mut Behavior) {
     world.judge_steps = Some(6_u64);
 }
 
-/// Calls validate with the configured query.
+/// Invokes `validate` with the configured query.
 #[when("validate is called with the query")]
 fn when_called_with_query(world: &mut Behavior) {
     run_scenario(world);
 }
 
-/// Calls validate for the current scenario.
+/// Invokes `validate`.
 #[when("validate is called")]
 fn when_called(world: &mut Behavior) {
     run_scenario(world);
 }
 
-/// Calls validate on a query comparing a syntax kind.
+/// Invokes `validate` on a query comparing a syntax kind.
 #[when("validate is called with a query that compares a kind")]
 fn when_called_comparing_kind(world: &mut Behavior) {
     run_scenario(world);
 }
 
-/// Calls validate once to inspect collaborator crossings.
+/// Invokes `validate` once to verify call ordering.
 #[when("validate is called once")]
 fn when_called_once(world: &mut Behavior) {
     world.judge_steps = Some(3_u64);
     run_scenario(world);
 }
 
-/// Asserts the returned report matches the scripted summary relations and operators.
+/// Asserts the valid report carries the summary relations and operators.
 #[then("the answer is a ValidateReport with the success summary relations and operators")]
 fn then_valid_report(world: &mut Behavior) {
     assert_eq!(
@@ -470,7 +540,7 @@ fn then_valid_report(world: &mut Behavior) {
     );
 }
 
-/// Asserts the report step count equals `expected`.
+/// Asserts the valid report step count matches `expected`.
 #[then(expr = "steps is {int}")]
 fn then_steps(world: &mut Behavior, expected: u64) {
     let Some(Ok(report)) = &world.verdict else {
@@ -479,22 +549,22 @@ fn then_steps(world: &mut Behavior, expected: u64) {
     assert_eq!(
         report.steps,
         StepCount::from(expected),
-        "report steps must match judge steps"
+        "report steps must match judge step count"
     );
 }
 
-/// Asserts check refusal maps via `From<CheckError> for RefusedQuery`.
+/// Asserts front check refusal becomes `ValidateError::Refused`.
 #[then("the answer is ValidateError::Refused with the RefusedQuery made from that CheckError")]
 fn then_refused_from_check(world: &mut Behavior) {
     let expected = RefusedQuery::from(world.check_error.clone().expect("check error set"));
     assert_eq!(
         world.verdict,
         Some(Err(ValidateError::Refused { error: expected })),
-        "check refusal must convert directly to ValidateError::Refused"
+        "front check error must convert into ValidateError::Refused"
     );
 }
 
-/// Asserts judge typed refusal maps via `From<CheckError> for RefusedQuery`.
+/// Asserts typed judge refusal becomes `ValidateError::Refused`.
 #[then("the answer is ValidateError::Refused through the same From<CheckError> for RefusedQuery")]
 fn then_refused_from_judge(world: &mut Behavior) {
     let Some(PlanError::Refused(check_err)) = world.judge_error.clone() else {
@@ -505,52 +575,73 @@ fn then_refused_from_judge(world: &mut Behavior) {
         Some(Err(ValidateError::Refused {
             error: RefusedQuery::from(check_err),
         })),
-        "judge refusal must convert through From<CheckError> for RefusedQuery"
+        "judge typed refusal must convert into ValidateError::Refused"
     );
 }
 
-/// Asserts uncompilable verdict variant.
+/// Asserts uncompilable judge errors become `ValidateError::Uncompilable`.
 #[then("the answer is ValidateError::Uncompilable")]
 fn then_uncompilable(world: &mut Behavior) {
     assert!(
         matches!(world.verdict, Some(Err(ValidateError::Uncompilable { .. }))),
-        "expected ValidateError::Uncompilable"
+        "expected ValidateError::Uncompilable, got {:?}",
+        world.verdict
     );
 }
 
-/// Asserts uncompilable span covers the entire root text.
+/// Asserts uncompilable refusal span covers the whole root query.
 #[then("its span runs from byte 0 to the end of the root text")]
 fn then_full_root_span(world: &mut Behavior) {
     let Some(Err(ValidateError::Uncompilable { error })) = &world.verdict else {
         panic!("expected ValidateError::Uncompilable");
     };
+    let root_len = world.root_len.unwrap_or(QUERY_TEXT.len());
     assert_eq!(
         error.span,
         QuerySpan {
             start: ByteOffset::from(0_usize),
-            end: ByteOffset::from(QUERY_TEXT.len()),
+            end: ByteOffset::from(root_len),
         },
-        "uncompilable span must cover full root text"
+        "uncompilable refusal must span the full root text"
     );
 }
 
-/// Asserts `UnknownKind` attribution matches `Located` or `Unlocated`.
+/// Asserts `ValidateError::UnknownKind` carries expected reason, span, and attribution kind.
 #[then(expr = "the answer is ValidateError::UnknownKind with origin {word}")]
 fn then_unknown_kind_origin(world: &mut Behavior, expected: String) {
-    let Some(Err(ValidateError::UnknownKind { origin, .. })) = &world.verdict else {
+    let Some(Err(ValidateError::UnknownKind {
+        reason,
+        origin,
+        span,
+    })) = &world.verdict
+    else {
         panic!("expected ValidateError::UnknownKind");
     };
+    assert_eq!(
+        reason.to_string(),
+        "kind `unknown_kind_word` names no kind of demo",
+        "unknown kind reason must name the absent word and linked language"
+    );
+    assert_eq!(
+        Some(*span),
+        world.expected_unknown_span,
+        "unknown kind span must match the expected location or full root"
+    );
     match expected.as_str() {
         "Located" => assert!(
             matches!(origin, Attribution::Located(_)),
-            "expected Located origin"
+            "expected Located attribution, got {origin:?}"
         ),
-        "Unlocated" => assert_eq!(*origin, Attribution::Unlocated, "expected Unlocated origin"),
+        "Unlocated" => assert_eq!(
+            *origin,
+            Attribution::Unlocated,
+            "expected Unlocated attribution"
+        ),
         other => panic!("unexpected origin expectation {other}"),
     }
 }
 
-/// Asserts judge received empty kind vocabularies.
+/// Asserts the judge received empty vocabularies.
 #[then("the judge is given the empty vocabularies")]
 fn then_judge_empty_vocabularies(world: &mut Behavior) {
     let Some((_, kinds)) = world.observed_judge.first() else {
@@ -561,34 +652,46 @@ fn then_judge_empty_vocabularies(world: &mut Behavior) {
         1,
         "judge must be called exactly once"
     );
-    assert_eq!(kinds.0, Vec::new(), "judge must receive empty vocabularies");
+    assert_eq!(
+        kinds.0,
+        Vec::new(),
+        "judge must receive empty vocabularies when no language is linked"
+    );
 }
 
-/// Asserts the verdict is an `Ok` report.
+/// Asserts the verdict succeeded.
 #[then("a successful judge response gives a valid report")]
 fn then_valid_report_ok(world: &mut Behavior) {
     assert!(
         matches!(world.verdict, Some(Ok(_))),
-        "expected a valid ValidateReport"
+        "expected valid report, got {:?}",
+        world.verdict
     );
 }
 
-/// Asserts typed refusal preserves supplied reason and origin.
+/// Asserts a multi-fault query returns the typed refusal with reason and origin.
 #[then("the answer is ValidateError::Refused with the supplied reason and origin")]
 fn then_refused_supplied(world: &mut Behavior) {
-    let Some(PlanError::Refused(check_err)) = world.judge_error.clone() else {
-        panic!("expected PlanError::Refused");
+    let Some(Err(ValidateError::Refused { error })) = &world.verdict else {
+        panic!("expected ValidateError::Refused, got {:?}", world.verdict);
     };
+    assert!(
+        error.message.to_string().contains("missing_col"),
+        "typed refusal must report the missing column: {}",
+        error.message
+    );
+    assert!(
+        matches!(error.origin, Attribution::Located(_)),
+        "typed refusal must carry located origin"
+    );
     assert_eq!(
-        world.verdict,
-        Some(Err(ValidateError::Refused {
-            error: RefusedQuery::from(check_err),
-        })),
-        "supplied typed refusal must be preserved"
+        world.log,
+        ["kinds", "connections", "check", "judge"],
+        "typed refusal must stop before locate or summary"
     );
 }
 
-/// Asserts judge received the checked query and linked kind vocabularies.
+/// Asserts the judge received the checked query and linked vocabularies.
 #[then("the judge is given the checked query and the linked vocabularies")]
 fn then_judge_given_checked_and_kinds(world: &mut Behavior) {
     let Some((checked, kinds)) = world.observed_judge.first() else {
@@ -602,15 +705,15 @@ fn then_judge_given_checked_and_kinds(world: &mut Behavior) {
     assert_eq!(
         Some(checked),
         world.checked.as_ref(),
-        "judge must receive the checked query"
+        "judge must receive the checked query produced by check"
     );
     assert_eq!(
         kinds.0, world.kinds,
-        "judge must receive linked vocabularies"
+        "judge must receive the linked vocabularies"
     );
 }
 
-/// Asserts report steps match the judge's step count.
+/// Asserts the report step count matches the judge output.
 #[then("the report steps are the judge steps")]
 fn then_report_steps_match_judge(world: &mut Behavior) {
     let Some(Ok(report)) = &world.verdict else {
@@ -623,35 +726,57 @@ fn then_report_steps_match_judge(world: &mut Behavior) {
     );
 }
 
-/// Asserts the leading call sequence `kinds`, `connections`, `check`.
+/// Asserts `kind_vocabularies`, `connections`, and `check` run first in order.
 #[then("kind_vocabularies runs first, then connections, and check runs once")]
 fn then_prefix_call_order(world: &mut Behavior) {
     assert_eq!(
         world.log.get(..3),
         Some(&["kinds", "connections", "check"][..]),
-        "kinds, connections, check must run first"
+        "kinds, connections, and check must lead every request"
     );
 }
 
-/// Asserts `judge` was called once.
+/// Asserts `judge` runs once on check success and zero times on check refusal.
 #[then("judge is called at most once, only when the check passes")]
 fn then_judge_once(world: &mut Behavior) {
     assert_eq!(
         world.log.iter().filter(|&&entry| entry == "judge").count(),
         1,
-        "judge must be called once after check passes"
+        "judge must run once when check succeeds"
+    );
+    let mut refused_world = Behavior {
+        check_error: Some(CheckError::Invalid {
+            span: QuerySpan {
+                start: ByteOffset::from(0_usize),
+                end: ByteOffset::from(4_usize),
+            },
+            message: RefusalMessage::from(String::from("front check failed")),
+        }),
+        ..Behavior::default()
+    };
+    run_scenario(&mut refused_world);
+    assert!(
+        matches!(
+            refused_world.verdict,
+            Some(Err(ValidateError::Refused { .. }))
+        ),
+        "check refusal must return ValidateError::Refused"
+    );
+    assert_eq!(
+        refused_world.log,
+        ["kinds", "connections", "check"],
+        "judge must not run when front check refuses"
     );
 }
 
-/// Asserts `summary` runs once on success and `locate` runs once on `UnknownKind` only.
+/// Asserts `summary` runs only on judge success and `locate` only on `UnknownKind`.
 #[then("summary is called once on judge success and locate once on UnknownKind only")]
 fn then_summary_or_locate(world: &mut Behavior) {
     assert_eq!(
         world.log,
         ["kinds", "connections", "check", "judge", "summary"],
-        "success path must end with summary"
+        "valid request must call summary once and skip locate"
     );
-
     let mut unknown_world = Behavior {
         judge_error: Some(PlanError::UnknownKind(UnknownKind {
             word: KindWord::from(String::from("missing")),
@@ -663,6 +788,6 @@ fn then_summary_or_locate(world: &mut Behavior) {
     assert_eq!(
         unknown_world.log,
         ["kinds", "connections", "check", "judge", "locate"],
-        "unknown kind path must end with locate instead of summary"
+        "unknown kind refusal must call locate once and skip summary"
     );
 }

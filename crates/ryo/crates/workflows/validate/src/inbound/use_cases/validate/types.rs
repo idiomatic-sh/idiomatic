@@ -1,15 +1,17 @@
 //! Plain data types and closed instrumentation vocabularies for `validate`.
 
 use super::constants::{
-    ANONYMOUS_SOURCE, OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID,
-    POINT_KINDS, POINT_VALIDATE,
+    OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID, POINT_CHECK,
+    POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
+use super::service::{attributed_origin, write_located_suffix, write_refused_query};
 use core::fmt;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_operators::{OperatorName, StepCount};
 use ryo_relations::{HostedRelation, RelationName};
-use ryo_ryoql::syntax::service::{query_source_id_text, sites};
-use ryo_ryoql::{Attribution, BoundObservationInput, NamedRelationSchema, RyoQlQuery};
+use ryo_ryoql::{
+    Attribution, BoundObservationInput, NamedRelationSchema, RefusedQuery, RyoQlQuery,
+};
 
 /// One query to validate, as the caller writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,26 +37,25 @@ pub struct ValidateReport {
     pub steps: StepCount,
 }
 
+/// Formatting wrapper writing a [`RefusedQuery`] and its attributed source suffix without duplicating byte offsets.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RefusedDisplay<'a>(pub &'a RefusedQuery);
+
+impl fmt::Display for RefusedDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_refused_query(self.0, f)
+    }
+}
+
 /// Formatting wrapper appending the source and byte suffix once for named or traced attributions.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LocatedSuffix<'a>(pub &'a Attribution);
 
 impl fmt::Display for LocatedSuffix<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            Attribution::Located(origin)
-                if <&str>::from(query_source_id_text(&origin.source_id)).as_bytes()
-                    != ANONYMOUS_SOURCE
-                    || !sites(&origin.trace).is_empty() =>
-            {
-                write!(
-                    f,
-                    " in query source `{}` at byte {}",
-                    <&str>::from(query_source_id_text(&origin.source_id)),
-                    usize::from(origin.span.start),
-                )
-            }
-            Attribution::Located(_) | Attribution::Unlocated => Ok(()),
+        match attributed_origin(self.0) {
+            Some(origin) => write_located_suffix(origin, f),
+            None => Ok(()),
         }
     }
 }
@@ -66,6 +67,14 @@ pub(super) enum ValidatePoint {
     Validate,
     /// `validate.validate.kinds`: asking linked languages for kind vocabularies.
     Kinds,
+    /// `validate.validate.check`: running front checks through `CheckPort::check`.
+    Check,
+    /// `validate.validate.judge`: lowering and kind-checking through `JudgePort::judge`.
+    Judge,
+    /// `validate.validate.locate`: locating an unknown kind through `CheckPort::locate`.
+    Locate,
+    /// `validate.validate.summary`: collecting relations and operators through `CheckPort::summary`.
+    Summary,
 }
 
 impl From<ValidatePoint> for PointName {
@@ -73,6 +82,10 @@ impl From<ValidatePoint> for PointName {
         match point {
             ValidatePoint::Validate => const { point_literal(POINT_VALIDATE) },
             ValidatePoint::Kinds => const { point_literal(POINT_KINDS) },
+            ValidatePoint::Check => const { point_literal(POINT_CHECK) },
+            ValidatePoint::Judge => const { point_literal(POINT_JUDGE) },
+            ValidatePoint::Locate => const { point_literal(POINT_LOCATE) },
+            ValidatePoint::Summary => const { point_literal(POINT_SUMMARY) },
         }
     }
 }

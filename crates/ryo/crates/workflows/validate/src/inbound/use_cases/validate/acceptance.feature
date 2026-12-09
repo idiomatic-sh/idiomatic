@@ -20,11 +20,16 @@ Feature: validate
     Then the answer is ValidateError::Refused through the same From<CheckError> for RefusedQuery
 
   @fails
-  Scenario: the plan cannot be built
-    Given a judge port that answers PlanError::Unplanned or PlanError::MissingEmit
+  Scenario Outline: the plan cannot be built
+    Given a judge port that answers <plan_error>
     When validate is called
     Then the answer is ValidateError::Uncompilable
     And its span runs from byte 0 to the end of the root text
+
+    Examples:
+      | plan_error             |
+      | PlanError::Unplanned   |
+      | PlanError::MissingEmit |
 
   @refuses
   Scenario Outline: an unknown kind
@@ -49,7 +54,7 @@ Feature: validate
 
   @refuses
   Scenario: a query with more than one fault
-    Given the judge port supplies a typed refusal
+    Given a query with both a typed fault and an unknown kind
     When validate is called
     Then the answer is ValidateError::Refused with the supplied reason and origin
 

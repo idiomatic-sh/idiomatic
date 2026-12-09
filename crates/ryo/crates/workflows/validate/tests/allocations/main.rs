@@ -1,4 +1,4 @@
-//! DHAT heap-allocation scaling proof (N vs 4N queries) for `ryo_validate`.
+//! DHAT heap-allocation scaling and zero-leak proof (N vs 4N distinct queries) for `ryo_validate`.
 
 #![expect(
     clippy::expect_used,
@@ -20,6 +20,9 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{LowerParts, LowerService};
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     RowWriter, TermsService,
@@ -34,6 +37,18 @@ use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+
+/// Distinct syntax kinds registered in the test language vocabulary.
+const TEST_KINDS: &[&str] = &[
+    "function_item",
+    "struct_item",
+    "enum_item",
+    "trait_item",
+    "impl_item",
+    "call_expression",
+    "field_expression",
+    "let_declaration",
+];
 
 /// Zero-cost measurement kit for allocation proofs.
 #[derive(Clone, Copy, Default)]
@@ -80,7 +95,7 @@ impl LowerEnv for AllocLowerEnv {
     type Instruments = AllocOff;
 }
 
-/// Language port carrying one syntax kind vocabulary.
+/// Language port carrying a multi-kind syntax vocabulary.
 struct AllocLanguage(KindVocabularies);
 
 impl LanguagePort for AllocLanguage {
@@ -123,50 +138,82 @@ impl LanguagePort for AllocLanguage {
     }
 }
 
-/// Heap delta observed over one validation batch.
+/// Heap delta observed over one validation batch while inputs remain live across the measurement window.
 struct BatchDelta {
     /// Total bytes allocated during the batch.
     bytes: u64,
     /// Total heap blocks allocated during the batch.
     blocks: u64,
-    /// Net live bytes retained after the batch finished.
-    leaked: usize,
+    /// Live bytes before the batch ran.
+    before_bytes: usize,
+    /// Live bytes after the batch completed (with `batch` still live).
+    after_bytes: usize,
+    /// Live blocks before the batch ran.
+    before_blocks: usize,
+    /// Live blocks after the batch completed (with `batch` still live).
+    after_blocks: usize,
 }
 
-/// Builds a batch of `count` identical valid requests outside the measured section.
+/// Builds `count` distinct valid requests varying bindings, kind filters, and hosted relation schemas.
 fn build_batch(count: usize) -> Vec<ValidateRequest> {
-    let query = RyoQlQuery::try_from(QueryView::from(
-        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
-    ))
-    .expect("allocation query parses");
-    vec![
-        ValidateRequest {
-            observations: Vec::new(),
-            text: query,
-            named: Vec::new(),
-            hosted: Vec::new(),
-        };
-        count
-    ]
+    (0..count)
+        .map(|index| {
+            let kind = TEST_KINDS
+                .get(index % TEST_KINDS.len())
+                .copied()
+                .expect("TEST_KINDS is non-empty");
+            let rel_name = format!("extra_rel_{index}");
+            let source = format!(
+                "let nodes_{index} = select id, kind, file, span from \"syntax-tree\" where kind = \"{kind}\";\n\
+                 let extra_{index} = select tag, score from \"{rel_name}\";\n\
+                 let joined_{index} = select l.id, l.file, l.span, r.score from nodes_{index} as l join extra_{index} as r on l.kind = r.tag;\n\
+                 emit joined_{index} subject file key(span);",
+            );
+            let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))
+                .expect("allocation query parses");
+            ValidateRequest {
+                observations: Vec::new(),
+                text: query,
+                named: Vec::new(),
+                hosted: vec![HostedRelation {
+                    name: HostRelationName::from(rel_name),
+                    columns: vec![
+                        HostedColumn {
+                            name: HostColumnName::from(String::from("tag")),
+                            kind: HostKind::Text,
+                        },
+                        HostedColumn {
+                            name: HostColumnName::from(String::from("score")),
+                            kind: HostKind::Number,
+                        },
+                    ],
+                }],
+            }
+        })
+        .collect()
 }
 
-/// Measures total heap bytes, total heap blocks, and retained live bytes for `batch`.
-fn measure_batch(validator: &impl ValidateUseCase, batch: Vec<ValidateRequest>) -> BatchDelta {
+/// Measures heap bytes, heap blocks, and exact retained live heap across `batch` without freeing `batch`.
+fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) -> BatchDelta {
     let before = dhat::HeapStats::get();
     for request in batch {
         let report = validator
-            .validate(request)
+            .validate(request.clone())
             .expect("allocation benchmark query succeeds");
         assert!(
             u64::from(report.steps) > 0,
             "validated query must produce at least one plan step"
         );
+        drop(report);
     }
     let after = dhat::HeapStats::get();
     BatchDelta {
         bytes: after.total_bytes.saturating_sub(before.total_bytes),
         blocks: after.total_blocks.saturating_sub(before.total_blocks),
-        leaked: after.curr_bytes.saturating_sub(before.curr_bytes),
+        before_bytes: before.curr_bytes,
+        after_bytes: after.curr_bytes,
+        before_blocks: before.curr_blocks,
+        after_blocks: after.curr_blocks,
     }
 }
 
@@ -190,27 +237,36 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         partition: PartitionService::new(AllocOff),
         instruments: AllocOff,
     });
+    let vocab = KindVocabularies(vec![KindVocabulary {
+        language: LanguageName::from(String::from("demo")),
+        kinds: TEST_KINDS
+            .iter()
+            .map(|word| KindWord::from((*word).to_owned()))
+            .collect(),
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    }]);
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, AllocOff),
         judge_adapter(lower_svc, AllocOff),
-        AllocLanguage(KindVocabularies(vec![KindVocabulary {
-            language: LanguageName::from(String::from("demo")),
-            kinds: vec![KindWord::from(String::from("function_item"))],
-            fields: Vec::new(),
-            fixed: Vec::new(),
-        }])),
+        AllocLanguage(vocab),
         AllocOff,
     );
 
     // Warm up one call so any lazy one-time global allocator setup is excluded.
     let warmup = build_batch(1);
-    let _warmup_delta: BatchDelta = measure_batch(&validator, warmup);
+    let _warmup_delta = measure_batch(&validator, &warmup);
+    drop(warmup);
 
+    // Construct both input batches before entering any measured window and keep them alive until after.
     let small_batch = build_batch(8);
     let quad_batch = build_batch(32);
 
-    let small = measure_batch(&validator, small_batch);
-    let quad = measure_batch(&validator, quad_batch);
+    let small = measure_batch(&validator, &small_batch);
+    let quad = measure_batch(&validator, &quad_batch);
+
+    drop(small_batch);
+    drop(quad_batch);
 
     assert!(
         small.bytes > 0,
@@ -221,20 +277,40 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         "expected measurable allocation blocks for N queries"
     );
     assert_eq!(
-        small.leaked, 0,
-        "validate must retain zero heap state across N calls"
+        small.after_bytes, small.before_bytes,
+        "validate must retain zero live heap bytes across N calls"
     );
     assert_eq!(
-        quad.leaked, 0,
-        "validate must retain zero heap state across 4N calls"
+        small.after_blocks, small.before_blocks,
+        "validate must retain zero live heap blocks across N calls"
+    );
+    assert_eq!(
+        quad.after_bytes, quad.before_bytes,
+        "validate must retain zero live heap bytes across 4N calls"
+    );
+    assert_eq!(
+        quad.after_blocks, quad.before_blocks,
+        "validate must retain zero live heap blocks across 4N calls"
     );
 
-    // 4N workload must scale linearly (<= 4.5x of N for both bytes and block count).
+    // 4N distinct workload must scale linearly: within [3.0x, 4.5x] of N for both bytes and blocks.
+    assert!(
+        quad.bytes >= small.bytes * 3,
+        "bytes scaled sublinearly (work did not grow with 4N): N={}, 4N={}",
+        small.bytes,
+        quad.bytes
+    );
     assert!(
         quad.bytes * 2 <= small.bytes * 9,
         "bytes grew superlinearly: N={}, 4N={}",
         small.bytes,
         quad.bytes
+    );
+    assert!(
+        quad.blocks >= small.blocks * 3,
+        "blocks scaled sublinearly (work did not grow with 4N): N={}, 4N={}",
+        small.blocks,
+        quad.blocks
     );
     assert!(
         quad.blocks * 2 <= small.blocks * 9,

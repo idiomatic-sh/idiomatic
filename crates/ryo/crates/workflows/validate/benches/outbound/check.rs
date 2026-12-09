@@ -1,28 +1,28 @@
 //! Replay the `check` outbound port (`check`, `summary`, `locate`) across all four corpora.
 
 use crate::inbound::use_cases::validate::{
-    check_service, expected_lines, load_inputs, matches_rows,
+    BenchCheckEnv, check_service, expected_lines, load_inputs, matches_rows,
 };
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, CheckError, QueryRequest, QuerySummary, QueryView};
+use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::check::interface::CheckPort;
+use ryo_validate::outbound::check::interface::CheckPort as _;
 use std::marker::PhantomData;
 
 /// Replay case measuring `CheckPort::check`, `summary`, and `locate` via `factory::ryoql`.
 pub(crate) struct CheckReplay<I>(PhantomData<I>);
 
-/// Prepared state for [`CheckReplay`].
+/// Prepared state for [`CheckReplay`], keeping the check service concrete for static dispatch.
 pub(crate) struct CheckInput<I: Instruments> {
-    /// Metered check adapter bound to the active recording kit.
-    adapter: Box<dyn CheckPort>,
-    /// Front-check requests for the corpus.
+    /// Underlying front-check service wrapped by `factory::ryoql` in `run`.
+    service: Option<CheckService<BenchCheckEnv>>,
+    /// Active recording kit.
+    kit: I,
+    /// Front-check requests moved without cloning during the timed run.
     requests: Vec<QueryRequest>,
     /// First declared syntax kind word to locate in each checked query.
     probe_word: String,
-    /// Marker retaining `I`.
-    _kit: PhantomData<I>,
 }
 
 /// Expected oracle rows for [`CheckReplay`].
@@ -72,10 +72,10 @@ impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
         let rows = expected_lines(capture, "CHECK\t")?;
         Ok(Preparation {
             prepared: CheckInput {
-                adapter: Box::new(check_adapter(check_service(), kit)),
+                service: Some(check_service()),
+                kit,
                 requests: inputs.check_requests,
                 probe_word,
-                _kit: PhantomData,
             },
             expected: CheckExpected {
                 rows,
@@ -85,16 +85,17 @@ impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .requests
-            .iter()
-            .cloned()
+        let Some(service) = state.service.take() else {
+            return Vec::new();
+        };
+        let adapter = check_adapter(service, state.kit.clone());
+        std::mem::take(&mut state.requests)
+            .into_iter()
             .map(|request| {
-                let checked = state.adapter.check(request)?;
-                let summary = state.adapter.summary(&checked);
-                let attribution = state
-                    .adapter
-                    .locate(&checked, QueryView::from(state.probe_word.as_str()));
+                let checked = adapter.check(request)?;
+                let summary = adapter.summary(&checked);
+                let attribution =
+                    adapter.locate(&checked, QueryView::from(state.probe_word.as_str()));
                 Ok(CheckOutcome {
                     summary,
                     attribution,

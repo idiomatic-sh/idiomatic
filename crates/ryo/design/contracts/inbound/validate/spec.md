@@ -192,9 +192,22 @@ pub(crate) enum ValidatePoint {
     Judge,
     /// `validate.validate.locate`: locating an unknown kind.
     Locate,
-    /// validate.validate.summary measures the successful summary outside its traversal.
+    /// `validate.validate.summary`: collecting relations and operators on success.
     Summary,
 }
+/// Crate-private verdict outcomes recorded at `validate.validate`; `From<ValidateOutcome> for OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ValidateOutcome {
+    /// `valid`: query passed front checks and judge.
+    Valid,
+    /// `refused`: front check or typed judge check refused the query.
+    Refused,
+    /// `uncompilable`: plan lowering or admission could not compile the query.
+    Uncompilable,
+    /// `unknown_kind`: query compared a kind word absent from all linked languages.
+    UnknownKind,
+}
+// impl<C, J, L, I> Debug for ValidatePorts<C, J, L, I>: hand-written, no bound on C, J, L, I (finish_non_exhaustive).
 // impl<E: ValidateEnv> Debug for ValidateUseCaseImpl<E>: hand-written, no bound on E's associated types (finish_non_exhaustive).
 ```
 
@@ -214,7 +227,7 @@ ValidatePoint and its six variants stay inside the crate.
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-VALIDATE-1 | The crate MUST use shared lowering with the full typed check, offer one entry, `ValidateUseCase::validate`, and MUST keep no state between calls. | listing check (api.txt); test `each_collaborator_is_crossed_once_per_request` |
-| REQ-VALIDATE-2 | The crate MUST forward all named declarations in order to Check for first-match resolution at the requested lookup after parsing and linking. Each name retains every column kind. Query validity comes from the check and judge ports. | tests `check_adapter_forwards_request_and_attribution`, `judge_adapter_forwards_verdict` |
+| REQ-VALIDATE-2 | The crate MUST forward explicit named schemas before linked language declarations in registration order, resolving duplicate relation names first-match while retaining every column name and kind. Query validity comes from the check and judge ports. | tests `merge_named_declarations_preserves_order_kinds_and_first_match`, `duplicate_named_declarations_resolve_first_match`, `check_adapter_forwards_request_and_attribution`, `judge_adapter_forwards_verdict` |
 | REQ-VALIDATE-3 | `ValidateReport.steps` MUST be `JudgedQuery.steps`, the typed count for observed input or runnable count otherwise. Summary MUST run only on success. The report MUST preserve the order of the supplied relations and operators. | tests `succeeds`, `check_adapter_forwards_request_and_attribution` |
 | REQ-VALIDATE-4 | On UnknownKind, validate MUST call locate and return its supplied origin. Use the comparison span for a named or traced origin and the full root span otherwise. | tests `refuses`, `check_adapter_forwards_request_and_attribution` |
 | REQ-VALIDATE-5 | Each refusal MUST have its own variant: a check or typed-check refusal is `Refused`, `PlanError::Unplanned`, `MissingEmit` and `UnplannedPack` are `Uncompilable` with the span 0..whole root text, Admission preserves the step span, origin and fault in Uncompilable; a missing kind is `UnknownKind`. | tests `refuses`, `fails` |
@@ -224,30 +237,40 @@ ValidatePoint and its six variants stay inside the crate.
 ## 7. Behaviour
 
 ```gherkin
-Feature: validate one query
+Feature: validate
 
+  @succeeds
   Scenario: a valid query
     Given a check port that accepts the query and a judge port that answers 3 steps
     When validate is called with the query
-    Then the answer is a ValidateReport with the success summary’s relations and operators
+    Then the answer is a ValidateReport with the success summary relations and operators
     And steps is 3
 
+  @refuses
   Scenario: the text is refused by the checks
     Given a check port that answers a CheckError
     When validate is called
     Then the answer is ValidateError::Refused with the RefusedQuery made from that CheckError
 
+  @refuses
   Scenario: the typed checks inside the judge refuse
     Given a judge port that answers PlanError::Refused
     When validate is called
     Then the answer is ValidateError::Refused through the same From<CheckError> for RefusedQuery
 
-  Scenario: the plan cannot be built
-    Given a judge port that answers PlanError::Unplanned or PlanError::MissingEmit
+  @fails
+  Scenario Outline: the plan cannot be built
+    Given a judge port that answers <plan_error>
     When validate is called
     Then the answer is ValidateError::Uncompilable
     And its span runs from byte 0 to the end of the root text
 
+    Examples:
+      | plan_error             |
+      | PlanError::Unplanned   |
+      | PlanError::MissingEmit |
+
+  @refuses
   Scenario Outline: an unknown kind
     Given a judge port that answers PlanError::UnknownKind for a word
     And the local check port supplies <origin> for <where>
@@ -255,35 +278,38 @@ Feature: validate one query
     Then the answer is ValidateError::UnknownKind with origin <origin>
 
     Examples:
-      | where                            | origin   |
+      | where                            | origin    |
       | in exactly one place in a module | Located   |
       | in exactly one place in the root | Located   |
       | nowhere                          | Unlocated |
       | more than once                   | Unlocated |
 
+  @succeeds
   Scenario: no language linked
     Given a language port with empty kind vocabularies
     When validate is called with a query that compares a kind
     Then the judge is given the empty vocabularies
     And a successful judge response gives a valid report
 
+  @refuses
   Scenario: a query with more than one fault
-    Given the judge port supplies a typed refusal
+    Given a query with both a typed fault and an unknown kind
     When validate is called
     Then the answer is ValidateError::Refused with the supplied reason and origin
 
+  @succeeds
   Scenario: a query with observations and a linked language
     Given a request with observations and a language port with kinds
     When validate is called
     Then the judge is given the checked query and the linked vocabularies
-    And the report’s steps are the judge's
+    And the report steps are the judge steps
 
+  @succeeds
   Scenario: each collaborator method runs only on the paths that need it
     When validate is called once
     Then kind_vocabularies runs first, then connections, and check runs once
     And judge is called at most once, only when the check passes
     And summary is called once on judge success and locate once on UnknownKind only
-
 ```
 
 ## 8. Performance
@@ -321,12 +347,12 @@ Feature: validate one query
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| `validate.validate` (`Validate`) | the `validate` call; outcomes `valid`, `refused`, `uncompilable`, `unknown_kind` | no |
-| `validate.validate.kinds` (`Kinds`) | `LanguagePort::kind_vocabularies` | no |
-| `validate.validate.check` (`Check`) | `CheckPort::check` | no |
-| `validate.validate.judge` (`Judge`) | `JudgePort::judge` | zero; steps measure plan size |
-| `validate.validate.locate` (`Locate`) | `CheckPort::locate`, on an unknown kind only | no |
-| `validate.validate.summary` (Summary) | check adapter, on success only | zero |
+| `validate.validate` (`Validate`) | `ValidateUseCaseImpl::validate`; outcomes `valid`, `refused`, `uncompilable`, `unknown_kind` | no |
+| `validate.validate.kinds` (`Kinds`) | `ValidateUseCaseImpl` around `LanguagePort::kind_vocabularies` | no |
+| `validate.validate.check` (`Check`) | `ValidateUseCaseImpl` around `CheckPort::check` | no |
+| `validate.validate.judge` (`Judge`) | `ValidateUseCaseImpl` around `JudgePort::judge` | zero; steps measure plan size |
+| `validate.validate.locate` (`Locate`) | `ValidateUseCaseImpl` around `CheckPort::locate`, on an unknown kind only | no |
+| `validate.validate.summary` (`Summary`) | `ValidateUseCaseImpl` around `CheckPort::summary`, on success only | zero |
 
 The four private OutcomeName constants use instrumentation::outcome_literal in validate/constants.rs. Select them in types.rs.
 

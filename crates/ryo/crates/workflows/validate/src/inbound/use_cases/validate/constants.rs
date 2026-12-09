@@ -9,6 +9,18 @@ pub(super) const POINT_VALIDATE: &[u8] = b"validate.validate";
 /// Measuring point covering `LanguagePort::kind_vocabularies`.
 pub(super) const POINT_KINDS: &[u8] = b"validate.validate.kinds";
 
+/// Measuring point covering `CheckPort::check`.
+pub(super) const POINT_CHECK: &[u8] = b"validate.validate.check";
+
+/// Measuring point covering `JudgePort::judge`.
+pub(super) const POINT_JUDGE: &[u8] = b"validate.validate.judge";
+
+/// Measuring point covering `CheckPort::locate`.
+pub(super) const POINT_LOCATE: &[u8] = b"validate.validate.locate";
+
+/// Measuring point covering `CheckPort::summary`.
+pub(super) const POINT_SUMMARY: &[u8] = b"validate.validate.summary";
+
 /// Verdict outcome recorded when validation succeeds.
 pub(super) const OUTCOME_VALID: &[u8] = b"valid";
 

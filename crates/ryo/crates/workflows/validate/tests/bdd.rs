@@ -11,6 +11,14 @@ mod validate;
 /// Cucumber world holding scenario inputs, call log, and observed verdicts.
 #[derive(Debug, Default, cucumber::World)]
 struct Behavior {
+    /// Custom bundled query for scenarios that vary root/module structure.
+    query: Option<ryo_ryoql::syntax::types::RyoQlQuery>,
+    /// Root text byte length for the active query.
+    root_len: Option<usize>,
+    /// Whether this scenario should judge with the real `LowerService` (e.g. multi-fault ordering).
+    use_real_judge: bool,
+    /// Whether `locate` should delegate to real `CheckService::locate` instead of a fixed origin.
+    use_real_locate: bool,
     /// Scripted check error, if any.
     check_error: Option<ryo_ryoql::check::errors::CheckError>,
     /// Scripted judge error, if any.
@@ -19,6 +27,8 @@ struct Behavior {
     judge_steps: Option<u64>,
     /// Scripted attribution returned by `locate`.
     locate_origin: Option<ryo_ryoql::syntax::types::Attribution>,
+    /// Expected `ValidateError::UnknownKind` span for the active scenario.
+    expected_unknown_span: Option<ryo_ryoql::syntax::types::QuerySpan>,
     /// Scripted language kind vocabularies.
     kinds: Vec<ryo_relations::KindVocabulary>,
     /// Bound observations supplied on the request.
