@@ -11,24 +11,47 @@
 macro_rules! kinds {
     (@count $enum:ident) => {{
         let mut count = 0_u16;
-        while let ::core::option::Option::Some(_) = $enum::from_repr(count) {
+        while let ::core::option::Option::Some(variant) = $enum::from_repr(count) {
+            ::core::assert!(
+                (variant as u16) == count,
+                "kinds! enum discriminants must be contiguous starting at 0",
+            );
             match count.checked_add(1_u16) {
                 ::core::option::Option::Some(next) => count = next,
-                ::core::option::Option::None => break,
+                ::core::option::Option::None => {
+                    ::core::panic!("kinds! enum variant count exceeds u16::MAX");
+                }
             }
         }
+        ::core::assert!(
+            $enum::from_repr(count).is_none(),
+            "kinds! enum from_repr(count) must be None",
+        );
         count
     }};
+    (@checked_add $left:expr, $right:expr) => {
+        match ($left).checked_add($right) {
+            ::core::option::Option::Some(sum) => sum,
+            ::core::option::Option::None => ::core::panic!("kinds! total exceeds u16::MAX"),
+        }
+    };
+    (@assert_limit $total:expr) => {
+        const _: () = $crate::author::service::assert_within_kind_limit($total);
+    };
     ($vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
             const NODES: u16 = $crate::kinds!(@count $node);
-            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            const EXTRAS_COUNT: u16 = $crate::kinds!(@count $extra);
+            const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, TOKENS);
+            const TOTAL: u16 = $crate::kinds!(@checked_add EXTRAS, EXTRAS_COUNT);
+            $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
                 $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES.saturating_add(token as u16),
-                $kind::Extra(extra) => EXTRAS.saturating_add(extra as u16),
+                $kind::Token(token) => NODES + (token as u16),
+                $kind::Extra(extra) => EXTRAS + (extra as u16),
             };
             $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
         }
@@ -37,14 +60,14 @@ macro_rules! kinds {
         #[must_use]
         $vis fn kind_of(bits: $crate::KindBits) -> $kind {
             const NODES: u16 = $crate::kinds!(@count $node);
-            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
+            const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, $crate::kinds!(@count $token));
             let number = u16::from(bits);
             let found = if number < NODES {
                 $node::from_repr(number).map($kind::Node)
             } else if number < EXTRAS {
-                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+                $token::from_repr(number - NODES).map($kind::Token)
             } else {
-                $extra::from_repr(number.saturating_sub(EXTRAS)).map($kind::Extra)
+                $extra::from_repr(number - EXTRAS).map($kind::Extra)
             };
             found.unwrap_or($unknown)
         }
@@ -77,13 +100,18 @@ macro_rules! kinds {
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
             const NODES: u16 = $crate::kinds!(@count $node);
-            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
-            const FURTHER: u16 = EXTRAS.saturating_add($crate::kinds!(@count $extra));
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            const EXTRAS_COUNT: u16 = $crate::kinds!(@count $extra);
+            const FURTHER_COUNT: u16 = $crate::kinds!(@count $further);
+            const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, TOKENS);
+            const FURTHER: u16 = $crate::kinds!(@checked_add EXTRAS, EXTRAS_COUNT);
+            const TOTAL: u16 = $crate::kinds!(@checked_add FURTHER, FURTHER_COUNT);
+            $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
                 $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES.saturating_add(token as u16),
-                $kind::Extra(extra) => EXTRAS.saturating_add(extra as u16),
-                $kind::$more(further) => FURTHER.saturating_add(further as u16),
+                $kind::Token(token) => NODES + (token as u16),
+                $kind::Extra(extra) => EXTRAS + (extra as u16),
+                $kind::$more(further) => FURTHER + (further as u16),
             };
             $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
         }
@@ -92,17 +120,17 @@ macro_rules! kinds {
         #[must_use]
         $vis fn kind_of(bits: $crate::KindBits) -> $kind {
             const NODES: u16 = $crate::kinds!(@count $node);
-            const EXTRAS: u16 = NODES.saturating_add($crate::kinds!(@count $token));
-            const FURTHER: u16 = EXTRAS.saturating_add($crate::kinds!(@count $extra));
+            const EXTRAS: u16 = $crate::kinds!(@checked_add NODES, $crate::kinds!(@count $token));
+            const FURTHER: u16 = $crate::kinds!(@checked_add EXTRAS, $crate::kinds!(@count $extra));
             let number = u16::from(bits);
             let found = if number < NODES {
                 $node::from_repr(number).map($kind::Node)
             } else if number < EXTRAS {
-                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+                $token::from_repr(number - NODES).map($kind::Token)
             } else if number < FURTHER {
-                $extra::from_repr(number.saturating_sub(EXTRAS)).map($kind::Extra)
+                $extra::from_repr(number - EXTRAS).map($kind::Extra)
             } else {
-                $further::from_repr(number.saturating_sub(FURTHER)).map($kind::$more)
+                $further::from_repr(number - FURTHER).map($kind::$more)
             };
             found.unwrap_or($unknown)
         }
@@ -138,9 +166,12 @@ macro_rules! kinds {
         #[must_use]
         $vis const fn kind_bits(kind: $kind) -> $crate::KindBits {
             const NODES: u16 = $crate::kinds!(@count $node);
+            const TOKENS: u16 = $crate::kinds!(@count $token);
+            const TOTAL: u16 = $crate::kinds!(@checked_add NODES, TOKENS);
+            $crate::kinds!(@assert_limit TOTAL);
             let raw: u16 = match kind {
                 $kind::Node(node) => node as u16,
-                $kind::Token(token) => NODES.saturating_add(token as u16),
+                $kind::Token(token) => NODES + (token as u16),
             };
             $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
         }
@@ -153,7 +184,7 @@ macro_rules! kinds {
             let found = if number < NODES {
                 $node::from_repr(number).map($kind::Node)
             } else {
-                $token::from_repr(number.saturating_sub(NODES)).map($kind::Token)
+                $token::from_repr(number - NODES).map($kind::Token)
             };
             found.unwrap_or($unknown)
         }

@@ -157,6 +157,35 @@ pub const fn count_to_u16(count: KindVariantCount) -> KindOffsetWord {
     u16::from_le_bytes([low, high])
 }
 
+/// Verifies at compile time that a `kinds!` vocabulary does not exceed `ryo_tree::KIND_LIMIT`.
+///
+/// # Panics
+///
+/// Panics if `total` exceeds `ryo_tree::KIND_LIMIT`.
+#[doc(hidden)]
+#[inline]
+pub const fn assert_within_kind_limit(total: KindOffsetWord) {
+    let mut small = 0_u16;
+    let mut wide = 0_usize;
+    let limit = loop {
+        let candidate = ryo_table::table::service::count_from_le_bytes(wide.to_le_bytes());
+        if let ryo_tree::KIND_LIMIT = candidate {
+            break small;
+        }
+        match small.checked_add(1_u16) {
+            Some(next) => {
+                small = next;
+                wide += 1_usize;
+            }
+            None => break u16::MAX,
+        }
+    };
+    assert!(
+        total <= limit,
+        "kinds! total vocabulary size exceeds KIND_LIMIT",
+    );
+}
+
 impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
     type Error = FixedNamesError;
 

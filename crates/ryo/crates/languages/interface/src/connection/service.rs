@@ -173,6 +173,52 @@ where
     instruments: &'a I,
 }
 
+/// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
+macro_rules! fill_arm {
+    (
+        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
+        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
+        columns $columns:tt
+    ) => {};
+    (
+        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
+        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
+        size $size:ident, keys $keys:tt,
+        columns { $( $( #[$col_doc:meta] )* $field:ident $col_variant:ident : $ty:ty => $kind:ident $(($convert:path))? ; )* }
+    ) => {
+        if $relation == Relation::$item {
+            type Item = crate::$item;
+            const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
+            struct Arm<'a, 'f, W: Fillers> {
+                file: &'a mut W::File<'f>,
+                words: &'a mut Dictionary,
+                demand: &'a Demand,
+            }
+            impl<W: Fillers> crate::connection::concepts::filler_writer::types::FillRunner<Item>
+                for Arm<'_, '_, W>
+            {
+                #[inline]
+                fn call(
+                    self,
+                    rows: &mut impl ryo_relations::Rows<<Item as ryo_relations::RelationsItem>::Row>,
+                ) -> Fill {
+                    W::$module(self.file, self.words, self.demand, rows)
+                }
+            }
+            return crate::connection::concepts::filler_writer::service::run_fill::<Item, _, WIDTH>(
+                $out,
+                Arm::<$walk> {
+                    file: $file,
+                    words: $words,
+                    demand: $demand,
+                },
+            );
+        }
+    };
+}
+
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
@@ -190,7 +236,7 @@ macro_rules! file_source_answers {
                 out: &mut dyn TableFill,
             ) -> FillResult {
                 let file = &mut *self.file;
-                $( $( ::ryo_relations::$module!($crate::fill_arm, $module, W, file, relation, demand, words, out); )* )*
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out); )* )*
                 FillResult {
                     answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
                     rows: CountAmount::from(0_u64),
@@ -243,8 +289,14 @@ macro_rules! file_source_answers {
             ) -> Vec<Result<FileRows, WalkError>> {
                 let point = PointName::from(LanguagePoint::Named);
                 let start = self.instruments.enter(point);
-                let replies = W::named(self.file, request, out);
-                let count = u64::try_from(replies.len()).unwrap_or(u64::MAX);
+                let expected = request.relations.len();
+                let raw_replies = W::named(self.file, request, out);
+                let replies = if raw_replies.len() == expected {
+                    raw_replies
+                } else {
+                    vec![Err(WalkError::Library); expected]
+                };
+                let count = u64::try_from(expected).unwrap_or(u64::MAX);
                 self.instruments.leave(
                     start,
                     &[MeasurementCount {

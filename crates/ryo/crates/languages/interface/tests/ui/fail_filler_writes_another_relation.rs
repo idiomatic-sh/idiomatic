@@ -3,9 +3,13 @@
 use ryo_language::{
     AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, Dictionary, FileCompleteness, FileId,
     FileRows, FillCompleteness, Fillers, Function, KindBits, NamedRequest, NodeId, Offset,
-    Relation, RenderOutcome, RenderRequest, ScopeRow, SyntaxCompleteness, TableFill,
+    Relation, RenderOutcome, RenderRequest, Rows, ScopeRow, SyntaxCompleteness, TableFill,
     TextCarriage, WalkError, WalkVocabulary,
 };
+
+fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
+    rows.write(row);
+}
 
 struct WrongWalk;
 
@@ -60,15 +64,18 @@ struct WrongItem;
 
 ryo_language::fills! {
     WrongItem => Function, walk(WrongWalk) |_file, _words, rows| {
-        rows.write(ScopeRow {
-            child: NodeId::from(0_u64),
-            parent: NodeId::from(0_u64),
-            file: FileId::from(0_u32),
-            span: ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(0_u32),
+        write_row(
+            rows,
+            ScopeRow {
+                child: NodeId::from(0_u64),
+                parent: NodeId::from(0_u64),
+                file: FileId::from(0_u32),
+                span: ByteSpan {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(0_u32),
+                },
             },
-        });
+        );
     }
 }
 

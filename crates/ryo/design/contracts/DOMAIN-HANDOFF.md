@@ -56,7 +56,7 @@ Key settled architectural decisions:
 
 ## Resume here
 
-All nine `kernel/` crates (all eight domain crates plus `kernel/table/adapters/store`) and the single-word layout + spec enforcement pass ([#108](https://github.com/idiomatic-sh/idiomatic/pull/108), `claude/ryo-layout-v2`) are published on GitHub Stack #107. Next up: **`tools/perf/instrumentation/adapters/*` (`.28`)**, followed by `languages/`, `engine/`, and the first `nu-hex@0.5.0` crate (`workflows/validate`) before the hard owner review pause.
+All nine `kernel/` crates (all eight domain crates plus `kernel/table/adapters/store`, [#109](https://github.com/idiomatic-sh/idiomatic/pull/109)), the single-word layout + spec enforcement pass ([#108](https://github.com/idiomatic-sh/idiomatic/pull/108), `claude/ryo-layout-v2`), and `languages/interface` (`claude/ryo-tree-language`, `ryo_language`) are published on GitHub Stack #107. Next up: **`crates/engine`**, followed by the first `nu-hex@0.5.0` crate (**`crates/workflows/validate`**) before the hard owner review pause (`tools/perf/instrumentation/adapters/*` deferred until after the pause since `crabgrind`/`perf-event2` are not in the offline cache and no product crate depends on `ryo_profile`).
 
 | Crate / Milestone | Path | Published implementation | Bead | Review |
 |---|---|---|---|---|
@@ -70,7 +70,8 @@ All nine `kernel/` crates (all eight domain crates plus `kernel/table/adapters/s
 | Plan | `crates/ryo/crates/kernel/plan` | [#104](https://github.com/idiomatic-sh/idiomatic/pull/104) · `17407b3783` | .10 closed | [Spec](domain/plan/spec.md) · [QA](domain/plan/qa.md) |
 | Programs | `crates/ryo/crates/kernel/programs` | [#105](https://github.com/idiomatic-sh/idiomatic/pull/105) · `97cde9abfd` | .11 closed | [Spec](domain/programs/spec.md) · [QA](domain/programs/qa.md) |
 | Layout & Standards | `tools/perf/`, `crates/ryo/crates/`, `tastemaker/specs/` | [#108](https://github.com/idiomatic-sh/idiomatic/pull/108) · `claude/ryo-layout-v2` | architecture | `edges → workflows → engine → languages → kernel` · `domain-adapter@0.1.0` · `nu-hex@0.5.0` |
-| Table (`store`) | `crates/ryo/crates/kernel/table/adapters/store` | `claude/ryo-tree-store` | .16 | [Spec](outbound/store/spec.md) · [QA](outbound/store/qa.md) |
+| Table (`store`) | `crates/ryo/crates/kernel/table/adapters/store` | [#109](https://github.com/idiomatic-sh/idiomatic/pull/109) · `claude/ryo-tree-store` | .16 | [Spec](outbound/store/spec.md) · [QA](outbound/store/qa.md) |
+| Language (`interface`) | `crates/ryo/crates/languages/interface` | `claude/ryo-tree-language` | .15 | [Spec](outbound/language/spec.md) · [QA](outbound/language/qa.md) |
 
 All eight kernel crates run on `idiomatic.arch/domain@0.2.8` + `idiomatic.arch/concept@0.3.2` + `idiomatic.arch/subconcept@0.1.0` + `idiomatic.ryo/domain-benchmarks@0.3.2` (enforcing unbypassable `role-filenames` across `src/**` and single-level `src/<concept>/concepts/<subconcept>/` sub-concepts), while `tools/perf/{instrumentation/interface, runners/{replay, profiler}}` run under root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`).
 

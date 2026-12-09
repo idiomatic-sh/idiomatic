@@ -1091,7 +1091,9 @@ native-suite-modules = [
   { file = "crates/languages/interface/tests/suites/allocations.rs", arguments = '"fill/allocations_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"author/contracts_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"connection/contracts_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"frozen/contracts_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"project/contracts_suite.rs"' },
+  { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"rows/contracts_suite.rs"' },
   { file = "crates/languages/interface/tests/suites/contracts.rs", arguments = '"walk/contracts_suite.rs"' },
 ]
 internal-crates = []
@@ -1114,6 +1116,7 @@ test-contracts = [
   { path = "ryo_tree::FileTree" },
   { path = "ryo_table::table::service::run_word" },
   { path = "ryo_table::table::service::columns" },
+  { path = "ryo_table::table::service::count_from_le_bytes" },
   { path = "ryo_table::table::service::reserved_words" },
   { path = "ryo_table::table::service::word_map" },
   { path = "ryo_table::WorkerShare" },

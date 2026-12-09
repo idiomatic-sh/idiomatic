@@ -1,11 +1,12 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by `ryo_store`.
 
 use super::service::run_fill;
+use super::types::FillRunner;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
 use ryo_relations::syntax_error::{SyntaxError, SyntaxErrorRow};
 use ryo_relations::{
-    AbsenceCause, Cells as _, CellsService, FileId, Missing, ReportText, RowKind, Rows as _, Symbol,
+    AbsenceCause, Cells as _, CellsService, FileId, Missing, ReportText, RowKind, Rows, Symbol,
 };
 use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{
@@ -100,6 +101,56 @@ fn sample_row(file: u32, ordinal: u32, message: u32) -> SyntaxErrorRow {
     }
 }
 
+enum FillCase {
+    TwoRowsPartialFirst,
+    PartialAtFirst,
+    Absent,
+    RepeatedPartials,
+}
+
+impl FillRunner<SyntaxError> for FillCase {
+    fn call(self, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
+        match self {
+            Self::TwoRowsPartialFirst => {
+                rows.write(sample_row(1_u32, 0_u32, 100_u32));
+                rows.partial(ReportText::from("first cause"), Missing::Any);
+                rows.partial_at(
+                    FileId::from(2_u32),
+                    ReportText::from("second cause"),
+                    Missing::Kind(RowKind::from("syntax")),
+                );
+                rows.write(sample_row(1_u32, 1_u32, 200_u32));
+                Fill::Written(FillExtent::Asked)
+            }
+            Self::PartialAtFirst => {
+                rows.partial_at(
+                    FileId::from(5_u32),
+                    ReportText::from("at-first"),
+                    Missing::Kind(RowKind::from("block")),
+                );
+                rows.partial(ReportText::from("later"), Missing::Any);
+                Fill::Written(FillExtent::Asked)
+            }
+            Self::Absent => Fill::Absent(AbsenceCause::NotYetRead),
+            Self::RepeatedPartials => {
+                rows.partial(ReportText::from("initial partial"), Missing::Any);
+                for index in 0_u32..32_u32 {
+                    rows.partial(
+                        ReportText::from("repeated partial"),
+                        Missing::Kind(RowKind::from("ignored")),
+                    );
+                    rows.partial_at(
+                        FileId::from(index),
+                        ReportText::from("repeated partial_at"),
+                        Missing::Kind(RowKind::from("ignored-at")),
+                    );
+                }
+                Fill::Written(FillExtent::Asked)
+            }
+        }
+    }
+}
+
 #[test]
 fn filler_writer_preserves_columns_and_partials() {
     let probe = FillProbe::default();
@@ -108,17 +159,7 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = run_fill::<SyntaxError, _, 7>(&mut sink, |writer| {
-        writer.write(sample_row(1_u32, 0_u32, 100_u32));
-        writer.partial(ReportText::from("first cause"), Missing::Any);
-        writer.partial_at(
-            FileId::from(2_u32),
-            ReportText::from("second cause"),
-            Missing::Kind(RowKind::from("syntax")),
-        );
-        writer.write(sample_row(1_u32, 1_u32, 200_u32));
-        Fill::Written(FillExtent::Asked)
-    });
+    let finished = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
 
     assert_eq!(u64::from(finished.rows), 2_u64, "reports two written rows");
     assert_eq!(probe.takes(), 7_usize, "takes once per catalog column");
@@ -154,15 +195,7 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = run_fill::<SyntaxError, _, 7>(&mut reverse_sink, |writer| {
-        writer.partial_at(
-            FileId::from(5_u32),
-            ReportText::from("at-first"),
-            Missing::Kind(RowKind::from("block")),
-        );
-        writer.partial(ReportText::from("later"), Missing::Any);
-        Fill::Written(FillExtent::Asked)
-    });
+    let reverse = run_fill::<SyntaxError, _, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
@@ -181,8 +214,7 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result =
-        run_fill::<SyntaxError, _, 7>(&mut sink, |_| Fill::Absent(AbsenceCause::NotYetRead));
+    let result = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::Absent);
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -190,4 +222,24 @@ fn absent_fill_leaves_table_fill_untouched() {
     );
     assert_eq!(probe.takes(), 0_usize, "absent fill takes zero spares");
     assert_eq!(probe.columns(), 0_usize, "absent fill submits zero columns");
+}
+
+#[test]
+fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
+    let probe = FillProbe::default();
+    let stores = Stores::new(ColumnPoolService::new(probe.clone()), probe);
+    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut sink = store.write_filled(&prepared);
+
+    let result = run_fill::<SyntaxError, _, 7>(&mut sink, FillCase::RepeatedPartials);
+
+    assert_eq!(
+        result.answer,
+        FactAnswer::Partial(PartialRows {
+            cause: FillerSentence::from("initial partial".to_owned()),
+            missing: Missing::Any,
+        }),
+        "repeated partial and partial_at calls preserve only the first report"
+    );
 }

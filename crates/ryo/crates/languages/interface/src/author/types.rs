@@ -141,10 +141,19 @@ pub struct ManifestName(&'static str);
 
 impl ManifestName {
     /// Constructs a `ManifestName` from a static UTF-8 byte literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes` is not valid UTF-8.
     #[inline]
     #[must_use = "discarding the manifest name literal drops the identifier"]
     pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        match core::str::from_utf8(bytes) {
+        let decoded = core::str::from_utf8(bytes);
+        assert!(
+            decoded.is_ok(),
+            "ManifestName::literal requires valid UTF-8 bytes",
+        );
+        match decoded {
             Ok(text) => Self(text),
             Err(_) => Self(EMPTY_STR),
         }
@@ -290,10 +299,16 @@ pub struct Why(&'static str);
 
 impl Why {
     /// Constructs a `Why` from a static UTF-8 byte literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `bytes` is not valid UTF-8.
     #[inline]
     #[must_use = "discarding the reason literal drops the explanation"]
     pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        match core::str::from_utf8(bytes) {
+        let decoded = core::str::from_utf8(bytes);
+        assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
+        match decoded {
             Ok(text) => Self(text),
             Err(_) => Self(EMPTY_STR),
         }

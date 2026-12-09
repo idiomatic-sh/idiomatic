@@ -6,16 +6,16 @@ use ryo_language::{
     SyntaxCompleteness, TableFill, TextCarriage, WalkError, WalkVocabulary,
 };
 
-macro_rules! all_but_function_item {
-    (function $($rest:tt)*) => {};
-    ($module:ident $($rest:tt)*) => {
-        ryo_language::no_filler!($module $($rest)*);
+macro_rules! all_but_function_entry {
+    (function $row:ident) => {};
+    ($module:ident $row:ident) => {
+        ryo_language::no_fillers!(@entry $module $row);
     };
 }
 
 macro_rules! all_but_function {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!(all_but_function_item, $module); )* )*
+        $( $( all_but_function_entry!($module $row); )* )*
     };
 }
 

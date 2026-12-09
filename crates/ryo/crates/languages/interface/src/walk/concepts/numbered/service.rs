@@ -173,6 +173,12 @@ where
     where
         F: FactSource,
     {
+        self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
+        let visit_count = usize::from(self.visits);
+        debug_assert!(visit_count == 1_usize, "walk must call visit at most once");
+        if visit_count > 1_usize {
+            return;
+        }
         let FileFacts {
             tree,
             source,
@@ -183,7 +189,6 @@ where
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
-
         self.words.clear();
         if self.needs.0.contains(&Relation::SyntaxTree) {
             let token_start = instruments.enter(PointName::from(LanguagePoint::TokenWords));
@@ -194,27 +199,26 @@ where
                 self.words
                     .push(token_word::<W>(tree, source, self.symbols, at, kind));
             }
-            let word_count = u64::try_from(self.words.len()).unwrap_or(u64::MAX);
+            let word_count = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
             instruments.leave(
                 token_start,
                 &[MeasurementCount {
                     name: COUNT_ELEMENTS,
-                    value: CountAmount::from(word_count),
+                    value: word_count,
                 }],
             );
         }
-
         self.notes.as_mut_vec().clear();
         if self.request.notes == NoteRequest::Wanted {
             let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
             facts.notes(tree, source, self.notes);
-            let byte_count =
-                u64::try_from(<&[u8]>::from(self.notes.as_slice()).len()).unwrap_or(u64::MAX);
+            let bytes = <&[u8]>::from(self.notes.as_slice()).len();
+            let byte_count = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
             instruments.leave(
                 notes_start,
                 &[MeasurementCount {
                     name: COUNT_BYTES,
-                    value: CountAmount::from(byte_count),
+                    value: byte_count,
                 }],
             );
         }
@@ -276,19 +280,22 @@ where
             symbols,
             consume,
             elements: CountAmount::from(0_u64),
+            visits: Count::from(0_usize),
         };
         let outcome =
             walk_ref(self.walk).walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
-        match outcome {
+        let checked = match outcome {
+            Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
+            other => other,
+        };
+        match checked {
             Ok(()) => {
                 instruments.outcome(walk_point, OUTCOME_WALKED);
-                instruments.leave(
-                    walk_start,
-                    &[MeasurementCount {
-                        name: COUNT_ELEMENTS,
-                        value: lend.elements,
-                    }],
-                );
+                let count = MeasurementCount {
+                    name: COUNT_ELEMENTS,
+                    value: lend.elements,
+                };
+                instruments.leave(walk_start, &[count]);
                 Ok(())
             }
             Err(error) => {
@@ -378,13 +385,13 @@ where
             let span = tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            match <&[u8]>::from(source).get(start..end) {
-                Some(slice) => match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
-                },
-                None => None,
-            }
+            let Some(slice) = <&[u8]>::from(source).get(start..end) else {
+                return NO_SYMBOL;
+            };
+            let Ok(valid) = core::str::from_utf8(slice) else {
+                return NO_SYMBOL;
+            };
+            Some(NameText::from(valid))
         }
     };
     text.map_or(NO_SYMBOL, |spelling| {

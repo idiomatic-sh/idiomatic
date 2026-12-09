@@ -40,6 +40,8 @@ macro_rules! fills {
         @keyed $item:ident, $relation:ty, $walk:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
+        $crate::fills!(@no_duplicate_keys $( $column ),+);
+
         $(
             const _: () = {
                 const DECLARED_COLUMN: $crate::Column = $column;
@@ -79,6 +81,19 @@ macro_rules! fills {
             }
         }
     };
+    (@no_duplicate_keys) => {};
+    (@no_duplicate_keys $head:expr $( , $tail:expr )*) => {
+        $(
+            const _: () = {
+                const FIRST: $crate::Column = $head;
+                let second: $crate::Column = $tail;
+                if let FIRST = second {
+                    ::core::panic!("fills! key clause names the same column more than once");
+                }
+            };
+        )*
+        $crate::fills!(@no_duplicate_keys $( $tail ),*);
+    };
 }
 
 /// Emits one `Fillers` trait method for each `Filled` catalog relation.
@@ -98,10 +113,10 @@ macro_rules! filler_method {
         /// Writes every row (or one declared key's rows) of this relation for the open file.
         fn $module(
             file: &mut Self::File<'_>,
-            words: &mut ::ryo_symbols::Dictionary,
-            demand: &::ryo_operators::Demand,
-            rows: &mut impl ::ryo_relations::Rows<::ryo_relations::$module::$row>,
-        ) -> $crate::connection::types::Fill;
+            words: &mut $crate::Dictionary,
+            demand: &$crate::Demand,
+            rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill;
     };
 }
 
@@ -110,7 +125,21 @@ macro_rules! filler_method {
 #[macro_export]
 macro_rules! no_fillers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!($crate::no_filler, $module); )* )*
+        $( $( $crate::no_fillers!(@entry $module $row); )* )*
+    };
+    (@entry syntax_tree $row:ident) => {};
+    (@entry syntax_child $row:ident) => {};
+    (@entry semantic_syntax $row:ident) => {};
+    (@entry semantic_child $row:ident) => {};
+    (@entry $module:ident $row:ident) => {
+        fn $module(
+            _file: &mut Self::File<'_>,
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill {
+            $crate::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
+        }
     };
 }
 
@@ -130,39 +159,11 @@ macro_rules! no_filler {
     ) => {
         fn $module(
             _file: &mut Self::File<'_>,
-            _words: &mut ::ryo_symbols::Dictionary,
-            _demand: &::ryo_operators::Demand,
-            _rows: &mut impl ::ryo_relations::Rows<::ryo_relations::$module::$row>,
-        ) -> $crate::connection::types::Fill {
-            $crate::connection::types::Fill::Absent(::ryo_relations::AbsenceCause::NoSuchConstruct)
-        }
-    };
-}
-
-/// Emits one dispatch branch inside `FileSource::answered` for a `Filled` catalog relation.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! fill_arm {
-    (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
-        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
-        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
-        columns $columns:tt
-    ) => {};
-    (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
-        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
-        class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
-        size $size:ident, keys $keys:tt,
-        columns { $( $( #[$col_doc:meta] )* $field:ident $col_variant:ident : $ty:ty => $kind:ident $(($convert:path))? ; )* }
-    ) => {
-        if $relation == ::ryo_relations::Relation::$item {
-            type Item = ::ryo_relations::$module::$item;
-            const WIDTH: usize = [ $( stringify!($field) ),* ].len();
-            return $crate::connection::concepts::filler_writer::service::run_fill::<Item, _, WIDTH>(
-                $out,
-                |writer| $walk::$module($file, $words, $demand, writer),
-            );
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill {
+            $crate::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
         }
     };
 }

@@ -5,11 +5,11 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Cells as _, CellsService,
     ColumnNumber, ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand,
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping,
-    EmbeddedText, Expansions, FLOAT_TEXT_BYTES, FactAnswer, FactSource, FieldNames, FieldRequest,
-    FileCompleteness, FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree,
-    FileTreeWriter, FileVisit, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function,
-    FunctionRow, KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset,
+    EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
+    FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter,
+    FileVisit, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
+    KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Off, Offset,
     OptionalCapability, ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse,
     Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxAcceptance,
@@ -180,7 +180,7 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_>) {
 
 impl WalkUseCase for AllocatingLanguage {
     type Scratch = ();
-    const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(5_usize.to_le_bytes());
 
     compact_methods! {
         fn capabilities(&self) -> &'static [OptionalCapability] { &[] }

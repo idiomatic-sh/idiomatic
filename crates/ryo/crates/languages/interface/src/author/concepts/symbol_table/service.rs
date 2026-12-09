@@ -230,25 +230,28 @@ pub(crate) fn insert_name(
     symbol
 }
 
-/// Interns the source slice `start..end` without copying bytes.
+/// Interns the source slice `start..end` without copying bytes, returning `NO_SYMBOL` if out of bounds.
 pub(crate) fn intern(
     symbols: &mut Symbols,
     source: ByteSlice<'_>,
     start: Offset,
     end: Offset,
 ) -> Symbol {
-    let engine = symbols.engine_mut();
     let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
     let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-    let text = ByteSlice::from(
-        <&[u8]>::from(source)
-            .get(start_index..end_index)
-            .unwrap_or_default(),
-    );
+    let Some(bytes) = <&[u8]>::from(source).get(start_index..end_index) else {
+        return NO_SYMBOL;
+    };
+    let text = ByteSlice::from(bytes);
     let hash = hash_of(text);
-    find_or_add_hashed(engine, source, text, hash, SymbolStorage::Source, |_| {
-        ByteSpan { start, end }
-    })
+    find_or_add_hashed(
+        symbols.engine_mut(),
+        source,
+        text,
+        hash,
+        SymbolStorage::Source,
+        |_| ByteSpan { start, end },
+    )
 }
 
 /// Interns a derived spelling into `engine`'s derived byte arena.

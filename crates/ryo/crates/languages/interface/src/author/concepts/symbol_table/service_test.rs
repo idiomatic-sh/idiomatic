@@ -336,3 +336,36 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
         "name count stays unchanged"
     );
 }
+
+#[test]
+fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
+    let source = ByteSlice::from(SOURCE_BYTES);
+    let mut symbols = Symbols::default();
+    let inverted = intern(
+        &mut symbols,
+        source,
+        Offset::from(6_u32),
+        Offset::from(2_u32),
+    );
+    let past_end = intern(
+        &mut symbols,
+        source,
+        Offset::from(0_u32),
+        Offset::from(99_u32),
+    );
+    assert_eq!(
+        inverted,
+        ryo_relations::NO_SYMBOL,
+        "start > end returns NO_SYMBOL"
+    );
+    assert_eq!(
+        past_end,
+        ryo_relations::NO_SYMBOL,
+        "end > source.len() returns NO_SYMBOL"
+    );
+    assert_eq!(
+        NamesService.name_count(&symbols),
+        Count::from(0_usize),
+        "invalid spans allocate no symbols"
+    );
+}

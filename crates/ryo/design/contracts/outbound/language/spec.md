@@ -17,7 +17,7 @@ interface between a language and the engine. A language links two engines, the p
 one numbered visit that writes the caller's `ryo_tree::FileTree` and lends a `FactSource` whose `fill` writes whole
 columns into the store's `TableFill`. Every other part of the crate is one side of that same contract: the author
 library (14 concepts) and macros implement the author interface, and the outbound port
-`LanguagePort`, built by `factory::linked(Languages, I)`, is the engine's read of the linked contracts. At build 139
+`LanguagePort`, built by `linked(Languages, I)` (`connection::concepts::language_port::service::linked`), is the engine's read of the linked contracts. At build 139
 the contract is spread
 over four homes (the language crate, core's `LanguagePort` and `LanguageConnection`, the SDK's `Language` and macros,
 the executor's `Linked`), and the engine reads each walk through a second copy. It is its own crate because the nine
@@ -30,7 +30,7 @@ languages and engine use one linked value.
 | the two traits a language implements (`WalkUseCase` with `Fillers`, `ProjectUseCase`) and their erased twins (`WalkEngine`, `ProjectEngine`) | the nine language crates themselves (languages/) |
 | `NumberedWalk`: one numbered visit per file, one `FactSource` lent for the visit | the tree's layout and type (domain/tree, `ryo_tree::FileTree`) |
 | `LanguageConnection` (made by `link!` through `LanguageConnection::new`) and `Languages` | the run's words and interning (domain/symbols) |
-| the outbound port `LanguagePort` and its one adapter `factory::linked` | the catalog of relations, columns, kinds (domain/relations) |
+| the outbound port `LanguagePort` and its one adapter `linked` | the catalog of relations, columns, kinds (domain/relations) |
 | the author library (14 concepts, made by `Default`) and the `Connection` service | `Demand` and the render types (domain/operators; named here, never redefined) |
 | the macros `link!`, `fills!`, `reads!` | the store and its columns (outbound/store, behind `ryo_table::TableFill`) |
 | its measuring points | the tools that read them (outbound/profile, chosen at the edge) |
@@ -57,9 +57,9 @@ languages and engine use one linked value.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 and dhat =0.3.3 (dev dependencies) | the nine languages (through its re-exports; they import this crate alone); application/execute (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`); application/screen, outbound/corpus (the walk's answers and the project's words); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
+| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3; dev-dependencies: sha2 =0.10.9, dhat =0.3.3, divan =0.1.21, trybuild =1.0.120, libtest-mimic =0.8.2, idiomatic-sh-ryo-replay, and idiomatic-sh-ryo-store (dev-only pooled sink so tests and replays obey `no-cell-copies` without a fake `Vec<CellWord>` store) | the nine languages (through its re-exports; they import this crate alone); engine (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`, screening, and cross-file project reads through `LanguagePort`); workflows/validate and workflows/query (through `LanguagePort`); the edges compose `linked` | file |
 
-No `store` import: the tree is a domain crate (decision 2), so this crate has no outbound-to-outbound edge (decision 7).
+No runtime `store` import: the tree is a domain crate (decision 2), so this crate has no runtime outbound-to-outbound edge (decision 7); `idiomatic-sh-ryo-store` is a dev-dependency only so tests and replays verify pooled `TableFill` crossings against the real store under `no-cell-copies`.
 Callers read: inbound/lint maps `coverage` (`Absent(_)` absent, `Absent(NotYetRead)` not available) and `SourceWords`;
 inbound/lint implements `FileProject` privately (`search_scope -> &ProjectSearchScope`), over outbound/corpus's memo, as
 build 139's executor `Environment` (check_session/project.rs:629); the languages whose walks declare no words
@@ -74,7 +74,7 @@ Terms, TermsService}` for the nine.
 
 ```rust
 /// What a language implements per file, linked through `link!`; named by its full path
-/// (`ryo_language::inbound::use_cases::walk::interface`).
+/// (`ryo_language::walk::interface`).
 pub trait WalkUseCase: Fillers {
     /// The walk's own scratch, made once per worker and reused across files so a walk allocates as its parser does.
     type Scratch: Default + Send + 'static;
@@ -151,7 +151,7 @@ pub struct FileFacts<'f, F: FactSource + ?Sized = dyn FactSource + 'f> {
     pub facts: &'f mut F,
 }
 /// What a language with manifests implements: reading the repository's project files.
-/// At `ryo_language::inbound::use_cases::project::interface`.
+/// At `ryo_language::project::interface`.
 pub trait ProjectUseCase: Send + Sync {
     /// What the language derives from its manifests, kept for the run.
     type Derived: Send + Sync + 'static;
@@ -244,7 +244,7 @@ in api.txt; each is implemented by its unit service, made by `Default`.
 
 ```rust
 /// The outbound port application/project, inbound/lint and inbound/validate hold; its one adapter is
-/// `factory::linked`.
+/// `linked` (`ryo_language::connection::concepts::language_port::service::linked`).
 pub trait LanguagePort: Send + Sync {
     /// Every linked language.
     fn connections(&self) -> &[LanguageConnection];
@@ -305,7 +305,7 @@ pub struct ManifestReader<R: ryo_relations::RelationsItem, D = ()> {
 
 ```rust
 /// Builds the one `LanguagePort` adapter over the linked languages and the kit. Called once by the edge.
-pub fn factory::linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
+pub fn linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
 impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> {
     /// Wraps a language's walk as the `WalkEngine` the engine calls, building the base of its fixed names once;
     /// `link!` hands it the kit. Returns `FixedNamesError` when the fixed names repeat or one is empty
@@ -327,7 +327,7 @@ pub trait Connection {
     /// Called once per file by each walk.
     fn file_source<'a, 'f: 'a, W: Fillers, I: Instruments>(&self, file: &'a mut W::File<'f>, instruments: &'a I) -> impl FactSource + 'a;
     /// A fixed name's id: its place after the empty text in the file's own words (M13).
-    fn fixed(&self, words: &ryo_symbols::Dictionary, word: FixedWord) -> ryo_symbols::TextId;
+    fn fixed(&self, names: &FixedNames, word: FixedWord) -> ryo_symbols::TextId;
     /// Writes the tree's syntax errors as rows of the syntax-error relation.
     fn syntax_error_rows(&self, tree: &ryo_tree::FileTree, file: FileId, words: &mut ryo_symbols::Dictionary, rows: &mut impl ryo_relations::Rows<SyntaxErrorRow>);
     /// Runs one `FillItem` whole; answers `Written(Asked)`, or `Written(Whole)` where `demand` named a key.
@@ -715,7 +715,7 @@ Feature: one language contract
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `factory::linked` | `Languages` (plain data), `I: Instruments` | edges/sdk, edges/cli |
+| `linked` | `Languages` (plain data), `I: Instruments` | edges/sdk, edges/cli |
 | `NumberedWalk::new` | `W: WalkUseCase`, `I: Instruments`; answers `Result<Self, FixedNamesError>` | `link!`, in each language |
 | `Connection::file_source` (a call, once per file) | the language's `Fillers::File`, `&I` the kit the walk holds | each language's walk |
 | `LinkedProject::new` | `P: ProjectUseCase`, `I: Instruments` | `link!`, in each language |

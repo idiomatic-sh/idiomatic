@@ -34,6 +34,6 @@ pub(super) const COUNT_RELATIONS: CountName = count_literal(b"relations");
 #[macro_export]
 macro_rules! language_crate_version {
     () => {
-        env!("CARGO_PKG_VERSION")
+        ::core::env!("CARGO_PKG_VERSION")
     };
 }

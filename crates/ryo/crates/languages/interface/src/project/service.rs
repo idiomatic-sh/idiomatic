@@ -29,28 +29,20 @@ macro_rules! reads {
         { $($body:tt)* }
     ) => {
         impl $item {
-            /// Invokes `Self::rows` when `$source` yields a derived model.
-            fn read(
+            /// Invokes the declared manifest reader body when `$source` yields a derived model.
+            fn __read(
                 $input: &$crate::ManifestInput<'_, $derived>,
-                symbols: &mut $crate::Symbols,
-                out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-            ) {
-                if let ::core::option::Option::Some(model) = $source {
-                    Self::rows(&model, symbols, out);
-                }
-            }
-
-            /// Emits rows of `$relation` from the derived model.
-            pub(crate) fn rows(
-                $model: &$model_type,
                 $symbols: &mut $crate::Symbols,
                 out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                let mut scope = || -> ::core::option::Option<()> {
-                    $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
-                    ::core::option::Option::Some(())
-                };
-                let _done: ::core::option::Option<()> = scope();
+                if let ::core::option::Option::Some(model) = $source {
+                    let $model: &$model_type = &model;
+                    let mut scope = || -> ::core::option::Option<()> {
+                        $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
+                        ::core::option::Option::Some(())
+                    };
+                    let _done: ::core::option::Option<()> = scope();
+                }
             }
         }
 
@@ -62,7 +54,7 @@ macro_rules! reads {
 
             const READER: $crate::ManifestReader<$relation, $derived> =
                 $crate::ManifestReader {
-                    read: Self::read,
+                    read: Self::__read,
                     relation: ::core::marker::PhantomData,
                 };
         }

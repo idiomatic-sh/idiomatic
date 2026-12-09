@@ -10,6 +10,7 @@ use core::fmt;
 use instrumentation::{CountAmount, Instruments};
 use ryo_relations::Symbol;
 use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_table::Count;
 
 /// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
 pub struct NumberedWalk<W, I>
@@ -84,6 +85,8 @@ where
     pub consume: &'a mut C,
     /// Element count recorded for `language.walk` measurement.
     pub elements: CountAmount,
+    /// Number of times `FileVisit::visit` was invoked during this walk.
+    pub visits: Count,
 }
 
 /// Adapts an erased `FnMut` callback into a `NumberedConsumer` for `NumberedReader::visit`.

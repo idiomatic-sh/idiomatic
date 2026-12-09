@@ -15,7 +15,22 @@ const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
 /// External instrumentation point verified through public `PointName` and `Instruments`.
 const AUTHOR_POINT: PointName = point_literal(b"language.walk.syntax");
 
-/// Verifies `RetainedKeyIndex` interning, cross-index agreement, and `clear_keys` reset.
+/// Pushes every `ShapeWord` in `words` onto `index` and verifies each push succeeds.
+fn push_shape_words(
+    index: &mut RetainedKeyIndex<Position, ShapeWord>,
+    words: &[ShapeWord],
+    label: &str,
+) {
+    for &word in words {
+        assert_eq!(
+            KeysService.push_key_word(index, word),
+            KeyWordPush::Pushed,
+            "{label}",
+        );
+    }
+}
+
+/// Verifies `RetainedKeyIndex` interning, cross-index agreement, distinct classes, and `clear_keys` reset.
 fn verify_retained_keys() {
     let mut first_index = RetainedKeyIndex::<Position, ShapeWord>::default();
     let mut second_index = RetainedKeyIndex::<Position, ShapeWord>::default();
@@ -27,25 +42,31 @@ fn verify_retained_keys() {
         },
         ShapeWord::Identifier(Symbol::from(7_u32)),
     ];
-    for word in shared_words {
-        assert_eq!(
-            KeysService.push_key_word(&mut first_index, word),
-            KeyWordPush::Pushed,
-            "first retained key word pushes cleanly",
-        );
-        assert_eq!(
-            KeysService.push_key_word(&mut second_index, word),
-            KeyWordPush::Pushed,
-            "second retained key word pushes cleanly",
-        );
-    }
+    let distinct_words = [ShapeWord::Literal(Symbol::from(9_u32))];
+
+    push_shape_words(&mut first_index, &shared_words, "first key word push");
     let first_class = KeysService.intern_key(&mut first_index, Position::from(10_u32));
+
+    push_shape_words(
+        &mut first_index,
+        &shared_words,
+        "repeat first key word push",
+    );
     let first_repeat = KeysService.intern_key(&mut first_index, Position::from(25_u32));
+
+    push_shape_words(&mut second_index, &shared_words, "second key word push");
     let second_class = KeysService.intern_key(&mut second_index, Position::from(10_u32));
+
+    push_shape_words(
+        &mut second_index,
+        &shared_words,
+        "repeat second key word push",
+    );
     let second_repeat = KeysService.intern_key(&mut second_index, Position::from(25_u32));
+
     assert_eq!(
         first_class, first_repeat,
-        "re-interning the same key resolves to the first representative",
+        "re-interning equal pushed words resolves to the first representative",
     );
     assert_eq!(
         first_class, second_class,
@@ -56,16 +77,27 @@ fn verify_retained_keys() {
         "subsequent interning across both retained keys agrees on the representative",
     );
 
-    KeysService.clear_keys(&mut second_index);
-    assert_eq!(
-        KeysService.push_key_word(&mut second_index, ShapeWord::Literal(Symbol::from(9_u32))),
-        KeyWordPush::Pushed,
-        "distinct key word pushes cleanly after clear_keys",
-    );
-    let distinct_class = KeysService.intern_key(&mut second_index, Position::from(30_u32));
+    push_shape_words(&mut first_index, &distinct_words, "distinct word in first");
+    let distinct_first = KeysService.intern_key(&mut first_index, Position::from(30_u32));
     assert_ne!(
-        distinct_class, first_class,
-        "cleared index interns a new representative"
+        distinct_first, first_class,
+        "distinct ShapeWords intern to a distinct class after scratch reset",
+    );
+
+    KeysService.clear_keys(&mut second_index);
+    push_shape_words(
+        &mut second_index,
+        &distinct_words,
+        "distinct word after clear_keys",
+    );
+    let distinct_second = KeysService.intern_key(&mut second_index, Position::from(30_u32));
+    assert_ne!(
+        distinct_second, first_class,
+        "cleared index interns a new representative",
+    );
+    assert_eq!(
+        distinct_first, distinct_second,
+        "distinct ShapeWords intern consistently across both indices",
     );
     KeysService.clear_keys(&mut first_index);
 }

@@ -9,9 +9,10 @@ use super::types::{
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, EntryObservation, FilePath, FixedNames, GivenProjectInventory, ManifestName,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectEntries, ProjectSearchScope,
-    Repository, RootPath, SourcePath, ToolMessage,
+    Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedNames, GivenProjectInventory,
+    ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectDependency,
+    ProjectDependencyState, ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath,
+    ToolMessage,
 };
 use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
@@ -42,8 +43,8 @@ use ryo_tree::{FileTree, KindBits};
 use std::sync::{Arc, Mutex};
 
 macro_rules! compact_methods {
-    ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
-        $(fn $name($($params)*) $(-> $ret)? { $($body)* })*
+    ($(fn $name:ident $(<$($gen:ident),+>)? ($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
+        $(fn $name $(<$($gen),+>)? ($($params)*) $(-> $ret)? { $($body)* })*
     };
 }
 
@@ -85,9 +86,17 @@ impl WalkEngine for StubWalk {
 
 type NoteLog = Arc<Mutex<Vec<Vec<Vec<u8>>>>>;
 
+struct OkReply {
+    refused: Vec<Refused>,
+    unlisted: Vec<FilePath>,
+    consulted: Vec<ProjectDependency>,
+    emit_row: bool,
+    emit_partial: bool,
+}
+
 enum ReplyMode {
-    Ok(Vec<Refused>, Vec<FilePath>, bool),
-    AlteredReceipt,
+    Ok(OkReply),
+    AlteredReceipt { emit: bool },
     FailManifest(&'static str),
 }
 
@@ -114,22 +123,31 @@ impl ProjectEngine for MockProject {
             if let Ok(mut log) = self.seen_notes.lock() {
                 log.push(request.notes.iter().map(|note| <&[u8]>::from(note.as_slice()).to_vec()).collect());
             }
+            let emit_sample = |sink: &mut dyn RowWriter, partial: bool| {
+                Rows::<WorkspaceMemberRow>::write(sink, WorkspaceMemberRow { workspace: FileId::from(0_u32), package: FileId::from(1_u32) });
+                if partial {
+                    Rows::<WorkspaceMemberRow>::partial(sink, ReportText::from("partial"), Missing::Any);
+                    Rows::<WorkspaceMemberRow>::partial_at(sink, FileId::from(1_u32), ReportText::from("partial-at"), Missing::Any);
+                }
+            };
             match &self.mode {
-                ReplyMode::Ok(refused, unlisted, emit_row) => {
-                    if *emit_row {
-                        Rows::<WorkspaceMemberRow>::write(out, WorkspaceMemberRow { workspace: FileId::from(0_u32), package: FileId::from(1_u32) });
-                    }
+                ReplyMode::Ok(reply) => {
+                    if reply.emit_row { emit_sample(out, reply.emit_partial); }
                     Ok(Resolved {
-                        refused: refused.clone(),
-                        unlisted: unlisted.clone(),
+                        refused: reply.refused.clone(),
+                        unlisted: reply.unlisted.clone(),
+                        consulted: reply.consulted.clone(),
                         observed_entries: request.observed_entries.as_slice().to_vec(),
                         ..Resolved::default()
                     })
                 }
-                ReplyMode::AlteredReceipt => Ok(Resolved {
-                    observed_entries: vec![EntryObservation { path: file_path("tampered.cfg"), state: ObservedEntryState::File }],
-                    ..Resolved::default()
-                }),
+                ReplyMode::AlteredReceipt { emit } => {
+                    if *emit { emit_sample(out, true); }
+                    Ok(Resolved {
+                        observed_entries: vec![EntryObservation { path: file_path("tampered.cfg"), state: ObservedEntryState::File }],
+                        ..Resolved::default()
+                    })
+                }
                 ReplyMode::FailManifest(text) => Err(ProjectError::Manifest { reason: tool_msg(text) }),
             }
         }
@@ -139,6 +157,7 @@ impl ProjectEngine for MockProject {
 #[derive(Default)]
 struct CountingWriter {
     workspace_rows: usize,
+    partials: usize,
 }
 
 macro_rules! noop_rows {
@@ -148,242 +167,171 @@ macro_rules! noop_rows {
                 fn write(&mut self, _: ::ryo_relations::$module::$row) {
                     if Relation::$variant == Relation::WorkspaceMember { self.workspace_rows += 1_usize; }
                 }
-                fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
-                fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
+                fn partial(&mut self, _: ReportText<'_>, _: Missing) { self.partials += 1_usize; }
+                fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) { self.partials += 1_usize; }
             }
         )* )*
     };
 }
 ryo_relations::each_relation!(noop_rows);
 
-fn file_path(text: &str) -> FilePath {
-    FilePath::from(text.to_owned())
-}
-
-fn tool_msg(text: &str) -> ToolMessage {
-    ToolMessage::from(text.to_owned())
-}
-
-fn make_conn(
-    meta: (&str, &str),
-    reasons: &'static [UnknownName],
-    manifests: &'static [ManifestName],
-    entries: &[&str],
-    seen_notes: NoteLog,
-    mode: ReplyMode,
-) -> LanguageConnection {
-    LanguageConnection::new(
-        LanguageName::from(meta.0.to_owned()),
-        LanguageBuild::from(meta.1.to_owned()),
-        StubWalk(reasons),
-        MockProject {
-            manifests,
-            entries: entries.iter().map(|entry| file_path(entry)).collect(),
-            seen_notes,
-            mode,
-        },
-    )
-}
-
-fn conn(name: &str, mode: ReplyMode) -> LanguageConnection {
-    make_conn((name, "0.1.0"), &[], &[], &[], NoteLog::default(), mode)
-}
-
-fn with_req<R>(
-    files: &[FilePath],
-    notes: &[FileNote],
-    body: impl FnOnce(&ProjectToRead<'_>) -> R,
-) -> R {
-    let root = RootPath::from("/repo".to_owned());
-    let scope = ProjectSearchScope::Undeclared;
-    let inventory = GivenProjectInventory::default();
-    let observed = ObservedEntries::default();
-    let req = ProjectToRead {
-        root: &root,
-        repository: Repository::Given,
-        search_scope: &scope,
-        given_inventory: &inventory,
-        observed_entries: &observed,
-        manifests: &[],
-        files,
-        notes,
-        wanted: &[Relation::WorkspaceMember],
-    };
-    body(&req)
-}
-
-fn run_project(
-    connections: Vec<LanguageConnection>,
-    files: &[FilePath],
-    notes: &[FileNote],
-) -> Result<ProjectAnswer, LanguageError> {
-    let port = linked(Languages(connections), Off);
-    with_req(files, notes, |req| {
-        let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-        port.project(req, &mut symbols, &mut writer)
-    })
-}
-
-fn assert_manifest_err(connections: Vec<LanguageConnection>, expected: &str, label: &str) {
-    let err = Err(LanguageError::Manifest {
-        reason: tool_msg(expected),
-    });
-    assert_eq!(run_project(connections, &[], &[]), err, "{label}");
+compact_methods! {
+    fn file_path(text: &str) -> FilePath { FilePath::from(text.to_owned()) }
+    fn tool_msg(text: &str) -> ToolMessage { ToolMessage::from(text.to_owned()) }
+    fn ok_mode(refused: Vec<Refused>, unlisted: Vec<FilePath>, emit_row: bool) -> ReplyMode {
+        ReplyMode::Ok(OkReply { refused, unlisted, consulted: Vec::new(), emit_row, emit_partial: false })
+    }
+    fn make_conn(
+        meta: (&str, &str),
+        reasons: &'static [UnknownName],
+        manifests: &'static [ManifestName],
+        entries: &[&str],
+        seen_notes: NoteLog,
+        mode: ReplyMode,
+    ) -> LanguageConnection {
+        LanguageConnection::new(
+            LanguageName::from(meta.0.to_owned()),
+            LanguageBuild::from(meta.1.to_owned()),
+            StubWalk(reasons),
+            MockProject { manifests, entries: entries.iter().map(|entry| file_path(entry)).collect(), seen_notes, mode },
+        )
+    }
+    fn conn(name: &str, mode: ReplyMode) -> LanguageConnection {
+        make_conn((name, "0.1.0"), &[], &[], &[], NoteLog::default(), mode)
+    }
+    fn with_req<R>(files: &[FilePath], notes: &[FileNote], body: impl FnOnce(&ProjectToRead<'_>) -> R) -> R {
+        let (root, scope, inventory, observed) = (RootPath::from("/repo".to_owned()), ProjectSearchScope::Undeclared, GivenProjectInventory::default(), ObservedEntries::default());
+        let req = ProjectToRead { root: &root, repository: Repository::Given, search_scope: &scope, given_inventory: &inventory, observed_entries: &observed, manifests: &[], files, notes, wanted: &[Relation::WorkspaceMember] };
+        body(&req)
+    }
+    fn run_project_with_counts(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
+        let port = linked(Languages(connections), Off);
+        with_req(files, notes, |req| {
+            let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
+            let result = port.project(req, &mut symbols, &mut writer);
+            (result, writer.workspace_rows, writer.partials)
+        })
+    }
+    fn run_project(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> Result<ProjectAnswer, LanguageError> {
+        run_project_with_counts(connections, files, notes).0
+    }
+    fn assert_manifest_err(connections: Vec<LanguageConnection>, expected: &str, label: &str) {
+        let err = Err(LanguageError::Manifest { reason: tool_msg(expected) });
+        assert_eq!(run_project(connections, &[], &[]), err, "{label}");
+    }
+    fn ok_full(unlisted: &[&str], consulted: Vec<ProjectDependency>, emit_row: bool, emit_partial: bool) -> ReplyMode {
+        ReplyMode::Ok(OkReply { refused: Vec::new(), unlisted: unlisted.iter().map(|path| file_path(path)).collect(), consulted, emit_row, emit_partial })
+    }
+    fn dep(path: &str, state: ProjectDependencyState) -> ProjectDependency { ProjectDependency { path: file_path(path), state } }
+    fn verify_linked_adapter() {
+        macro_rules! unk {
+            ($code:expr, $text:expr) => { UnknownName { reason: ryo_relations::terms::service::unknown_reason_from_le_bytes([$code]), text: ryo_relations::terms::service::reason_name_literal($text) } };
+        }
+        static REASONS_A: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref")];
+        static REASONS_B: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref"), unk!(2_u8, b"macro-ref")];
+        static MANIFESTS_A: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
+        let refused = vec![Refused { path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
+        let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
+        let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
+        let port = linked(Languages(vec![first, second]), Off);
+        assert_eq!(port.connections().len(), 2_usize, "preserves link count");
+        let linked_vals = port.linked();
+        let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();
+        assert_eq!(names, vec!["alpha 1.0.0", "beta 2.0.0"], "names");
+        assert_eq!(port.unknown_reasons().0.len(), 2_usize, "dedups reasons");
+        assert_eq!(port.reads_manifest(&file_path("nested/pkg.cfg")), ManifestReading::Read, "slash");
+        assert_eq!(port.reads_manifest(&file_path("nested\\pkg.cfg")), ManifestReading::Read, "backslash");
+        assert_eq!(port.reads_manifest(&file_path("nested/other.cfg")), ManifestReading::NotRead, "declines");
+        with_req(&[], &[], |req| {
+            assert_eq!(port.project_entries(req).0, vec![file_path("a.cfg"), file_path("b.cfg")], "entries");
+            let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
+            let answer = port.project(req, &mut symbols, &mut writer);
+            assert!(answer.is_ok(), "mixed refusal succeeds");
+            if let Ok(answer) = answer {
+                let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
+                assert_eq!(answer.refused, want, "refused manifest tagged");
+            }
+            assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
+        });
+    }
+    fn verify_per_language_notes() {
+        let (seen_a, seen_b) = (NoteLog::default(), NoteLog::default());
+        let empty = || ok_mode(Vec::new(), Vec::new(), false);
+        let first = make_conn(("alpha", "0.1.0"), &[], &[], &[], Arc::clone(&seen_a), empty());
+        let second = make_conn(("beta", "0.1.0"), &[], &[], &[], Arc::clone(&seen_b), empty());
+        let files = [file_path("one.src"), file_path("two.src"), file_path("three.src")];
+        let note = |lang, data: &[u8]| FileNote::Written { language: LanguageNumber::from(lang), notes: Bytes::from(data.to_vec()) };
+        let notes = [note(0_u32, b"alpha-note"), note(1_u32, b"beta-note"), FileNote::Unwritten];
+        assert!(run_project(vec![first, second], &files, &notes).is_ok(), "ok");
+        let want_a = vec![vec![b"alpha-note".to_vec(), Vec::new(), Vec::new()]];
+        let want_b = vec![vec![Vec::new(), b"beta-note".to_vec(), Vec::new()]];
+        assert_eq!(seen_a.lock().ok().as_deref(), Some(&want_a), "first notes");
+        assert_eq!(seen_b.lock().ok().as_deref(), Some(&want_b), "second notes");
+    }
+    fn verify_no_leak_on_second_language_failure() {
+        let cases = [
+            (conn("alpha", ok_full(&[], Vec::new(), true, true)), conn("beta", ReplyMode::AlteredReceipt { emit: true }), "receipt"),
+            (conn("alpha", ok_full(&["a.cfg"], Vec::new(), true, true)), conn("beta", ok_full(&["b.cfg"], Vec::new(), true, false)), "unlisted"),
+            (conn("alpha", ok_full(&[], Vec::new(), true, true)), conn("beta", ReplyMode::FailManifest("boom")), "manifest"),
+        ];
+        for (first, second, label) in cases {
+            let (result, rows, partials) = run_project_with_counts(vec![first, second], &[], &[]);
+            assert!(result.is_err(), "{label}: project must fail");
+            assert_eq!((rows, partials), (0_usize, 0_usize), "{label}: zero rows and partials leak");
+        }
+    }
+    fn verify_unlisted_order_and_consulted_dedup() {
+        let present = ProjectDependencyState::Present(DependencyFingerprint::from(42_u128));
+        let missing = ProjectDependencyState::Missing;
+        let first = conn("alpha", ok_full(&["b.cfg", "a.cfg"], vec![dep("cfg.toml", present), dep("cfg.toml", missing)], true, false));
+        let second = conn("beta", ok_full(&["a.cfg", "b.cfg", "a.cfg"], vec![dep("cfg.toml", present)], false, false));
+        let (result, rows, partials) = run_project_with_counts(vec![first, second], &[], &[]);
+        let Ok(answer) = result else { panic!("matching unlisted manifests must succeed"); };
+        assert_eq!(answer.unlisted, vec![file_path("a.cfg"), file_path("b.cfg")], "unlisted sorted");
+        assert_eq!(answer.consulted, vec![dep("cfg.toml", missing), dep("cfg.toml", present)], "deduped consulted");
+        assert_eq!((rows, partials), (1_usize, 0_usize), "rows drained once all pass");
+    }
 }
 
 #[test]
 fn linked_adapter_reports_connections_and_refusals() {
-    macro_rules! unk {
-        ($code:expr, $text:expr) => {
-            UnknownName {
-                reason: ryo_relations::terms::service::unknown_reason_from_le_bytes([$code]),
-                text: ryo_relations::terms::service::reason_name_literal($text),
-            }
-        };
-    }
-    static REASONS_A: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref")];
-    static REASONS_B: &[UnknownName] = &[unk!(1_u8, b"dynamic-ref"), unk!(2_u8, b"macro-ref")];
-    static MANIFESTS_A: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
-
-    let refused = vec![Refused {
-        path: file_path("bad/pkg.cfg"),
-        reason: tool_msg("syntax issue"),
-    }];
-    let mode_a = ReplyMode::Ok(refused, Vec::new(), true);
-    let mode_b = ReplyMode::Ok(Vec::new(), Vec::new(), true);
-    let first = make_conn(
-        ("alpha", "1.0.0"),
-        REASONS_A,
-        MANIFESTS_A,
-        &["b.cfg", "a.cfg"],
-        NoteLog::default(),
-        mode_a,
-    );
-    let second = make_conn(
-        ("beta", "2.0.0"),
-        REASONS_B,
-        &[],
-        &["a.cfg"],
-        NoteLog::default(),
-        mode_b,
-    );
-    let port = linked(Languages(vec![first, second]), Off);
-
-    assert_eq!(port.connections().len(), 2_usize, "preserves link count");
-    let linked_vals = port.linked();
-    let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();
-    assert_eq!(
-        names,
-        vec!["alpha 1.0.0", "beta 2.0.0"],
-        "names in link order"
-    );
-    assert_eq!(
-        port.unknown_reasons().0.len(),
-        2_usize,
-        "deduplicates reasons"
-    );
-    let pkg_cfg = file_path("nested/pkg.cfg");
-    assert_eq!(
-        port.reads_manifest(&pkg_cfg),
-        ManifestReading::Read,
-        "matches"
-    );
-    let other_cfg = file_path("nested/other.cfg");
-    assert_eq!(
-        port.reads_manifest(&other_cfg),
-        ManifestReading::NotRead,
-        "declines"
-    );
-
-    with_req(&[], &[], |req| {
-        let want = vec![file_path("a.cfg"), file_path("b.cfg")];
-        assert_eq!(port.project_entries(req).0, want, "sorts and dedups");
-        let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-        let answer = port.project(req, &mut symbols, &mut writer);
-        assert!(answer.is_ok(), "mixed refusal with Ok(Resolved) succeeds");
-        if let Ok(answer) = answer {
-            let expected = vec![RefusedManifest {
-                language: LanguageName::from("alpha".to_owned()),
-                path: file_path("bad/pkg.cfg"),
-                reason: tool_msg("syntax issue"),
-            }];
-            assert_eq!(answer.refused, expected, "refused manifest tagged");
-        }
-        assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
-    });
+    verify_linked_adapter();
 }
 
 #[test]
 fn each_language_reads_only_its_own_notes() {
-    let (seen_a, seen_b) = (NoteLog::default(), NoteLog::default());
-    let empty_ok = || ReplyMode::Ok(Vec::new(), Vec::new(), false);
-    let first = make_conn(
-        ("alpha", "0.1.0"),
-        &[],
-        &[],
-        &[],
-        Arc::clone(&seen_a),
-        empty_ok(),
-    );
-    let second = make_conn(
-        ("beta", "0.1.0"),
-        &[],
-        &[],
-        &[],
-        Arc::clone(&seen_b),
-        empty_ok(),
-    );
-    let files = [
-        file_path("one.src"),
-        file_path("two.src"),
-        file_path("three.src"),
-    ];
-    let written = |lang: u32, data: &[u8]| FileNote::Written {
-        language: LanguageNumber::from(lang),
-        notes: Bytes::from(data.to_vec()),
-    };
-    let notes = [
-        written(0_u32, b"alpha-note"),
-        written(1_u32, b"beta-note"),
-        FileNote::Unwritten,
-    ];
-    assert!(
-        run_project(vec![first, second], &files, &notes).is_ok(),
-        "ok"
-    );
-    let want_a = vec![vec![b"alpha-note".to_vec(), Vec::new(), Vec::new()]];
-    let want_b = vec![vec![Vec::new(), b"beta-note".to_vec(), Vec::new()]];
-    assert_eq!(seen_a.lock().ok().as_deref(), Some(&want_a), "first notes");
-    assert_eq!(seen_b.lock().ok().as_deref(), Some(&want_b), "second notes");
+    verify_per_language_notes();
 }
 
 #[test]
 fn the_port_refuses_two_languages_that_name_different_unlisted_manifests() {
-    let first = conn(
-        "alpha",
-        ReplyMode::Ok(Vec::new(), vec![file_path("a.cfg")], false),
-    );
-    let second = conn(
-        "beta",
-        ReplyMode::Ok(Vec::new(), vec![file_path("b.cfg")], false),
-    );
+    let first = conn("alpha", ok_full(&["a.cfg"], Vec::new(), false, false));
+    let second = conn("beta", ok_full(&["b.cfg"], Vec::new(), false, false));
     assert_manifest_err(vec![first, second], TWO_LANGUAGES_UNLISTED, "unlisted");
 }
 
 #[test]
 fn the_port_refuses_a_changed_observation_receipt() {
-    let first = conn("alpha", ReplyMode::AlteredReceipt);
+    let first = conn("alpha", ReplyMode::AlteredReceipt { emit: false });
     assert_manifest_err(vec![first], OBSERVATION_RECEIPT_DIFFERS, "receipt");
 }
 
 #[test]
 fn a_failed_project_operation_stops_the_project() {
     let first = conn("alpha", ReplyMode::FailManifest("broken manifest"));
-    assert_eq!(
-        run_project(vec![first], &[], &[]),
-        Err(LanguageError::Manifest {
-            reason: tool_msg("a manifest does not parse: broken manifest"),
-        }),
-        "project error"
+    assert_manifest_err(
+        vec![first],
+        "a manifest does not parse: broken manifest",
+        "project error",
     );
+}
+
+#[test]
+fn failed_second_language_leaks_zero_rows_and_partials_to_caller() {
+    verify_no_leak_on_second_language_failure();
+}
+
+#[test]
+fn unlisted_manifests_agree_regardless_of_order_and_consulted_dedups_non_adjacent() {
+    verify_unlisted_order_and_consulted_dedup();
 }

@@ -112,3 +112,89 @@ fn absent_preserves_cause() {
         "absent wraps the supplied AbsenceCause"
     );
 }
+
+struct SymbolModelItem;
+
+impl SymbolModelItem {
+    const fn read() -> usize {
+        1_usize
+    }
+
+    const fn rows() -> usize {
+        2_usize
+    }
+}
+
+struct InternedModel {
+    workspace: FileId,
+    package: FileId,
+    interned: ryo_relations::Symbol,
+}
+
+fn build_model_with_symbols(
+    input: &ManifestInput<'_, (FileId, FileId)>,
+    symbols: &mut Symbols,
+) -> InternedModel {
+    use crate::author::concepts::symbol_table::interface::SymbolTable as _;
+    use crate::author::concepts::symbol_table::service::SymbolTableService;
+    use crate::author::types::ByteSlice;
+    let interned = SymbolTableService.intern_derived(
+        symbols,
+        ByteSlice::default(),
+        ryo_table::NameText::from("model-symbol"),
+    );
+    InternedModel {
+        workspace: input.derived.0,
+        package: input.derived.1,
+        interned,
+    }
+}
+
+crate::reads! {
+    SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols|
+    model built: InternedModel = (Some(build_model_with_symbols(input, symbols))) {
+        require built.interned != ryo_relations::NO_SYMBOL;
+        row {
+            workspace: value(built.workspace),
+            package: value(built.package),
+        }
+    }
+}
+
+#[test]
+fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
+    assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
+    assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
+
+    let support = reads_manifests::<SymbolModelItem>();
+    let SupportAnswer::Reads(reader) = support.as_answer() else {
+        panic!("reads_manifests must produce Reads");
+    };
+    let request = ProjectRequest {
+        root: RootPath::from("/repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: ProjectSearchScope::Undeclared,
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: ObservedEntries::default(),
+        manifests: Vec::new(),
+        files: Vec::new(),
+        notes: Vec::new(),
+        wanted: Vec::new(),
+    };
+    let derived = (FileId::from(4_u32), FileId::from(9_u32));
+    let input = ManifestInput {
+        request: &request,
+        derived: &derived,
+    };
+    let mut symbols = Symbols::default();
+    let mut kept = KeptMembers::default();
+    (reader.read)(&input, &mut symbols, &mut kept);
+    assert_eq!(
+        kept.rows,
+        vec![WorkspaceMemberRow {
+            workspace: FileId::from(4_u32),
+            package: FileId::from(9_u32),
+        }],
+        "model expression referencing symbols emits expected row"
+    );
+}

@@ -144,3 +144,15 @@ fn literal_and_little_endian_value_constructors_round_trip() {
         "Why::literal decodes UTF-8"
     );
 }
+
+#[test]
+#[should_panic(expected = "ManifestName::literal requires valid UTF-8 bytes")]
+fn manifest_name_literal_rejects_invalid_utf8() {
+    let _invalid = ManifestName::literal(&[0xff_u8]);
+}
+
+#[test]
+#[should_panic(expected = "Why::literal requires valid UTF-8 bytes")]
+fn why_literal_rejects_invalid_utf8() {
+    let _invalid = Why::literal(&[0xff_u8]);
+}

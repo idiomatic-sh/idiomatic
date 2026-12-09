@@ -12,11 +12,14 @@ use super::types::{
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{Bytes, FilePath, ProjectDependency, ProjectEntries, ToolMessage};
+use crate::author::types::{
+    Bytes, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
+};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
@@ -54,13 +57,14 @@ fn project_request(project: &ProjectToRead<'_>, number: LanguageNumber) -> Proje
     }
 }
 
-/// Runs the per-language project loop and validates receipts and unlisted manifests.
+/// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
 fn run_project<I>(
     adapter: &LanguageLinkedAdapter<I>,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
     rows: &mut dyn RowWriter,
 ) -> Result<ProjectAnswer, LanguageError> {
+    let mut buffered = ProjectFileRows::new();
     let mut refused = Vec::new();
     let mut unlisted: Vec<FilePath> = Vec::new();
     let mut consulted: Vec<ProjectDependency> = Vec::new();
@@ -68,7 +72,7 @@ fn run_project<I>(
     for (index, language) in adapter_languages(adapter).0.iter().enumerate() {
         let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
         let request = project_request(project, number);
-        let resolved = match language.project().project(&request, symbols, rows) {
+        let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
             Ok(resolved) => resolved,
             Err(error) => {
                 return Err(LanguageError::Manifest {
@@ -85,6 +89,8 @@ fn run_project<I>(
         }
         consulted.extend(resolved.consulted);
         if !resolved.unlisted.is_empty() {
+            resolved.unlisted.sort();
+            resolved.unlisted.dedup();
             if !unlisted.is_empty() && unlisted != resolved.unlisted {
                 return Err(LanguageError::Manifest {
                     reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
@@ -99,8 +105,17 @@ fn run_project<I>(
         }));
     }
 
-    consulted.sort_by(|left, right| left.path.cmp(&right.path));
+    consulted.sort_by(|left, right| {
+        let state_key = |state: ProjectDependencyState| match state {
+            ProjectDependencyState::Missing => (0_u8, 0_u128),
+            ProjectDependencyState::Present(fingerprint) => (1_u8, u128::from(fingerprint)),
+        };
+        left.path
+            .cmp(&right.path)
+            .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
+    });
     consulted.dedup();
+    buffered.drain_into_dyn(rows);
 
     Ok(ProjectAnswer {
         refused,
@@ -212,7 +227,11 @@ where
 
     fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
         let spelling = path.as_ref();
-        let basename = spelling.rsplit('/').next().unwrap_or(spelling);
+        let file_name = std::path::Path::new(spelling)
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or(spelling);
+        let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
         let reads = adapter_languages(self).0.iter().any(|connection| {
             connection
                 .project()

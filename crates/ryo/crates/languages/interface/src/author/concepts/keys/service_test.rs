@@ -23,7 +23,6 @@ fn equal_keys_share_the_first_occurrence() {
     let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 1_u32), (6_u32, 2_u32), (9_u32, 1_u32)] {
-        index.storage_mut().scratch.clear();
         assert_eq!(
             KeysService.push_key_word(&mut index, ShapeWord::Identifier(Symbol::from(word))),
             KeyWordPush::Pushed,
@@ -52,7 +51,6 @@ fn colliding_digests_stay_distinct_classes() {
     let mut index = RetainedKeyIndex::<Position, Colliding>::default();
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 10_u32), (5_u32, 11_u32), (8_u32, 10_u32)] {
-        index.storage_mut().scratch.clear();
         assert_eq!(
             KeysService.push_key_word(&mut index, Colliding(word)),
             KeyWordPush::Pushed,
@@ -115,5 +113,58 @@ fn clearing_empties_every_field_and_keeps_capacity() {
         storage.words.capacity(),
         kept_capacity,
         "retained capacity is preserved"
+    );
+}
+
+#[test]
+fn intern_key_clears_scratch_between_public_trait_calls() {
+    let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
+    let word_a = ShapeWord::Identifier(Symbol::from(10_u32));
+    let word_b = ShapeWord::Identifier(Symbol::from(20_u32));
+
+    assert_eq!(
+        KeysService.push_key_word(&mut index, word_a),
+        KeyWordPush::Pushed,
+        "first push of word A succeeds"
+    );
+    assert_eq!(
+        KeysService.intern_key(&mut index, Position::from(0_u32)),
+        Position::from(0_u32),
+        "first key interns to position 0"
+    );
+
+    assert_eq!(
+        KeysService.push_key_word(&mut index, word_b),
+        KeyWordPush::Pushed,
+        "push of word B succeeds after intern_key clears scratch"
+    );
+    assert_eq!(
+        KeysService.intern_key(&mut index, Position::from(1_u32)),
+        Position::from(1_u32),
+        "second distinct key interns to position 1"
+    );
+
+    assert_eq!(
+        KeysService.push_key_word(&mut index, word_a),
+        KeyWordPush::Pushed,
+        "second push of word A succeeds"
+    );
+    assert_eq!(
+        KeysService.intern_key(&mut index, Position::from(2_u32)),
+        Position::from(0_u32),
+        "repeated word A matches position 0 without manual scratch clearing"
+    );
+
+    let empty_first = KeysService.intern_key(&mut index, Position::from(3_u32));
+    let empty_second = KeysService.intern_key(&mut index, Position::from(4_u32));
+    assert_eq!(
+        empty_first,
+        Position::from(3_u32),
+        "empty key interns to its first position"
+    );
+    assert_eq!(
+        empty_second,
+        Position::from(3_u32),
+        "subsequent empty key resolves to first empty representative"
     );
 }

@@ -1,22 +1,28 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
-use super::types::{FillResult, FillerWriter, create_writer, push_words, record_partial};
+use super::types::{
+    FillResult, FillRunner, FillerWriter, PartialState, create_writer, partial_state, push_words,
+    record_partial,
+};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use instrumentation::CountAmount;
 use ryo_relations::{CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows};
 use ryo_table::{CellWord, TableFill};
 
-/// Runs a relation fill closure with a `FillerWriter`, taking spares lazily on first row write
-/// and submitting every column to `out` on `Fill::Written`.
-pub(crate) fn run_fill<R, F, const WIDTH: usize>(
-    out: &mut F,
-    run: impl FnOnce(&mut FillerWriter<'_, R>) -> Fill,
-) -> FillResult
+/// Runs a relation fill with a monomorphized `FillerWriter` (zero indirect calls per row),
+/// taking spares lazily on first row write and submitting every column to `out` on `Fill::Written`.
+pub(crate) fn run_fill<R, F, const WIDTH: usize>(out: &mut F, run: impl FillRunner<R>) -> FillResult
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
     F: TableFill + ?Sized,
 {
+    const {
+        assert!(
+            WIDTH == size_of::<R::Words>() / size_of::<CellWord>(),
+            "run_fill WIDTH must equal the catalog relation's column count",
+        );
+    }
     let mut taken = None;
     let mut partial = None;
     let outcome = {
@@ -32,14 +38,26 @@ where
                 column.push(word);
             }
         };
-        let mut writer = create_writer::<R>(&mut push, &mut partial);
-        run(&mut writer)
+        let mut writer = create_writer::<R, _>(&mut push, &mut partial);
+        run.call(&mut writer)
     };
     match outcome {
-        Fill::Absent(cause) => FillResult {
-            answer: FactAnswer::Refused(cause),
-            rows: CountAmount::from(0_u64),
-        },
+        Fill::Absent(cause) => {
+            debug_assert!(
+                taken.is_none(),
+                "a filler returning Fill::Absent must not write rows before refusing",
+            );
+            if let Some(columns) = taken {
+                for mut cells in columns {
+                    cells.clear();
+                    out.column(cells);
+                }
+            }
+            FillResult {
+                answer: FactAnswer::Refused(cause),
+                rows: CountAmount::from(0_u64),
+            }
+        }
         Fill::Written(extent) => {
             let row_count = if let Some(columns) = taken {
                 let written = columns
@@ -69,27 +87,39 @@ where
     }
 }
 
-impl<R> Rows<R::Row> for FillerWriter<'_, R>
+impl<R, P> Rows<R::Row> for FillerWriter<'_, R, P>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
+    P: FnMut(&[CellWord]),
 {
+    #[inline]
     fn write(&mut self, row: R::Row) {
         let words = R::words(row);
         push_words(self, words.as_ref());
     }
 
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        record_partial(
-            self,
-            PartialRows {
-                cause: FillerSentence::from(<&str>::from(report).to_owned()),
-                missing,
-            },
-        );
+        if partial_state(self) == PartialState::Empty {
+            record_partial(
+                self,
+                PartialRows {
+                    cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                    missing,
+                },
+            );
+        }
     }
 
     fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        <Self as Rows<R::Row>>::partial(self, report, missing);
+        if partial_state(self) == PartialState::Empty {
+            record_partial(
+                self,
+                PartialRows {
+                    cause: FillerSentence::from(<&str>::from(report).to_owned()),
+                    missing,
+                },
+            );
+        }
     }
 }

@@ -35,7 +35,7 @@ use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tre
 use std::path::Path;
 
 macro_rules! stub_walk {
-    ($name:ident, fixed: $fixed:expr, fail: $fail:expr) => {
+    ($name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
         struct $name;
 
         impl Fillers for $name {
@@ -131,22 +131,27 @@ macro_rules! stub_walk {
                 _: &mut (),
                 _: &mut impl FileVisit,
             ) -> Result<(), WalkError> {
-                Err($fail)
+                $outcome
             }
         }
     };
 }
 
-stub_walk!(SpelledWalk, fixed: vec![NameText::from("alpha")], fail: WalkError::Library);
+stub_walk!(SpelledWalk, fixed: vec![NameText::from("alpha")], outcome: Err(WalkError::Library));
 stub_walk!(
     DuplicateFixedWalk,
     fixed: vec![NameText::from("alpha"), NameText::from("beta"), NameText::from("alpha")],
-    fail: WalkError::Unsupported
+    outcome: Err(WalkError::Unsupported)
 );
 stub_walk!(
     EmptyFixedWalk,
     fixed: vec![NameText::from("alpha"), NameText::from("")],
-    fail: WalkError::Unsupported
+    outcome: Err(WalkError::Unsupported)
+);
+stub_walk!(
+    ZeroVisitWalk,
+    fixed: vec![NameText::from("alpha")],
+    outcome: Ok(())
 );
 
 #[test]
@@ -271,6 +276,40 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
             WalkError::Unsupported.to_string(),
             "the language does not read this file",
             "Unsupported prints build 139 message"
+        );
+    }
+}
+
+#[test]
+fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
+    let walk = NumberedWalk::new(ZeroVisitWalk, Off);
+    assert!(walk.is_ok(), "valid vocabulary constructs NumberedWalk");
+    if let Ok(walk) = walk {
+        let mut reader = walk.open();
+        let mut tree = FileTree::default();
+        let mut symbols = Symbols::default();
+        let project = NoProject(ProjectSearchScope::Undeclared);
+        let request = WalkRequest {
+            path: SourcePath::from("silent.src"),
+            file: FileId::from(1_u32),
+            source: ByteSlice::from(&b"ok"[..]),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            fields: FieldRequest::Unwanted,
+        };
+        let visited = reader.visit(
+            request,
+            RelationNeeds(&[]),
+            &[],
+            &project,
+            &mut tree,
+            &mut symbols,
+            &mut |_, _| {},
+        );
+        assert_eq!(
+            visited,
+            Err(WalkError::Unsupported),
+            "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
         );
     }
 }

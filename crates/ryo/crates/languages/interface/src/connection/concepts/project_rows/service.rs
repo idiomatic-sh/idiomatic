@@ -41,7 +41,7 @@ macro_rules! project_rows_impls {
         )* )*
 
         /// Dispatches one buffered `ProjectEntry` to the matching `Rows` impl on `out`.
-        fn dispatch_entry(entry: ProjectEntry, out: &mut impl RowWriter) {
+        fn dispatch_entry(entry: ProjectEntry, out: &mut (impl RowWriter + ?Sized)) {
             match entry {
                 ProjectEntry::Row(row) => match row {
                     $( $(
@@ -98,6 +98,13 @@ impl ProjectFileRows {
 
     /// Forwards all buffered typed rows and partial reports to `out` in emission order.
     pub fn drain_into(&mut self, out: &mut impl RowWriter) {
+        for entry in drain_entries(self) {
+            dispatch_entry(entry, out);
+        }
+    }
+
+    /// Forwards all buffered typed rows and partial reports to a trait-object `RowWriter`.
+    pub(crate) fn drain_into_dyn(&mut self, out: &mut dyn RowWriter) {
         for entry in drain_entries(self) {
             dispatch_entry(entry, out);
         }

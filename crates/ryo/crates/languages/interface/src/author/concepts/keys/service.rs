@@ -44,6 +44,7 @@ impl Keys for KeysService {
             if storage.words.get(record.words.start.0..record.words.end.0)
                 == Some(storage.scratch.as_slice())
             {
+                storage.scratch.clear();
                 return record.representative;
             }
             candidate = match record.previous {
@@ -56,10 +57,12 @@ impl Keys for KeysService {
             || storage.buckets.try_reserve(1_usize).is_err()
         {
             storage.state = KeyState::Partial;
+            storage.scratch.clear();
             return at;
         }
         let start = storage.words.len();
         storage.words.extend_from_slice(&storage.scratch);
+        storage.scratch.clear();
         let place = KeyRecordIndex(storage.records.len());
         let previous = storage
             .buckets

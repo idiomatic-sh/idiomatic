@@ -274,3 +274,26 @@ fn prefixed_digits_a_binary64_rounds_are_not_exact() {
         Flag::Lowered,
     );
 }
+
+#[test]
+fn unnormalized_syntax_spellings_are_rejected_while_normalized_ones_match() {
+    let cases = [
+        ("0X10", "0x10", Flag::Lowered),
+        ("0O77", "0o77", Flag::Lowered),
+        ("0B101", "0b101", Flag::Lowered),
+        ("1_000", "1000", Flag::Lowered),
+        ("1e2", "1e2", Flag::Lowered),
+        ("0x10", "0X10", Flag::Raised),
+        ("0o77", "0O77", Flag::Raised),
+        ("0b101", "0B101", Flag::Raised),
+        ("1000", "1_000", Flag::Raised),
+        ("1", "1e2", Flag::Raised),
+    ];
+    for (written, literal, expected) in cases {
+        let actual = DecodedService.exact_digits(NameText::from(written), decoded(literal));
+        assert_eq!(
+            actual, expected,
+            "exact_digits({written:?}, {literal:?}) mismatch"
+        );
+    }
+}
