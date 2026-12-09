@@ -1,0 +1,19 @@
+//! Stable measuring-point, count, and outcome literals for the `rows` use case.
+
+/// Measuring point covering one `RowsUseCase::rows` call.
+pub(super) const POINT_ROWS: &[u8] = b"query.rows";
+
+/// Measuring point covering memory budget probes before and after execution.
+pub(super) const POINT_ROWS_MEMORY: &[u8] = b"query.rows.memory";
+
+/// Count name for input queries.
+pub(super) const COUNT_QUERIES_IN: &[u8] = b"queries_in";
+
+/// Count name for total rows counted before truncation.
+pub(super) const COUNT_ROWS_OUT: &[u8] = b"rows_out";
+
+/// Outcome recorded when `rows` answered a table cleanly.
+pub(super) const OUTCOME_OK: &[u8] = b"ok";
+
+/// Outcome recorded when `rows` refused or failed the run.
+pub(super) const OUTCOME_REFUSED: &[u8] = b"refused";

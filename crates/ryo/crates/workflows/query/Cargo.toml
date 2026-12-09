@@ -15,6 +15,10 @@ autobenches = false
 [lib]
 name = "ryo_query"
 
+[[test]]
+name = "bdd"
+harness = false
+
 [dependencies]
 blake3.workspace = true
 globset.workspace = true

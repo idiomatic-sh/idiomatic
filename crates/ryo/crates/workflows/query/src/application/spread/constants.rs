@@ -1,0 +1,16 @@
+//! Stable measuring point, count, and outcome literals for the `spread` application service.
+
+/// Measuring point covering one cross-file shard spread.
+pub(super) const POINT_SPREAD_CROSS_FILE: &[u8] = b"query.spread.cross_file";
+
+/// Count name recording submitted cross-file shards.
+pub(super) const COUNT_SHARDS_IN: &[u8] = b"shards_in";
+
+/// Outcome recorded when all cross-file shards completed cleanly.
+pub(super) const OUTCOME_COMPLETED: &[u8] = b"completed";
+
+/// Outcome recorded when no cross-file groups were scheduled.
+pub(super) const OUTCOME_EMPTY: &[u8] = b"empty";
+
+/// Outcome recorded when worker scheduling or shard execution failed.
+pub(super) const OUTCOME_FAILED: &[u8] = b"failed";

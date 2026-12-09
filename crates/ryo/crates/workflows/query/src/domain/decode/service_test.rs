@@ -1,0 +1,227 @@
+//! Unit tests for pure answer decoding and tabular `rows` projection.
+
+use super::service::{decode_answers, project_rows};
+use super::types::{Cell, EmittedColumn, EmittedRow, QueryPlurality, RowKey, RowLimit, Slot};
+use crate::domain::admit::types::FlagState;
+use ryo_engine::AnswerWords;
+use ryo_operators::StepNumber;
+use ryo_plan::{EmitSubject, PlanEmit, RuleId, WrittenText};
+use ryo_table::{
+    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, RowCount, RowNumber,
+    Shape, ShapeColumn, StoredRead,
+};
+use ryo_tree::{Line, LineColumn, Place};
+
+/// Minimal in-memory `StoredRead` table for testing answer decoding directly.
+struct MockAnswers {
+    /// Column kinds including trailing line and column.
+    kinds: Vec<CellKind>,
+    /// Row cell matrices.
+    rows: Vec<Vec<CellWord>>,
+}
+
+impl StoredRead for MockAnswers {
+    fn width(&self) -> Count {
+        Count::from(self.kinds.len())
+    }
+
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        let idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        self.kinds.get(idx).copied().unwrap_or(CellKind::Number)
+    }
+
+    fn rows(&self) -> RowCount {
+        RowCount::from(self.rows.len())
+    }
+
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        self.rows
+            .get(row_idx)
+            .and_then(|cells| cells.get(col_idx))
+            .copied()
+            .unwrap_or_else(|| CellWord::from(u64::MAX))
+    }
+}
+
+/// Builds a valid rule identifier for tests.
+fn rule_id(name: &str) -> RuleId {
+    RuleId::try_from(WrittenText::from(name.to_owned())).expect("rule id must be valid")
+}
+
+#[test]
+fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("num".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("flag".to_owned()),
+            kind: CellKind::Flag,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let emit = PlanEmit {
+        step: StepNumber::from(0_usize),
+        subject: EmitSubject::from("num".to_owned()),
+        key: vec![ColumnName::from("num".to_owned())],
+        subject_column: ColumnNumber::from(0_u32),
+    };
+    let span_word = (0x0000_0000_0000_000a_u64 << 32_u32) | 0x0000_0000_0000_0019_u64;
+    let table = MockAnswers {
+        kinds: vec![
+            CellKind::Number,
+            CellKind::Flag,
+            CellKind::Span,
+            CellKind::Number,
+            CellKind::Number,
+        ],
+        rows: vec![
+            vec![
+                CellWord::from((-7_i64).cast_unsigned()),
+                CellWord::from(1_u64),
+                CellWord::from(span_word),
+                CellWord::from(4_u64),
+                CellWord::from(9_u64),
+            ],
+            vec![
+                CellWord::from(u64::MAX),
+                CellWord::from(0_u64),
+                CellWord::from(u64::MAX),
+                CellWord::from(0_u64),
+                CellWord::from(0_u64),
+            ],
+        ],
+    };
+
+    let decoded = decode_answers(&rule_id("r1"), &emit, &shape, &table, &AnswerWords::new());
+    assert_eq!(decoded.len(), 2_usize, "two answer rows decoded");
+    assert_eq!(
+        decoded.first().map(|row| (&row.subject, row.place)),
+        Some((
+            &Slot::Value(Cell::Number(-7_i64)),
+            Place::At {
+                line: Line::from(4_u32),
+                column: LineColumn::from(9_u32),
+            },
+        )),
+        "first row decodes number subject and coordinates"
+    );
+    assert_eq!(
+        decoded
+            .first()
+            .and_then(|row| row.columns.get(1_usize))
+            .map(|col| &col.value),
+        Some(&Slot::Value(Cell::Flag(FlagState::Raised))),
+        "flag column decodes non-zero as Raised"
+    );
+    assert_eq!(
+        decoded
+            .first()
+            .and_then(|row| row.columns.get(2_usize))
+            .map(|col| &col.value),
+        Some(&Slot::Value(Cell::Span(ByteSpan {
+            start: Offset::from(10_u32),
+            end: Offset::from(25_u32),
+        }))),
+        "span column decodes high/low offsets"
+    );
+    assert_eq!(
+        decoded.get(1_usize).map(|row| (&row.subject, row.place)),
+        Some((&Slot::Nothing, Place::Missing)),
+        "null sentinel and (0, 0) decode to Nothing and Place::Missing"
+    );
+}
+
+#[test]
+fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
+    let headings = vec![
+        vec!["path".to_owned(), "kind".to_owned()],
+        vec!["kind".to_owned(), "name".to_owned()],
+    ];
+    let emitted = vec![
+        EmittedRow {
+            rule: rule_id("1"),
+            subject: Slot::Nothing,
+            key: RowKey::default(),
+            place: Place::At {
+                line: Line::from(2_u32),
+                column: LineColumn::from(5_u32),
+            },
+            columns: vec![
+                EmittedColumn {
+                    name: ColumnName::from("path".to_owned()),
+                    value: Slot::Value(Cell::Symbol("a.txt".to_owned())),
+                },
+                EmittedColumn {
+                    name: ColumnName::from("kind".to_owned()),
+                    value: Slot::Value(Cell::Symbol("decl".to_owned())),
+                },
+            ],
+        },
+        EmittedRow {
+            rule: rule_id("2"),
+            subject: Slot::Nothing,
+            key: RowKey::default(),
+            place: Place::Missing,
+            columns: vec![EmittedColumn {
+                name: ColumnName::from("name".to_owned()),
+                value: Slot::Value(Cell::Symbol("foo".to_owned())),
+            }],
+        },
+    ];
+
+    let table = project_rows(
+        &headings,
+        &emitted,
+        RowLimit::from(1_usize),
+        QueryPlurality::Several,
+    );
+    assert_eq!(
+        table.columns,
+        vec![
+            "rule".to_owned(),
+            "path".to_owned(),
+            "kind".to_owned(),
+            "name".to_owned(),
+            "line".to_owned(),
+            "column".to_owned(),
+        ],
+        "several queries prefix rule, union headings once in order, and append line/column"
+    );
+    assert_eq!(
+        table.total,
+        RowCount::from(2_usize),
+        "total counts all rows"
+    );
+    assert_eq!(table.shown, RowCount::from(1_usize), "shown respects limit");
+    assert_eq!(
+        table.rows.first().map(|row| &row.cells),
+        Some(&vec![
+            Slot::Value(Cell::Symbol("1".to_owned())),
+            Slot::Value(Cell::Symbol("a.txt".to_owned())),
+            Slot::Value(Cell::Symbol("decl".to_owned())),
+            Slot::Nothing,
+            Slot::Value(Cell::Number(2_i64)),
+            Slot::Value(Cell::Number(5_i64)),
+        ]),
+        "missing name cell fills with Slot::Nothing"
+    );
+
+    let empty_one = project_rows(
+        &[vec!["path".to_owned()]],
+        &[],
+        RowLimit::default(),
+        QueryPlurality::One,
+    );
+    assert_eq!(
+        empty_one.columns,
+        vec!["path".to_owned(), "line".to_owned(), "column".to_owned()],
+        "single zero-row query retains headings without rule column"
+    );
+}

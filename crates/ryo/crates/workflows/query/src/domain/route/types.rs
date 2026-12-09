@@ -1,0 +1,98 @@
+//! Plain data types for file overlays, shard routing, and pure host table fills.
+
+use crate::domain::admit::types::HostRelation;
+use core::fmt;
+use ryo_engine::ExecutablePermission;
+use ryo_language::FilePath;
+use ryo_relations::FileId;
+use ryo_table::Shape;
+use std::collections::BTreeMap;
+
+/// Owned UTF-8 source text supplied in memory for a case or overlay file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceText(pub String);
+
+impl From<String> for SourceText {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for SourceText {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<SourceText> for String {
+    #[inline]
+    fn from(value: SourceText) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for SourceText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for SourceText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// One in-memory overlay file entry participating in path merging.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayEntry {
+    /// Repository-relative file path.
+    pub path: FilePath,
+    /// File source text.
+    pub text: SourceText,
+    /// Effective executable permission bit.
+    pub executable: ExecutablePermission,
+}
+
+/// Result of merging base inventory paths with given and beside overlays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MergedOverlay {
+    /// Ordered effective file paths (base paths preserved in place, overlay-only appended).
+    pub paths: Vec<FilePath>,
+    /// Effective overlay entry winning at each overridden or appended path.
+    pub effective: BTreeMap<FilePath, OverlayEntry>,
+}
+
+/// Weighted file descriptor scheduled into worker shards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteFile {
+    /// Zero-based file ordinal in the call's effective file list.
+    pub index: usize,
+    /// Observed or supplied byte length (0 when stat is missing).
+    pub length: u64,
+    /// Number of distinct rule bindings enabled for this file.
+    pub distinct_bindings: usize,
+}
+
+/// One deterministic worker shard assigned by least-loaded bin packing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shard {
+    /// File indices assigned to this shard in placement order.
+    pub files: Vec<usize>,
+    /// Cumulative shard weight.
+    pub total_weight: u64,
+}
+
+/// Pure `ryo_engine::HostTables` adapter backing one request's validated host relations.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestHosts {
+    /// Precomputed table shapes matching `relations` in order.
+    pub shapes: Vec<Shape>,
+    /// Validated host relations supplying rows.
+    pub relations: Vec<HostRelation>,
+    /// Map from repository-relative path to call-local [`FileId`].
+    pub path_index: BTreeMap<FilePath, FileId>,
+}

@@ -1,0 +1,95 @@
+//! Plain data types and closed instrumentation vocabulary for the `rows` use case.
+
+use super::constants::{
+    COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
+};
+use crate::application::pipeline::types::Unread;
+use crate::domain::decode::types::{RowLimit, TabularRow};
+use crate::outbound::query_headings::types::Heading;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
+use ryo_ryoql::RyoQlQuery;
+use ryo_table::RowCount;
+use std::path::PathBuf;
+
+/// Input request for one tabular `query run` execution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRequest {
+    /// Repository root directory to walk.
+    pub root: PathBuf,
+    /// Queries executed together, numbered from 1 in input order.
+    pub queries: Vec<RyoQlQuery>,
+    /// Maximum number of rows retained in the returned table (`RowLimit::default()` is 20).
+    pub limit: RowLimit,
+}
+
+/// Finished tabular output produced by [`super::interface::RowsUseCase::rows`].
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunReport {
+    /// Ordered column headings (`[rule,] <unioned headings...>, line, column`).
+    pub columns: Vec<Heading>,
+    /// Retained rows capped at `limit`.
+    pub rows: Vec<TabularRow>,
+    /// Files that could not be read.
+    pub unread: Vec<Unread>,
+    /// Total rows emitted across all queries before truncation.
+    pub total: RowCount,
+    /// Rows retained in `rows`, at most `limit`.
+    pub shown: RowCount,
+}
+
+/// Closed vocabulary of `rows` measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RowsPoint {
+    /// `query.rows`: whole `rows` call.
+    Rows,
+    /// `query.rows.memory`: resident-memory budget checks before and after execution.
+    Memory,
+}
+
+impl From<RowsPoint> for PointName {
+    fn from(value: RowsPoint) -> Self {
+        match value {
+            RowsPoint::Rows => const { point_literal(POINT_ROWS) },
+            RowsPoint::Memory => const { point_literal(POINT_ROWS_MEMORY) },
+        }
+    }
+}
+
+/// Closed vocabulary of `rows` count names mapped to `instrumentation::CountName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RowsCount {
+    /// Number of queries supplied in `RunRequest`.
+    QueriesIn,
+    /// Total rows counted before truncation.
+    RowsOut,
+}
+
+impl From<RowsCount> for CountName {
+    fn from(value: RowsCount) -> Self {
+        match value {
+            RowsCount::QueriesIn => const { count_literal(COUNT_QUERIES_IN) },
+            RowsCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of `rows` outcomes mapped to `instrumentation::OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RowsOutcome {
+    /// Table built cleanly within budget.
+    Ok,
+    /// Request refused or failed.
+    Refused,
+}
+
+impl From<RowsOutcome> for OutcomeName {
+    fn from(value: RowsOutcome) -> Self {
+        match value {
+            RowsOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
+            RowsOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
+        }
+    }
+}
