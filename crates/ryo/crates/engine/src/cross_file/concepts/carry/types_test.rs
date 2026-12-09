@@ -1,6 +1,6 @@
 //! Unit tests for `Handover` and `FileHandover` silence and path interning.
 
-use super::service::finalize_handover;
+use super::service::CarryService;
 use super::types::{Handover, TransferVocabulary};
 use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::concepts::answers::types::AbsentWord;
@@ -26,8 +26,8 @@ fn handover_keeps_nothing_of_a_silent_file() {
         let _silent = handover.file();
     }
     assert_eq!(handover.record_count(), Count::from(0_usize));
-    assert_eq!(handover.state().paths.len(), 0_usize);
-    assert_eq!(u64::from(handover.state().words.count()), 0_u64);
+    assert_eq!(handover.as_ref().paths.len(), 0_usize);
+    assert_eq!(u64::from(handover.as_ref().words.count()), 0_u64);
 }
 
 #[test]
@@ -51,12 +51,12 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
         },
     ];
     let handover = Handover::<TestStore>::new(&frozen, AbsentWord::Missing, &vocabs);
-    let lang0 = &handover.state().reserved_reasons[&LanguageNumber::from(0_u32)];
-    let lang1 = &handover.state().reserved_reasons[&LanguageNumber::from(1_u32)];
+    let lang0 = &handover.as_ref().reserved_reasons[&LanguageNumber::from(0_u32)];
+    let lang1 = &handover.as_ref().reserved_reasons[&LanguageNumber::from(1_u32)];
     assert_ne!(lang0[0], lang1[0]);
     assert_eq!(
         handover
-            .state()
+            .as_ref()
             .words
             .find(TextBytes::from(&b"ambiguous"[..])),
         TextLookup::Found(ryo_symbols::TextId::from(0_u32))
@@ -119,7 +119,7 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
 
     // Calling file() after finalize refuses carry and commits nothing on drop.
     let mut h_final = Handover::<TestStore>::new(&frozen, AbsentWord::Known(absent_id), &[]);
-    finalize_handover(&mut h_final, &Off);
+    CarryService::new(Off).finalize_handover(&mut h_final);
     let ok_source = CarrySource {
         paths: &paths,
         symbols: &dict,

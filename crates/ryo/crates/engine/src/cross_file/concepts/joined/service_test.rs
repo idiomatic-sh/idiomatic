@@ -1,7 +1,7 @@
 //! Unit tests for `PlanInputs`, `Resources`, `RenderRows`, and inventory table synthesis.
 
-use super::service::{InventoryPresence, build_inventory_table, map_collected_cell};
-use super::types::{PhaseInputs, PhaseRender, PhaseResources, checked_file_id};
+use super::service::{build_inventory_table, checked_file_id, map_collected_cell};
+use super::types::{InventoryPresence, PhaseInputs, PhaseRender, PhaseResources};
 use crate::cross_file::constants::NULL_WORD;
 use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use rustc_hash::FxHashMap;

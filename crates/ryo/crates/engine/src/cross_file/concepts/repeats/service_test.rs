@@ -2,8 +2,8 @@
 
 use super::service::{cell_charge, find_evaluated, reuse_get, reuse_remember, try_remember};
 use super::types::{
-    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, NodeReuseCandidate,
-    NodeReuseMemo, ProjectMemoTable, ReuseDeps,
+    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
+    NodeReuseCandidate, NodeReuseMemo, ProjectMemoTable, ReuseDeps,
 };
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
@@ -82,12 +82,14 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &carried,
-            &[],
-            &[],
-            &out_ok,
-            Count::from(32_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &carried,
+                project: &[],
+                hosted: &[],
+                output: &out_ok,
+                answer_rows: Count::from(32_usize),
+            },
         ),
         MemoAdmission::Admitted
     );
@@ -97,12 +99,14 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &carried,
-            &[],
-            &[],
-            &out_ok,
-            Count::from(33_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &carried,
+                project: &[],
+                hosted: &[],
+                output: &out_ok,
+                answer_rows: Count::from(33_usize),
+            },
         ),
         MemoAdmission::Rejected
     );
@@ -113,15 +117,17 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &[CarriedMemoTable {
-                input: InputNumber::from(0_usize),
-                table: over_in,
-            }],
-            &[],
-            &[],
-            &out_ok,
-            Count::from(1_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &[CarriedMemoTable {
+                    input: InputNumber::from(0_usize),
+                    table: over_in,
+                }],
+                project: &[],
+                hosted: &[],
+                output: &out_ok,
+                answer_rows: Count::from(1_usize),
+            },
         ),
         MemoAdmission::Rejected
     );
@@ -149,12 +155,14 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &carried,
-            &[],
-            &[],
-            &out_ok,
-            Count::from(1_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &carried,
+                project: &[],
+                hosted: &[],
+                output: &out_ok,
+                answer_rows: Count::from(1_usize),
+            },
         ),
         MemoAdmission::Admitted
     );
@@ -165,15 +173,17 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
             try_remember(
                 &mut memo,
                 &mut buffers,
-                scope,
-                &[CarriedMemoTable {
-                    input: InputNumber::from(0_usize),
-                    table: tbl,
-                }],
-                &[],
-                &[],
-                &out_ok,
-                Count::from(1_usize),
+                &MemoCandidate {
+                    scope,
+                    inputs: &[CarriedMemoTable {
+                        input: InputNumber::from(0_usize),
+                        table: tbl,
+                    }],
+                    project: &[],
+                    hosted: &[],
+                    output: &out_ok,
+                    answer_rows: Count::from(1_usize),
+                },
             ),
             MemoAdmission::Admitted
         );
@@ -184,15 +194,17 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &[CarriedMemoTable {
-                input: InputNumber::from(0_usize),
-                table: empty_in,
-            }],
-            &[],
-            &[],
-            &out_ok,
-            Count::from(0_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &[CarriedMemoTable {
+                    input: InputNumber::from(0_usize),
+                    table: empty_in,
+                }],
+                project: &[],
+                hosted: &[],
+                output: &out_ok,
+                answer_rows: Count::from(0_usize),
+            },
         ),
         MemoAdmission::Rejected
     );
@@ -290,12 +302,14 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
         try_remember(
             &mut memo,
             &mut buffers,
-            scope,
-            &[],
-            &[],
-            &host_a,
-            &out,
-            Count::from(1_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &[],
+                project: &[],
+                hosted: &host_a,
+                output: &out,
+                answer_rows: Count::from(1_usize),
+            },
         ),
         MemoAdmission::Admitted
     );
@@ -308,12 +322,14 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
         try_remember(
             &mut empty_memo,
             &mut buffers,
-            scope,
-            &[],
-            &[],
-            &[],
-            &out,
-            Count::from(0_usize),
+            &MemoCandidate {
+                scope,
+                inputs: &[],
+                project: &[],
+                hosted: &[],
+                output: &out,
+                answer_rows: Count::from(0_usize),
+            },
         ),
         MemoAdmission::Admitted
     );

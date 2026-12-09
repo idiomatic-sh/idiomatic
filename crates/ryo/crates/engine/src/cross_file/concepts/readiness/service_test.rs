@@ -1,29 +1,134 @@
-//! Unit tests for `prepare_request_readiness`: withheld empty, all syntax-rejected, and absent file.
+//! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
 
-use super::schema::filesystem_file_name;
-use super::service::{CutPresence, prepare_request_readiness};
-use super::types::ReadinessVerdict;
+use super::service::{ReadinessService, locate_emit_candidates, resolve_admitted_paths};
+use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
-use crate::cross_file::service_test::fake_store::FakeStore;
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{PartialPlace, RequestFile};
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::types::RequestPlace;
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::{FileBytes, RequestPlace};
+use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
-use ryo_operators::{PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    RuleCoverage,
+    Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
+    LoadEntry, RuleCoverage,
 };
-use ryo_relations::{CatalogService, FileId, RelationName};
+use ryo_relations::{
+    Catalog as _, CatalogService, FileId, RelationName, RelationsItem as _,
+    filesystem_file::FilesystemFile,
+};
 use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
-use std::sync::RwLock;
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
+    TableWrite as _, WorkerShare,
+};
+use ryo_tree::{Line, LineColumn, LocateService};
+use std::sync::{Arc, RwLock};
 
 type TestStore = FakeStore;
+
+#[test]
+fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
+    let inv = [
+        FilePath::from("a.txt".to_owned()),
+        FilePath::from("b.txt".to_owned()),
+    ];
+    let nums = [FileId::from(10_u32), FileId::from(20_u32)];
+
+    let ok_files = [RequestFile::Absent {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("b.txt"),
+    }];
+    assert_eq!(
+        resolve_admitted_paths(&ok_files, &inv, &nums),
+        Ok(vec![FileId::from(20_u32)])
+    );
+
+    let missing = [RequestFile::Absent {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("z.txt"),
+    }];
+    let err = resolve_admitted_paths(&missing, &inv, &nums).expect_err("refused");
+    assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "undeclared path z.txt"));
+
+    let dup = [
+        RequestFile::Absent {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("a.txt"),
+        },
+        RequestFile::Absent {
+            file: FileId::from(1_u32),
+            path: SourcePath::from("a.txt"),
+        },
+    ];
+    let err2 = resolve_admitted_paths(&dup, &inv, &nums).expect_err("refused");
+    assert!(matches!(err2, FileRefusal::Project(msg) if msg.as_ref() == "duplicate admitted path"));
+}
+
+#[test]
+fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
+    let factory = FakeStores::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("s1".to_owned()),
+            kind: CellKind::Span,
+        },
+        ShapeColumn {
+            name: ColumnName::from("s2".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+
+    let emit = BoundEmit {
+        node: PlanNodeId::from(0_u32),
+        subject: ColumnNumber::from(0_u32),
+        key: Box::from([ColumnNumber::from(1_u32), ColumnNumber::from(2_u32)]),
+    };
+
+    let mut bytes_map = FxHashMap::default();
+    let _prev = bytes_map.insert(FileId::from(0_u32), FileBytes::from(&b"ab\ncd"[..]));
+    let mut cache = LocateCache::new(LocateService::new(Off), Off);
+
+    // Reversed span (start=4, end=2) is rejected.
+    let mut w_rev =
+        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(1_usize));
+    w_rev.row(&[
+        CellWord::from(0_u64),
+        CellWord::from((4_u64 << 32_u32) | 2_u64),
+        CellWord::from(1_u64),
+    ]);
+    let t_rev = w_rev.finish();
+    let rev_err =
+        locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &bytes_map, &mut cache).err();
+    assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
+
+    // First key span ends beyond bytes (end=100), falls back to second key span at offset 3 (line 2, col 1).
+    let mut w_fb = ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(1_usize));
+    w_fb.row(&[
+        CellWord::from(0_u64),
+        CellWord::from(100_u64),
+        CellWord::from((3_u64 << 32_u32) | 5_u64),
+    ]);
+    let t_fb = w_fb.finish();
+    let places = locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &bytes_map, &mut cache)
+        .expect("locates");
+    assert_eq!(places.len(), 1_usize);
+    assert_eq!(places[0].line, Line::from(2_u32));
+    assert_eq!(places[0].column, LineColumn::from(1_u32));
+}
 
 fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
     let entry = LoadEntry {
@@ -63,14 +168,14 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 
 #[test]
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
+    let svc = ReadinessService::new(Arc::new(CatalogService));
     let rule = RuleOrdinal::from(0_u32);
     let progs = dummy_programs(rule);
+    let fs_name: &str = CatalogService.name(FilesystemFile::relation()).into();
     let cov = RuleCoverage {
         emit: StepScope::CrossFile,
         frontiers: Box::new([]),
-        reads: Box::from([RelationName::from(
-            <&str>::from(filesystem_file_name()).to_owned(),
-        )]),
+        reads: Box::from([RelationName::from(fs_name.to_owned())]),
         negative_file: Box::new([]),
         negative_project: Box::new([]),
     };
@@ -81,20 +186,20 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     let mut joined = empty_joined();
 
     // 1. Empty listed files over nonempty inventory with frontier -> Withheld, empty skipped, 2 partials.
-    let v1 = prepare_request_readiness(
-        &CatalogService,
-        &progs,
-        rule,
-        &cov,
-        BindingPlace(Count::from(0_usize)),
-        RequestPlace::from(0_u32),
-        &[],
-        &inv,
-        CutPresence::Split,
-        None,
-        &joined,
-    )
-    .expect("ok");
+    let v1 = svc
+        .prepare_request_readiness(&ReadinessRequest {
+            programs: &progs,
+            rule,
+            coverage: &cov,
+            binding: BindingPlace(Count::from(0_usize)),
+            request: RequestPlace::from(0_u32),
+            files: &[],
+            inventory: &inv,
+            cut_presence: CutPresence::Split,
+            population: None,
+            joined: &joined,
+        })
+        .expect("ok");
     match v1 {
         ReadinessVerdict::Withheld { partial, skipped } => {
             assert_eq!(skipped.len(), 0_usize);
@@ -117,20 +222,20 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.txt"),
     }];
-    let v2 = prepare_request_readiness(
-        &CatalogService,
-        &progs,
-        rule,
-        &cov,
-        BindingPlace(Count::from(0_usize)),
-        RequestPlace::from(0_u32),
-        &files,
-        &inv,
-        CutPresence::Split,
-        None,
-        &joined,
-    )
-    .expect("ok");
+    let v2 = svc
+        .prepare_request_readiness(&ReadinessRequest {
+            programs: &progs,
+            rule,
+            coverage: &cov,
+            binding: BindingPlace(Count::from(0_usize)),
+            request: RequestPlace::from(0_u32),
+            files: &files,
+            inventory: &inv,
+            cut_presence: CutPresence::Split,
+            population: None,
+            joined: &joined,
+        })
+        .expect("ok");
     match v2 {
         ReadinessVerdict::Withheld { partial, skipped } => {
             assert_eq!(skipped, vec![FilePath::from("a.txt".to_owned())]);
@@ -141,20 +246,20 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     }
 
     // 3. Uncut rule reading filesystem.file adds absent-file partial once.
-    let v3 = prepare_request_readiness(
-        &CatalogService,
-        &progs,
-        rule,
-        &cov,
-        BindingPlace(Count::from(0_usize)),
-        RequestPlace::from(0_u32),
-        &files,
-        &inv,
-        CutPresence::Uncut,
-        None,
-        &joined,
-    )
-    .expect("ok");
+    let v3 = svc
+        .prepare_request_readiness(&ReadinessRequest {
+            programs: &progs,
+            rule,
+            coverage: &cov,
+            binding: BindingPlace(Count::from(0_usize)),
+            request: RequestPlace::from(0_u32),
+            files: &files,
+            inventory: &inv,
+            cut_presence: CutPresence::Uncut,
+            population: None,
+            joined: &joined,
+        })
+        .expect("ok");
     match v3 {
         ReadinessVerdict::Ready { partial, .. } => {
             assert_eq!(partial.len(), 1_usize);

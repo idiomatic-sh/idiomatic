@@ -1,17 +1,15 @@
-//! Worker handover, file handover intake, and transfer vocabulary types.
+//! Worker handover, file handover intake, transfer vocabulary, and packing helper types.
 
-use crate::cross_file::concepts::joined::types::{
-    LanguageNotes, OwnedCutFrontier, checked_file_id,
-};
+use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier};
 use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::crossing_origins::types::CarriedBlock;
+use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
+use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_relations::{FileId, UnknownName};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
-use ryo_table::{Count, Tables};
+use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_table::{CellWord, ColumnNumber, Count, Half, Tables};
 use std::fmt;
 
 /// A word slot index in a worker's transfer-world dictionary.
@@ -42,6 +40,47 @@ pub(crate) struct CarriedEntry<K> {
     pub block: CarriedBlock,
     /// Packed block in transfer-world numbering.
     pub packed: K,
+}
+
+/// One source table offered to [`WorkerTransfer`].
+pub(crate) struct CarryBlock<'t, B, T> {
+    /// Block identifier passed through to the publish callback.
+    pub block: B,
+    /// Source table handle to pack.
+    pub table: &'t T,
+    /// Retained column ordinals; unmentioned columns collapse to NULL constants.
+    pub retained: &'t [ColumnNumber],
+}
+
+/// Per-worker canonical file and word renumbering tables produced during handover join.
+pub(crate) struct CanonicalMaps {
+    /// Worker-local file ID -> joined canonical file ID per worker.
+    pub file_maps: Vec<Vec<Half>>,
+    /// Worker-local word ID -> joined canonical word ID per worker.
+    pub word_maps: Vec<Vec<Half>>,
+}
+
+/// The packing capability and numbering for one source and destination.
+pub(crate) struct WorkerTransfer<'a, S, N> {
+    /// Packing store or worker buffers.
+    pub store: &'a mut S,
+    /// Per-source file and symbol mapper.
+    pub numbers: &'a mut N,
+}
+
+/// Per-source mapper translating scan-side file and symbol IDs into a worker's [`Handover`].
+pub(crate) struct SourceNumbers<'a, S>
+where
+    S: Tables,
+{
+    /// Source file paths, dictionary, reserved reasons, and absent identity.
+    pub source: CarrySource<'a>,
+    /// Destination worker handover owning transfer-world paths and words.
+    pub handover: &'a mut Handover<S>,
+    /// Per-source memoized file ID translations.
+    pub files: FxHashMap<FileId, CellWord>,
+    /// Per-source memoized word ID translations (pre-seeded with reserved reasons).
+    pub words: FxHashMap<TextId, CellWord>,
 }
 
 /// One reader's declared unknown reasons in declaration order for seeding a worker handover.
@@ -132,102 +171,39 @@ where
     }
 }
 
-impl<S> Handover<S>
+impl<S> AsRef<HandoverState<S>> for Handover<S>
 where
     S: Tables,
 {
-    /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
-    #[must_use = "Pass FileHandover from Handover::file to Scan::scan and finalize with CrossFile::receive."]
-    pub fn new(
-        prefix: &FrozenDictionary,
-        absent: AbsentWord,
-        vocabularies: &[TransferVocabulary<'_>],
-    ) -> Self {
-        let mut words = ryo_symbols::intern::service::seeded(prefix);
-        let mut reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>> = FxHashMap::default();
-        for vocab in vocabularies {
-            let mut ids = Vec::with_capacity(vocab.reasons.len());
-            for reason in vocab.reasons {
-                let spelling: &'static str = reason.text.into();
-                ids.push(words.reserve(TextBytes::from(spelling.as_bytes())));
-            }
-            let _prev = reserved_reasons.insert(vocab.language, ids);
-        }
-        let prefix_count = WordSlot(u64::from(words.count()));
-        Self {
-            inner: HandoverState {
-                prefix: prefix.clone(),
-                words,
-                prefix_count,
-                absent,
-                reserved_reasons,
-                paths: Vec::new(),
-                path_ids: FxHashMap::default(),
-                records: Vec::new(),
-                finalized_suffix: Vec::new(),
-                finalized: FinalizeState::Open,
-            },
-        }
-    }
-
-    /// Opens the intake for the next file, handed to `Scan::scan` as its `CrossFileSink`.
-    ///
-    /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
-    /// refuses `carry` calls and commits nothing on drop.
-    #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
-    pub fn file(&mut self) -> FileHandover<'_, S> {
-        let intake = match self.inner.finalized {
-            FinalizeState::Open => IntakeState::Open,
-            FinalizeState::Finalized => IntakeState::Finalized,
-        };
-        FileHandover {
-            inner: FileHandoverState {
-                handover: self,
-                intake,
-                file: None,
-                blocks: Vec::new(),
-                block_positions: FxHashMap::default(),
-                frontiers: Vec::new(),
-                notes: None,
-                manifest: None,
-            },
-        }
-    }
-
-    /// Borrows the internal handover state.
-    pub(crate) const fn state(&self) -> &HandoverState<S> {
+    fn as_ref(&self) -> &HandoverState<S> {
         &self.inner
     }
+}
 
-    /// Mutably borrows the internal handover state.
-    pub(crate) const fn state_mut(&mut self) -> &mut HandoverState<S> {
+impl<S> AsMut<HandoverState<S>> for Handover<S>
+where
+    S: Tables,
+{
+    fn as_mut(&mut self) -> &mut HandoverState<S> {
         &mut self.inner
     }
+}
 
-    /// Unwraps the internal handover state by value.
-    pub(crate) fn into_state(self) -> HandoverState<S> {
-        self.inner
+impl<S> From<HandoverState<S>> for Handover<S>
+where
+    S: Tables,
+{
+    fn from(inner: HandoverState<S>) -> Self {
+        Self { inner }
     }
+}
 
-    /// Interns `path` in this worker's transfer world on first encounter and returns its ordinal.
-    pub(crate) fn intern_path(
-        &mut self,
-        path: SourcePath<'_>,
-    ) -> Result<FileId, ryo_table::TableError> {
-        let owned = FilePath::from(path.as_ref().to_owned());
-        if let Some(&existing) = self.inner.path_ids.get(&owned) {
-            return Ok(existing);
-        }
-        let id = checked_file_id(Count::from(self.inner.paths.len()))?;
-        self.inner.paths.push(owned.clone());
-        let _prev = self.inner.path_ids.insert(owned, id);
-        Ok(id)
-    }
-
-    /// Returns the number of committed non-silent file records in this handover.
-    #[cfg(test)]
-    pub(crate) fn record_count(&self) -> Count {
-        Count::from(self.inner.records.len())
+impl<S> From<Handover<S>> for HandoverState<S>
+where
+    S: Tables,
+{
+    fn from(value: Handover<S>) -> Self {
+        value.inner
     }
 }
 
@@ -263,13 +239,12 @@ where
     inner: FileHandoverState<'h, S>,
 }
 
-impl<'h, S> FileHandover<'h, S>
+impl<'h, S> From<FileHandoverState<'h, S>> for FileHandover<'h, S>
 where
     S: Tables,
 {
-    /// Mutably borrows the internal file-intake state.
-    pub(crate) const fn state_mut(&mut self) -> &mut FileHandoverState<'h, S> {
-        &mut self.inner
+    fn from(inner: FileHandoverState<'h, S>) -> Self {
+        Self { inner }
     }
 }
 
@@ -286,32 +261,11 @@ where
     }
 }
 
-impl<S> Drop for FileHandover<'_, S>
+impl<'h, S> AsMut<FileHandoverState<'h, S>> for FileHandover<'h, S>
 where
     S: Tables,
 {
-    fn drop(&mut self) {
-        let state = &mut self.inner;
-        if state.intake == IntakeState::Finalized {
-            return;
-        }
-        let has_data = !state.blocks.is_empty()
-            || !state.frontiers.is_empty()
-            || state.notes.is_some()
-            || state.manifest.is_some();
-        if !has_data {
-            return;
-        }
-        let Some(file) = state.file else {
-            return;
-        };
-        let owner = state.handover.state_mut();
-        owner.records.push(FileHandoverRecord {
-            file,
-            blocks: std::mem::take(&mut state.blocks),
-            frontiers: std::mem::take(&mut state.frontiers),
-            notes: state.notes.take(),
-            manifest: state.manifest.take(),
-        });
+    fn as_mut(&mut self) -> &mut FileHandoverState<'h, S> {
+        &mut self.inner
     }
 }

@@ -1,27 +1,27 @@
 //! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
 
 use super::concepts::budget::interface::RuleBudget;
-use super::concepts::carry::service::{finalize_handover, join_handovers};
+use super::concepts::carry::service::CarryService;
 use super::concepts::carry::types::Handover;
-use super::concepts::evaluate::service::run_shard;
-use super::concepts::framing::schema::project_relations_for_rule;
-use super::concepts::framing::service::plan_work_groups;
-use super::concepts::framing::types::ShardContext;
+use super::concepts::evaluate::service::EvaluateService;
+use super::concepts::framing::service::FramingService;
+use super::concepts::framing::types::ShardData;
 use super::concepts::joined::types::JoinedHandovers;
-use super::concepts::last_reader::service::release_all;
+use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::service::build_project_population;
+use super::concepts::population::service::PopulationService;
 use super::concepts::population::types::{
     ClosedPopulations, ProjectPopulation, ProjectPopulationSlot,
 };
-use super::concepts::project_collect::service::ensure_closed_population;
+use super::concepts::project_collect::service::ProjectCollectService;
+use super::concepts::project_collect::types::ClosedCollectRequest;
 use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
-use super::constants::{CROSS_FILE_CROSS_FILE, CROSS_FILE_SHARE, ROWS_OUT};
 use super::errors::CrossFileError;
 use super::interface::CrossFile;
 use super::types::{
-    CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs, RequestDependencies, RequestUnread,
+    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectInputs,
+    RequestDependencies, RequestUnread,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
@@ -32,6 +32,7 @@ use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
 use ryo_table::{Count, PackTables, StoreFactory, StoredRead as _, WorkerShare};
 use ryo_tree::Locate;
+use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
 pub trait CrossFileEnv: Send + Sync {
@@ -59,30 +60,47 @@ pub trait CrossFileEnv: Send + Sync {
     type Instruments: Instruments + Clone;
 }
 
-/// Concrete [`CrossFile`] service holding its injected collaborators.
+/// Environment-specialized per-file project population sub-service.
+type EnvPopulationService<E> = PopulationService<
+    <E as CrossFileEnv>::Language,
+    <E as CrossFileEnv>::Stores,
+    <E as CrossFileEnv>::Catalog,
+    <E as CrossFileEnv>::Description,
+    <E as CrossFileEnv>::Instruments,
+>;
+
+/// Environment-specialized shard evaluation sub-service.
+type EnvEvaluateService<E> = EvaluateService<
+    <E as CrossFileEnv>::Stores,
+    <E as CrossFileEnv>::Catalog,
+    <E as CrossFileEnv>::Run,
+    <E as CrossFileEnv>::Locate,
+    <E as CrossFileEnv>::Budget,
+    <E as CrossFileEnv>::Instruments,
+>;
+
+/// Concrete [`CrossFile`] service owning its constructed sub-services and collaborators.
 #[derive(Debug)]
 pub struct CrossFileService<E>
 where
     E: CrossFileEnv,
 {
-    /// Linked-language port.
-    language: E::Language,
-    /// Worker store factory.
-    stores: E::Stores,
-    /// Relation catalog metadata.
-    catalog: E::Catalog,
-    /// Relation description metadata.
-    description: E::Description,
-    /// Operator evaluator.
-    run: E::Run,
-    /// Template locator cloned per file.
-    locate: E::Locate,
+    /// Shared worker store factory.
+    stores: Arc<E::Stores>,
+    /// Handover suffix finalization and coordinator join sub-service.
+    carry: CarryService<E::Instruments>,
+    /// Pre-scan per-file project population sub-service.
+    population: EnvPopulationService<E>,
+    /// Closed project population collection and caching sub-service.
+    project_collect: ProjectCollectService<E::Language, E::Catalog, E::Missing, E::Instruments>,
+    /// Work-group planning and framing sub-service.
+    framing: FramingService<E::Catalog, E::Instruments>,
+    /// Interleaved shard evaluation sub-service.
+    evaluate: EnvEvaluateService<E>,
+    /// Last-reader release sub-service.
+    last_reader: LastReaderService<E::Instruments>,
     /// Shard spread policy.
     spread: E::Spread,
-    /// Per-rule budget check.
-    budget: E::Budget,
-    /// Missing-contribution error provider.
-    missing: E::Missing,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
@@ -102,12 +120,13 @@ where
     E: CrossFileEnv,
 {
     /// Receives every cross-file collaborator at composition time, ending with `instruments`.
+    // ignore: idiomatic.arch/no-lint-suppressions - Form B CrossFileEnv constructor injects 10 collaborators mandated by engine/api.txt
     #[expect(
         clippy::too_many_arguments,
-        reason = "CrossFileService constructor receives the full injected collaborator kit from the composition root."
+        reason = "Form B CrossFileEnv constructor injects 10 collaborators mandated by engine/api.txt."
     )]
     #[must_use = "Constructing CrossFileService has no effect unless CrossFile methods are called."]
-    pub const fn new(
+    pub fn new(
         language: E::Language,
         stores: E::Stores,
         catalog: E::Catalog,
@@ -119,16 +138,42 @@ where
         missing: E::Missing,
         instruments: E::Instruments,
     ) -> Self {
-        Self {
-            language,
-            stores,
-            catalog,
+        let language = Arc::new(language);
+        let stores = Arc::new(stores);
+        let catalog = Arc::new(catalog);
+        let carry = CarryService::new(instruments.clone());
+        let population = PopulationService::new(
+            Arc::clone(&language),
+            Arc::clone(&stores),
+            Arc::clone(&catalog),
             description,
+            instruments.clone(),
+        );
+        let project_collect = ProjectCollectService::new(
+            language,
+            Arc::clone(&catalog),
+            missing,
+            instruments.clone(),
+        );
+        let framing = FramingService::new(Arc::clone(&catalog), instruments.clone());
+        let evaluate = EvaluateService::new(
+            Arc::clone(&stores),
+            catalog,
             run,
             locate,
-            spread,
             budget,
-            missing,
+            instruments.clone(),
+        );
+        let last_reader = LastReaderService::new(instruments.clone());
+        Self {
+            stores,
+            carry,
+            population,
+            project_collect,
+            framing,
+            evaluate,
+            last_reader,
+            spread,
             instruments,
         }
     }
@@ -150,7 +195,9 @@ where
         for req in run.requests {
             let mut wanted = Vec::new();
             for closed_rule in req.rules {
-                for rel in project_relations_for_rule(&self.catalog, req.programs, closed_rule.rule)
+                for rel in self
+                    .framing
+                    .project_relations_for_rule(req.programs, closed_rule.rule)
                 {
                     if !wanted.contains(&rel) {
                         wanted.push(rel);
@@ -161,18 +208,16 @@ where
                 pop_slots.push(ProjectPopulationSlot::None);
                 continue;
             }
-            match ensure_closed_population(
-                &self.language,
-                coord_store,
-                &self.catalog,
-                &self.missing,
-                &req.inputs,
-                req.inventory_files,
+            let collect_req = ClosedCollectRequest {
+                inputs: &req.inputs,
+                inventory_files: req.inventory_files,
                 joined,
-                &wanted,
-                retained,
-                &self.instruments,
-            ) {
+                wanted: &wanted,
+            };
+            match self
+                .project_collect
+                .ensure_closed_population(coord_store, &collect_req, retained)
+            {
                 Ok(key) => {
                     if let Some(pop) = retained.find(&key) {
                         dependencies.push(RequestDependencies {
@@ -216,20 +261,12 @@ where
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_>,
     ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments> {
-        build_project_population(
-            &self.language,
-            &self.stores,
-            &self.catalog,
-            &self.description,
-            programs,
-            selected,
-            &inputs,
-            self.instruments.clone(),
-        )
+        self.population
+            .build_project_population(programs, selected, &inputs)
     }
 
     fn receive(&self, handover: &mut Handover<Self::Store>) {
-        finalize_handover(handover, &self.instruments);
+        self.carry.finalize_handover(handover);
     }
 
     fn cross_file(
@@ -238,9 +275,9 @@ where
         handed: Handovers<Self::Store>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError> {
-        let phase_start = self.instruments.enter(CROSS_FILE_CROSS_FILE);
+        let phase_start = self.instruments.enter(CrossFilePoint::CrossFile.into());
         let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));
-        let joined = match join_handovers(handed, &mut coord_store, &self.instruments) {
+        let joined = match self.carry.join_handovers(handed, &mut coord_store) {
             Ok(joined) => joined,
             Err(_err) => {
                 self.instruments.leave(phase_start, &[]);
@@ -249,33 +286,24 @@ where
         };
 
         let collected = self.collect_request_populations(&run, &mut coord_store, &joined, retained);
-        let work_plan = plan_work_groups(
-            &self.catalog,
-            &run,
-            &collected.pop_slots,
-            &joined,
-            &self.instruments,
-        );
+        let work_plan = self
+            .framing
+            .plan_work_groups(&run, &collected.pop_slots, &joined);
 
-        let share_start = self.instruments.enter(CROSS_FILE_SHARE);
+        let share_start = self.instruments.enter(CrossFilePoint::Share.into());
         let shared_words = ryo_symbols::intern::service::share(&joined.words);
         self.instruments.leave(share_start, &[]);
 
         let spread_result = {
-            let ctx = ShardContext {
+            let data = ShardData {
                 run: &run,
                 joined: &joined,
                 shared_words: &shared_words,
                 retained,
                 tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
-                catalog: &self.catalog,
-                runner: &self.run,
-                locate: &self.locate,
-                budget: &self.budget,
-                instruments: &self.instruments,
             };
-            let runner = |ordinal, width| run_shard(&self.stores, &ctx, ordinal, width);
+            let runner = |ordinal, width| self.evaluate.run_shard(&data, ordinal, width);
             let jobs = CrossFileJobs::new(
                 Count::from(work_plan.groups.len()),
                 run.registered_work,
@@ -284,7 +312,7 @@ where
             self.spread.spread(jobs)
         };
 
-        release_all(&work_plan.tracker, &joined, &self.instruments);
+        self.last_reader.release_all(&work_plan.tracker, &joined);
 
         let rules = spread_result?.into_ordered();
         let total_rows: u64 = rules
@@ -301,7 +329,7 @@ where
         self.instruments.leave(
             phase_start,
             &[MeasurementCount {
-                name: ROWS_OUT,
+                name: CrossFileCount::RowsOut.into(),
                 value: CountAmount::from(total_rows),
             }],
         );

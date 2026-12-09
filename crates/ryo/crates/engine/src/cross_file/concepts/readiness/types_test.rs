@@ -9,10 +9,10 @@ use ryo_tree::{Line, LineColumn, LocateService};
 
 #[test]
 fn locate_cache_reuses_file_locator_and_places_multiline_offsets() {
-    let mut cache = LocateCache::new(LocateService::new(Off));
+    let mut cache = LocateCache::new(LocateService::new(Off), Off);
     let bytes = FileBytes::from(&b"line1\nline2\n"[..]);
-    let p1 = cache.locate(FileId::from(0_u32), bytes, Offset::from(0_u32), &Off);
-    let p2 = cache.locate(FileId::from(0_u32), bytes, Offset::from(6_u32), &Off);
+    let p1 = cache.locate(FileId::from(0_u32), bytes, Offset::from(0_u32));
+    let p2 = cache.locate(FileId::from(0_u32), bytes, Offset::from(6_u32));
     assert_eq!(p1.line, Line::from(1_u32));
     assert_eq!(p1.column, LineColumn::from(1_u32));
     assert_eq!(p2.line, Line::from(2_u32));

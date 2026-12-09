@@ -3,10 +3,9 @@
 use super::interface::CrossFileSpread as _;
 use super::service::SerialSpread;
 use super::types::{CrossFileJobs, JobAnswers};
-use crate::cross_file::constants::{CROSS_FILE_SPREAD, CROSS_FILE_SPREAD_JOB};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::service_test::fake_store::FakeStore;
-use crate::cross_file::types::{CrossFileAnswer, ShardCount, ShardOrdinal};
+use crate::cross_file::types::{CrossFileAnswer, CrossFilePoint, ShardCount, ShardOrdinal};
 use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -74,7 +73,13 @@ fn serial_spread_runs_single_shard_and_balances_points() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    assert_eq!(entered, vec![CROSS_FILE_SPREAD, CROSS_FILE_SPREAD_JOB]);
+    assert_eq!(
+        entered,
+        vec![
+            CrossFilePoint::Spread.into(),
+            CrossFilePoint::SpreadJob.into()
+        ]
+    );
     assert_eq!(
         *kit.leaves
             .lock()

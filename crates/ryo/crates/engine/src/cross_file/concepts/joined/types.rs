@@ -5,13 +5,13 @@ use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
-use ryo_operators::{AdmittedSubjects, FrontierPlace, HostedNumber, InputNumber, RelationInput};
+use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
+use ryo_operators::{HostedNumber, InputNumber, RelationInput};
 use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{CellWord, Count, TableError, Tables};
+use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, RwLock};
 
 /// Total count of renumbered packed blocks produced during handover join.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,15 +76,13 @@ pub(crate) enum BlockPresence {
     Absent,
 }
 
-/// Validates that a file count/index fits within `u32` and converts it to a [`FileId`].
-///
-/// # Errors
-///
-/// Returns [`TableError::TooManyRows`] when `ordinal > u32::MAX`.
-pub(crate) fn checked_file_id(ordinal: Count) -> Result<FileId, TableError> {
-    u32::try_from(usize::from(ordinal))
-        .map(FileId::from)
-        .map_err(|_err| TableError::TooManyRows)
+/// Whether the request declared a non-empty project inventory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InventoryPresence {
+    /// Request inventory is empty.
+    Empty,
+    /// Request inventory lists at least one file.
+    NonEmpty,
 }
 
 /// Coordinator-joined handovers in deterministic file order with renumbered packed blocks.
@@ -108,117 +106,13 @@ where
     pub manifests: FxHashMap<FileId, ManifestText>,
 }
 
-impl<S> JoinedHandovers<S>
-where
-    S: Tables,
-{
-    /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TableError::TooManyRows`] when the distinct path count exceeds `u32::MAX`.
-    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
-        let owned = FilePath::from(path.as_ref().to_owned());
-        if let Some(&existing) = self.path_ids.get(&owned) {
-            return Ok(existing);
-        }
-        let id = checked_file_id(Count::from(self.paths.len()))?;
-        self.paths.push(owned.clone());
-        let _prev = self.path_ids.insert(owned, id);
-        Ok(id)
-    }
-
-    /// Inserts one packed carried block before shard execution begins.
-    pub(crate) fn insert_block(&mut self, key: BlockKey, packed: S::Packed) {
-        let guard = self
-            .blocks
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        let _prev = guard.insert(key, Arc::new(packed));
-    }
-
-    /// Inserts one cut frontier before shard execution begins.
-    pub(crate) fn insert_frontier(&mut self, key: FrontierSlotKey, frontier: OwnedCutFrontier) {
-        let guard = self
-            .frontiers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        let _prev = guard.insert(key, Arc::new(frontier));
-    }
-
-    /// Clones the shared handle to one packed carried block without holding the lock across work.
-    pub(crate) fn get_block(&self, key: BlockKey) -> Option<Arc<S::Packed>> {
-        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
-        guard.get(&key).map(Arc::clone)
-    }
-
-    /// Reports whether `key` is currently retained in `blocks`.
-    pub(crate) fn contains_block(&self, key: BlockKey) -> BlockPresence {
-        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
-        if guard.contains_key(&key) {
-            BlockPresence::Present
-        } else {
-            BlockPresence::Absent
-        }
-    }
-
-    /// Clones the shared handle to one cut frontier without holding the lock across work.
-    pub(crate) fn get_frontier(&self, key: &FrontierSlotKey) -> Option<Arc<OwnedCutFrontier>> {
-        let guard = self
-            .frontiers
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.get(key).map(Arc::clone)
-    }
-
-    /// Releases one frontier slot immediately when its last reader finishes.
-    pub(crate) fn release_frontier(&self, key: FrontierSlotKey) {
-        let mut guard = self
-            .frontiers
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let _removed = guard.remove(&key);
-    }
-
-    /// Releases one packed carried block immediately when its last reader finishes.
-    pub(crate) fn release_block(&self, key: BlockKey) {
-        let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
-        let _removed = guard.remove(&key);
-    }
-
-    /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
-    pub(crate) fn clear_unvisited(&self) {
-        self.frontiers
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.blocks
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-    }
-
-    /// Returns the number of currently retained packed blocks.
-    #[cfg(test)]
-    pub(crate) fn live_block_count(&self) -> Count {
-        Count::from(
-            self.blocks
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len(),
-        )
-    }
-
-    /// Returns the number of currently retained frontier slots.
-    #[cfg(test)]
-    pub(crate) fn live_frontier_count(&self) -> Count {
-        Count::from(
-            self.frontiers
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len(),
-        )
-    }
+/// Mutable shard path interning table mapping repository paths to dense [`FileId`] ordinals.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ShardPaths {
+    /// Worker-local repository paths indexed by file ordinal.
+    pub paths: Vec<FilePath>,
+    /// Reverse lookup from repository path to file ordinal.
+    pub path_ids: FxHashMap<FilePath, FileId>,
 }
 
 /// Step-scoped cross-file syntax renderer that reports unsupported for every request in order.
@@ -241,22 +135,6 @@ where
     pub frontiers: &'a FxHashMap<InputNumber, S::Table>,
     /// Empty syntax tree (no file is open during the cross-file phase).
     pub empty_tree: &'a FileTree,
-}
-
-impl<'a, S> PhaseInputs<'a, S>
-where
-    S: Tables,
-{
-    /// Returns the borrowed admitted subjects slice wrapped for `RunPhase::AfterLastFile`.
-    #[must_use = "Pass AdmittedSubjects to RunPhase::AfterLastFile."]
-    pub(crate) const fn admitted_subjects(&self) -> AdmittedSubjects<'a> {
-        AdmittedSubjects(self.admitted)
-    }
-
-    /// Looks up a joined frontier population by its `FrontierPlace`.
-    pub(crate) fn frontier_table(&self, place: FrontierPlace) -> Option<&S::Table> {
-        self.frontiers.get(&place.input)
-    }
 }
 
 /// Cross-file resources implementing `ryo_operators::Resources`.

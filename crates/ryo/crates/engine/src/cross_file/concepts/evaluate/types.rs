@@ -1,14 +1,20 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
+use crate::cross_file::concepts::framing::types::WorkEntry;
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
+use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
+use crate::cross_file::types::CrossFileRequest;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
-use crate::scan::types::FileBytes;
+use crate::scan::concepts::completeness::types::IncompleteRead;
+use crate::scan::types::{FileBytes, ScanBinding};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::PreparedProgram;
+use ryo_plan::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
 use ryo_table::Tables;
@@ -40,8 +46,33 @@ pub(crate) enum RepeatSeeded {
     Reused,
 }
 
-/// Parameters passed to [`super::schema::publish_emit_answer`] for locating, memoizing, and
-/// publishing one rule's emit table.
+/// Pure request inputs for evaluating one ready cross-file work entry.
+pub(crate) struct ReadyEntryInput<'a, S, H>
+where
+    S: Tables,
+{
+    /// Coordinator-joined handovers holding per-file frontiers.
+    pub joined: &'a JoinedHandovers<S>,
+    /// Work entry being evaluated.
+    pub entry: &'a WorkEntry,
+    /// Cross-file request owning the rule and files.
+    pub req: &'a CrossFileRequest<'a, H>,
+    /// Canonical binding descriptor.
+    pub binding: &'a ScanBinding,
+    /// Rule cut classification.
+    pub cut: &'a RuleCut,
+    /// Optional closed project population collected for this request.
+    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+    /// Sorted syntax-rejected file paths excluded from evaluation.
+    pub skipped: &'a [FilePath],
+    /// Plan-node incomplete reads fed to `restrict_uncertain`.
+    pub incomplete: &'a [IncompleteRead],
+    /// Whether readiness reported any partial reads.
+    pub partial_presence: PartialPresence,
+}
+
+/// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
+/// memoizing, and publishing one rule's emit table.
 pub(crate) struct PublishRequest<'a, S>
 where
     S: Tables,

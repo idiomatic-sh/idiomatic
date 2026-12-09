@@ -2,12 +2,11 @@
 //! seeding via `FileBuffers::seed`.
 
 use super::types::{
-    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, NodeReuseCandidate,
-    NodeReuseMemo, ProjectMemoTable, RememberedEvaluation, RememberedNode, ReuseDeps,
-    ReuseDisposition, ReuseKey, ReuseToggle,
+    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, MemoAdmission, MemoCandidate,
+    NodeReuseCandidate, NodeReuseMemo, ProjectMemoTable, RememberedEvaluation, RememberedNode,
+    ReuseDeps, ReuseDisposition, ReuseKey, ReuseToggle,
 };
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::cross_file::concepts::readiness::schema::filesystem_file_name;
 use crate::cross_file::constants::{
     ANSWER_ROW_LIMIT, ENTRY_CELL_LIMIT, REUSE_ENTRY_LIMIT, REUSE_NODE_CELL_LIMIT,
     SESSION_CELL_LIMIT,
@@ -16,7 +15,147 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_programs::{ProgramBase, Programs};
+use ryo_relations::{Catalog, RelationsItem as _, filesystem_file::FilesystemFile};
 use ryo_table::{Count, PopulationEquality, RowCount, StoredRead as _, Tables};
+use std::sync::Arc;
+
+impl ReuseDeps {
+    /// Empty dependency mask (pure constant node).
+    pub(crate) const NONE: Self = Self(0_u8);
+    /// Node depends on host tables.
+    pub(crate) const HOST: Self = Self(1_u8);
+    /// Node depends on the file inventory (`filesystem.file`).
+    pub(crate) const INVENTORY: Self = Self(2_u8);
+    /// Node depends on variable carried/project inputs (not reuse-safe).
+    pub(crate) const VARIABLE: Self = Self(4_u8);
+    /// Node was already restored from carried inputs in this request.
+    pub(crate) const RESTORED: Self = Self(8_u8);
+
+    /// Combines two dependency masks.
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Classifies how this dependency mask participates in [`NodeReuseMemo`].
+    pub(crate) const fn disposition(self) -> ReuseDisposition {
+        if (self.0 & (Self::VARIABLE.0 | Self::RESTORED.0)) != 0_u8 {
+            ReuseDisposition::Unreusable
+        } else if self.0 == 0_u8 {
+            ReuseDisposition::Constant
+        } else if (self.0 & Self::HOST.0) == 0_u8 {
+            ReuseDisposition::InventoryOnly
+        } else {
+            ReuseDisposition::HostScoped
+        }
+    }
+}
+
+impl<S> NodeReuseMemo<S>
+where
+    S: Tables,
+{
+    /// Creates a new reuse memo, enabled only when `request_count > 1`.
+    #[must_use = "Pass NodeReuseMemo across requests in the same program group."]
+    pub(crate) fn new(request_count: Count) -> Self {
+        Self {
+            toggle: if usize::from(request_count) > 1_usize {
+                ReuseToggle::Enabled
+            } else {
+                ReuseToggle::Disabled
+            },
+            rows: FxHashMap::default(),
+            entry_count: Count::from(0_usize),
+        }
+    }
+}
+
+/// Sub-service owning the injected catalog to identify reusable intermediate plan nodes.
+#[derive(Debug)]
+pub(crate) struct RepeatsService<Cat> {
+    /// Shared relation catalog metadata.
+    catalog: Arc<Cat>,
+}
+
+impl<Cat> RepeatsService<Cat>
+where
+    Cat: Catalog,
+{
+    /// Constructs a repeats analysis service owning `catalog`.
+    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
+        Self { catalog }
+    }
+
+    /// Computes per-node dependency bitmasks for all demanded nodes in `plan` rooted at `root`.
+    ///
+    /// Any non-root demanded node whose mask contains neither `VARIABLE` nor `RESTORED` can safely
+    /// be seeded from and stored into [`NodeReuseMemo`] across requests in the same group.
+    pub(crate) fn compute_reusable_nodes(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+        plan: &PreparedProgram,
+        root: PlanNodeId,
+        carried_nodes: &FxHashSet<PlanNodeId>,
+    ) -> Vec<NodeReuseCandidate> {
+        let mut demanded = Vec::new();
+        let mut visited = FxHashSet::default();
+        let mut stack = vec![(root, false)];
+        while let Some((node, done)) = stack.pop() {
+            if done {
+                demanded.push(node);
+                continue;
+            }
+            if !visited.insert(node) {
+                continue;
+            }
+            stack.push((node, true));
+            if carried_nodes.contains(&node) {
+                continue;
+            }
+            for &src in ryo_operators::prepare::service::inputs(plan, node) {
+                if !visited.contains(&src) {
+                    stack.push((src, false));
+                }
+            }
+        }
+
+        let fs_file_name: &str = self.catalog.name(FilesystemFile::relation()).into();
+        let bases: &[ProgramBase] = ryo_programs::bases(programs, rule);
+        let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
+        for base in bases {
+            let _prev = base_by_node.insert(base.node, base.name.as_ref());
+        }
+
+        let mut masks: FxHashMap<PlanNodeId, ReuseDeps> = FxHashMap::default();
+        let mut reusable = Vec::new();
+        for node in demanded {
+            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            let mask = if carried_nodes.contains(&node) {
+                ReuseDeps::RESTORED
+            } else if let Some(&name) = base_by_node.get(&node) {
+                if name == fs_file_name {
+                    ReuseDeps::INVENTORY
+                } else {
+                    ReuseDeps::VARIABLE
+                }
+            } else if node_inputs.is_empty() {
+                ReuseDeps::HOST
+            } else {
+                let mut combined = ReuseDeps::NONE;
+                for &src in node_inputs {
+                    combined =
+                        combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
+                }
+                combined
+            };
+            let _prev = masks.insert(node, mask);
+            if node != root && mask.disposition() != ReuseDisposition::Unreusable {
+                reusable.push(NodeReuseCandidate { node, deps: mask });
+            }
+        }
+        reusable
+    }
+}
 
 /// Computes the cell charge for one stored table: `rows.saturating_mul(width.max(1))`,
 /// ensuring zero-width or file-only tables still charge at least one cell per row.
@@ -123,111 +262,40 @@ where
 /// Offers one finished emit output to [`EvaluatedMemo`] subject to the `4,096` per-entry cell cap,
 /// `16,384` session cell cap, and `32` answer row cap. Every admitted entry charges at least `1`
 /// cell so empty-input entries cannot accumulate unboundedly.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Memo admission checks scope, carried inputs, project tables, host tables, output table, and row count."
-)]
 #[must_use = "Inspect MemoAdmission when verifying budget caps."]
 pub(crate) fn try_remember<S>(
     memo: &mut EvaluatedMemo<S>,
     buffers: &mut FileBuffers<S>,
-    scope: WorkScope,
-    inputs: &[CarriedMemoTable<S::Table>],
-    project: &[ProjectMemoTable<S::Table>],
-    hosted: &[HostedMemoTable<S::Table>],
-    output: &S::Table,
-    answer_rows: Count,
+    candidate: &MemoCandidate<'_, S>,
 ) -> MemoAdmission
 where
     S: Tables,
 {
-    if usize::from(answer_rows) > ANSWER_ROW_LIMIT {
+    if usize::from(candidate.answer_rows) > ANSWER_ROW_LIMIT {
         return MemoAdmission::Rejected;
     }
-    let charge = usize::from(total_input_charge(buffers, inputs, project, hosted)).max(1_usize);
+    let charge = usize::from(total_input_charge(
+        buffers,
+        candidate.inputs,
+        candidate.project,
+        candidate.hosted,
+    ))
+    .max(1_usize);
     let current = usize::from(memo.cells);
     if charge > ENTRY_CELL_LIMIT || current.saturating_add(charge) > SESSION_CELL_LIMIT {
         return MemoAdmission::Rejected;
     }
     memo.cells = Count::from(current.saturating_add(charge));
     memo.entries
-        .entry(scope)
+        .entry(candidate.scope)
         .or_default()
         .push(RememberedEvaluation {
-            inputs: inputs.to_vec(),
-            project: project.to_vec(),
-            hosted: hosted.to_vec(),
-            output: output.clone(),
+            inputs: candidate.inputs.to_vec(),
+            project: candidate.project.to_vec(),
+            hosted: candidate.hosted.to_vec(),
+            output: candidate.output.clone(),
         });
     MemoAdmission::Admitted
-}
-
-/// Computes per-node dependency bitmasks for all demanded nodes in `plan` rooted at `root`.
-///
-/// Any non-root demanded node whose mask contains neither `VARIABLE` nor `RESTORED` can safely be
-/// seeded from and stored into [`NodeReuseMemo`] across requests in the same group.
-pub(crate) fn compute_reusable_nodes(
-    programs: &Programs,
-    rule: RuleOrdinal,
-    plan: &PreparedProgram,
-    root: PlanNodeId,
-    carried_nodes: &FxHashSet<PlanNodeId>,
-) -> Vec<NodeReuseCandidate> {
-    let mut demanded = Vec::new();
-    let mut visited = FxHashSet::default();
-    let mut stack = vec![(root, false)];
-    while let Some((node, done)) = stack.pop() {
-        if done {
-            demanded.push(node);
-            continue;
-        }
-        if !visited.insert(node) {
-            continue;
-        }
-        stack.push((node, true));
-        if carried_nodes.contains(&node) {
-            continue;
-        }
-        for &src in ryo_operators::prepare::service::inputs(plan, node) {
-            if !visited.contains(&src) {
-                stack.push((src, false));
-            }
-        }
-    }
-
-    let bases: &[ProgramBase] = ryo_programs::bases(programs, rule);
-    let mut base_by_node: FxHashMap<PlanNodeId, &str> = FxHashMap::default();
-    for base in bases {
-        let _prev = base_by_node.insert(base.node, base.name.as_ref());
-    }
-
-    let mut masks: FxHashMap<PlanNodeId, ReuseDeps> = FxHashMap::default();
-    let mut reusable = Vec::new();
-    for node in demanded {
-        let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
-        let mask = if carried_nodes.contains(&node) {
-            ReuseDeps::RESTORED
-        } else if let Some(&name) = base_by_node.get(&node) {
-            if name == <&str>::from(filesystem_file_name()) {
-                ReuseDeps::INVENTORY
-            } else {
-                ReuseDeps::VARIABLE
-            }
-        } else if node_inputs.is_empty() {
-            ReuseDeps::HOST
-        } else {
-            let mut combined = ReuseDeps::NONE;
-            for &src in node_inputs {
-                combined = combined.union(masks.get(&src).copied().unwrap_or(ReuseDeps::VARIABLE));
-            }
-            combined
-        };
-        let _prev = masks.insert(node, mask);
-        if node != root && mask.disposition() != ReuseDisposition::Unreusable {
-            reusable.push(NodeReuseCandidate { node, deps: mask });
-        }
-    }
-    reusable
 }
 
 /// Normalizes a [`WorkScope`] according to a node's dependency bits.

@@ -1,107 +1,14 @@
-//! Typed `RowWriter` collector staging emitted rows and partials without naming `Relation::*`.
+//! Typed `RowWriter` collector staging emitted rows and partials, digest types, and collection
+//! request descriptors.
 
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::population::types::InventoryInputsDigest;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
-use ryo_language::ByteSlice;
-use ryo_relations::{FileId, Missing, Relation, RelationsItem, ReportText, Rows};
-use ryo_table::Tables;
+use ryo_relations::{FileId, Missing, Relation};
+use ryo_table::{CellKind, Count, Tables};
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.
 pub(crate) struct DigestState(pub [u64; 2]);
-
-impl DigestState {
-    /// Starts a new deterministic 128-bit digest state.
-    pub(crate) const fn new() -> Self {
-        Self([0xCBF2_9CE4_8422_2325_u64, 0x8422_2325_CBF2_9CE4_u64])
-    }
-
-    /// Mixes one domain-tagged byte slice with length-prefixing into the digest state.
-    pub(crate) fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
-        const P0: u64 = 0x9E37_79B9_7F4A_7C15_u64;
-        const P1: u64 = 0xBF58_476D_1CE4_E5B9_u64;
-        let tag_u64 = match tag {
-            DigestTag::InventoryPath => 1_u64,
-            DigestTag::Read => 2_u64,
-            DigestTag::NoteLanguage => 3_u64,
-            DigestTag::NoteBytes => 4_u64,
-            DigestTag::NoteAbsent => 5_u64,
-            DigestTag::ManifestText => 6_u64,
-            DigestTag::ManifestAbsent => 7_u64,
-            DigestTag::UnreadPath => 8_u64,
-            DigestTag::UnreadReason => 9_u64,
-            DigestTag::AbsentPath => 10_u64,
-            DigestTag::MissingSlot => 11_u64,
-        };
-        let raw: &[u8] = bytes.into();
-        let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
-        self.0[0] = (self.0[0] ^ tag_u64).wrapping_mul(P0) ^ len;
-        self.0[1] = self.0[1].rotate_left(13_u32).wrapping_add(tag_u64) ^ len.wrapping_mul(P1);
-        for &byte in raw {
-            self.0[0] = (self.0[0] ^ u64::from(byte)).wrapping_mul(P0);
-            self.0[1] = (self.0[1].rotate_left(7_u32) ^ u64::from(byte)).wrapping_mul(P1);
-        }
-    }
-
-    /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
-    pub(crate) fn digest_inventory<S>(
-        inputs: &ProjectInputs<'_>,
-        inventory_files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S>,
-    ) -> InventoryInputsDigest
-    where
-        S: Tables,
-    {
-        let mut state = Self::new();
-        for (idx, inv_path) in inputs.inventory.iter().enumerate() {
-            state.mix(
-                DigestTag::InventoryPath,
-                ByteSlice::from(inv_path.as_ref().as_bytes()),
-            );
-            match inventory_files.get(idx) {
-                Some(RequestFile::Read { file, .. }) => {
-                    state.mix(DigestTag::Read, ByteSlice::default());
-                    if let Some(entry) = joined.notes.get(file) {
-                        let lang_bytes = u32::from(entry.language).to_le_bytes();
-                        state.mix(DigestTag::NoteLanguage, ByteSlice::from(&lang_bytes[..]));
-                        state.mix(DigestTag::NoteBytes, entry.bytes.as_slice());
-                    } else {
-                        state.mix(DigestTag::NoteAbsent, ByteSlice::default());
-                    }
-                    if let Some(text) = joined.manifests.get(file) {
-                        state.mix(
-                            DigestTag::ManifestText,
-                            ByteSlice::from(text.as_ref().as_bytes()),
-                        );
-                    } else {
-                        state.mix(DigestTag::ManifestAbsent, ByteSlice::default());
-                    }
-                }
-                Some(RequestFile::Unread { refused, .. }) => {
-                    state.mix(
-                        DigestTag::UnreadPath,
-                        ByteSlice::from(refused.path.as_ref().as_bytes()),
-                    );
-                    state.mix(
-                        DigestTag::UnreadReason,
-                        ByteSlice::from(refused.reason.as_ref().as_bytes()),
-                    );
-                }
-                Some(RequestFile::Absent { path, .. }) => {
-                    state.mix(
-                        DigestTag::AbsentPath,
-                        ByteSlice::from(path.as_ref().as_bytes()),
-                    );
-                }
-                None => {
-                    state.mix(DigestTag::MissingSlot, ByteSlice::default());
-                }
-            }
-        }
-        InventoryInputsDigest(state.0)
-    }
-}
 
 /// Domain-separating tag mixed before each field of an inventory inputs digest.
 #[derive(Clone, Copy)]
@@ -139,6 +46,23 @@ pub(crate) enum ObservationFreshness {
     Stale,
 }
 
+/// Outcome of comparing an observation receipt against the observed entry batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReceiptCheck {
+    /// Receipt matches observed entries in exact order.
+    Matches,
+    /// Receipt differs from the observed entry batch.
+    Mismatched,
+}
+
+/// Open store writer paired with its catalog column kinds.
+pub(crate) struct RelationWriter<W> {
+    /// Column cell kinds in declared catalog order.
+    pub kinds: &'static [CellKind],
+    /// Active table writer receiving staged rows.
+    pub writer: W,
+}
+
 /// Uninterpreted 64-bit payload staged from `RowWriter` before translation to store cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RawWord(pub u64);
@@ -174,71 +98,29 @@ pub(crate) struct ProjectRowCollector {
     pub partials: Vec<StagedPartial>,
 }
 
-impl ProjectRowCollector {
-    /// Records one typed relation row via its [`RelationsItem`] trait methods.
-    fn record_row<R>(&mut self, row: R::Row)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
-        let relation = R::relation();
-        let raw = R::words(row);
-        let words: Box<[RawWord]> = raw
-            .as_ref()
-            .iter()
-            .map(|&word| RawWord(u64::from(word)))
-            .collect();
-        self.rows.push(StagedRow { relation, words });
-    }
-
-    /// Records a repository-scoped partial report.
-    fn record_partial<R>(&mut self, report: ReportText<'_>, missing: Missing)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
-        self.partials.push(StagedPartial {
-            relation: R::relation(),
-            file: None,
-            cause: PartialCause::from(<&str>::from(report).to_owned()),
-            missing,
-        });
-    }
-
-    /// Records a file-scoped partial report.
-    fn record_partial_at<R>(&mut self, file: FileId, report: ReportText<'_>, missing: Missing)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
-        self.partials.push(StagedPartial {
-            relation: R::relation(),
-            file: Some(file),
-            cause: PartialCause::from(<&str>::from(report).to_owned()),
-            missing,
-        });
-    }
+/// Inputs describing one closed project population collection or cache lookup.
+pub(crate) struct ClosedCollectRequest<'a, S>
+where
+    S: Tables,
+{
+    /// Project authority, root check, inventory, scope, and observer.
+    pub inputs: &'a ProjectInputs<'a>,
+    /// Independent read outcome for each full inventory slot.
+    pub inventory_files: &'a [RequestFile<'a>],
+    /// Coordinator-joined handovers holding per-file notes and manifests.
+    pub joined: &'a JoinedHandovers<S>,
+    /// Requested project-scope catalog relations.
+    pub wanted: &'a [Relation],
 }
 
-/// Expands `Rows<Row>` for every catalog relation using `RelationsItem`.
-macro_rules! impl_collector_rows {
-    ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $(
-            impl Rows<::ryo_relations::$module::$row> for ProjectRowCollector {
-                fn write(&mut self, row: ::ryo_relations::$module::$row) {
-                    self.record_row::<::ryo_relations::$module::$item>(row);
-                }
-
-                fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-                    self.record_partial::<::ryo_relations::$module::$item>(report, missing);
-                }
-
-                fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-                    self.record_partial_at::<::ryo_relations::$module::$item>(file, report, missing);
-                }
-            }
-        )* )*
-    };
+/// Target file and slot mapping for draining in-visit project rows into `TableFill` sinks.
+pub(crate) struct VisitDrainTarget<'a> {
+    /// File index in the project inventory.
+    pub inventory_at: FileId,
+    /// Target file identifier in the active scan.
+    pub target_file: FileId,
+    /// Requested in-visit relations in order.
+    pub visit_rels: &'a [Relation],
+    /// Destination fill indices parallel to `visit_rels`.
+    pub visit_indices: &'a [Count],
 }
-
-ryo_relations::each_relation!(impl_collector_rows);

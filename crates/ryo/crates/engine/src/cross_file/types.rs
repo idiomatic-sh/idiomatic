@@ -1,10 +1,24 @@
 //! Public request, input, project authority, shard addressing, and answer types for `cross_file`.
 
 use super::concepts::carry::types::Handover;
+use super::constants::{
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_BUDGET_CHECK, POINT_CARRY_JOIN, POINT_CROSS_FILE,
+    POINT_EVALUATE_BIND_HOSTED, POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT,
+    POINT_EVALUATE_MEMO_MISS, POINT_EVALUATE_PROGRAM, POINT_EVALUATE_PUBLISH, POINT_EVALUATE_SETUP,
+    POINT_JOINED_INPUTS, POINT_JOINED_NUMBER, POINT_LAST_READER_COUNT, POINT_LAST_READER_RELEASE,
+    POINT_LOCATE, POINT_LOCATE_NEXT_FILE, POINT_POPULATION_ENTRIES, POINT_POPULATION_FILE_TABLES,
+    POINT_POPULATION_FILES, POINT_POPULATION_NUMBERS, POINT_POPULATION_OBSERVE,
+    POINT_POPULATION_PROVIDER, POINT_PROJECT_POPULATION, POINT_RECEIVE, POINT_REPEATS_PRIOR,
+    POINT_SHARE, POINT_SPREAD, POINT_SPREAD_JOB, WIRE_OUTCOME_EXCEEDS, WIRE_OUTCOME_FITS,
+    WIRE_OUTCOME_READ_ERROR,
+};
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead, RuleAnswer};
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use core::fmt;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, ProjectDependency,
     ProjectSearchScope, Refused, RootPath, SourcePath, ToolMessage,
@@ -14,6 +28,147 @@ use ryo_programs::Programs;
 use ryo_relations::FileId;
 use ryo_table::{Count, Tables};
 use std::path::Path;
+
+/// Closed vocabulary of cross-file measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CrossFilePoint {
+    /// Per-file project population layout construction.
+    ProjectPopulation,
+    /// Per-rule budget check.
+    BudgetCheck,
+    /// Project population file and manifest preparation.
+    PopulationFiles,
+    /// Project population candidate entry gathering.
+    PopulationEntries,
+    /// Project population entry observation.
+    PopulationObserve,
+    /// Project population file numbering.
+    PopulationNumbers,
+    /// Project population provider reads.
+    PopulationProvider,
+    /// Per-file project table reads during a file visit.
+    PopulationFileTables,
+    /// Shard handover suffix finalization.
+    Receive,
+    /// Full coordinator cross-file run.
+    CrossFile,
+    /// Joining worker handovers in file order.
+    CarryJoin,
+    /// Last-reader reference counting.
+    LastReaderCount,
+    /// Delivering joined inputs to a cross-file rule.
+    JoinedInputs,
+    /// Repeat evaluation memo checks.
+    RepeatsPrior,
+    /// Numbering a request's inventory in the joined world.
+    JoinedNumber,
+    /// Evaluating one cross-file program.
+    EvaluateProgram,
+    /// Binding a request's host tables.
+    EvaluateBindHosted,
+    /// Setting up a cross-file evaluation frame.
+    EvaluateSetup,
+    /// Per-node reuse memo hit.
+    EvaluateMemoHit,
+    /// Per-node reuse memo miss.
+    EvaluateMemoMiss,
+    /// Framing inputs and restricting uncertain partitions.
+    EvaluateFrame,
+    /// Publishing cross-file finding rows.
+    EvaluatePublish,
+    /// Locating cross-file answer rows.
+    Locate,
+    /// Releasing a carried table after its last reader.
+    LastReaderRelease,
+    /// Spreading cross-file shards.
+    Spread,
+    /// Executing one cross-file shard job.
+    SpreadJob,
+    /// Sharing the joined dictionary across shards.
+    Share,
+    /// Advancing a per-file locator to a new file.
+    LocateNextFile,
+}
+
+impl From<CrossFilePoint> for PointName {
+    fn from(value: CrossFilePoint) -> Self {
+        match value {
+            CrossFilePoint::ProjectPopulation => const { point_literal(POINT_PROJECT_POPULATION) },
+            CrossFilePoint::BudgetCheck => const { point_literal(POINT_BUDGET_CHECK) },
+            CrossFilePoint::PopulationFiles => const { point_literal(POINT_POPULATION_FILES) },
+            CrossFilePoint::PopulationEntries => const { point_literal(POINT_POPULATION_ENTRIES) },
+            CrossFilePoint::PopulationObserve => const { point_literal(POINT_POPULATION_OBSERVE) },
+            CrossFilePoint::PopulationNumbers => const { point_literal(POINT_POPULATION_NUMBERS) },
+            CrossFilePoint::PopulationProvider => {
+                const { point_literal(POINT_POPULATION_PROVIDER) }
+            }
+            CrossFilePoint::PopulationFileTables => {
+                const { point_literal(POINT_POPULATION_FILE_TABLES) }
+            }
+            CrossFilePoint::Receive => const { point_literal(POINT_RECEIVE) },
+            CrossFilePoint::CrossFile => const { point_literal(POINT_CROSS_FILE) },
+            CrossFilePoint::CarryJoin => const { point_literal(POINT_CARRY_JOIN) },
+            CrossFilePoint::LastReaderCount => const { point_literal(POINT_LAST_READER_COUNT) },
+            CrossFilePoint::JoinedInputs => const { point_literal(POINT_JOINED_INPUTS) },
+            CrossFilePoint::RepeatsPrior => const { point_literal(POINT_REPEATS_PRIOR) },
+            CrossFilePoint::JoinedNumber => const { point_literal(POINT_JOINED_NUMBER) },
+            CrossFilePoint::EvaluateProgram => const { point_literal(POINT_EVALUATE_PROGRAM) },
+            CrossFilePoint::EvaluateBindHosted => {
+                const { point_literal(POINT_EVALUATE_BIND_HOSTED) }
+            }
+            CrossFilePoint::EvaluateSetup => const { point_literal(POINT_EVALUATE_SETUP) },
+            CrossFilePoint::EvaluateMemoHit => const { point_literal(POINT_EVALUATE_MEMO_HIT) },
+            CrossFilePoint::EvaluateMemoMiss => const { point_literal(POINT_EVALUATE_MEMO_MISS) },
+            CrossFilePoint::EvaluateFrame => const { point_literal(POINT_EVALUATE_FRAME) },
+            CrossFilePoint::EvaluatePublish => const { point_literal(POINT_EVALUATE_PUBLISH) },
+            CrossFilePoint::Locate => const { point_literal(POINT_LOCATE) },
+            CrossFilePoint::LastReaderRelease => const { point_literal(POINT_LAST_READER_RELEASE) },
+            CrossFilePoint::Spread => const { point_literal(POINT_SPREAD) },
+            CrossFilePoint::SpreadJob => const { point_literal(POINT_SPREAD_JOB) },
+            CrossFilePoint::Share => const { point_literal(POINT_SHARE) },
+            CrossFilePoint::LocateNextFile => const { point_literal(POINT_LOCATE_NEXT_FILE) },
+        }
+    }
+}
+
+/// Closed vocabulary of cross-file measurement count names mapped to `instrumentation::CountName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CrossFileCount {
+    /// Input rows, blocks, or inventory entries.
+    RowsIn,
+    /// Output rows, blocks, or per-file rules.
+    RowsOut,
+}
+
+impl From<CrossFileCount> for CountName {
+    fn from(value: CrossFileCount) -> Self {
+        match value {
+            CrossFileCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
+            CrossFileCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of cross-file budget check outcomes mapped to `instrumentation::OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CrossFileOutcome {
+    /// Rule fits within budget.
+    Fits,
+    /// Rule exceeds budget.
+    Exceeds,
+    /// Reading the underlying budget measurement failed.
+    ReadError,
+}
+
+impl From<CrossFileOutcome> for OutcomeName {
+    fn from(value: CrossFileOutcome) -> Self {
+        match value {
+            CrossFileOutcome::Fits => const { outcome_literal(WIRE_OUTCOME_FITS) },
+            CrossFileOutcome::Exceeds => const { outcome_literal(WIRE_OUTCOME_EXCEEDS) },
+            CrossFileOutcome::ReadError => const { outcome_literal(WIRE_OUTCOME_READ_ERROR) },
+        }
+    }
+}
 
 /// Zero-based interleaved shard ordinal passed to [`super::concepts::spread::types::CrossFileJobs::run_shard`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -118,6 +273,7 @@ pub struct ProjectInputs<'a> {
     /// Host-supplied inventory overlay and completeness.
     pub given_inventory: &'a GivenProjectInventory,
     /// Live observation bridge for candidate entry states.
+    // ignore: idiomatic.arch/no-dyn-trait - public ProjectInputs::observe field type mandated by engine/api.txt
     pub observe: &'a dyn FileProject,
 }
 

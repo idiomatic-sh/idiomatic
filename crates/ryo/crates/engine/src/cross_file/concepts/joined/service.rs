@@ -1,12 +1,12 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 
 use super::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseRender,
-    PhaseResources,
+    BlockKey, BlockPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, OwnedCutFrontier,
+    PhaseInputs, PhaseRender, PhaseResources, ShardPaths,
 };
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
-    MSG_ALL_EXCLUDED_INVENTORY, MSG_INCOMPLETE_FRONTIER, MSG_MISSING_FRONTIER,
+    EMPTY_BYTES, MSG_ALL_EXCLUDED_INVENTORY, MSG_INCOMPLETE_FRONTIER, MSG_MISSING_FRONTIER,
     MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
@@ -15,27 +15,181 @@ use crate::scan::constants::FILE_COLUMN_NAME;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::{FilePath, SourcePath};
 use ryo_operators::{
-    BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace,
-    HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault, PlanInputs,
-    RelationInput, RenderOutcome, RenderReason, RenderRequest, RenderRows, Resources, RunPhase,
-    TextCarriage,
+    AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
+    FileBuffers, FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes,
+    OperatorFault, PlanInputs, RelationInput, RenderOutcome, RenderReason, RenderRequest,
+    RenderRows, Resources, RunPhase, TextCarriage,
 };
 use ryo_plan::Cut;
 use ryo_relations::{Catalog, FileId, Relation};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, Half, RowCount, Shape, ShapeColumn, StoredRead as _,
-    TableWrite as _, Tables,
+    CellKind, CellWord, ColumnName, Count, Half, RowCount, Shape, ShapeColumn, StoredRead as _,
+    TableError, TableWrite as _, Tables,
 };
 use ryo_tree::FileTree;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
-/// Empty byte slice returned for out-of-range file ordinals in `Resources::path`.
-const EMPTY_BYTES: &[u8] = &[];
+/// Validates that a file count/index fits within `u32` and converts it to a [`FileId`].
+///
+/// # Errors
+///
+/// Returns [`TableError::TooManyRows`] when `ordinal > u32::MAX`.
+pub(crate) fn checked_file_id(ordinal: Count) -> Result<FileId, TableError> {
+    u32::try_from(usize::from(ordinal))
+        .map(FileId::from)
+        .map_err(|_err| TableError::TooManyRows)
+}
+
+impl ShardPaths {
+    /// Interns `path` into this shard's path vector, reusing any existing ordinal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Table`] when the path count exceeds `u32::MAX`.
+    pub(crate) fn intern_path(&mut self, path: &FilePath) -> Result<FileId, FileRefusal> {
+        if let Some(&id) = self.path_ids.get(path) {
+            return Ok(id);
+        }
+        let next = checked_file_id(Count::from(self.paths.len())).map_err(FileRefusal::Table)?;
+        self.paths.push(path.clone());
+        let _prev = self.path_ids.insert(path.clone(), next);
+        Ok(next)
+    }
+}
+
+impl<S> JoinedHandovers<S>
+where
+    S: Tables,
+{
+    /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableError::TooManyRows`] when the distinct path count exceeds `u32::MAX`.
+    pub(crate) fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
+        let owned = FilePath::from(path.as_ref().to_owned());
+        if let Some(&existing) = self.path_ids.get(&owned) {
+            return Ok(existing);
+        }
+        let id = checked_file_id(Count::from(self.paths.len()))?;
+        self.paths.push(owned.clone());
+        let _prev = self.path_ids.insert(owned, id);
+        Ok(id)
+    }
+
+    /// Inserts one packed carried block before shard execution begins.
+    pub(crate) fn insert_block(&mut self, key: BlockKey, packed: S::Packed) {
+        let guard = self
+            .blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _prev = guard.insert(key, Arc::new(packed));
+    }
+
+    /// Inserts one cut frontier before shard execution begins.
+    pub(crate) fn insert_frontier(&mut self, key: FrontierSlotKey, frontier: OwnedCutFrontier) {
+        let guard = self
+            .frontiers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _prev = guard.insert(key, Arc::new(frontier));
+    }
+
+    /// Clones the shared handle to one packed carried block without holding the lock across work.
+    pub(crate) fn get_block(&self, key: BlockKey) -> Option<Arc<S::Packed>> {
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map(Arc::clone)
+    }
+
+    /// Reports whether `key` is currently retained in `blocks`.
+    pub(crate) fn contains_block(&self, key: BlockKey) -> BlockPresence {
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        if guard.contains_key(&key) {
+            BlockPresence::Present
+        } else {
+            BlockPresence::Absent
+        }
+    }
+
+    /// Clones the shared handle to one cut frontier without holding the lock across work.
+    pub(crate) fn get_frontier(&self, key: &FrontierSlotKey) -> Option<Arc<OwnedCutFrontier>> {
+        let guard = self
+            .frontiers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(key).map(Arc::clone)
+    }
+
+    /// Releases one frontier slot immediately when its last reader finishes.
+    pub(crate) fn release_frontier(&self, key: FrontierSlotKey) {
+        let mut guard = self
+            .frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _removed = guard.remove(&key);
+    }
+
+    /// Releases one packed carried block immediately when its last reader finishes.
+    pub(crate) fn release_block(&self, key: BlockKey) {
+        let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
+        let _removed = guard.remove(&key);
+    }
+
+    /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
+    pub(crate) fn clear_unvisited(&self) {
+        self.frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.blocks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Returns the number of currently retained packed blocks.
+    #[cfg(test)]
+    pub(crate) fn live_block_count(&self) -> Count {
+        Count::from(
+            self.blocks
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
+    }
+
+    /// Returns the number of currently retained frontier slots.
+    #[cfg(test)]
+    pub(crate) fn live_frontier_count(&self) -> Count {
+        Count::from(
+            self.frontiers
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
+    }
+}
+
+impl<'a, S> PhaseInputs<'a, S>
+where
+    S: Tables,
+{
+    /// Returns the borrowed admitted subjects slice wrapped for `RunPhase::AfterLastFile`.
+    #[must_use = "Pass AdmittedSubjects to RunPhase::AfterLastFile."]
+    pub(crate) const fn admitted_subjects(&self) -> AdmittedSubjects<'a> {
+        AdmittedSubjects(self.admitted)
+    }
+
+    /// Looks up a joined frontier population by its `FrontierPlace`.
+    pub(crate) fn frontier_table(&self, place: FrontierPlace) -> Option<&S::Table> {
+        self.frontiers.get(&place.input)
+    }
+}
 
 impl<S> PlanInputs<S> for PhaseInputs<'_, S>
 where
@@ -244,15 +398,6 @@ where
     Ok(out)
 }
 
-/// Whether the request declared a non-empty project inventory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InventoryPresence {
-    /// Request inventory is empty.
-    Empty,
-    /// Request inventory lists at least one file.
-    NonEmpty,
-}
-
 /// Synthesizes the `filesystem.file` inventory table for a cross-file request, excluding absent
 /// files and refusing when all partitions were excluded over a nonempty inventory.
 ///
@@ -291,64 +436,81 @@ where
     Ok(writer.finish())
 }
 
-/// Re-numbers a packed closed project relation into the active worker's file and word numbering
-/// and wraps it as a store-backed `S::Table`.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal`] if interning a project path exceeds `u32::MAX`.
-pub(crate) fn materialize_project_table<S, Cat>(
-    catalog: &Cat,
-    relation: Relation,
-    collected: &CollectedPopulation<S::Packed>,
-    packed: &S::Packed,
-    path_lookup: &mut impl FnMut(&FilePath) -> Result<FileId, FileRefusal>,
-    words: &mut Dictionary,
-    buffers: &mut FileBuffers<S>,
-) -> Result<S::Table, FileRefusal>
+/// Sub-service owning the injected catalog for materializing packed closed project relations.
+#[derive(Debug)]
+pub(crate) struct JoinedService<Cat> {
+    /// Shared relation catalog metadata.
+    catalog: Arc<Cat>,
+}
+
+impl<Cat> JoinedService<Cat>
 where
-    S: Tables,
     Cat: Catalog,
 {
-    let shape = crate::scan::concepts::file_relations::schema::catalog_shape(catalog, relation);
-    let prepared = ryo_operators::run::service::prepare(buffers, &shape);
-    let row_count = usize::from(packed.rows());
-    let width = usize::from(packed.width());
-    if row_count == 0_usize {
-        let writer =
-            ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
-        return Ok(writer.finish());
+    /// Constructs a joined table materialization service owning `catalog`.
+    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
+        Self { catalog }
     }
 
-    let mut file_map = Vec::with_capacity(collected.paths.len());
-    for path in &collected.paths {
-        file_map.push(Half::from(u32::from(path_lookup(path)?)));
-    }
-    let word_count = usize::try_from(u64::from(collected.words.count())).unwrap_or(0_usize);
-    let mut word_map = Vec::with_capacity(word_count);
-    for slot in 0_usize..word_count {
-        if let Ok(raw) = u32::try_from(slot) {
-            let bytes = collected.words.text(TextId::from(raw));
-            let dst = words.intern(bytes);
-            word_map.push(Half::from(u32::from(dst)));
+    /// Re-numbers a packed closed project relation into the active worker's file and word numbering
+    /// and wraps it as a store-backed `S::Table`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal`] if interning a project path exceeds `u32::MAX`.
+    pub(crate) fn materialize_project_table<S>(
+        &self,
+        relation: Relation,
+        collected: &CollectedPopulation<S::Packed>,
+        packed: &S::Packed,
+        shard_paths: &mut ShardPaths,
+        words: &mut Dictionary,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<S::Table, FileRefusal>
+    where
+        S: Tables,
+    {
+        let shape =
+            crate::scan::concepts::file_relations::schema::catalog_shape(&*self.catalog, relation);
+        let prepared = ryo_operators::run::service::prepare(buffers, &shape);
+        let row_count = usize::from(packed.rows());
+        let width = usize::from(packed.width());
+        if row_count == 0_usize {
+            let writer =
+                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
+            return Ok(writer.finish());
         }
-    }
 
-    let mut tmp_writer =
-        ryo_operators::run::service::write(buffers, &prepared, RowCount::from(row_count));
-    let kinds = catalog.kinds(relation);
-    for row_idx in 0_usize..row_count {
-        let rn = ryo_table::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-        let mut row_cells = Vec::with_capacity(width);
-        for (col_idx, &kind) in kinds.iter().enumerate() {
-            let cn = ryo_table::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-            let raw = packed.cell(rn, cn);
-            let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
-            row_cells.push(mapped);
+        let mut file_map = Vec::with_capacity(collected.paths.len());
+        for path in &collected.paths {
+            file_map.push(Half::from(u32::from(shard_paths.intern_path(path)?)));
         }
-        tmp_writer.row(&row_cells);
+        let word_count = usize::try_from(u64::from(collected.words.count())).unwrap_or(0_usize);
+        let mut word_map = Vec::with_capacity(word_count);
+        for slot in 0_usize..word_count {
+            if let Ok(raw) = u32::try_from(slot) {
+                let bytes = collected.words.text(TextId::from(raw));
+                let dst = words.intern(bytes);
+                word_map.push(Half::from(u32::from(dst)));
+            }
+        }
+
+        let mut tmp_writer =
+            ryo_operators::run::service::write(buffers, &prepared, RowCount::from(row_count));
+        let kinds = self.catalog.kinds(relation);
+        for row_idx in 0_usize..row_count {
+            let rn = ryo_table::RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            let mut row_cells = Vec::with_capacity(width);
+            for (col_idx, &kind) in kinds.iter().enumerate() {
+                let cn = ryo_table::ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                let raw = packed.cell(rn, cn);
+                let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
+                row_cells.push(mapped);
+            }
+            tmp_writer.row(&row_cells);
+        }
+        Ok(tmp_writer.finish())
     }
-    Ok(tmp_writer.finish())
 }
 
 /// Maps one cell from a `CollectedPopulation` packed block into the worker's file/word numbering.

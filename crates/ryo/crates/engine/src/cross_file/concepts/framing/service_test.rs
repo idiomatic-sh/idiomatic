@@ -1,17 +1,17 @@
-//! Unit tests for `plan_work_groups`.
+//! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 
-use super::service::plan_work_groups;
+use super::service::{FramingService, number_inventory};
 use super::types::WorkEntry;
-use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::service_test::fake_store::FakeStore;
+use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::errors::FileRefusal;
-use crate::scan::types::RequestPlace;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
+use crate::scan::types::{BindingLayout, HostSource, RequestPlace, ScanBinding};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
@@ -19,18 +19,109 @@ use ryo_language::{
     ProjectSearchScope, RootPath,
 };
 use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal, StepNumber};
-use ryo_plan::{EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice};
+use ryo_plan::{
+    BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
+};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
 };
-use ryo_relations::CatalogService;
+use ryo_relations::{CatalogService, FileId};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
-use ryo_table::{ColumnNumber, Count, Shape, TableFill};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, TableFill, WorkerShare,
+};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 type TestStore = FakeStore;
+
+struct MockHost {
+    shapes: Vec<Shape>,
+    fail: Option<FileRefusal>,
+}
+
+impl HostTables for MockHost {
+    fn shapes(&self) -> &[Shape] {
+        &self.shapes
+    }
+
+    fn fill<W>(
+        &self,
+        _relation: HostedNumber,
+        _words: &mut Dictionary,
+        fill: &mut W,
+    ) -> Result<(), FileRefusal>
+    where
+        W: TableFill,
+    {
+        if let Some(err) = &self.fail {
+            return Err(err.clone());
+        }
+        let mut col = fill.take();
+        col.push(CellWord::from(42_u64));
+        fill.column(col);
+        Ok(())
+    }
+}
+
+#[test]
+fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
+    let svc = FramingService::new(Arc::new(CatalogService), Off);
+    let factory = FakeStores::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("n".to_owned()),
+        kind: CellKind::Number,
+    }]);
+    let binding = ScanBinding {
+        load: Count::from(0_usize),
+        rule: RuleOrdinal::from(0_u32),
+        slice: BindingSlice::Ordinary,
+        hosted: Box::from([HostSource {
+            supplier: Count::from(0_usize),
+            table: HostedNumber::from(0_u32),
+        }]),
+        layout: BindingLayout::NoneNeeded,
+        given: Box::new([]),
+    };
+
+    let ok_host = [MockHost {
+        shapes: vec![shape.clone()],
+        fail: None,
+    }];
+    let bound = svc
+        .bind_request_hosts(&binding, &ok_host, &mut buffers, &mut words)
+        .expect("ok");
+    assert!(bound.contains_key(&HostedNumber::from(0_u32)));
+
+    let err_host = [MockHost {
+        shapes: vec![shape],
+        fail: Some(FileRefusal::Project(ProjectRefusal::from(
+            "host failed".to_owned(),
+        ))),
+    }];
+    let err = svc
+        .bind_request_hosts(&binding, &err_host, &mut buffers, &mut words)
+        .expect_err("must fail");
+    assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "host failed"));
+}
+
+#[test]
+fn number_inventory_assigns_and_reuses_path_ordinals() {
+    let mut paths = ShardPaths::default();
+    let inv = [
+        FilePath::from("a.txt".to_owned()),
+        FilePath::from("b.txt".to_owned()),
+    ];
+    let n1 = number_inventory(&inv, &mut paths).expect("n1 ok");
+    let n2 = number_inventory(&inv, &mut paths).expect("n2 ok");
+    assert_eq!(n1, vec![FileId::from(0_u32), FileId::from(1_u32)]);
+    assert_eq!(n2, vec![FileId::from(0_u32), FileId::from(1_u32)]);
+    assert_eq!(paths.paths.len(), 2_usize);
+}
 
 struct EmptyHost;
 
@@ -127,38 +218,58 @@ fn single_rule_programs() -> Programs {
 
 #[test]
 fn plan_work_groups_empty_run_produces_zero_groups() {
+    let svc = FramingService::new(Arc::new(CatalogService), Off);
     let joined = empty_joined();
     let run = CrossFileRun::<EmptyHost> {
         requests: &[],
         bindings: &[],
         registered_work: Count::from(0_usize),
     };
-    let plan = plan_work_groups(&CatalogService, &run, &[], &joined, &Off);
+    let plan = svc.plan_work_groups(&run, &[], &joined);
     assert_eq!(plan.tracker.scopes.len(), 0_usize);
     assert_eq!(plan.groups.len(), 0_usize);
 }
 
 #[test]
 fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
+    let svc = FramingService::new(Arc::new(CatalogService), Off);
     let joined = empty_joined();
     let p_one = single_rule_programs();
     let p_two = single_rule_programs();
-    let (low, high) = if std::ptr::from_ref(&p_one).addr() < std::ptr::from_ref(&p_two).addr() {
-        (&p_one, &p_two)
-    } else {
-        (&p_two, &p_one)
-    };
 
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let obs = StubObs(scope.clone());
-    let closed = [ClosedRule {
+    let bindings = [
+        ScanBinding {
+            load: Count::from(0_usize),
+            rule: RuleOrdinal::from(0_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+        ScanBinding {
+            load: Count::from(1_usize),
+            rule: RuleOrdinal::from(0_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+    ];
+    let closed_load_0 = [ClosedRule {
         binding: BindingPlace(Count::from(0_usize)),
         rule: RuleOrdinal::from(0_u32),
         rows: RowKeeping::EveryRow,
     }];
-    let mk_req = |programs, req_id| CrossFileRequest::<EmptyHost> {
+    let closed_load_1 = [ClosedRule {
+        binding: BindingPlace(Count::from(1_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let mk_req = |programs, rules, req_id| CrossFileRequest::<EmptyHost> {
         programs,
         request: RequestPlace::from(req_id),
         inputs: ProjectInputs {
@@ -170,38 +281,42 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
             given_inventory: &given,
             observe: &obs,
         },
-        rules: &closed,
+        rules,
         inventory_files: &[],
         files: &[],
         hosted: &[],
     };
 
-    // Run A puts lower address first; Run B puts higher address first.
-    // Both must place request 0's load group first and request 1's load group second!
-    let reqs_a = [mk_req(low, 0_u32), mk_req(high, 1_u32), mk_req(low, 2_u32)];
-    let reqs_b = [mk_req(high, 0_u32), mk_req(low, 1_u32), mk_req(high, 2_u32)];
+    // Run A puts load 0 first; Run B puts load 1 first.
+    // Both assign first-seen LoadIndex(0) to request 0's load and LoadIndex(1) to request 1's load.
+    let reqs_a = [
+        mk_req(&p_one, &closed_load_0, 0_u32),
+        mk_req(&p_two, &closed_load_1, 1_u32),
+        mk_req(&p_one, &closed_load_0, 2_u32),
+    ];
+    let reqs_b = [
+        mk_req(&p_two, &closed_load_1, 0_u32),
+        mk_req(&p_one, &closed_load_0, 1_u32),
+        mk_req(&p_two, &closed_load_1, 2_u32),
+    ];
 
-    let plan_a = plan_work_groups(
-        &CatalogService,
+    let plan_a = svc.plan_work_groups(
         &CrossFileRun {
             requests: &reqs_a,
-            bindings: &[],
+            bindings: &bindings,
             registered_work: Count::from(3_usize),
         },
         &[],
         &joined,
-        &Off,
     );
-    let plan_b = plan_work_groups(
-        &CatalogService,
+    let plan_b = svc.plan_work_groups(
         &CrossFileRun {
             requests: &reqs_b,
-            bindings: &[],
+            bindings: &bindings,
             registered_work: Count::from(3_usize),
         },
         &[],
         &joined,
-        &Off,
     );
 
     let shape_of = |groups: &[Vec<WorkEntry>]| -> Vec<Vec<RequestPlace>> {

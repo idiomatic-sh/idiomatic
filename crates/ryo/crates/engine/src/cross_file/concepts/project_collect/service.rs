@@ -1,37 +1,583 @@
-//! Closed project population key construction, caching, and provider collection.
+// ignore: idiomatic.arch/file-length - Cohesive closed project collection service combining DigestState, ProjectRowCollector Rows impls, symbol decoding, observation batching, packed slice writing, and ProjectCollectService after schema-shape and types-shape consolidation.
 
-use super::schema::{
-    ReceiptCheck, RelationWriter, drain_into_writers, observe_sorted_entries, open_relation_writer,
-    pack_whole_table, receipt_matches, release_writers, repository_kind,
+//! Closed project population key construction, caching, provider collection, row staging,
+//! symbol decoding, observation batching, and packed slice writing.
+
+use super::types::{
+    ClosedCollectRequest, DigestState, DigestTag, ObservationFreshness, ProjectRowCollector,
+    RawWord, ReceiptCheck, RelationWriter, StagedPartial, StagedRow, VisitDrainTarget,
 };
-use super::types::{DigestState, ObservationFreshness, ProjectRowCollector};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::missing::interface::MissingContribution;
 use crate::cross_file::concepts::population::types::{
-    ClosedPopulationKey, ClosedPopulations, CollectedPopulation, OwnedAuthority,
+    ClosedPopulationKey, ClosedPopulations, CollectedPartial, CollectedPopulation,
+    InventoryInputsDigest, OwnedAuthority, PopulationCatalog,
 };
 use crate::cross_file::constants::{
-    CROSS_FILE_POPULATION_ENTRIES, CROSS_FILE_POPULATION_FILES, CROSS_FILE_POPULATION_NUMBERS,
-    CROSS_FILE_POPULATION_OBSERVE, CROSS_FILE_POPULATION_PROVIDER, MSG_RECEIPT_DIFFERS, ROWS_OUT,
+    MSG_RECEIPT_DIFFERS, MSG_UNBOUND_PARTIAL_FILE, MSG_UNBOUND_PROJECT_FILE_PREFIX,
+    MSG_UNREQUESTED_RELATION_PREFIX, NULL_WORD,
 };
-use crate::cross_file::types::{ProjectInputs, ProjectRoot, RequestFile};
-use crate::scan::errors::{FileRefusal, ProjectRefusal};
+use crate::cross_file::types::{
+    CrossFileCount, CrossFilePoint, PartialPlace, ProjectAuthority, ProjectInputs, ProjectRoot,
+    RequestFile,
+};
+use crate::scan::concepts::file_relations::schema::catalog_shape;
+use crate::scan::concepts::outcomes::types::PartialRead;
+use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    EntryObservation, FileNote, FilePath, FileProject, LanguagePort, ManifestFile, ObservedEntries,
-    ProjectToRead, Refused, Symbols,
+    ByteSlice, EntryObservation, FileNote, FilePath, FileProject, LanguagePort, ManifestFile,
+    ObservedEntries, ProjectEntries, ProjectToRead, Refused, Repository, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols,
 };
-use ryo_relations::{Catalog, Relation};
-use ryo_symbols::FrozenDictionary;
-use ryo_table::{Count, TableWrite as _, Tables};
+use ryo_relations::{
+    Catalog, FileId, Missing, NO_FILE, NO_SYMBOL, Relation, RelationsItem, ReportText, Rows, Symbol,
+};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, Count, PackedColumn, RowCount, RowNumber, StoredRead,
+    TableError, TableFill, TableWrite as _, Tables,
+};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+impl DigestState {
+    /// Starts a new deterministic 128-bit digest state.
+    pub(crate) const fn new() -> Self {
+        Self([0xCBF2_9CE4_8422_2325_u64, 0x8422_2325_CBF2_9CE4_u64])
+    }
+
+    /// Mixes one domain-tagged byte slice with length-prefixing into the digest state.
+    pub(crate) fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
+        const P0: u64 = 0x9E37_79B9_7F4A_7C15_u64;
+        const P1: u64 = 0xBF58_476D_1CE4_E5B9_u64;
+        let tag_u64 = match tag {
+            DigestTag::InventoryPath => 1_u64,
+            DigestTag::Read => 2_u64,
+            DigestTag::NoteLanguage => 3_u64,
+            DigestTag::NoteBytes => 4_u64,
+            DigestTag::NoteAbsent => 5_u64,
+            DigestTag::ManifestText => 6_u64,
+            DigestTag::ManifestAbsent => 7_u64,
+            DigestTag::UnreadPath => 8_u64,
+            DigestTag::UnreadReason => 9_u64,
+            DigestTag::AbsentPath => 10_u64,
+            DigestTag::MissingSlot => 11_u64,
+        };
+        let raw: &[u8] = bytes.into();
+        let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+        self.0[0] = (self.0[0] ^ tag_u64).wrapping_mul(P0) ^ len;
+        self.0[1] = self.0[1].rotate_left(13_u32).wrapping_add(tag_u64) ^ len.wrapping_mul(P1);
+        for &byte in raw {
+            self.0[0] = (self.0[0] ^ u64::from(byte)).wrapping_mul(P0);
+            self.0[1] = (self.0[1].rotate_left(7_u32) ^ u64::from(byte)).wrapping_mul(P1);
+        }
+    }
+
+    /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
+    pub(crate) fn digest_inventory<S>(
+        inputs: &ProjectInputs<'_>,
+        inventory_files: &[RequestFile<'_>],
+        joined: &JoinedHandovers<S>,
+    ) -> InventoryInputsDigest
+    where
+        S: Tables,
+    {
+        let mut state = Self::new();
+        for (idx, inv_path) in inputs.inventory.iter().enumerate() {
+            state.mix(
+                DigestTag::InventoryPath,
+                ByteSlice::from(inv_path.as_ref().as_bytes()),
+            );
+            match inventory_files.get(idx) {
+                Some(RequestFile::Read { file, .. }) => {
+                    state.mix(DigestTag::Read, ByteSlice::default());
+                    if let Some(entry) = joined.notes.get(file) {
+                        let lang_bytes = u32::from(entry.language).to_le_bytes();
+                        state.mix(DigestTag::NoteLanguage, ByteSlice::from(&lang_bytes[..]));
+                        state.mix(DigestTag::NoteBytes, entry.bytes.as_slice());
+                    } else {
+                        state.mix(DigestTag::NoteAbsent, ByteSlice::default());
+                    }
+                    if let Some(text) = joined.manifests.get(file) {
+                        state.mix(
+                            DigestTag::ManifestText,
+                            ByteSlice::from(text.as_ref().as_bytes()),
+                        );
+                    } else {
+                        state.mix(DigestTag::ManifestAbsent, ByteSlice::default());
+                    }
+                }
+                Some(RequestFile::Unread { refused, .. }) => {
+                    state.mix(
+                        DigestTag::UnreadPath,
+                        ByteSlice::from(refused.path.as_ref().as_bytes()),
+                    );
+                    state.mix(
+                        DigestTag::UnreadReason,
+                        ByteSlice::from(refused.reason.as_ref().as_bytes()),
+                    );
+                }
+                Some(RequestFile::Absent { path, .. }) => {
+                    state.mix(
+                        DigestTag::AbsentPath,
+                        ByteSlice::from(path.as_ref().as_bytes()),
+                    );
+                }
+                None => {
+                    state.mix(DigestTag::MissingSlot, ByteSlice::default());
+                }
+            }
+        }
+        InventoryInputsDigest(state.0)
+    }
+}
+
+impl ProjectRowCollector {
+    /// Records one typed relation row via its [`RelationsItem`] trait methods.
+    fn record_row<R>(&mut self, row: R::Row)
+    where
+        R: RelationsItem,
+        ryo_relations::CatalogMembership: From<[R; 0]>,
+    {
+        let relation = R::relation();
+        let raw = R::words(row);
+        let words: Box<[RawWord]> = raw
+            .as_ref()
+            .iter()
+            .map(|&word| RawWord(u64::from(word)))
+            .collect();
+        self.rows.push(StagedRow { relation, words });
+    }
+
+    /// Records a repository-scoped partial report.
+    fn record_partial<R>(&mut self, report: ReportText<'_>, missing: Missing)
+    where
+        R: RelationsItem,
+        ryo_relations::CatalogMembership: From<[R; 0]>,
+    {
+        self.partials.push(StagedPartial {
+            relation: R::relation(),
+            file: None,
+            cause: PartialCause::from(<&str>::from(report).to_owned()),
+            missing,
+        });
+    }
+
+    /// Records a file-scoped partial report.
+    fn record_partial_at<R>(&mut self, file: FileId, report: ReportText<'_>, missing: Missing)
+    where
+        R: RelationsItem,
+        ryo_relations::CatalogMembership: From<[R; 0]>,
+    {
+        self.partials.push(StagedPartial {
+            relation: R::relation(),
+            file: Some(file),
+            cause: PartialCause::from(<&str>::from(report).to_owned()),
+            missing,
+        });
+    }
+}
+
+/// Expands `Rows<Row>` for every catalog relation using `RelationsItem`.
+macro_rules! impl_collector_rows {
+    ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $(
+            impl Rows<::ryo_relations::$module::$row> for ProjectRowCollector {
+                fn write(&mut self, row: ::ryo_relations::$module::$row) {
+                    self.record_row::<::ryo_relations::$module::$item>(row);
+                }
+
+                fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+                    self.record_partial::<::ryo_relations::$module::$item>(report, missing);
+                }
+
+                fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+                    self.record_partial_at::<::ryo_relations::$module::$item>(file, report, missing);
+                }
+            }
+        )* )*
+    };
+}
+
+ryo_relations::each_relation!(impl_collector_rows);
+
+/// Decodes one language `Symbol` from `symbols` into the destination `Dictionary`.
+pub(crate) fn intern_language_symbol(
+    symbols: &Symbols,
+    raw_word: CellWord,
+    words: &mut Dictionary,
+) -> CellWord {
+    let raw = u64::from(raw_word);
+    if raw == NULL_WORD {
+        return CellWord::from(NULL_WORD);
+    }
+    let Ok(sym_u32) = u32::try_from(raw) else {
+        return CellWord::from(NULL_WORD);
+    };
+    let sym = Symbol::from(sym_u32);
+    if sym == NO_SYMBOL {
+        return CellWord::from(NULL_WORD);
+    }
+    // ignore: idiomatic.arch/no-concrete-collaborator-in-core - ryo_language::Symbols has no inherent text reader and CrossFileEnv does not inject SymbolTable per engine/api.txt
+    match SymbolTableService.text_of(symbols, ByteSlice::default(), sym) {
+        SymbolText::Text(name) => {
+            let text_str: &str = name.into();
+            let id = words.intern(TextBytes::from(text_str.as_bytes()));
+            CellWord::from(u64::from(u32::from(id)))
+        }
+        SymbolText::NoBytes | SymbolText::NotUtf8 => CellWord::from(NULL_WORD),
+    }
+}
+
+/// Observes a sorted, deduplicated candidate path batch in a single `observe.entries` call.
+pub(crate) fn observe_sorted_entries<P>(
+    observe: &P,
+    entries: &mut ProjectEntries,
+) -> ObservedEntries
+where
+    P: FileProject + ?Sized,
+{
+    entries.0.sort_unstable();
+    entries.0.dedup();
+    if entries.0.is_empty() {
+        return ObservedEntries::default();
+    }
+    observe.entries(&entries.0)
+}
+
+/// Checks whether a provider's observation receipt matches the observed input batch in order.
+#[must_use = "Refuse the project read when the observation receipt differs from its input."]
+pub(crate) fn receipt_matches(
+    observed: &ObservedEntries,
+    receipt: &[EntryObservation],
+) -> ReceiptCheck {
+    if observed.as_slice() == receipt {
+        ReceiptCheck::Matches
+    } else {
+        ReceiptCheck::Mismatched
+    }
+}
+
+/// Converts [`ProjectAuthority`] into [`Repository`].
+#[must_use = "Pass the repository kind to ProjectRequest or ProjectToRead."]
+pub(crate) const fn repository_kind(inputs: &ProjectInputs<'_>) -> Repository {
+    match inputs.authority {
+        ProjectAuthority::Given => Repository::Given,
+        ProjectAuthority::Disk(_) => Repository::Disk,
+    }
+}
+
+/// Writes one precollected packed block into a `TableFill` sink, replacing `File` cells with
+/// `target_file` and interning `Symbol` cells into `words`.
+pub(crate) fn write_packed_slice<K, W>(
+    packed: Option<&K>,
+    kinds: &[CellKind],
+    source_words: &FrozenDictionary,
+    target_file: FileId,
+    words: &mut Dictionary,
+    sink: &mut W,
+) -> Count
+where
+    K: StoredRead,
+    W: TableFill,
+{
+    let row_count = packed.map_or(0_usize, |block| usize::from(block.rows()));
+    let file_word = CellWord::from(u64::from(u32::from(target_file)));
+    let null_cell = CellWord::from(NULL_WORD);
+    for (col_idx, &kind) in kinds.iter().enumerate() {
+        let mut column_cells = sink.take();
+        column_cells.clear();
+        column_cells.reserve(row_count);
+        if let Some(block) = packed {
+            let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+            for row_idx in 0_usize..row_count {
+                let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                let raw = block.cell(row_num, col_num);
+                let out_cell = match kind {
+                    CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
+                    CellKind::File => file_word,
+                    CellKind::Symbol => {
+                        if u64::from(raw) == NULL_WORD {
+                            null_cell
+                        } else if let Ok(id) = u32::try_from(u64::from(raw)) {
+                            let bytes = source_words.text(TextId::from(id));
+                            let mapped = words.intern(bytes);
+                            CellWord::from(u64::from(u32::from(mapped)))
+                        } else {
+                            null_cell
+                        }
+                    }
+                    CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+                };
+                column_cells.push(out_cell);
+            }
+        }
+        sink.column(column_cells);
+    }
+    Count::from(row_count)
+}
+
+/// Drains a validated `ProjectFileRows` collector into the `target.visit_indices` slots of `fills`.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Project`] when the provider emitted an unrequested relation.
+pub(crate) fn drain_visit_rows<W>(
+    catalog: &PopulationCatalog,
+    collector: ProjectRowCollector,
+    symbols: &Symbols,
+    target: &VisitDrainTarget<'_>,
+    words: &mut Dictionary,
+    fills: &mut [W],
+    partials_out: &mut Vec<PartialRead>,
+) -> Result<Count, FileRefusal>
+where
+    W: TableFill,
+{
+    let at_u64 = u64::from(u32::from(target.inventory_at));
+    let no_file_raw = u64::from(u32::from(NO_FILE));
+    let target_raw = u64::from(u32::from(target.target_file));
+    let mut staged_cols: Vec<Vec<Vec<u64>>> = target
+        .visit_rels
+        .iter()
+        .map(|&rel| vec![Vec::new(); catalog.kinds(rel).len()])
+        .collect();
+    let mut written_rows = 0_usize;
+
+    'rows: for row in collector.rows {
+        let Some(pos) = target
+            .visit_rels
+            .iter()
+            .position(|&rel| rel == row.relation)
+        else {
+            let name: &str = catalog.name(row.relation).into();
+            return Err(FileRefusal::Project(ProjectRefusal::from(format!(
+                "{MSG_UNREQUESTED_RELATION_PREFIX}{name}"
+            ))));
+        };
+        let kinds = catalog.kinds(row.relation);
+        let mut kept = Vec::with_capacity(kinds.len());
+        for (&kind, &raw_word) in kinds.iter().zip(row.words.iter()) {
+            let raw = raw_word.0;
+            let val = match kind {
+                CellKind::Symbol => {
+                    u64::from(intern_language_symbol(symbols, CellWord::from(raw), words))
+                }
+                CellKind::File if raw == no_file_raw || raw == NULL_WORD => NULL_WORD,
+                CellKind::File if raw != at_u64 => continue 'rows,
+                CellKind::File => target_raw,
+                CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+            };
+            kept.push(val);
+        }
+        if let Some(cols_for_rel) = staged_cols.get_mut(pos) {
+            for (col_buf, val) in cols_for_rel.iter_mut().zip(kept) {
+                col_buf.push(val);
+            }
+        }
+        written_rows = written_rows.saturating_add(1_usize);
+    }
+
+    for (cols, &fill_idx) in staged_cols.into_iter().zip(target.visit_indices) {
+        if let Some(sink) = fills.get_mut(usize::from(fill_idx)) {
+            for raw_col in cols {
+                let mut buf = sink.take();
+                buf.clear();
+                buf.reserve(raw_col.len());
+                for val in raw_col {
+                    buf.push(CellWord::from(val));
+                }
+                sink.column(buf);
+            }
+        }
+    }
+
+    for partial in collector.partials {
+        match partial.file {
+            None => partials_out.push(PartialRead::catalog(
+                partial.relation,
+                partial.cause,
+                partial.missing,
+            )),
+            Some(file_id) if file_id == target.inventory_at => {
+                partials_out.push(PartialRead::catalog(
+                    partial.relation,
+                    partial.cause,
+                    partial.missing,
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(Count::from(written_rows))
+}
+
+/// Packs one store table with all original columns preserved.
+///
+/// # Errors
+///
+/// Propagates [`TableError`] if packing fails.
+pub(crate) fn pack_whole_table<S>(
+    store: &mut S,
+    table: &S::Table,
+    width: Count,
+) -> Result<S::Packed, TableError>
+where
+    S: Tables,
+{
+    let count = usize::from(width);
+    let mut cols = Vec::with_capacity(count);
+    cols.resize_with(count, || PackedColumn::Original);
+    store.pack(table, CellWord::from(0_u64), cols)
+}
+
+/// Writes an empty table of `kinds.len()` columns into a `TableFill` sink.
+pub(crate) fn write_empty_fill<W>(kinds: &[CellKind], sink: &mut W)
+where
+    W: TableFill,
+{
+    for _ in kinds {
+        let mut buf = sink.take();
+        buf.clear();
+        sink.column(buf);
+    }
+}
+
+/// Finishes and releases every open writer in `relations` order so store pools are reclaimed on refusal.
+pub(crate) fn release_writers<S>(
+    store: &mut S,
+    writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
+    relations: &[Relation],
+) where
+    S: Tables,
+{
+    for &rel in relations {
+        if let Some(entry) = writers.remove(&rel) {
+            let table = entry.writer.finish();
+            store.release(table);
+        }
+    }
+}
+
+/// Sub-service owning the injected catalog for opening and draining project relation writers.
+#[derive(Debug)]
+pub(crate) struct ProjectWriterService<Cat> {
+    /// Shared relation catalog metadata.
+    catalog: Arc<Cat>,
+}
+
+impl<Cat> ProjectWriterService<Cat>
+where
+    Cat: Catalog,
+{
+    /// Constructs a project writer service owning `catalog`.
+    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
+        Self { catalog }
+    }
+
+    /// Opens an empty writer for `relation` in `store` using the injected catalog metadata.
+    pub(crate) fn open_relation_writer<S>(
+        &self,
+        store: &mut S,
+        relation: Relation,
+    ) -> RelationWriter<S::Writer>
+    where
+        S: Tables,
+    {
+        let shape = catalog_shape(&*self.catalog, relation);
+        let prepared = store.prepare(&shape);
+        let writer = store.write(&prepared, RowCount::from(0_usize));
+        RelationWriter {
+            kinds: self.catalog.kinds(relation),
+            writer,
+        }
+    }
+
+    /// Materializes staged rows from `collector` into store writers and validates file bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Project`] on unrequested relations or unbound file references.
+    pub(crate) fn drain_into_writers<S>(
+        &self,
+        collector: ProjectRowCollector,
+        symbols: &Symbols,
+        paths: &[FilePath],
+        words: &mut Dictionary,
+        writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
+        partials_out: &mut Vec<CollectedPartial>,
+    ) -> Result<(), FileRefusal>
+    where
+        S: Tables,
+    {
+        let no_file_raw = u64::from(u32::from(NO_FILE));
+        for staged in collector.rows {
+            let Some(entry) = writers.get_mut(&staged.relation) else {
+                let name: &str = self.catalog.name(staged.relation).into();
+                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
+                    "{MSG_UNREQUESTED_RELATION_PREFIX}{name}"
+                ))));
+            };
+            let mut cells = Vec::with_capacity(entry.kinds.len());
+            for (&kind, &raw_word) in entry.kinds.iter().zip(staged.words.iter()) {
+                let raw = raw_word.0;
+                let translated = match kind {
+                    CellKind::Symbol => intern_language_symbol(symbols, CellWord::from(raw), words),
+                    CellKind::File if raw == no_file_raw || raw == NULL_WORD => {
+                        CellWord::from(NULL_WORD)
+                    }
+                    CellKind::File => {
+                        let idx = usize::try_from(raw).unwrap_or(usize::MAX);
+                        if idx >= paths.len() {
+                            let name: &str = self.catalog.name(staged.relation).into();
+                            return Err(FileRefusal::Project(ProjectRefusal::from(format!(
+                                "{MSG_UNBOUND_PROJECT_FILE_PREFIX}{name}"
+                            ))));
+                        }
+                        CellWord::from(raw)
+                    }
+                    CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => {
+                        CellWord::from(raw)
+                    }
+                };
+                cells.push(translated);
+            }
+            entry.writer.row(&cells);
+        }
+        for partial in collector.partials {
+            let place = match partial.file {
+                None => PartialPlace::Repository,
+                Some(file_id) => {
+                    let idx = usize::try_from(u32::from(file_id)).unwrap_or(usize::MAX);
+                    let Some(path) = paths.get(idx) else {
+                        return Err(FileRefusal::Project(ProjectRefusal::from(
+                            MSG_UNBOUND_PARTIAL_FILE.to_owned(),
+                        )));
+                    };
+                    PartialPlace::File(path.clone())
+                }
+            };
+            partials_out.push(CollectedPartial {
+                relation: partial.relation,
+                at: place,
+                cause: partial.cause,
+                lacking: partial.missing,
+            });
+        }
+        Ok(())
+    }
+}
 
 /// Verifies whether a cached population's recorded entry observations still match live state.
-fn check_observation_freshness(
-    observe: &dyn FileProject,
+fn check_observation_freshness<P>(
+    observe: &P,
     observed: &[EntryObservation],
-) -> ObservationFreshness {
+) -> ObservationFreshness
+where
+    P: FileProject + ?Sized,
+{
     if observed.is_empty() {
         return ObservationFreshness::Fresh;
     }
@@ -44,7 +590,7 @@ fn check_observation_freshness(
 }
 
 /// Builds the full cache key for closed project collection including root check and input digest.
-#[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ensure_closed_population."]
+#[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
 pub(crate) fn closed_population_key<S>(
     inputs: &ProjectInputs<'_>,
     inventory_files: &[RequestFile<'_>],
@@ -69,59 +615,6 @@ where
     }
 }
 
-/// Collects a closed project population on a cache miss or stale hit and inserts only `Ok` results
-/// into `retained` (refusals are never cached).
-///
-/// # Errors
-///
-/// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Closed collection requires language, store, catalog, missing port, inputs, inventory files, handovers, wanted, retained, and instruments."
-)]
-pub(crate) fn ensure_closed_population<L, S, Cat, M, I>(
-    language: &L,
-    store: &mut S,
-    catalog: &Cat,
-    missing_port: &M,
-    inputs: &ProjectInputs<'_>,
-    inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S>,
-    wanted: &[Relation],
-    retained: &mut ClosedPopulations<S::Packed>,
-    instruments: &I,
-) -> Result<ClosedPopulationKey, FileRefusal>
-where
-    L: LanguagePort,
-    S: Tables,
-    Cat: Catalog,
-    M: MissingContribution,
-    I: Instruments,
-{
-    let key = closed_population_key(inputs, inventory_files, joined, wanted);
-    if let Some(cached) = retained.find(&key) {
-        if check_observation_freshness(inputs.observe, &cached.observed)
-            == ObservationFreshness::Fresh
-        {
-            return Ok(key);
-        }
-        retained.remove(&key);
-    }
-    let collected = collect_closed_once(
-        language,
-        store,
-        catalog,
-        missing_port,
-        inputs,
-        inventory_files,
-        joined,
-        &key.wanted,
-        instruments,
-    )?;
-    retained.insert(key.clone(), collected);
-    Ok(key)
-}
-
 /// Per-file notes, manifests, and missing-file refusals assembled for a closed project read.
 struct InventoryInputs {
     /// Notes in inventory order.
@@ -130,204 +623,6 @@ struct InventoryInputs {
     manifests: Vec<ManifestFile>,
     /// Refused files from unread or absent inventory slots.
     extra_refused: Vec<Refused>,
-}
-
-/// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
-fn collect_inventory_inputs<S, M, I>(
-    missing_port: &M,
-    inputs: &ProjectInputs<'_>,
-    inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S>,
-    instruments: &I,
-) -> InventoryInputs
-where
-    S: Tables,
-    M: MissingContribution,
-    I: Instruments,
-{
-    let files_start = instruments.enter(CROSS_FILE_POPULATION_FILES);
-    let mut notes = Vec::with_capacity(inputs.inventory.len());
-    let mut manifests = Vec::new();
-    let mut extra_refused = Vec::new();
-    for (idx, inv_path) in inputs.inventory.iter().enumerate() {
-        match inventory_files.get(idx) {
-            Some(RequestFile::Read { file, .. }) => {
-                if let Some(entry) = joined.notes.get(file) {
-                    notes.push(FileNote::Written {
-                        language: entry.language,
-                        notes: entry.bytes.clone(),
-                    });
-                } else {
-                    notes.push(FileNote::Unwritten);
-                }
-                if let Some(text) = joined.manifests.get(file) {
-                    manifests.push(ManifestFile {
-                        path: inv_path.clone(),
-                        text: text.clone(),
-                    });
-                }
-            }
-            Some(RequestFile::Unread { refused, .. }) => {
-                notes.push(FileNote::Unwritten);
-                extra_refused.push(refused.clone());
-            }
-            Some(RequestFile::Absent { .. }) | None => {
-                notes.push(FileNote::Unwritten);
-                let reason = missing_port.missing_contribution(inputs.root, inv_path);
-                extra_refused.push(Refused {
-                    path: inv_path.clone(),
-                    reason,
-                });
-            }
-        }
-    }
-    instruments.leave(
-        files_start,
-        &[MeasurementCount {
-            name: ROWS_OUT,
-            value: CountAmount::from(u64::try_from(inputs.inventory.len()).unwrap_or(u64::MAX)),
-        }],
-    );
-    InventoryInputs {
-        notes,
-        manifests,
-        extra_refused,
-    }
-}
-
-/// Executes one closed project collection pass over the full inventory.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Closed collection bridges language, store, catalog, missing port, inputs, inventory files, handovers, wanted, and instruments."
-)]
-fn collect_closed_once<L, S, Cat, M, I>(
-    language: &L,
-    store: &mut S,
-    catalog: &Cat,
-    missing_port: &M,
-    inputs: &ProjectInputs<'_>,
-    inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S>,
-    wanted: &[Relation],
-    instruments: &I,
-) -> Result<CollectedPopulation<S::Packed>, FileRefusal>
-where
-    L: LanguagePort,
-    S: Tables,
-    Cat: Catalog,
-    M: MissingContribution,
-    I: Instruments,
-{
-    if let ProjectRoot::Refused(msg) = &inputs.root_check {
-        return Err(FileRefusal::Project(ProjectRefusal::from(
-            msg.as_ref().to_owned(),
-        )));
-    }
-
-    let inv_inputs =
-        collect_inventory_inputs(missing_port, inputs, inventory_files, joined, instruments);
-
-    let entries_start = instruments.enter(CROSS_FILE_POPULATION_ENTRIES);
-    let probe = ProjectToRead {
-        root: inputs.root,
-        repository: repository_kind(inputs),
-        search_scope: inputs.scope,
-        given_inventory: inputs.given_inventory,
-        observed_entries: &ObservedEntries::default(),
-        manifests: &inv_inputs.manifests,
-        files: inputs.inventory,
-        notes: &inv_inputs.notes,
-        wanted,
-    };
-    let mut entries = language.project_entries(&probe);
-    instruments.leave(
-        entries_start,
-        &[MeasurementCount {
-            name: ROWS_OUT,
-            value: CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX)),
-        }],
-    );
-
-    let observe_start = instruments.enter(CROSS_FILE_POPULATION_OBSERVE);
-    let observed = observe_sorted_entries(inputs.observe, &mut entries);
-    instruments.leave(observe_start, &[]);
-
-    let numbers_start = instruments.enter(CROSS_FILE_POPULATION_NUMBERS);
-    let mut writers: FxHashMap<Relation, RelationWriter<S::Writer>> = FxHashMap::default();
-    for &rel in wanted {
-        let _prev = writers.insert(rel, open_relation_writer(store, catalog, rel));
-    }
-    instruments.leave(
-        numbers_start,
-        &[MeasurementCount {
-            name: ROWS_OUT,
-            value: CountAmount::from(u64::try_from(inputs.inventory.len()).unwrap_or(u64::MAX)),
-        }],
-    );
-
-    let provider_start = instruments.enter(CROSS_FILE_POPULATION_PROVIDER);
-    let read_req = ProjectToRead {
-        observed_entries: &observed,
-        ..probe
-    };
-    let mut symbols = Symbols::default();
-    let mut collector = ProjectRowCollector::default();
-    let answer = language.project(&read_req, &mut symbols, &mut collector);
-    instruments.leave(provider_start, &[]);
-    let answer = match answer {
-        Ok(answer) => answer,
-        Err(err) => {
-            release_writers(store, &mut writers, wanted);
-            return Err(FileRefusal::Project(ProjectRefusal::from(err.to_string())));
-        }
-    };
-
-    if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
-        release_writers(store, &mut writers, wanted);
-        return Err(FileRefusal::Project(ProjectRefusal::from(
-            MSG_RECEIPT_DIFFERS.to_owned(),
-        )));
-    }
-
-    let mut all_paths = inputs.inventory.to_vec();
-    all_paths.extend(answer.unlisted);
-
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut partials = Vec::new();
-    if let Err(err) = drain_into_writers::<S, Cat>(
-        catalog,
-        collector,
-        &symbols,
-        &all_paths,
-        &mut words,
-        &mut writers,
-        &mut partials,
-    ) {
-        release_writers(store, &mut writers, wanted);
-        return Err(err);
-    }
-
-    let packed_tables = pack_collected_writers(store, &mut writers, wanted)?;
-
-    let mut refused: Vec<Refused> = answer
-        .refused
-        .into_iter()
-        .map(|item| Refused {
-            path: item.path,
-            reason: item.reason,
-        })
-        .collect();
-    refused.extend(inv_inputs.extra_refused);
-
-    Ok(CollectedPopulation {
-        tables: packed_tables,
-        words: ryo_symbols::intern::service::freeze(words),
-        paths: all_paths,
-        partials,
-        refused,
-        consulted: answer.consulted,
-        observed: observed.as_slice().to_vec(),
-    })
 }
 
 /// Finishes and packs all collected relation writers, releasing every remaining writer on error.
@@ -356,4 +651,281 @@ where
         }
     }
     Ok(packed_tables)
+}
+
+/// Sub-service owning language, catalog, missing-contribution lookup, and instrumentation for
+/// closed project population collection and caching.
+#[derive(Debug)]
+pub(crate) struct ProjectCollectService<L, Cat, M, I> {
+    /// Shared linked-language port.
+    language: Arc<L>,
+    /// Writer service owning the shared catalog.
+    writers: ProjectWriterService<Cat>,
+    /// Missing-contribution error provider.
+    missing: M,
+    /// Measuring adapter for `cross_file.population.*` points.
+    instruments: I,
+}
+
+impl<L, Cat, M, I> ProjectCollectService<L, Cat, M, I>
+where
+    L: LanguagePort,
+    Cat: Catalog,
+    M: MissingContribution,
+    I: Instruments,
+{
+    /// Constructs a closed project collection service owning its collaborators.
+    pub(crate) const fn new(
+        language: Arc<L>,
+        catalog: Arc<Cat>,
+        missing: M,
+        instruments: I,
+    ) -> Self {
+        Self {
+            language,
+            writers: ProjectWriterService::new(catalog),
+            missing,
+            instruments,
+        }
+    }
+
+    /// Collects a closed project population on a cache miss or stale hit and inserts only `Ok`
+    /// results into `retained` (refusals are never cached).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
+    pub(crate) fn ensure_closed_population<S>(
+        &self,
+        store: &mut S,
+        req: &ClosedCollectRequest<'_, S>,
+        retained: &mut ClosedPopulations<S::Packed>,
+    ) -> Result<ClosedPopulationKey, FileRefusal>
+    where
+        S: Tables,
+    {
+        let key = closed_population_key(req.inputs, req.inventory_files, req.joined, req.wanted);
+        if let Some(cached) = retained.find(&key) {
+            if check_observation_freshness(req.inputs.observe, &cached.observed)
+                == ObservationFreshness::Fresh
+            {
+                return Ok(key);
+            }
+            retained.remove(&key);
+        }
+        let collected = self.collect_closed_once(store, req, &key.wanted)?;
+        retained.insert(key.clone(), collected);
+        Ok(key)
+    }
+
+    /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
+    fn collect_inventory_inputs<S>(&self, req: &ClosedCollectRequest<'_, S>) -> InventoryInputs
+    where
+        S: Tables,
+    {
+        let files_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationFiles.into());
+        let mut notes = Vec::with_capacity(req.inputs.inventory.len());
+        let mut manifests = Vec::new();
+        let mut extra_refused = Vec::new();
+        for (idx, inv_path) in req.inputs.inventory.iter().enumerate() {
+            match req.inventory_files.get(idx) {
+                Some(RequestFile::Read { file, .. }) => {
+                    if let Some(entry) = req.joined.notes.get(file) {
+                        notes.push(FileNote::Written {
+                            language: entry.language,
+                            notes: entry.bytes.clone(),
+                        });
+                    } else {
+                        notes.push(FileNote::Unwritten);
+                    }
+                    if let Some(text) = req.joined.manifests.get(file) {
+                        manifests.push(ManifestFile {
+                            path: inv_path.clone(),
+                            text: text.clone(),
+                        });
+                    }
+                }
+                Some(RequestFile::Unread { refused, .. }) => {
+                    notes.push(FileNote::Unwritten);
+                    extra_refused.push(refused.clone());
+                }
+                Some(RequestFile::Absent { .. }) | None => {
+                    notes.push(FileNote::Unwritten);
+                    let reason = self.missing.missing_contribution(req.inputs.root, inv_path);
+                    extra_refused.push(Refused {
+                        path: inv_path.clone(),
+                        reason,
+                    });
+                }
+            }
+        }
+        self.instruments.leave(
+            files_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(
+                    u64::try_from(req.inputs.inventory.len()).unwrap_or(u64::MAX),
+                ),
+            }],
+        );
+        InventoryInputs {
+            notes,
+            manifests,
+            extra_refused,
+        }
+    }
+
+    /// Probes candidate entries and observes their live entry states for one closed collection pass.
+    fn probe_and_observe_entries<S>(
+        &self,
+        req: &ClosedCollectRequest<'_, S>,
+        inv_inputs: &InventoryInputs,
+        wanted: &[Relation],
+    ) -> ObservedEntries
+    where
+        S: Tables,
+    {
+        let entries_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationEntries.into());
+        let probe = ProjectToRead {
+            root: req.inputs.root,
+            repository: repository_kind(req.inputs),
+            search_scope: req.inputs.scope,
+            given_inventory: req.inputs.given_inventory,
+            observed_entries: &ObservedEntries::default(),
+            manifests: &inv_inputs.manifests,
+            files: req.inputs.inventory,
+            notes: &inv_inputs.notes,
+            wanted,
+        };
+        let mut entries = self.language.project_entries(&probe);
+        self.instruments.leave(
+            entries_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX)),
+            }],
+        );
+
+        let observe_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationObserve.into());
+        let observed = observe_sorted_entries(req.inputs.observe, &mut entries);
+        self.instruments.leave(observe_start, &[]);
+        observed
+    }
+
+    /// Executes one closed project collection pass over the full inventory.
+    fn collect_closed_once<S>(
+        &self,
+        store: &mut S,
+        req: &ClosedCollectRequest<'_, S>,
+        wanted: &[Relation],
+    ) -> Result<CollectedPopulation<S::Packed>, FileRefusal>
+    where
+        S: Tables,
+    {
+        if let ProjectRoot::Refused(msg) = &req.inputs.root_check {
+            return Err(FileRefusal::Project(ProjectRefusal::from(
+                msg.as_ref().to_owned(),
+            )));
+        }
+
+        let inv_inputs = self.collect_inventory_inputs(req);
+        let observed = self.probe_and_observe_entries(req, &inv_inputs, wanted);
+
+        let numbers_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationNumbers.into());
+        let mut writers: FxHashMap<Relation, RelationWriter<S::Writer>> = FxHashMap::default();
+        for &rel in wanted {
+            let _prev = writers.insert(rel, self.writers.open_relation_writer(store, rel));
+        }
+        self.instruments.leave(
+            numbers_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(
+                    u64::try_from(req.inputs.inventory.len()).unwrap_or(u64::MAX),
+                ),
+            }],
+        );
+
+        let provider_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationProvider.into());
+        let read_req = ProjectToRead {
+            root: req.inputs.root,
+            repository: repository_kind(req.inputs),
+            search_scope: req.inputs.scope,
+            given_inventory: req.inputs.given_inventory,
+            observed_entries: &observed,
+            manifests: &inv_inputs.manifests,
+            files: req.inputs.inventory,
+            notes: &inv_inputs.notes,
+            wanted,
+        };
+        let mut symbols = Symbols::default();
+        let mut collector = ProjectRowCollector::default();
+        let answer = self
+            .language
+            .project(&read_req, &mut symbols, &mut collector);
+        self.instruments.leave(provider_start, &[]);
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(err) => {
+                release_writers(store, &mut writers, wanted);
+                return Err(FileRefusal::Project(ProjectRefusal::from(err.to_string())));
+            }
+        };
+
+        if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
+            release_writers(store, &mut writers, wanted);
+            return Err(FileRefusal::Project(ProjectRefusal::from(
+                MSG_RECEIPT_DIFFERS.to_owned(),
+            )));
+        }
+
+        let mut all_paths = req.inputs.inventory.to_vec();
+        all_paths.extend(answer.unlisted);
+
+        let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut partials = Vec::new();
+        if let Err(err) = self.writers.drain_into_writers::<S>(
+            collector,
+            &symbols,
+            &all_paths,
+            &mut words,
+            &mut writers,
+            &mut partials,
+        ) {
+            release_writers(store, &mut writers, wanted);
+            return Err(err);
+        }
+
+        let packed_tables = pack_collected_writers(store, &mut writers, wanted)?;
+
+        let mut refused: Vec<Refused> = answer
+            .refused
+            .into_iter()
+            .map(|item| Refused {
+                path: item.path,
+                reason: item.reason,
+            })
+            .collect();
+        refused.extend(inv_inputs.extra_refused);
+
+        Ok(CollectedPopulation {
+            tables: packed_tables,
+            words: ryo_symbols::intern::service::freeze(words),
+            paths: all_paths,
+            partials,
+            refused,
+            consulted: answer.consulted,
+            observed: observed.as_slice().to_vec(),
+        })
+    }
 }

@@ -2,10 +2,8 @@
 
 use super::interface::RuleBudget as _;
 use super::service::UnboundedBudget;
-use crate::cross_file::constants::{
-    CROSS_FILE_BUDGET_CHECK, OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR,
-};
-use crate::cross_file::types::BudgetCheck;
+use crate::cross_file::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR};
+use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
 use std::sync::{Arc, Mutex};
@@ -33,7 +31,7 @@ impl Instruments for RecordingKit {
             .events
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.push(("leave", CROSS_FILE_BUDGET_CHECK, None));
+        guard.push(("leave", CrossFilePoint::BudgetCheck.into(), None));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
@@ -63,12 +61,31 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(events.len(), 6_usize);
-    assert_eq!(events[0], ("enter", CROSS_FILE_BUDGET_CHECK, None));
+    assert_eq!(
+        events[0],
+        ("enter", CrossFilePoint::BudgetCheck.into(), None)
+    );
     assert_eq!(
         events[1],
-        ("outcome", CROSS_FILE_BUDGET_CHECK, Some(OUTCOME_FITS))
+        (
+            "outcome",
+            CrossFilePoint::BudgetCheck.into(),
+            Some(OUTCOME_FITS)
+        )
     );
-    assert_eq!(events[2], ("leave", CROSS_FILE_BUDGET_CHECK, None));
+    assert_eq!(
+        events[2],
+        ("leave", CrossFilePoint::BudgetCheck.into(), None)
+    );
+    assert_eq!(OutcomeName::from(CrossFileOutcome::Fits), OUTCOME_FITS);
+    assert_eq!(
+        OutcomeName::from(CrossFileOutcome::Exceeds),
+        OUTCOME_EXCEEDS
+    );
+    assert_eq!(
+        OutcomeName::from(CrossFileOutcome::ReadError),
+        OUTCOME_READ_ERROR
+    );
     assert_ne!(OUTCOME_FITS, OUTCOME_EXCEEDS);
     assert_ne!(OUTCOME_EXCEEDS, OUTCOME_READ_ERROR);
 }

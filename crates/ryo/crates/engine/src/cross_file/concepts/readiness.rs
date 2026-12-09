@@ -1,8 +1,5 @@
 //! Request readiness, withheld diagnostics, closed plan verification, and Decision 22 placement.
 
-pub mod schema;
-#[cfg(test)]
-mod schema_test;
 pub mod service;
 #[cfg(test)]
 mod service_test;

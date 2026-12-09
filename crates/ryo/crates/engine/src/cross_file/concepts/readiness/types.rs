@@ -1,16 +1,27 @@
-//! Readiness verdict and per-file `Locate` cache types.
+//! Readiness verdict, readiness request descriptor, cut presence, and per-file `Locate` cache
+//! types.
 
-use crate::cross_file::constants::CROSS_FILE_LOCATE_NEXT_FILE;
-use crate::cross_file::types::CrossFilePartial;
-use crate::scan::concepts::answers::types::AnswerPlace;
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::types::{CrossFilePartial, RequestFile};
 use crate::scan::concepts::completeness::types::IncompleteRead;
-use crate::scan::types::FileBytes;
-use instrumentation::Instruments;
+use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
+use ryo_operators::RuleOrdinal;
+use ryo_programs::{Programs, RuleCoverage};
 use ryo_relations::FileId;
-use ryo_table::Offset;
-use ryo_tree::{Line, LineColumn, Locate, Place, PlaceBytes};
+use ryo_table::Tables;
+
+/// Whether a rule's plan is cut across per-file and cross-file phases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CutPresence {
+    /// Whole rule executes in the cross-file phase without per-file frontiers.
+    Uncut,
+    /// Rule has a split cut consuming per-file frontiers.
+    Split,
+}
 
 /// Readiness outcome of inspecting a request's frontiers, project partials, and skipped files.
 #[derive(Debug)]
@@ -33,51 +44,39 @@ pub(crate) enum ReadinessVerdict {
     },
 }
 
-/// Per-shard locator cache keeping one `Locate` clone per file ID and calling `next_file` once.
-pub(crate) struct LocateCache<L> {
-    /// Template locator cloned once per newly seen file.
-    template: L,
-    /// Active per-file locators keyed by joined file ordinal.
-    per_file: FxHashMap<FileId, L>,
+/// Inputs describing one rule's readiness check in a cross-file request.
+pub(crate) struct ReadinessRequest<'a, S>
+where
+    S: Tables,
+{
+    /// Loaded programs resolving base inputs for `rule`.
+    pub programs: &'a Programs,
+    /// Rule ordinal within `programs`.
+    pub rule: RuleOrdinal,
+    /// Coverage descriptor naming read relations.
+    pub coverage: &'a RuleCoverage,
+    /// Canonical binding place.
+    pub binding: BindingPlace,
+    /// Request ordinal.
+    pub request: RequestPlace,
+    /// Listed subject files for this request.
+    pub files: &'a [RequestFile<'a>],
+    /// Repository inventory paths.
+    pub inventory: &'a [FilePath],
+    /// Whether this rule is split or uncut.
+    pub cut_presence: CutPresence,
+    /// Optional closed project population collected for this request.
+    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+    /// Coordinator-joined handovers holding per-file frontiers.
+    pub joined: &'a JoinedHandovers<S>,
 }
 
-impl<L> LocateCache<L>
-where
-    L: Locate + Clone,
-{
-    /// Starts an empty per-file locator cache from `template`.
-    pub(crate) fn new(template: L) -> Self {
-        Self {
-            template,
-            per_file: FxHashMap::default(),
-        }
-    }
-
-    /// Locates byte `offset` in `file` using `bytes`, calling `next_file` once on first visit.
-    pub(crate) fn locate<I>(
-        &mut self,
-        file: FileId,
-        bytes: FileBytes<'_>,
-        offset: Offset,
-        instruments: &I,
-    ) -> AnswerPlace
-    where
-        I: Instruments,
-    {
-        let locator = self.per_file.entry(file).or_insert_with(|| {
-            let start = instruments.enter(CROSS_FILE_LOCATE_NEXT_FILE);
-            let mut cloned = self.template.clone();
-            cloned.next_file();
-            instruments.leave(start, &[]);
-            cloned
-        });
-        let raw: &[u8] = bytes.into();
-        match locator.place_of(PlaceBytes::from(raw), offset) {
-            Place::At { line, column } => AnswerPlace { line, column },
-            Place::Missing => AnswerPlace {
-                line: Line::from(0_u32),
-                column: LineColumn::from(0_u32),
-            },
-        }
-    }
+/// Per-shard locator cache keeping one `Locate` clone per file ID and calling `next_file` once.
+pub(crate) struct LocateCache<L, I> {
+    /// Template locator cloned once per newly seen file.
+    pub template: L,
+    /// Active per-file locators keyed by joined file ordinal.
+    pub per_file: FxHashMap<FileId, L>,
+    /// Measuring adapter recording `cross_file.locate.next_file`.
+    pub instruments: I,
 }

@@ -1,7 +1,7 @@
 //! Unit tests proving carried tables live until their last reader and release immediately after.
 
-use super::service::{ReaderItem, count_readers, release_after_reader, release_all};
-use super::types::RepeatEligibility;
+use super::service::LastReaderService;
+use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
@@ -121,7 +121,8 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         },
     ];
 
-    let tracker = count_readers(&items, &joined, &Off);
+    let svc = LastReaderService::new(Off);
+    let tracker = svc.count_readers(&items, &joined);
     assert_eq!(tracker.live_block_count(), Count::from(2_usize));
     assert_eq!(
         tracker.may_repeat(tracker.scopes[0]),
@@ -129,19 +130,19 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
     );
 
     // After first reader finishes: f1/blk1 released immediately, f0/blk0 stays alive for second reader!
-    release_after_reader(&tracker, Count::from(0_usize), &joined, &Off);
+    svc.release_after_reader(&tracker, Count::from(0_usize), &joined);
     // Repeated release for the same reader is idempotent and does not double-decrement key0.
-    release_after_reader(&tracker, Count::from(0_usize), &joined, &Off);
+    svc.release_after_reader(&tracker, Count::from(0_usize), &joined);
     assert_eq!(joined.contains_block(key0), BlockPresence::Present);
     assert_eq!(joined.contains_block(key1), BlockPresence::Absent);
     assert_eq!(tracker.live_block_count(), Count::from(1_usize));
 
     // After second reader finishes: f0/blk0 released immediately!
-    release_after_reader(&tracker, Count::from(1_usize), &joined, &Off);
+    svc.release_after_reader(&tracker, Count::from(1_usize), &joined);
     assert_eq!(joined.live_block_count(), Count::from(0_usize));
     assert_eq!(joined.live_frontier_count(), Count::from(0_usize));
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 
     // Releasing all when empty is a clean no-op.
-    release_all(&tracker, &joined, &Off);
+    svc.release_all(&tracker, &joined);
 }

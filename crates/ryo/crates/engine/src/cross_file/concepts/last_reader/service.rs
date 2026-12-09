@@ -1,15 +1,11 @@
 //! Last-reader reference counting and release of carried blocks and frontiers inside `cross_file`.
 
-use super::types::{ReaderTracker, ReaderUsage, WorkScope};
+use super::types::{ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, WorkScope};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::cross_file::constants::{
-    CROSS_FILE_LAST_READER_COUNT, CROSS_FILE_LAST_READER_RELEASE, ROWS_OUT,
-};
+use crate::cross_file::types::{CrossFileCount, CrossFilePoint};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
-use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::types::RequestPlace;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
@@ -17,18 +13,139 @@ use ryo_relations::FileId;
 use ryo_table::{Count, Tables};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Input work descriptor consumed by [`count_readers`].
-pub(crate) struct ReaderItem<'a> {
-    /// Canonical binding place for this rule.
-    pub binding: BindingPlace,
-    /// Request ordinal.
-    pub request: RequestPlace,
-    /// Ordered project inventory paths.
-    pub inventory: &'a [FilePath],
-    /// Ordered admitted file paths.
-    pub files: &'a [FilePath],
-    /// File IDs whose frontiers this work item reads (empty when uncut).
-    pub frontier_files: &'a [FileId],
+impl ReaderTracker {
+    /// Reports whether more than one distinct work item shares `scope`.
+    #[must_use = "Consult may_repeat before inserting or probing repeat memos."]
+    pub(crate) fn may_repeat(&self, scope: WorkScope) -> RepeatEligibility {
+        if self
+            .scope_repeats
+            .get(&scope)
+            .is_some_and(|&count| usize::from(count) > 1_usize)
+        {
+            RepeatEligibility::Repeated
+        } else {
+            RepeatEligibility::Single
+        }
+    }
+
+    /// Returns the number of carried blocks still alive (not yet released).
+    #[cfg(test)]
+    pub(crate) fn live_block_count(&self) -> Count {
+        Count::from(self.live_blocks.load(Ordering::Acquire))
+    }
+}
+
+/// Sub-service owning instrumentation for last-reader reference counting and table release.
+#[derive(Clone, Debug)]
+pub(crate) struct LastReaderService<I> {
+    /// Measuring adapter for `cross_file.last_reader.*` points.
+    instruments: I,
+}
+
+impl<I> LastReaderService<I>
+where
+    I: Instruments,
+{
+    /// Constructs a last-reader tracking service instrumented with `instruments`.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Counts readers per frontier slot and per carried block across all work items of the call.
+    pub(crate) fn count_readers<S>(
+        &self,
+        items: &[ReaderItem<'_>],
+        joined: &JoinedHandovers<S>,
+    ) -> ReaderTracker
+    where
+        S: Tables,
+    {
+        let start = self
+            .instruments
+            .enter(CrossFilePoint::LastReaderCount.into());
+        let mut path_lists: FxHashMap<&[FilePath], Count> = FxHashMap::default();
+        let mut next_list_id = Count::from(0_usize);
+
+        let mut tracker = ReaderTracker::default();
+        tracker.scopes.reserve(items.len());
+        tracker.usage.reserve(items.len());
+
+        for item in items {
+            let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
+            let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
+            let scope = WorkScope {
+                binding: item.binding,
+                inventory: inv_id,
+                files: files_id,
+            };
+            tracker.scopes.push(scope);
+            bump_count(&mut tracker.scope_repeats, scope);
+
+            let mut usage = ReaderUsage::default();
+            for &file in item.frontier_files {
+                record_file_frontier(file, item, joined, &mut tracker, &mut usage);
+            }
+            tracker.usage.push(usage);
+        }
+
+        let block_count = u64::try_from(tracker.block_refs.len()).unwrap_or(u64::MAX);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(block_count),
+            }],
+        );
+        tracker
+    }
+
+    /// Atomically decrements reader counts for `work_index` and immediately releases every frontier
+    /// and carried block whose count reaches zero. Safe to invoke concurrently across shards.
+    pub(crate) fn release_after_reader<S>(
+        &self,
+        tracker: &ReaderTracker,
+        work_index: Count,
+        joined: &JoinedHandovers<S>,
+    ) where
+        S: Tables,
+    {
+        let Some(usage) = tracker.usage.get(usize::from(work_index)) else {
+            return;
+        };
+        if usage.released.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let start = self
+            .instruments
+            .enter(CrossFilePoint::LastReaderRelease.into());
+        for &slot_key in &usage.frontiers {
+            if let Some(counter) = tracker.frontier_refs.get(&slot_key)
+                && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+            {
+                joined.release_frontier(slot_key);
+            }
+        }
+        for &block_key in &usage.blocks {
+            if let Some(counter) = tracker.block_refs.get(&block_key)
+                && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+            {
+                let _prev = tracker.live_blocks.fetch_sub(1_usize, Ordering::AcqRel);
+                joined.release_block(block_key);
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
+    /// Final cleanup releasing any unvisited work entries and orphan tables once shards finish.
+    pub(crate) fn release_all<S>(&self, tracker: &ReaderTracker, joined: &JoinedHandovers<S>)
+    where
+        S: Tables,
+    {
+        for work_index in 0_usize..tracker.usage.len() {
+            self.release_after_reader(tracker, Count::from(work_index), joined);
+        }
+        joined.clear_unvisited();
+    }
 }
 
 /// Interns a borrowed path slice into a dense list ordinal.
@@ -118,102 +235,4 @@ fn record_file_frontier<S>(
             }
         }
     }
-}
-
-/// Counts readers per frontier slot and per carried block across all work items of the call.
-pub(crate) fn count_readers<S, I>(
-    items: &[ReaderItem<'_>],
-    joined: &JoinedHandovers<S>,
-    instruments: &I,
-) -> ReaderTracker
-where
-    S: Tables,
-    I: Instruments,
-{
-    let start = instruments.enter(CROSS_FILE_LAST_READER_COUNT);
-    let mut path_lists: FxHashMap<&[FilePath], Count> = FxHashMap::default();
-    let mut next_list_id = Count::from(0_usize);
-
-    let mut tracker = ReaderTracker::default();
-    tracker.scopes.reserve(items.len());
-    tracker.usage.reserve(items.len());
-
-    for item in items {
-        let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
-        let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
-        let scope = WorkScope {
-            binding: item.binding,
-            inventory: inv_id,
-            files: files_id,
-        };
-        tracker.scopes.push(scope);
-        bump_count(&mut tracker.scope_repeats, scope);
-
-        let mut usage = ReaderUsage::default();
-        for &file in item.frontier_files {
-            record_file_frontier(file, item, joined, &mut tracker, &mut usage);
-        }
-        tracker.usage.push(usage);
-    }
-
-    let block_count = u64::try_from(tracker.block_refs.len()).unwrap_or(u64::MAX);
-    instruments.leave(
-        start,
-        &[MeasurementCount {
-            name: ROWS_OUT,
-            value: CountAmount::from(block_count),
-        }],
-    );
-    tracker
-}
-
-/// Atomically decrements reader counts for `work_index` and immediately releases every frontier
-/// and carried block whose count reaches zero. Safe to invoke concurrently across shards.
-pub(crate) fn release_after_reader<S, I>(
-    tracker: &ReaderTracker,
-    work_index: Count,
-    joined: &JoinedHandovers<S>,
-    instruments: &I,
-) where
-    S: Tables,
-    I: Instruments,
-{
-    let Some(usage) = tracker.usage.get(usize::from(work_index)) else {
-        return;
-    };
-    if usage.released.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let start = instruments.enter(CROSS_FILE_LAST_READER_RELEASE);
-    for &slot_key in &usage.frontiers {
-        if let Some(counter) = tracker.frontier_refs.get(&slot_key)
-            && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
-        {
-            joined.release_frontier(slot_key);
-        }
-    }
-    for &block_key in &usage.blocks {
-        if let Some(counter) = tracker.block_refs.get(&block_key)
-            && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
-        {
-            let _prev = tracker.live_blocks.fetch_sub(1_usize, Ordering::AcqRel);
-            joined.release_block(block_key);
-        }
-    }
-    instruments.leave(start, &[]);
-}
-
-/// Final cleanup releasing any unvisited work entries and orphan tables once shards finish.
-pub(crate) fn release_all<S, I>(
-    tracker: &ReaderTracker,
-    joined: &JoinedHandovers<S>,
-    instruments: &I,
-) where
-    S: Tables,
-    I: Instruments,
-{
-    for work_index in 0_usize..tracker.usage.len() {
-        release_after_reader(tracker, Count::from(work_index), joined, instruments);
-    }
-    joined.clear_unvisited();
 }

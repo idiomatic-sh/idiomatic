@@ -1,23 +1,27 @@
-//! Unit tests for `run_shard` budget check (`OverBudget` vs `MemoryRead`) and empty group handling.
+//! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
+//! early last-reader table release).
 
-use super::service::run_shard;
+use super::service::EvaluateService;
+use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::budget::interface::RuleBudget;
-use crate::cross_file::concepts::framing::types::{RequestIndex, ShardContext, WorkEntry};
+use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::cross_file::concepts::last_reader::service::{ReaderItem, count_readers};
+use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::{
-    ReaderTracker, RepeatEligibility, WorkScope,
+    ReaderItem, ReaderTracker, RepeatEligibility, WorkScope,
 };
 use crate::cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulationSlot};
+use crate::cross_file::concepts::readiness::types::LocateCache;
+use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{
     BudgetCheck, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
     ShardCount, ShardOrdinal,
 };
-use crate::scan::concepts::answers::types::RowKeeping;
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
@@ -30,18 +34,20 @@ use ryo_language::{
     ProjectSearchScope, RootPath, ToolMessage,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
-    RuleOrdinal, Run,
+    CompareService, FileBuffers, HostedNumber, InputNumber, KernelsService, LogicalNode,
+    OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, PlanNodeId, Prepare as _,
+    PrepareService, PreparedProgram, ProjectArguments, Resources, RuleOrdinal, Run, StepScope,
 };
+use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, FileId};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
-    ShapeColumn, StoreFactory as _, TableFill, TableWrite as _, Tables as _, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
+    Shape, ShapeColumn, StoreFactory as _, TableFill, TableWrite as _, Tables as _, WorkerShare,
 };
 use ryo_tree::LocateService;
 use std::path::Path;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 type TestStore = FakeStore;
 
@@ -101,6 +107,82 @@ impl RuleBudget for ConstBudget {
     fn check(&self, _: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         self.0.clone()
     }
+}
+
+#[test]
+fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
+    let factory = Arc::new(FakeStores::default());
+    let svc = EvaluateService::new(
+        Arc::clone(&factory),
+        Arc::new(CatalogService),
+        NoRun,
+        LocateService::new(Off),
+        ConstBudget(Ok(BudgetCheck::Fits)),
+        Off,
+    );
+    let mut buffers =
+        ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("file".to_owned()),
+        kind: CellKind::File,
+    }]);
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    let src = PlanInput::Supplied(InputNumber::from(0_usize));
+    ryo_operators::prepare::service::input(&mut logical, src, shape);
+    let call = OperatorCall::Project(ProjectArguments {
+        from: 0_usize.into(),
+        columns: vec![ColumnName::from("file".to_owned())],
+    });
+    let inputs = [src];
+    let _id = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let plan = prepare.prepare(&logical, &[], &mut words).expect("prepare");
+    let emit = BoundEmit {
+        node: PlanNodeId::from(0_u32),
+        subject: ColumnNumber::from(0_u32),
+        key: Box::new([]),
+    };
+    let file_bytes = FxHashMap::default();
+    let req = PublishRequest::<TestStore> {
+        plan: &plan,
+        emit: &emit,
+        rows: RowKeeping::EveryRow,
+        admitted_files: &[],
+        absent_word: AbsentWord::Missing,
+        admit_memo: MemoAdmissionGate::Skip,
+        scope: WorkScope {
+            binding: BindingPlace(Count::from(0_usize)),
+            inventory: Count::from(0_usize),
+            files: Count::from(0_usize),
+        },
+        carried_for_memo: &[],
+        project_for_memo: &[],
+        hosted_for_memo: &[],
+        paths: &[],
+        file_bytes: &file_bytes,
+    };
+    let answer_words = AnswerWords::new();
+    let mut locate_cache = LocateCache::new(LocateService::new(Off), Off);
+    let mut memo = EvaluatedMemo::<TestStore>::default();
+    let answer = svc
+        .publish_emit_answer(
+            &mut buffers,
+            &req,
+            &words,
+            &answer_words,
+            &mut locate_cache,
+            &mut memo,
+        )
+        .expect("publish");
+    assert!(matches!(answer, RuleAnswer::Empty { .. }));
 }
 
 fn single_work_entry(order: usize, rule: u32, request: u32) -> WorkEntry {
@@ -168,32 +250,29 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let retained = ClosedPopulations::new();
     let tracker = ReaderTracker::default();
     let groups = vec![vec![single_work_entry(0_usize, 0_u32, 0_u32)]];
-    let stores = FakeStores::default();
-    let locate = LocateService::new(Off);
-
-    // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
-    let exceeds = ConstBudget(Ok(BudgetCheck::Exceeds));
-    let ctx_exceeds = ShardContext {
+    let stores = Arc::new(FakeStores::default());
+    let data = ShardData {
         run: &run,
         joined: &joined,
         shared_words: &shared,
         retained: &retained,
         tracker: &tracker,
         groups: &groups,
-        catalog: &CatalogService,
-        runner: &NoRun,
-        locate: &locate,
-        budget: &exceeds,
-        instruments: &Off,
     };
-    let ans = run_shard(
-        &stores,
-        &ctx_exceeds,
-        ShardOrdinal::from(0_u32),
-        ShardCount::from(1_u32),
-    )
-    .expect("exceeds is rule refusal")
-    .into_ordered();
+
+    // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
+    let svc_exceeds = EvaluateService::new(
+        Arc::clone(&stores),
+        Arc::new(CatalogService),
+        NoRun,
+        LocateService::new(Off),
+        ConstBudget(Ok(BudgetCheck::Exceeds)),
+        Off,
+    );
+    let ans = svc_exceeds
+        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+        .expect("exceeds is rule refusal")
+        .into_ordered();
     assert_eq!(ans.len(), 1_usize);
     assert!(matches!(
         ans[0].answer,
@@ -201,18 +280,17 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     ));
 
     // Budget Err -> CrossFileError::MemoryRead(original message)
-    let read_err = ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned())));
-    let ctx_err = ShardContext {
-        budget: &read_err,
-        ..ctx_exceeds
-    };
-    let err = run_shard(
-        &stores,
-        &ctx_err,
-        ShardOrdinal::from(0_u32),
-        ShardCount::from(1_u32),
-    )
-    .err();
+    let svc_err = EvaluateService::new(
+        stores,
+        Arc::new(CatalogService),
+        NoRun,
+        LocateService::new(Off),
+        ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
+        Off,
+    );
+    let err = svc_err
+        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+        .err();
     assert_eq!(
         err,
         Some(CrossFileError::MemoryRead(ToolMessage::from(
@@ -223,7 +301,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 
 struct ObserveReleaseBudget<'a> {
     joined: &'a JoinedHandovers<TestStore>,
-    snapshots: Mutex<Vec<(RuleOrdinal, Count, Count)>>,
+    snapshots: Arc<Mutex<Vec<(RuleOrdinal, Count, Count)>>>,
 }
 
 impl RuleBudget for ObserveReleaseBudget<'_> {
@@ -302,12 +380,12 @@ fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) 
             frontier_files: &[],
         },
     ];
-    count_readers(&items, joined, &Off)
+    LastReaderService::new(Off).count_readers(&items, joined)
 }
 
 #[test]
 fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
-    let stores = FakeStores::default();
+    let stores = Arc::new(FakeStores::default());
     let joined = build_one_block_joined(&stores);
     let inv = [FilePath::from("a.txt".to_owned())];
     let tracker = build_release_tracker(&inv, &joined);
@@ -352,35 +430,34 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         single_work_entry(0_usize, 0_u32, 0_u32),
         single_work_entry(1_usize, 1_u32, 1_u32),
     ]];
-    let locate = LocateService::new(Off);
+    let snapshots = Arc::new(Mutex::new(Vec::new()));
     let budget = ObserveReleaseBudget {
         joined: &joined,
-        snapshots: Mutex::new(Vec::new()),
+        snapshots: Arc::clone(&snapshots),
     };
-    let ctx = ShardContext {
+    let svc = EvaluateService::new(
+        stores,
+        Arc::new(CatalogService),
+        NoRun,
+        LocateService::new(Off),
+        budget,
+        Off,
+    );
+    let data = ShardData {
         run: &run,
         joined: &joined,
         shared_words: &shared,
         retained: &retained,
         tracker: &tracker,
         groups: &groups,
-        catalog: &CatalogService,
-        runner: &NoRun,
-        locate: &locate,
-        budget: &budget,
-        instruments: &Off,
     };
-    let answers = run_shard(
-        &stores,
-        &ctx,
-        ShardOrdinal::from(0_u32),
-        ShardCount::from(1_u32),
-    )
-    .expect("shard succeeds")
-    .into_ordered();
+    let answers = svc
+        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+        .expect("shard succeeds")
+        .into_ordered();
     assert_eq!(answers.len(), 2_usize);
 
-    let snaps = budget.snapshots.lock().expect("lock snapshots");
+    let snaps = snapshots.lock().expect("lock snapshots");
     let expected = [
         (
             RuleOrdinal::from(0_u32),

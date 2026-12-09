@@ -70,7 +70,7 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
 fn project_population_defaults_unknown_rules_to_whole_project() {
     let mut reach = FxHashMap::default();
     let _prev = reach.insert(RuleOrdinal::from(1_u32), ProjectReach::PerFile);
-    let pop = ProjectPopulation::<StorePacked, Off>::new(PopulationState {
+    let pop = ProjectPopulation::<StorePacked, Off>::from(PopulationState {
         reach,
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),

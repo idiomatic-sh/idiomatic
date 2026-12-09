@@ -1,215 +1,739 @@
-//! Per-file `ProjectPopulation` construction and `ProjectTables` implementation.
+// ignore: idiomatic.arch/file-length - Cohesive per-file project population service combining PopulationCatalog/ClosedPopulations/ProjectPopulation impls, layout probing, precollected slicing, live in-visit reading, and ProjectTables after schema-shape and types-shape consolidation.
 
-use super::schema::{
-    collect_precollected_slices, probe_visit_context, read_visit_tables, selected_project_relations,
-};
+//! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
+//! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
+
 use super::types::{
-    PartSource, PopulationCatalog, PopulationPart, PopulationState, ProjectPopulation,
+    CachedPopulation, ClosedPopulationKey, ClosedPopulations, ClosedPopulationsState,
+    CollectedPopulation, PartSource, PopulationCatalog, PopulationPart, PopulationState,
+    ProjectPopulation, RelationFileSlice, RuleProjectRelations, VisitContext, VisitReadRequest,
 };
-use crate::cross_file::concepts::project_collect::schema::{write_empty_fill, write_packed_slice};
+use crate::cross_file::concepts::joined::service::checked_file_id;
+use crate::cross_file::concepts::project_collect::service::{
+    ProjectWriterService, drain_visit_rows, observe_sorted_entries, pack_whole_table,
+    receipt_matches, release_writers, repository_kind, write_empty_fill, write_packed_slice,
+};
+use crate::cross_file::concepts::project_collect::types::{
+    ProjectRowCollector, ReceiptCheck, RelationWriter, VisitDrainTarget,
+};
 use crate::cross_file::constants::{
-    CROSS_FILE_POPULATION_FILE_TABLES, CROSS_FILE_PROJECT_POPULATION, ROWS_OUT,
+    CLOSED_POPULATION_LIMIT, EMPTY_RELATION_NAME, MSG_NOT_IN_INVENTORY_SUFFIX, MSG_RECEIPT_DIFFERS,
+    NULL_WORD,
 };
-use crate::cross_file::types::{ProjectInputs, ProjectReach, ProjectRoot};
+use crate::cross_file::types::{
+    CrossFileCount, CrossFilePoint, ProjectInputs, ProjectReach, ProjectRoot,
+};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
-use crate::scan::errors::FileRefusal;
+use crate::scan::concepts::file_relations::schema::catalog_shape;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::FileLanguage;
+use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, FilePath, FileProject, LanguagePort, NoteRequest, SourcePath};
+use ryo_language::{
+    Bytes, FileNote, FilePath, FileProject, LanguagePort, NoteRequest, ObservedEntries,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, SourcePath,
+    Symbols,
+};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::{Catalog, Description, FileId, Relation, RelationNotes};
+use ryo_relations::{
+    Catalog, Description, FileId, NameRef, Relation, RelationLookup, RelationNotes, RowScope,
+};
 use ryo_symbols::{Dictionary, FrozenDictionary};
-use ryo_table::{CellKind, Count, PackTables, StoreFactory, StoredRead, TableFill, WorkerShare};
+use ryo_table::{
+    CellKind, ColumnNumber, Count, PackTables, RowCount, RowNumber, StoreFactory, StoredRead,
+    TableFill, TableWrite as _, Tables, WorkerShare,
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-/// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Building a ProjectPopulation takes language, stores, catalog, description, programs, selected, inputs, and kit."
-)]
-pub(crate) fn build_project_population<L, F, Cat, Desc, I>(
-    language: &L,
-    stores: &F,
-    catalog: &Cat,
-    description: &Desc,
-    programs: &Programs,
-    selected: &[RuleOrdinal],
-    inputs: &ProjectInputs<'_>,
+impl PopulationCatalog {
+    /// Captures all relation names and column kinds from the injected `catalog`.
+    #[cfg(test)]
+    #[must_use = "Store PopulationCatalog in PopulationState to avoid hard-coding CatalogService."]
+    pub(crate) fn from_catalog<Cat>(catalog: &Cat) -> Self
+    where
+        Cat: Catalog,
+    {
+        let mut kinds = FxHashMap::default();
+        let mut names = FxHashMap::default();
+        for &rel in catalog.all() {
+            let _prev_k = kinds.insert(rel, catalog.kinds(rel));
+            let _prev_n = names.insert(rel, catalog.name(rel));
+        }
+        Self { kinds, names }
+    }
+
+    /// Returns column cell kinds for `relation`.
+    pub(crate) fn kinds(&self, relation: Relation) -> &'static [CellKind] {
+        self.kinds.get(&relation).copied().unwrap_or(&[])
+    }
+
+    /// Returns the catalog name of `relation`.
+    pub(crate) fn name(&self, relation: Relation) -> NameRef<'static> {
+        self.names
+            .get(&relation)
+            .copied()
+            .unwrap_or_else(|| NameRef::from(EMPTY_RELATION_NAME))
+    }
+}
+
+impl<K> ClosedPopulations<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    /// Starts an empty retained collection set.
+    #[must_use = "Pass ClosedPopulations to CrossFile::cross_file to retain validated closed reads across calls."]
+    pub fn new() -> Self {
+        Self::from(ClosedPopulationsState {
+            entries: Vec::new(),
+        })
+    }
+
+    /// Looks up a previously collected population matching `key`.
+    pub(crate) fn find(&self, key: &ClosedPopulationKey) -> Option<&CollectedPopulation<K>> {
+        self.as_ref()
+            .entries
+            .iter()
+            .find(|entry| &entry.key == key)
+            .map(|entry| &entry.population)
+    }
+
+    /// Stores or replaces a successfully collected population under `key`, evicting the oldest
+    /// entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
+    pub(crate) fn insert(&mut self, key: ClosedPopulationKey, population: CollectedPopulation<K>) {
+        let entries = &mut self.as_mut().entries;
+        if let Some(pos) = entries.iter().position(|entry| entry.key == key) {
+            let _removed = entries.remove(pos);
+        }
+        entries.push(CachedPopulation { key, population });
+        while entries.len() > CLOSED_POPULATION_LIMIT {
+            let _evicted = entries.remove(0_usize);
+        }
+    }
+
+    /// Evicts any cached entry matching `key` (for example, after a failed freshness check).
+    pub(crate) fn remove(&mut self, key: &ClosedPopulationKey) {
+        let entries = &mut self.as_mut().entries;
+        if let Some(pos) = entries.iter().position(|entry| &entry.key == key) {
+            let _removed = entries.remove(pos);
+        }
+    }
+
+    /// Returns the number of retained closed collections.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> Count {
+        Count::from(self.as_ref().entries.len())
+    }
+}
+
+impl<K, I> ProjectPopulation<K, I>
+where
+    K: StoredRead + Send + Sync + 'static,
+    I: Instruments,
+{
+    /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file
+    /// run (`WholeProject`).
+    #[must_use = "Use ProjectReach to route rules between per-file scan and cross_file."]
+    pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach {
+        self.as_ref()
+            .reach
+            .get(&rule)
+            .copied()
+            .unwrap_or(ProjectReach::WholeProject)
+    }
+}
+
+/// Executes live in-visit `ProjectEngine::file_rows` for one file and drains into `fills`.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Project`] on missing inventory path, receipt mismatch, or engine error.
+pub(crate) fn read_visit_tables<P, W>(
+    catalog: &PopulationCatalog,
+    visit: &VisitContext,
+    req: &VisitReadRequest<'_, P>,
+    words: &mut Dictionary,
+    fills: &mut [W],
+    result: &mut ProjectFileRead,
+) -> Result<Count, FileRefusal>
+where
+    P: FileProject + ?Sized,
+    W: TableFill,
+{
+    let at_idx = visit
+        .request
+        .files
+        .binary_search_by(|listed| listed.as_ref().cmp(req.path.as_ref()))
+        .map_err(|_pos| {
+            FileRefusal::Project(ProjectRefusal::from(format!(
+                "{}{MSG_NOT_IN_INVENTORY_SUFFIX}",
+                req.path.as_ref()
+            )))
+        })?;
+    let at_id = checked_file_id(Count::from(at_idx)).map_err(FileRefusal::Table)?;
+    let conn = match req.language {
+        FileLanguage::Unclaimed => None,
+        FileLanguage::Claimed(lang_num) => {
+            let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
+            visit.connections.get(lang_idx)
+        }
+    };
+    let Some(conn) = conn else {
+        fill_empty_visits(catalog, req.visit_rels, req.visit_indices, fills);
+        result.visit_projects = Count::from(1_usize);
+        return Ok(Count::from(0_usize));
+    };
+
+    let engine = conn.project();
+    let mut entries = ProjectEntries::default();
+    engine.file_entries(&visit.request, at_id, req.notes, &mut entries);
+    let observed = observe_sorted_entries(req.observe, &mut entries);
+    let mut symbols = Symbols::default();
+    let mut staged = ProjectFileRows::new();
+    match engine.file_rows(
+        &visit.request,
+        at_id,
+        req.notes,
+        &observed,
+        &mut symbols,
+        &mut staged,
+    ) {
+        Ok(resolved) => {
+            if receipt_matches(&observed, &resolved.observed_entries) == ReceiptCheck::Mismatched {
+                return Err(FileRefusal::Project(ProjectRefusal::from(
+                    MSG_RECEIPT_DIFFERS.to_owned(),
+                )));
+            }
+            let mut collector = ProjectRowCollector::default();
+            staged.drain_into(&mut collector);
+            let target = VisitDrainTarget {
+                inventory_at: at_id,
+                target_file: req.file,
+                visit_rels: req.visit_rels,
+                visit_indices: req.visit_indices,
+            };
+            let rows = drain_visit_rows(
+                catalog,
+                collector,
+                &symbols,
+                &target,
+                words,
+                fills,
+                &mut result.partial,
+            )?;
+            result.visit_projects = Count::from(1_usize);
+            Ok(rows)
+        }
+        Err(ProjectError::Unsupported) => {
+            fill_empty_visits(catalog, req.visit_rels, req.visit_indices, fills);
+            Ok(Count::from(0_usize))
+        }
+        Err(err) => Err(FileRefusal::Project(ProjectRefusal::from(err.to_string()))),
+    }
+}
+
+/// Writes empty columns into each requested in-visit fill slot using the injected catalog kinds.
+fn fill_empty_visits<W>(
+    catalog: &PopulationCatalog,
+    visit_rels: &[Relation],
+    visit_indices: &[Count],
+    fills: &mut [W],
+) where
+    W: TableFill,
+{
+    for (&idx, &rel) in visit_indices.iter().zip(visit_rels) {
+        if let Some(sink) = fills.get_mut(usize::from(idx)) {
+            write_empty_fill(catalog.kinds(rel), sink);
+        }
+    }
+}
+
+/// Mutable build accumulator threaded across relation sets during [`PopulationService::build_project_population`].
+struct PopulationBuild<K>
+where
+    K: StoredRead + Send + Sync + 'static,
+{
+    /// Symbol dictionary collecting spellings from precollected tables.
+    words: Dictionary,
+    /// Per-relation population parts accumulated so far.
+    parts: FxHashMap<Relation, PopulationPart<K>>,
+    /// Distinct in-visit relations accumulated across eligible sets.
+    visit_relations: Vec<Relation>,
+}
+
+/// Sub-service owning language, stores, catalog, description, and instrumentation for building
+/// per-file [`ProjectPopulation`] layouts.
+pub(crate) struct PopulationService<L, F, Cat, Desc, I> {
+    /// Shared linked-language port.
+    language: Arc<L>,
+    /// Shared table store factory.
+    stores: Arc<F>,
+    /// Shared relation catalog metadata.
+    catalog: Arc<Cat>,
+    /// Relation writer service owning the shared catalog.
+    writers: ProjectWriterService<Cat>,
+    /// Relation description metadata (`needs_notes`).
+    description: Desc,
+    /// Measuring adapter.
     instruments: I,
-) -> ProjectPopulation<<F::Store as PackTables>::Packed, I>
+}
+
+impl<L, F, Cat, Desc, I> fmt::Debug for PopulationService<L, F, Cat, Desc, I> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PopulationService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<L, F, Cat, Desc, I> PopulationService<L, F, Cat, Desc, I>
 where
     L: LanguagePort,
     F: StoreFactory,
     Cat: Catalog,
     Desc: Description,
-    I: Instruments,
+    I: Instruments + Clone,
 {
-    let start = instruments.enter(CROSS_FILE_PROJECT_POPULATION);
-    let rule_rels = selected_project_relations(programs, selected, catalog);
-    let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
-
-    let catalog_snapshot = PopulationCatalog::from_catalog(catalog);
-    if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
-        for item in &rule_rels {
-            let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
-        }
-        instruments.leave(start, &[]);
-        return ProjectPopulation::new(PopulationState {
-            reach,
-            parts: FxHashMap::default(),
-            words: FrozenDictionary::default(),
-            visit: None,
-            catalog: catalog_snapshot,
-            instruments,
-        });
-    }
-
-    let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut parts: FxHashMap<Relation, PopulationPart<<F::Store as PackTables>::Packed>> =
-        FxHashMap::default();
-    let mut visit_relations: Vec<Relation> = Vec::new();
-    let mut set_outcomes: Vec<(Vec<Relation>, ProjectReach)> = Vec::new();
-
-    for item in rule_rels {
-        let ordinal = item.rule;
-        let rels = item.relations;
-        if rels.is_empty() {
-            let _prev = reach.insert(ordinal, ProjectReach::PerFile);
-            continue;
-        }
-        if let Some((_, cached)) = set_outcomes.iter().find(|(set, _)| set == &rels) {
-            let _prev = reach.insert(ordinal, *cached);
-            continue;
-        }
-        let verdict = evaluate_relation_set(
+    /// Constructs a per-file project population service owning its collaborators.
+    pub(crate) fn new(
+        language: Arc<L>,
+        stores: Arc<F>,
+        catalog: Arc<Cat>,
+        description: Desc,
+        instruments: I,
+    ) -> Self {
+        let writers = ProjectWriterService::new(Arc::clone(&catalog));
+        Self {
             language,
-            &mut store,
+            stores,
             catalog,
+            writers,
             description,
-            inputs,
-            &rels,
-            &mut words,
-            &mut parts,
-            &mut visit_relations,
-            &instruments,
-        );
-        let _prev = reach.insert(ordinal, verdict);
-        set_outcomes.push((rels, verdict));
-    }
-
-    let visit = if visit_relations.is_empty() {
-        None
-    } else {
-        probe_visit_context(language, inputs, &visit_relations)
-    };
-    let frozen_words = ryo_symbols::intern::service::freeze(words);
-    let per_file_count = reach
-        .values()
-        .filter(|&&verdict| verdict == ProjectReach::PerFile)
-        .count();
-    instruments.leave(
-        start,
-        &[MeasurementCount {
-            name: ROWS_OUT,
-            value: CountAmount::from(u64::try_from(per_file_count).unwrap_or(u64::MAX)),
-        }],
-    );
-
-    ProjectPopulation::new(PopulationState {
-        reach,
-        parts,
-        words: frozen_words,
-        visit,
-        catalog: catalog_snapshot,
-        instruments,
-    })
-}
-
-/// Evaluates one distinct ordered relation set and records its parts on `PerFile` success.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Relation-set evaluation bridges language, store, catalog, description, inputs, words, parts, visit list, and instruments."
-)]
-fn evaluate_relation_set<L, S, Cat, Desc, I>(
-    language: &L,
-    store: &mut S,
-    catalog: &Cat,
-    description: &Desc,
-    inputs: &ProjectInputs<'_>,
-    rels: &[Relation],
-    words: &mut Dictionary,
-    parts: &mut FxHashMap<Relation, PopulationPart<S::Packed>>,
-    visit_relations: &mut Vec<Relation>,
-    instruments: &I,
-) -> ProjectReach
-where
-    L: LanguagePort,
-    S: ryo_table::Tables,
-    Cat: Catalog,
-    Desc: Description,
-    I: Instruments,
-{
-    let mut in_visit = Vec::new();
-    let mut kept = Vec::new();
-    for &rel in rels {
-        if description.needs_notes(rel) == RelationNotes::Needed {
-            in_visit.push(rel);
-        } else {
-            kept.push(rel);
-        }
-    }
-    for &rel in &in_visit {
-        let file_cols = catalog
-            .kinds(rel)
-            .iter()
-            .filter(|&&kind| kind == CellKind::File)
-            .count();
-        if file_cols != 1_usize {
-            return ProjectReach::WholeProject;
-        }
-    }
-    if !in_visit.is_empty() && probe_visit_context(language, inputs, &in_visit).is_none() {
-        return ProjectReach::WholeProject;
-    }
-    let new_slices = if kept.is_empty() {
-        Vec::new()
-    } else {
-        let Some(built) = collect_precollected_slices(
-            language,
-            store,
-            catalog,
-            inputs,
-            &kept,
-            words,
             instruments,
-        ) else {
-            return ProjectReach::WholeProject;
-        };
-        built
-    };
-
-    for &rel in &in_visit {
-        if !visit_relations.contains(&rel) {
-            visit_relations.push(rel);
         }
-        let _entry = parts.entry(rel).or_insert_with(|| PopulationPart {
-            kinds: catalog.kinds(rel),
-            source: PartSource::InVisit,
-            slices: FxHashMap::default(),
-        });
     }
-    for slice in new_slices {
-        let rel = slice.relation;
-        let _entry = parts.entry(rel).or_insert_with(|| PopulationPart {
-            kinds: catalog.kinds(rel),
-            source: PartSource::Precollected,
-            slices: slice.slices,
-        });
+
+    /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
+    pub(crate) fn build_project_population(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: &ProjectInputs<'_>,
+    ) -> ProjectPopulation<<F::Store as PackTables>::Packed, I> {
+        let start = self
+            .instruments
+            .enter(CrossFilePoint::ProjectPopulation.into());
+        let rule_rels = self.selected_project_relations(programs, selected);
+        let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
+
+        let catalog_snapshot = self.snapshot_catalog();
+        if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
+            for item in &rule_rels {
+                let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
+            }
+            self.instruments.leave(start, &[]);
+            return ProjectPopulation::from(PopulationState {
+                reach,
+                parts: FxHashMap::default(),
+                words: FrozenDictionary::default(),
+                visit: None,
+                catalog: catalog_snapshot,
+                instruments: self.instruments.clone(),
+            });
+        }
+
+        let mut store = self.stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut build = PopulationBuild {
+            words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+            parts: FxHashMap::default(),
+            visit_relations: Vec::new(),
+        };
+        let mut set_outcomes: Vec<(Vec<Relation>, ProjectReach)> = Vec::new();
+
+        for item in rule_rels {
+            let ordinal = item.rule;
+            let rels = item.relations;
+            if rels.is_empty() {
+                let _prev = reach.insert(ordinal, ProjectReach::PerFile);
+                continue;
+            }
+            if let Some((_, cached)) = set_outcomes.iter().find(|(set, _)| set == &rels) {
+                let _prev = reach.insert(ordinal, *cached);
+                continue;
+            }
+            let verdict = self.evaluate_relation_set(&mut store, inputs, &rels, &mut build);
+            let _prev = reach.insert(ordinal, verdict);
+            set_outcomes.push((rels, verdict));
+        }
+
+        let visit = if build.visit_relations.is_empty() {
+            None
+        } else {
+            self.probe_visit_context(inputs, &build.visit_relations)
+        };
+        let frozen_words = ryo_symbols::intern::service::freeze(build.words);
+        let per_file_count = reach
+            .values()
+            .filter(|&&verdict| verdict == ProjectReach::PerFile)
+            .count();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(per_file_count).unwrap_or(u64::MAX)),
+            }],
+        );
+
+        ProjectPopulation::from(PopulationState {
+            reach,
+            parts: build.parts,
+            words: frozen_words,
+            visit,
+            catalog: catalog_snapshot,
+            instruments: self.instruments.clone(),
+        })
     }
-    ProjectReach::PerFile
+
+    /// Captures relation names and column kinds from this service's injected catalog.
+    fn snapshot_catalog(&self) -> PopulationCatalog {
+        let mut kinds = FxHashMap::default();
+        let mut names = FxHashMap::default();
+        for &rel in self.catalog.all() {
+            let _prev_k = kinds.insert(rel, self.catalog.kinds(rel));
+            let _prev_n = names.insert(rel, self.catalog.name(rel));
+        }
+        PopulationCatalog { kinds, names }
+    }
+
+    /// Resolves each selected rule's ordered, deduplicated project-scope catalog relations.
+    fn selected_project_relations(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+    ) -> Vec<RuleProjectRelations> {
+        let mut out = Vec::with_capacity(selected.len());
+        for &ordinal in selected {
+            let mut rels = Vec::new();
+            for base in ryo_programs::bases(programs, ordinal) {
+                if let RelationLookup::Found(rel) = self
+                    .catalog
+                    .relation_named(NameRef::from(base.name.as_ref()))
+                    && self.catalog.scope_of(rel) == RowScope::Project
+                    && !rels.contains(&rel)
+                {
+                    rels.push(rel);
+                }
+            }
+            out.push(RuleProjectRelations {
+                rule: ordinal,
+                relations: rels,
+            });
+        }
+        out
+    }
+
+    /// Probes whether any linked language answers `in_visit` relations for a single file alone.
+    fn probe_visit_context(
+        &self,
+        inputs: &ProjectInputs<'_>,
+        in_visit: &[Relation],
+    ) -> Option<VisitContext> {
+        if inputs.inventory.is_empty() {
+            return None;
+        }
+        let request = ProjectRequest {
+            root: inputs.root.clone(),
+            repository: repository_kind(inputs),
+            search_scope: inputs.scope.clone(),
+            given_inventory: inputs.given_inventory.clone(),
+            observed_entries: ObservedEntries::default(),
+            manifests: Vec::new(),
+            files: inputs.inventory.to_vec(),
+            notes: Vec::new(),
+            wanted: in_visit.to_vec(),
+        };
+        let connections = self.language.connections();
+        let none = Bytes::default();
+        let observed = ObservedEntries::default();
+        let supported = connections.iter().any(|conn| {
+            let mut symbols = Symbols::default();
+            let mut rows = ProjectFileRows::new();
+            conn.project()
+                .file_rows(
+                    &request,
+                    FileId::from(0_u32),
+                    &none,
+                    &observed,
+                    &mut symbols,
+                    &mut rows,
+                )
+                .is_ok()
+        });
+        supported.then(|| VisitContext {
+            request,
+            connections: connections.to_vec(),
+        })
+    }
+
+    /// Slices a single precollected table by its unique `File` column into per-path packed blocks.
+    fn slice_table_by_file<S>(
+        &self,
+        store: &mut S,
+        rel: Relation,
+        kinds: &[CellKind],
+        table: S::Table,
+        all_paths: &[FilePath],
+    ) -> Option<FxHashMap<FilePath, S::Packed>>
+    where
+        S: Tables,
+    {
+        let key_col_idx = kinds.iter().position(|&kind| kind == CellKind::File)?;
+        let key_col = ColumnNumber::from(u32::try_from(key_col_idx).unwrap_or(u32::MAX));
+        let mut by_file: BTreeMap<FilePath, Vec<RowNumber>> = BTreeMap::new();
+        {
+            let reader = store.read(&table);
+            let row_count = usize::from(reader.rows());
+            for row_idx in 0_usize..row_count {
+                let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                let file_raw = u64::from(reader.cell(rn, key_col));
+                let path = if file_raw == NULL_WORD {
+                    None
+                } else {
+                    match usize::try_from(file_raw) {
+                        Ok(idx) => all_paths.get(idx),
+                        Err(_) => None,
+                    }
+                };
+                let Some(path) = path else {
+                    store.release(table);
+                    return None;
+                };
+                by_file.entry(path.clone()).or_default().push(rn);
+            }
+        }
+        let shape = catalog_shape(&*self.catalog, rel);
+        let prepared = store.prepare(&shape);
+        let all_cols: Vec<ColumnNumber> = (0_usize..kinds.len())
+            .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)))
+            .collect();
+        let mut file_blocks: FxHashMap<FilePath, S::Packed> = FxHashMap::default();
+        for (path, rows) in by_file {
+            let mut sub_writer = store.write(&prepared, RowCount::from(rows.len()));
+            {
+                let reader = store.read(&table);
+                sub_writer.gather(&reader, &rows, &all_cols);
+            }
+            let sub_table = sub_writer.finish();
+            let Ok(packed) = pack_whole_table(store, &sub_table, Count::from(kinds.len())) else {
+                store.release(sub_table);
+                store.release(table);
+                return None;
+            };
+            store.release(sub_table);
+            let _prev = file_blocks.insert(path, packed);
+        }
+        store.release(table);
+        Some(file_blocks)
+    }
+
+    /// Probes candidate entries, observes them, and reads raw precollected rows from the provider.
+    fn query_precollected_provider(
+        &self,
+        inputs: &ProjectInputs<'_>,
+        kept: &[Relation],
+    ) -> Option<(Vec<FilePath>, Symbols, ProjectRowCollector)> {
+        let empty_notes = vec![FileNote::Unwritten; inputs.inventory.len()];
+        let entry_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationEntries.into());
+        let probe_read = ProjectToRead {
+            root: inputs.root,
+            repository: repository_kind(inputs),
+            search_scope: inputs.scope,
+            given_inventory: inputs.given_inventory,
+            observed_entries: &ObservedEntries::default(),
+            manifests: &[],
+            files: inputs.inventory,
+            notes: &empty_notes,
+            wanted: kept,
+        };
+        let mut entries = ProjectEntries::default();
+        entries
+            .0
+            .extend(self.language.project_entries(&probe_read).0);
+        let entry_count = Count::from(entries.0.len());
+        let entry_rows = u64::try_from(usize::from(entry_count)).unwrap_or(u64::MAX);
+        self.instruments.leave(
+            entry_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(entry_rows),
+            }],
+        );
+
+        let obs_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationObserve.into());
+        let observed = observe_sorted_entries(inputs.observe, &mut entries);
+        self.instruments.leave(obs_start, &[]);
+
+        let read_req = ProjectToRead {
+            observed_entries: &observed,
+            ..probe_read
+        };
+        let prov_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationProvider.into());
+        let mut symbols = Symbols::default();
+        let mut collector = ProjectRowCollector::default();
+        let answer_res = self
+            .language
+            .project(&read_req, &mut symbols, &mut collector);
+        self.instruments.leave(prov_start, &[]);
+        let Ok(answer) = answer_res else { return None };
+        if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched
+            || !answer.refused.is_empty()
+            || !collector.partials.is_empty()
+        {
+            return None;
+        }
+        let mut all_paths = inputs.inventory.to_vec();
+        all_paths.extend(answer.unlisted);
+        Some((all_paths, symbols, collector))
+    }
+
+    /// Collects and packs precollected relations sliced by file path for one per-file layout.
+    fn collect_precollected_slices<S>(
+        &self,
+        store: &mut S,
+        inputs: &ProjectInputs<'_>,
+        kept: &[Relation],
+        words: &mut Dictionary,
+    ) -> Option<Vec<RelationFileSlice<S::Packed>>>
+    where
+        S: Tables,
+    {
+        let (all_paths, symbols, collector) = self.query_precollected_provider(inputs, kept)?;
+        let all_sliceable = kept.iter().all(|&rel| {
+            let kinds = self.catalog.kinds(rel);
+            kinds.iter().filter(|&&kind| kind == CellKind::File).count() == 1_usize
+                && !kinds
+                    .iter()
+                    .any(|&kind| matches!(kind, CellKind::Node | CellKind::Span))
+        });
+        if !all_sliceable {
+            return None;
+        }
+        let mut writers: FxHashMap<Relation, RelationWriter<S::Writer>> = FxHashMap::default();
+        for &rel in kept {
+            let _prev = writers.insert(rel, self.writers.open_relation_writer(store, rel));
+        }
+
+        let mut partials = Vec::new();
+        if self
+            .writers
+            .drain_into_writers::<S>(
+                collector,
+                &symbols,
+                &all_paths,
+                words,
+                &mut writers,
+                &mut partials,
+            )
+            .is_err()
+            || !partials.is_empty()
+        {
+            release_writers(store, &mut writers, kept);
+            return None;
+        }
+
+        let mut sliced = Vec::with_capacity(kept.len());
+        for &rel in kept {
+            let Some(entry) = writers.remove(&rel) else {
+                release_writers(store, &mut writers, kept);
+                return None;
+            };
+            let table = entry.writer.finish();
+            let Some(blocks) = self.slice_table_by_file(store, rel, entry.kinds, table, &all_paths)
+            else {
+                release_writers(store, &mut writers, kept);
+                return None;
+            };
+            sliced.push(RelationFileSlice {
+                relation: rel,
+                slices: blocks,
+            });
+        }
+        Some(sliced)
+    }
+
+    /// Evaluates one distinct ordered relation set and records its parts on `PerFile` success.
+    fn evaluate_relation_set<S>(
+        &self,
+        store: &mut S,
+        inputs: &ProjectInputs<'_>,
+        rels: &[Relation],
+        build: &mut PopulationBuild<S::Packed>,
+    ) -> ProjectReach
+    where
+        S: Tables,
+    {
+        let mut in_visit = Vec::new();
+        let mut kept = Vec::new();
+        for &rel in rels {
+            if self.description.needs_notes(rel) == RelationNotes::Needed {
+                in_visit.push(rel);
+            } else {
+                kept.push(rel);
+            }
+        }
+        for &rel in &in_visit {
+            let file_cols = self
+                .catalog
+                .kinds(rel)
+                .iter()
+                .filter(|&&kind| kind == CellKind::File)
+                .count();
+            if file_cols != 1_usize {
+                return ProjectReach::WholeProject;
+            }
+        }
+        if !in_visit.is_empty() && self.probe_visit_context(inputs, &in_visit).is_none() {
+            return ProjectReach::WholeProject;
+        }
+        let new_slices = if kept.is_empty() {
+            Vec::new()
+        } else {
+            let Some(slices) =
+                self.collect_precollected_slices(store, inputs, &kept, &mut build.words)
+            else {
+                return ProjectReach::WholeProject;
+            };
+            slices
+        };
+
+        for &rel in &in_visit {
+            if !build.visit_relations.contains(&rel) {
+                build.visit_relations.push(rel);
+            }
+            let _entry = build.parts.entry(rel).or_insert_with(|| PopulationPart {
+                kinds: self.catalog.kinds(rel),
+                source: PartSource::InVisit,
+                slices: FxHashMap::default(),
+            });
+        }
+        for slice in new_slices {
+            let rel = slice.relation;
+            let _entry = build.parts.entry(rel).or_insert_with(|| PopulationPart {
+                kinds: self.catalog.kinds(rel),
+                source: PartSource::Precollected,
+                slices: slice.slices,
+            });
+        }
+        ProjectReach::PerFile
+    }
 }
 
 impl<K, I> ProjectTables for ProjectPopulation<K, I>
@@ -218,7 +742,7 @@ where
     I: Instruments,
 {
     fn reads_in_visit(&self) -> NoteRequest {
-        if self.state().visit.is_some() {
+        if self.as_ref().visit.is_some() {
             NoteRequest::Wanted
         } else {
             NoteRequest::Unwanted
@@ -236,7 +760,7 @@ where
     where
         W: TableFill,
     {
-        let state = self.state();
+        let state = self.as_ref();
         let Some(entry) = state.parts.get(&part) else {
             return WitnessAvailability::Unavailable;
         };
@@ -253,6 +777,7 @@ where
         &self,
         file: FileId,
         path: SourcePath<'_>,
+        // ignore: idiomatic.arch/no-dyn-trait - ProjectTables::file_tables signature mandated by engine/api.txt
         observe: &dyn FileProject,
         notes: &Bytes,
         language: FileLanguage,
@@ -263,8 +788,10 @@ where
     where
         W: TableFill,
     {
-        let state = self.state();
-        let start = state.instruments.enter(CROSS_FILE_POPULATION_FILE_TABLES);
+        let state = self.as_ref();
+        let start = state
+            .instruments
+            .enter(CrossFilePoint::PopulationFileTables.into());
         let mut total_rows = 0_usize;
         let mut visit_indices = Vec::new();
         let mut visit_rels = Vec::new();
@@ -295,20 +822,16 @@ where
         if !visit_rels.is_empty()
             && let Some(visit) = &state.visit
         {
-            match read_visit_tables(
-                &state.catalog,
-                visit,
+            let visit_req = VisitReadRequest {
                 file,
                 path,
                 observe,
                 notes,
                 language,
-                &visit_rels,
-                &visit_indices,
-                words,
-                fills,
-                &mut result,
-            ) {
+                visit_rels: &visit_rels,
+                visit_indices: &visit_indices,
+            };
+            match read_visit_tables(&state.catalog, visit, &visit_req, words, fills, &mut result) {
                 Ok(visit_rows) => {
                     total_rows = total_rows.saturating_add(usize::from(visit_rows));
                 }
@@ -322,7 +845,7 @@ where
         state.instruments.leave(
             start,
             &[MeasurementCount {
-                name: ROWS_OUT,
+                name: CrossFileCount::RowsOut.into(),
                 value: CountAmount::from(u64::try_from(total_rows).unwrap_or(u64::MAX)),
             }],
         );
