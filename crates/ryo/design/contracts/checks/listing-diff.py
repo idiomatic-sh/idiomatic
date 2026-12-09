@@ -31,6 +31,7 @@ The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not
 """
 import importlib.util, json, os, re, subprocess, sys
 from pathlib import Path
+from contract_folders import UNIFIED
 from source_checkout import REPO
 
 if len(sys.argv) < 3:
@@ -151,6 +152,19 @@ def listing_keys():
     spec.loader.exec_module(sw)
     sys.argv = argv
     crates, bylib = sw.load()
+    for folder in UNIFIED:
+        listing_path = os.path.join(ROOT, folder, "api.txt")
+        if os.path.isfile(listing_path):
+            head = open(listing_path).readline()
+            m = re.match(r"#\s*(\S+)\s+library\s+(\S+)", head)
+            if m:
+                c = sw.Crate(folder, m.group(1), m.group(2), os.path.join(ROOT, folder, "spec.md"),
+                             sw.read_listing(listing_path))
+                c.listing = listing_path
+                header = "".join(l for l in open(listing_path) if l.startswith("#"))[:20000]
+                c.flat = bool(re.search(r"re-exports every (listed )?(item|one)[^.]*flat", header.replace("\n#", " ")))
+                crates.append(c)
+                bylib[c.lib] = c
     for c in crates:
         c._last_enum = None
         sw.first_pass(c)

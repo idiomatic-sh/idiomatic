@@ -26,7 +26,7 @@ import done_when
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-from contract_folders import ACTIVE as FOLDERS, FOLDERS as CATALOG
+from contract_folders import ACTIVE as FOLDERS, FOLDERS as CATALOG, UNIFIED
 LABELS = ["BEAD", "WORKTREE", "BRANCH", "PR BASE", "CRATE"]
 ITEMS = ["6. PROFILE", "9. DONE WHEN:", "10. DO NOT:"]
 CHECKS_HEADING = re.compile(r"^`### (Builder|Integrator) checks\b.*` is missing$")
@@ -220,7 +220,7 @@ def review_coverage(root):
     if len(questions) != 8 or len(set(questions)) != len(questions):
         errors.append(f"{rubric}: expected eight distinct review questions")
     errors.extend(review_links(rubric, rubric_lines))
-    expected = {root / name / "spec.md" for name in (*FOLDERS, "domain/measure", "templates")}
+    expected = {root / name / "spec.md" for name in (*FOLDERS, *UNIFIED, "domain/measure", "templates")}
     discovered = set(root.rglob("spec.md"))
     for unknown in sorted(discovered - expected):
         errors.append(f"{unknown}: unassigned spec role")
@@ -250,7 +250,7 @@ def review_coverage(root):
             if domain:
                 resources[3] = [str(root / "PATTERN.md") + "#closed-domain-package-inventory",
                                 str(root / "tm-entries.md") + "#58-domain-and-injection"]
-            elif dossier.startswith(("inbound/", "application/", "outbound/")):
+            elif dossier.startswith(("inbound/", "application/", "outbound/")) or dossier in UNIFIED:
                 resources[3] = [str(root / "PATTERN.md") + "#63-directories"]
             elif dossier.startswith("edges/") or dossier == "languages":
                 resources[3] = [str(root / "PATTERN.md") + "#64-which-namespace-uses-which-crate-spec"]
@@ -292,7 +292,7 @@ def main():
         out.append("START.md: contract folders differ from the active decision inventory")
         failed = True
     present = {str(path.parent.relative_to(ROOT)) for name in ("sheet.md", "spec.md")
-               for path in Path(ROOT).rglob(name)} - {"templates", "inbound/describe"}
+               for path in Path(ROOT).rglob(name)} - {"templates", "inbound/describe", *UNIFIED}
     if present != set(FOLDERS) | {"domain/measure"}:
         out.append(f"active sheets/specs differ from inventory: {sorted(present ^ (set(FOLDERS) | {"domain/measure"}))}")
         failed = True
