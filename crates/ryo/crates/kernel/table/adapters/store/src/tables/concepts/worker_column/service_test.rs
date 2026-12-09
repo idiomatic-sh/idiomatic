@@ -1,6 +1,6 @@
 //! Unit tests for `worker_column` lent translation and `ColumnRead`.
 
-use super::service::{lent_cell, lent_column, new_cache, translate_node};
+use super::service::{ColumnService, new_cache, translate_node};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_node;
 use instrumentation::Off;
@@ -15,38 +15,24 @@ fn translate_node_strips_high_half_and_keeps_null() {
 
 #[test]
 fn lent_column_installs_cache_at_threshold() {
+    let columns = ColumnService::new(Off);
     let cache = new_cache(Count::from(1));
     let slice: Vec<CellWord> = (0_u64..8).map(|row| test_node(3, row)).collect();
-    let first = lent_column(
-        &cache,
-        ColumnNumber::from(0),
-        &slice,
-        CellKind::Node,
-        None,
-        &Off,
-    );
+    let first = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
     assert_eq!(first.at(RowNumber::from(5)), CellWord::from(5_u64));
     assert!(cache.cells.first().and_then(|slot| slot.get()).is_none());
 
-    let second = lent_column(
-        &cache,
-        ColumnNumber::from(0),
-        &slice,
-        CellKind::Node,
-        None,
-        &Off,
-    );
+    let second = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
     assert_eq!(second.at(RowNumber::from(5)), CellWord::from(5_u64));
     assert!(cache.cells.first().and_then(|slot| slot.get()).is_some());
 
-    let cell = lent_cell(
+    let cell = columns.lent_cell(
         &cache,
         ColumnNumber::from(0),
         RowNumber::from(7),
         &slice,
         CellKind::Node,
         None,
-        &Off,
     );
     assert_eq!(cell, CellWord::from(7_u64));
 }

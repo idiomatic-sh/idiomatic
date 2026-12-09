@@ -1,10 +1,14 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
 
-use super::service::{distinct_keys_for, distinct_table};
+use super::service::DistinctService;
 use crate::column_pool::service::ColumnPoolService;
+use crate::tables::concepts::kept_indexes::service::IndexService;
+use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::worker_column::service::ColumnService;
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::{from_owned, table_rows};
+use crate::tables::concepts::worker_table::service::{TableService, table_rows};
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::{
@@ -18,7 +22,11 @@ fn distinct_table_and_keys_deduplicate_in_order() {
     let shape = test_shape(&[("k", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let table = from_owned(
+    let rooms = RoomService::new(Rc::clone(&room), Off);
+    let population = PopulationService::new(rooms.clone(), IndexService::new(room, Off));
+    let tables = TableService::new(pool.clone(), ColumnService::new(Off), population.clone());
+    let distinct = DistinctService::new(pool, rooms, population, tables.clone());
+    let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
         vec![vec![
@@ -27,11 +35,10 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(9_u64),
             CellWord::from(5_u64),
         ]],
-        pool.clone(),
-        Off,
-        Rc::clone(&room),
     );
-    let keys: Vec<CellWord> = distinct_keys_for(&table, ColumnNumber::from(0), &room).collect();
+    let keys: Vec<CellWord> = distinct
+        .distinct_keys_for(&table, ColumnNumber::from(0))
+        .collect();
     assert_eq!(
         keys,
         vec![
@@ -40,7 +47,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(9_u64),
         ]
     );
-    let deduped = distinct_table(table, &pool, &Off, &room);
+    let deduped = distinct.deduplicate(table);
     assert_eq!(table_rows(&deduped), RowCount::from(3));
 }
 

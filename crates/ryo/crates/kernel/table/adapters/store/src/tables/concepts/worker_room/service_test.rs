@@ -1,8 +1,6 @@
 //! Behavioral proofs of `worker_room::service` piece caching, empty pack caching, and postings.
 
-use super::service::{
-    empty_packed, find_in_piece, piece_block, return_key_scratch, rows_of_piece, take_key_scratch,
-};
+use super::service::RoomService;
 use super::types::WorkerRoom;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
@@ -20,10 +18,11 @@ use std::sync::Arc;
 
 #[test]
 fn empty_packed_and_piece_block_share_canonical_allocations() {
-    let room = WorkerRoom::default();
+    let room = Rc::new(WorkerRoom::default());
+    let rooms = RoomService::new(Rc::clone(&room), Off);
     let decl = test_shape(&[("v", CellKind::Number)]);
-    let e1 = empty_packed(&room, &decl);
-    let e2 = empty_packed(&room, &decl);
+    let e1 = rooms.empty_packed(&decl);
+    let e2 = rooms.empty_packed(&decl);
     assert!(Arc::ptr_eq(e1.columns(), e2.columns()));
 
     let words = Arc::new(pack_slice(&[
@@ -32,16 +31,15 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
         CellWord::from(30_u64),
     ]));
     let packed = PackedTable::from_parts(decl, RowCount::from(3), HomeFile(1), Arc::from([words]));
-    let b1 = piece_block(&room, &packed);
-    let b2 = piece_block(&room, &packed);
+    let b1 = rooms.piece_block(&packed);
+    let b2 = rooms.piece_block(&packed);
     assert!(Rc::ptr_eq(&b1, &b2));
 
     let mut hits = Vec::new();
-    let _hit: RowHit = find_in_piece(
+    let _hit: RowHit = rooms.find_in_piece(
         &b1,
         ColumnNumber::from(0_u32),
         CellWord::from(30_u64),
-        &Off,
         |row| {
             hits.push(row);
             RowHit::Miss
@@ -52,8 +50,8 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let mut scratch = Vec::with_capacity(8);
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
-    return_key_scratch(&room, scratch);
-    let reused = take_key_scratch(&room);
+    room.return_key_scratch(scratch);
+    let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
     assert_eq!(reused.len(), 0);
 }
@@ -210,10 +208,13 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(3)]
     );
 
-    let room = WorkerRoom::default();
-    let block = piece_block(&room, &packed);
+    let room = Rc::new(WorkerRoom::default());
+    let rooms = RoomService::new(Rc::clone(&room), Off);
+    let block = rooms.piece_block(&packed);
     assert_eq!(
-        rows_of_piece(&block, ColumnNumber::from(3), CellWord::from(40_u64), &Off).0,
+        rooms
+            .rows_of_piece(&block, ColumnNumber::from(3), CellWord::from(40_u64))
+            .0,
         &[RowNumber::from(0), RowNumber::from(2)]
     );
 }

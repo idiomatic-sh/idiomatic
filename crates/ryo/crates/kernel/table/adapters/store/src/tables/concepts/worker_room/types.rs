@@ -21,6 +21,15 @@ pub(crate) struct PiecePostingBounds {
     pub end: Count,
 }
 
+/// Whether a posting binary search finds the inclusive lower bound or exclusive upper bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundEdge {
+    /// First position with value `>= key`.
+    Lower,
+    /// First position with value `> key`.
+    Upper,
+}
+
 /// Posting order cached lazily per column on a worker's `PieceBlock`.
 #[derive(Debug)]
 pub(crate) enum Posting {

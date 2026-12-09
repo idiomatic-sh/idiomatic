@@ -1,6 +1,6 @@
 //! Unit tests for lazy per-column index caching, `IndexSpare` reuse, and population materialization.
 
-use super::service::{get_or_build, new_kept, rows_for};
+use super::service::{IndexService, rows_for};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
@@ -92,11 +92,13 @@ fn an_index_is_built_once_per_column_and_kept() {
     // Dropping both handles returns the index buffers to WorkerRoom::index_spare.
     store.release(cloned);
     store.release(table);
-    let kept_direct = new_kept(Count::from(1), Rc::new(WorkerRoom::default()));
-    let direct_index = get_or_build(&kept_direct, ColumnNumber::from(0), &Off, || {
-        [IndexKey::from(5_u64), IndexKey::from(7_u64)].into_iter()
-    })
-    .expect("built index");
+    let index_service = IndexService::new(Rc::new(WorkerRoom::default()), Off);
+    let kept_direct = index_service.new_kept(Count::from(1));
+    let direct_index = index_service
+        .get_or_build(&kept_direct, ColumnNumber::from(0), || {
+            [IndexKey::from(5_u64), IndexKey::from(7_u64)].into_iter()
+        })
+        .expect("built index");
     assert_eq!(
         rows_for(direct_index, CellWord::from(7_u64)).0,
         &[RowNumber::from(1)]

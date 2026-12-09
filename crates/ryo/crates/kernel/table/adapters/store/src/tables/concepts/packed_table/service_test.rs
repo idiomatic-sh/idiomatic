@@ -3,10 +3,12 @@
 use super::service::{intern_shape, renumber, shape_hash};
 use super::types::{HomeFile, PackedTable, SchemaInterner};
 use crate::column_pool::service::ColumnPoolService;
+use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_words::service::payload_bytes;
 use crate::tables::concepts::packed_words::types::Words;
-use crate::tables::concepts::population::service::assemble;
+use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::{test_node, test_shape};
@@ -16,6 +18,7 @@ use ryo_table::{
     RowCount, RowNumber, StoreFactory as _, StoredRead as _, TableError, TableWrite as _,
     Tables as _, WordRenumbering, WorkerShare,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 
 #[test]
@@ -81,7 +84,11 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     assert_eq!(store.read(&zero_pop).width(), Count::from(1));
 
     // Checked usize overflow without row allocation: TooManyRows on overflow, 2^32 succeeds on 64-bit.
-    let room = WorkerRoom::default();
+    let room = Rc::new(WorkerRoom::default());
+    let population = PopulationService::new(
+        RoomService::new(Rc::clone(&room), Off),
+        IndexService::new(room, Off),
+    );
     let const_col: Arc<[Arc<Words>]> =
         Arc::from([Arc::new(Words::Constant(CellWord::from(1_u64)))]);
     let huge_a = PackedTable::from_parts(
@@ -96,7 +103,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
         HomeFile(2),
         Arc::clone(&const_col),
     );
-    let overflow = assemble(&shape_a1, &[&huge_a, &huge_b], &room);
+    let overflow = population.assemble(&shape_a1, &[&huge_a, &huge_b]);
     assert_eq!(overflow.err(), Some(TableError::TooManyRows));
 
     #[cfg(target_pointer_width = "64")]
@@ -114,7 +121,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
             HomeFile(2),
             const_col,
         );
-        let assembled = match assemble(&shape_a1, &[&big_1, &big_2], &room) {
+        let assembled = match population.assemble(&shape_a1, &[&big_1, &big_2]) {
             Ok(pop) => pop,
             Err(error) => panic!("2^32 rows should succeed on 64-bit: {error:?}"),
         };

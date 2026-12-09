@@ -2,23 +2,18 @@
 
 use super::types::{PiecesCursor, RawFillReader, ReaderSource, WorkerPieces, WorkerReader};
 use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::kept_indexes::service::{
-    filled_rows_of, get_or_build, owned_rows_of, rows_for,
-};
 use crate::tables::concepts::packed_words::service as words_service;
-use crate::tables::concepts::population::service::{
-    PieceSelection, find_in_population, matching_piece_indices, matching_rows, materialize, reach,
-};
+use crate::tables::concepts::population::service::{matching_piece_indices, reach};
+use crate::tables::concepts::population::types::PieceSelection;
 use crate::tables::concepts::worker_column::service as column_service;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
-use crate::tables::concepts::worker_room::service::{find_in_piece, rows_of_piece};
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable, WorkerTableInner};
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
 use ryo_table::table::service::columns;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, IndexKey, KeyReach, MatchedRows, RowCount, RowHit,
-    RowNumber, StoredRead, TableColumns, TableRead,
+    CellKind, CellWord, ColumnNumber, Count, KeyReach, MatchedRows, RowCount, RowHit, RowNumber,
+    StoredRead, TableColumns, TableRead,
 };
 use std::marker::PhantomData;
 
@@ -55,7 +50,7 @@ where
                 population: pop,
                 selection,
                 index: Count::from(0),
-                instruments: &inner.instruments,
+                rooms: inner.population.rooms(),
                 _pool: PhantomData,
             })
         }
@@ -75,7 +70,7 @@ impl<'t, P: ColumnPool, I: Instruments> Iterator for WorkerPieces<'t, P, I> {
                 population,
                 selection,
                 index,
-                instruments,
+                rooms,
                 ..
             } => {
                 let current = usize::from(*index);
@@ -89,7 +84,7 @@ impl<'t, P: ColumnPool, I: Instruments> Iterator for WorkerPieces<'t, P, I> {
                 *index = Count::from(current.saturating_add(1));
                 Some(WorkerReader::from_source(ReaderSource::Piece {
                     block: piece,
-                    instruments,
+                    rooms,
                     _pool: PhantomData,
                 }))
             }
@@ -196,18 +191,12 @@ where
                 return NULL_WORD;
             };
             let kind = shape_kind(&filled.shape, column);
-            column_service::lent_cell(
-                &filled.cache,
-                column,
-                row,
-                col,
-                kind,
-                filled.word_map.get(),
-                &inner.instruments,
-            )
+            inner
+                .columns
+                .lent_cell(&filled.cache, column, row, col, kind, filled.word_map.get())
         }
         TableStorage::Population(pop) => {
-            let full = materialize(pop, &inner.room, &inner.instruments);
+            let full = inner.population.materialize(pop);
             full.columns
                 .get(col_idx)
                 .and_then(|col| col.get(row_idx))
@@ -257,17 +246,12 @@ where
                 return column_service::wrap(ColumnCursor::Empty);
             };
             let kind = shape_kind(&filled.shape, column);
-            column_service::lent_column(
-                &filled.cache,
-                column,
-                col,
-                kind,
-                filled.word_map.get(),
-                &inner.instruments,
-            )
+            inner
+                .columns
+                .lent_column(&filled.cache, column, col, kind, filled.word_map.get())
         }
         TableStorage::Population(pop) => {
-            let full = materialize(pop, &inner.room, &inner.instruments);
+            let full = inner.population.materialize(pop);
             full.columns
                 .get(col_idx)
                 .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
@@ -281,18 +265,16 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         match self.source() {
             ReaderSource::Empty => into.clear(),
-            ReaderSource::Piece {
-                block, instruments, ..
-            } => {
+            ReaderSource::Piece { block, rooms, .. } => {
                 into.clear();
-                let _hit: RowHit = find_in_piece(block, column, key, instruments, |row| {
+                let _hit: RowHit = rooms.find_in_piece(block, column, key, |row| {
                     into.push(row);
                     RowHit::Miss
                 });
             }
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
-                    matching_rows(pop, column, key, &inner.instruments, into);
+                    inner.population.matching_rows(pop, column, key, into);
                 }
                 TableStorage::Owned(_) | TableStorage::Filled(_) | TableStorage::Population(_) => {
                     into.clear();
@@ -303,31 +285,13 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
     }
 
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         match self.source() {
             ReaderSource::Empty => MatchedRows(&[]),
-            ReaderSource::Piece {
-                block, instruments, ..
-            } => rows_of_piece(block, column, key, instruments),
+            ReaderSource::Piece { block, rooms, .. } => rooms.rows_of_piece(block, column, key),
             ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Owned(owned) => owned_rows_of(owned, column, key, &inner.instruments),
-                TableStorage::Filled(filled) => {
-                    filled_rows_of(filled, column, key, &inner.instruments)
-                }
-                TableStorage::Population(pop) => {
-                    let full = materialize(pop, &inner.room, &inner.instruments);
-                    let Some(col) = full.columns.get(col_idx) else {
-                        return MatchedRows(&[]);
-                    };
-                    let row_len = usize::from(full.rows);
-                    let iter = || {
-                        col.iter()
-                            .take(row_len)
-                            .map(|&word| IndexKey::from(u64::from(word)))
-                    };
-                    get_or_build(&full.indexes, column, &inner.instruments, iter)
-                        .map_or(MatchedRows(&[]), |index| rows_for(index, key))
-                }
+                TableStorage::Owned(owned) => inner.owned_rows_of(owned, column, key),
+                TableStorage::Filled(filled) => inner.filled_rows_of(filled, column, key),
+                TableStorage::Population(pop) => inner.materialized_rows_of(pop, column, key),
             },
         }
     }
@@ -340,12 +304,12 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
     ) -> RowHit {
         match self.source() {
             ReaderSource::Empty => RowHit::Miss,
-            ReaderSource::Piece {
-                block, instruments, ..
-            } => find_in_piece(block, column, key, instruments, hit),
+            ReaderSource::Piece { block, rooms, .. } => {
+                rooms.find_in_piece(block, column, key, hit)
+            }
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Population(pop) => {
-                    find_in_population(pop, column, key, &inner.instruments, hit)
+                    inner.population.find_in_population(pop, column, key, hit)
                 }
                 TableStorage::Owned(_) | TableStorage::Filled(_) => {
                     for &row in self.rows_of(column, key).0 {

@@ -3,7 +3,7 @@
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::prepared_shape::service::return_spare;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::concepts::worker_table::types::FilledInner;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape};
@@ -41,8 +41,8 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     pool: P,
     /// Measuring adapter for write operations.
     instruments: I,
-    /// Shared worker room handed to the finished table.
-    room: Rc<WorkerRoom>,
+    /// Table factory constructing the finished `WorkerTable`.
+    tables: TableService<P, I>,
     /// Open vs finished lifecycle state for `Drop`.
     state: WriteState,
 }
@@ -56,7 +56,7 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
         room_hint: RowCount,
         pool: P,
         instruments: I,
-        room: Rc<WorkerRoom>,
+        tables: TableService<P, I>,
     ) -> Self {
         let pre_acquired = Count::from(columns.len());
         Self {
@@ -69,7 +69,7 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
             rows: RowCount::from(0),
             pool,
             instruments,
-            room,
+            tables,
             state: WriteState::Open,
         }
     }
@@ -134,9 +134,9 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
         &self.instruments
     }
 
-    /// Borrows the worker room.
-    pub(crate) const fn room(&self) -> &Rc<WorkerRoom> {
-        &self.room
+    /// Borrows the table factory.
+    pub(crate) const fn tables(&self) -> &TableService<P, I> {
+        &self.tables
     }
 
     /// Marks the writer finished so `Drop` will not return its columns to the pool.
@@ -265,29 +265,15 @@ impl<P, I> WorkerFiller<P, I> {
 pub struct ValidatedFill<P: ColumnPool, I> {
     /// Shared validated filled table payload.
     inner: Rc<FilledInner>,
-    /// Column pool cloned into tables bound from this fill.
-    pool: P,
-    /// Measuring adapter cloned into tables bound from this fill.
-    instruments: I,
-    /// Shared worker room cloned into tables bound from this fill.
-    room: Rc<WorkerRoom>,
+    /// Table factory constructing bound tables from this fill.
+    tables: TableService<P, I>,
 }
 
 impl<P: ColumnPool, I> ValidatedFill<P, I> {
-    /// Wraps a validated `FilledInner` together with its worker handles.
+    /// Wraps a validated `FilledInner` together with its worker table service.
     #[must_use = "discarding the validated fill drops its filled columns"]
-    pub(crate) const fn from_parts(
-        inner: Rc<FilledInner>,
-        pool: P,
-        instruments: I,
-        room: Rc<WorkerRoom>,
-    ) -> Self {
-        Self {
-            inner,
-            pool,
-            instruments,
-            room,
-        }
+    pub(crate) const fn from_parts(inner: Rc<FilledInner>, tables: TableService<P, I>) -> Self {
+        Self { inner, tables }
     }
 
     /// Borrows the shared `FilledInner`.
@@ -295,19 +281,9 @@ impl<P: ColumnPool, I> ValidatedFill<P, I> {
         &self.inner
     }
 
-    /// Borrows the column pool.
-    pub(crate) const fn pool(&self) -> &P {
-        &self.pool
-    }
-
-    /// Borrows the measuring adapter.
-    pub(crate) const fn instruments(&self) -> &I {
-        &self.instruments
-    }
-
-    /// Borrows the worker room.
-    pub(crate) const fn room(&self) -> &Rc<WorkerRoom> {
-        &self.room
+    /// Borrows the worker table factory.
+    pub(crate) const fn tables(&self) -> &TableService<P, I> {
+        &self.tables
     }
 }
 
@@ -315,9 +291,7 @@ impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
     fn clone(&self) -> Self {
         Self {
             inner: Rc::clone(&self.inner),
-            pool: self.pool.clone(),
-            instruments: self.instruments.clone(),
-            room: Rc::clone(&self.room),
+            tables: self.tables.clone(),
         }
     }
 }

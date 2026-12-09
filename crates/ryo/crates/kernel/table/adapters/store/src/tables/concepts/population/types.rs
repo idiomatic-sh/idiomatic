@@ -30,6 +30,17 @@ pub(crate) enum PieceMatch {
     Different,
 }
 
+/// Selected piece indices for a keyed probe over a `Population`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PieceSelection<'a> {
+    /// Every piece in `pop.pieces` must be consulted.
+    All,
+    /// Exactly one piece can contain the key.
+    One(PieceIndex),
+    /// Only the listed indices in `pop.pieces` can contain the key.
+    Slice(&'a [PieceIndex]),
+}
+
 /// Lazily materialized whole table backing full-table reads of a `Population`.
 #[derive(Debug)]
 pub(crate) struct MaterializedTable {

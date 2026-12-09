@@ -1,6 +1,5 @@
 //! `DistinctKeys` iterator and its shared `WorkerRoom`-backed key storage.
 
-use crate::tables::concepts::worker_room::service::return_key_scratch;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use ryo_table::{CellWord, Count};
 use std::cell::RefCell;
@@ -41,7 +40,7 @@ pub(crate) struct SharedKeyVec {
 impl Drop for SharedKeyVec {
     fn drop(&mut self) {
         let words = core::mem::take(&mut *self.words.borrow_mut());
-        return_key_scratch(&self.room, words);
+        self.room.return_key_scratch(words);
     }
 }
 

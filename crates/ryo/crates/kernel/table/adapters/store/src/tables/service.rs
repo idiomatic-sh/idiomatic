@@ -2,28 +2,21 @@
 
 use super::concepts::answer_rows::service as answer_service;
 use super::concepts::answer_rows::types::{AnswerRows, AnswerRowsWriter};
-use super::concepts::distinct::service::{distinct_keys_for, distinct_table};
 use super::concepts::distinct::types::DistinctKeys;
-use super::concepts::packed_table::service::renumber as renumber_block;
 use super::concepts::packed_table::types::PackedTable;
-use super::concepts::population::service::{assemble, reach as population_reach, same_population};
+use super::concepts::population::service::{reach as population_reach, same_population};
 use super::concepts::prepared_shape::service as prepared_service;
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::types::Store;
 use super::concepts::worker_reader::service::{pieces_for, read_table};
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
-use super::concepts::worker_table::service::{
-    from_filled, from_population, table_rows, table_shape,
-};
+use super::concepts::worker_table::service::{table_rows, table_shape};
 use super::concepts::worker_table::types::{TableStorage, WorkerTable};
-use super::concepts::worker_writer::service::{
-    open_filler, open_pooled, open_prefix, open_retained, validate_fill,
-};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
-use super::constants::{OK, REFUSED, ROWS_IN, ROWS_OUT};
+use super::constants::{OK, REFUSED};
 use super::types::StorePoint;
 use crate::column_pool::interface::ColumnPool;
-use instrumentation::{Instruments, MeasurementCount};
+use instrumentation::Instruments;
 use ryo_table::table::service::columns;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
@@ -64,8 +57,8 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
 
     fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I> {
         let start = self.instruments().enter(StorePoint::TablesWrite.into());
-        let writer = open_pooled(shape, room, self.pool(), self.instruments(), self.room());
-        leave_rows(self.instruments(), start, room, room);
+        let writer = self.writer_service().open_pooled(shape, room);
+        self.room_service().leave_rows(start, room, room);
         writer
     }
 
@@ -76,8 +69,8 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     ) -> WorkerWriter<P, I> {
         let rows = source.rows();
         let start = self.instruments().enter(StorePoint::TablesWrite.into());
-        let writer = open_prefix(shape, source, self.pool(), self.instruments(), self.room());
-        leave_rows(self.instruments(), start, rows, rows);
+        let writer = self.writer_service().open_prefix(shape, source);
+        self.room_service().leave_rows(start, rows, rows);
         writer
     }
 
@@ -85,8 +78,8 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         let start = self
             .instruments()
             .enter(StorePoint::TablesWriteRetained.into());
-        let writer = open_retained(shape, room, self.pool(), self.instruments(), self.room());
-        leave_rows(self.instruments(), start, room, room);
+        let writer = self.writer_service().open_retained(shape, room);
+        self.room_service().leave_rows(start, room, room);
         writer
     }
 
@@ -94,18 +87,14 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         let start = self
             .instruments()
             .enter(StorePoint::TablesWriteFilled.into());
-        let filler = open_filler(shape, self.instruments());
-        leave_rows(
-            self.instruments(),
-            start,
-            RowCount::from(0),
-            RowCount::from(0),
-        );
+        let filler = self.writer_service().open_filler(shape);
+        self.room_service()
+            .leave_rows(start, RowCount::from(0), RowCount::from(0));
         filler
     }
 
     fn filled(&mut self, fill: WorkerFiller<P, I>) -> Result<ValidatedFill<P, I>, TableError> {
-        validate_fill(fill, self.pool(), self.instruments(), self.room())
+        self.writer_service().validate_fill(fill)
     }
 
     fn raw<'t>(
@@ -145,25 +134,20 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn bound(&self, slot: &ValidatedFill<P, I>) -> WorkerTable<P, I> {
-        from_filled(
-            Rc::clone(slot.inner()),
-            slot.pool().clone(),
-            slot.instruments().clone(),
-            Rc::clone(slot.room()),
-        )
+        slot.tables().wrap_filled(Rc::clone(slot.inner()))
     }
 
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
         let rows_in = table_rows(&table);
         let start = self.instruments().enter(StorePoint::TablesDistinct.into());
-        let result = distinct_table(table, self.pool(), self.instruments(), self.room());
+        let result = self.distinct_service().deduplicate(table);
         let rows_out = table_rows(&result);
-        leave_rows(self.instruments(), start, rows_in, rows_out);
+        self.room_service().leave_rows(start, rows_in, rows_out);
         result
     }
 
     fn each_key(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> DistinctKeys {
-        distinct_keys_for(table, column, self.room())
+        self.distinct_service().distinct_keys_for(table, column)
     }
 
     fn same_rows(&self, left: &WorkerTable<P, I>, right: &WorkerTable<P, I>) -> PopulationEquality {
@@ -189,7 +173,8 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         let rows = table_rows(&table);
         let start = self.instruments().enter(StorePoint::TablesRelease.into());
         drop(table);
-        leave_rows(self.instruments(), start, rows, RowCount::from(0));
+        self.room_service()
+            .leave_rows(start, rows, RowCount::from(0));
     }
 
     fn renumber(
@@ -200,8 +185,9 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     ) -> PackedTable {
         let rows = packed.row_count();
         let start = self.instruments().enter(StorePoint::TablesRenumber.into());
-        let remapped = renumber_block(&packed, files, words, &mut self.room().schemas.borrow_mut());
-        leave_rows(self.instruments(), start, rows, remapped.row_count());
+        let remapped = self.room_service().renumber(&packed, files, words);
+        self.room_service()
+            .leave_rows(start, rows, remapped.row_count());
         remapped
     }
 
@@ -213,29 +199,20 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         let start = self
             .instruments()
             .enter(StorePoint::TablesPopulation.into());
-        let result = assemble(shape.shape(), pieces, self.room());
+        let result = self.population_service().assemble(shape.shape(), pieces);
         match result {
             Ok(pop) => {
                 let rows = pop.rows;
                 self.instruments()
                     .outcome(StorePoint::TablesPopulation.into(), OK);
-                leave_rows(self.instruments(), start, rows, rows);
-                Ok(from_population(
-                    pop,
-                    self.pool().clone(),
-                    self.instruments().clone(),
-                    Rc::clone(self.room()),
-                ))
+                self.room_service().leave_rows(start, rows, rows);
+                Ok(self.table_service().wrap_population(pop))
             }
             Err(error) => {
                 self.instruments()
                     .outcome(StorePoint::TablesPopulation.into(), REFUSED);
-                leave_rows(
-                    self.instruments(),
-                    start,
-                    RowCount::from(0),
-                    RowCount::from(0),
-                );
+                self.room_service()
+                    .leave_rows(start, RowCount::from(0), RowCount::from(0));
                 Err(error)
             }
         }
@@ -244,7 +221,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     fn write_answers(&mut self, shape: &PreparedShape, room: RowCount) -> AnswerRowsWriter {
         let start = self.instruments().enter(StorePoint::TablesAnswers.into());
         let writer = answer_service::writer(shape.shape().clone(), room);
-        leave_rows(self.instruments(), start, room, room);
+        self.room_service().leave_rows(start, room, room);
         writer
     }
 
@@ -308,29 +285,4 @@ where
         }
     }
     PopulationEquality::Same
-}
-
-/// Emits standard `rows_in` / `rows_out` counts on leaving a store instrumentation point.
-#[inline]
-fn leave_rows<I>(instruments: &I, start: I::Start, rows_in: RowCount, rows_out: RowCount)
-where
-    I: Instruments,
-{
-    instruments.leave(
-        start,
-        &[
-            MeasurementCount {
-                name: ROWS_IN,
-                value: u64::try_from(usize::from(rows_in))
-                    .unwrap_or(u64::MAX)
-                    .into(),
-            },
-            MeasurementCount {
-                name: ROWS_OUT,
-                value: u64::try_from(usize::from(rows_out))
-                    .unwrap_or(u64::MAX)
-                    .into(),
-            },
-        ],
-    );
 }

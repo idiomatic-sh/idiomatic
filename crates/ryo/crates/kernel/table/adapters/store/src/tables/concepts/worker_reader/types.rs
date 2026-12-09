@@ -1,8 +1,8 @@
 //! `WorkerReader`, `WorkerPieces` and raw untranslated `RawFillReader`.
 
 use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::population::service::PieceSelection;
-use crate::tables::concepts::population::types::Population;
+use crate::tables::concepts::population::types::{PieceSelection, Population};
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTableInner};
 use instrumentation::Instruments;
@@ -18,8 +18,8 @@ pub(crate) enum ReaderSource<'t, P: ColumnPool, I> {
     Piece {
         /// Shared packed piece block.
         block: &'t PieceBlock,
-        /// Measuring adapter for lazy piece postings.
-        instruments: &'t I,
+        /// Worker room service resolving lazy piece postings.
+        rooms: &'t RoomService<I>,
         /// Phantom borrow tying the reader to the store's pool type.
         _pool: PhantomData<&'t P>,
     },
@@ -83,8 +83,8 @@ pub(crate) enum PiecesCursor<'t, P: ColumnPool, I> {
         selection: PieceSelection<'t>,
         /// Next offset within `selection`.
         index: Count,
-        /// Measuring adapter for lazy piece postings.
-        instruments: &'t I,
+        /// Worker room service resolving lazy piece postings.
+        rooms: &'t RoomService<I>,
         /// Phantom borrow tying the iterator to the store's pool type.
         _pool: PhantomData<&'t P>,
     },

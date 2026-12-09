@@ -3,10 +3,11 @@
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
+use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::prepared_shape::service::return_spare;
+use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_column::types::ColumnCache;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, RowCount, Shape, WordMap};
 use std::cell::{OnceCell, RefCell};
@@ -71,10 +72,10 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
     pub storage: TableStorage,
     /// Column pool receiving owned columns on final drop.
     pub pool: P,
-    /// Measuring adapter for lazy reads, translations, and indexes.
-    pub instruments: I,
-    /// Shared worker room for index spares and piece postings.
-    pub room: Rc<WorkerRoom>,
+    /// Lent-column translation service for filled tables.
+    pub columns: ColumnService<I>,
+    /// Population, piece-room, and lazy-index service for reads.
+    pub population: PopulationService<I>,
 }
 
 /// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping

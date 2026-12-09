@@ -1,9 +1,14 @@
 //! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
 
-use super::service::{open_filler, validate_fill};
+use super::service::WriterService;
 use crate::column_pool::service::{ColumnPoolService, clear_thread_pool, current_pooled_cells};
+use crate::tables::concepts::kept_indexes::service::IndexService;
+use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::worker_column::service::ColumnService;
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{
@@ -42,9 +47,13 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to `prepared.spare`.
     let room = Rc::new(WorkerRoom::default());
-    let mut bad_fill = open_filler::<ColumnPoolService<Off>, Off>(&prepared, &Off);
+    let indexes = IndexService::new(Rc::clone(&room), Off);
+    let population = PopulationService::new(RoomService::new(room, Off), indexes.clone());
+    let tables = TableService::new(pool.clone(), ColumnService::new(Off), population);
+    let writers = WriterService::new(pool, Off, indexes, tables);
+    let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
-    let refused = validate_fill(bad_fill, &pool, &Off, &room);
+    let refused = writers.validate_fill(bad_fill);
     assert_eq!(
         refused.err(),
         Some(TableError::WrongColumnCount {
