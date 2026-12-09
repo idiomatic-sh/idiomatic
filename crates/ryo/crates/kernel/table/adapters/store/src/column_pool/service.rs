@@ -2,8 +2,8 @@
 
 use super::interface::ColumnPool;
 use super::types::{
-    ActiveShares, CellBudget, PoolColumns, PoolColumnsStorage, PoolRegistry, ShareEntry, ShareId,
-    SizeClass, ThreadPool, ThreadSlot,
+    ActiveShares, CellBudget, PoolColumns, PoolRegistry, ShareEntry, ShareId, SizeClass,
+    ThreadPool, ThreadSlot,
 };
 use crate::tables::constants::{
     CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, UNKNOWN_ROOM_MAX_CLASS,
@@ -21,17 +21,17 @@ impl PoolColumns {
     /// Reserves only outer capacity for `width` columns.
     #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
     pub fn with_capacity(width: Count) -> Self {
-        Self::from(PoolColumnsStorage {
+        Self {
             columns: Vec::with_capacity(usize::from(width)),
-        })
+        }
     }
 
     /// Takes cleared donor buffers from the end, reserving `room` and allocating missing buffers.
     pub fn take_from(&mut self, donor: &mut Self, room: RowCount, width: Count) {
         let wanted = usize::from(width);
         let rows = usize::from(room);
-        let target = &mut self.as_mut().columns;
-        let source = &mut donor.as_mut().columns;
+        let target = &mut self.columns;
+        let source = &mut donor.columns;
         target.reserve(wanted);
         for _ in 0..wanted {
             let mut buffer = source.pop().unwrap_or_default();
@@ -45,17 +45,17 @@ impl PoolColumns {
 
     /// Wraps an internal column vector list for transfer across the pool contract.
     pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
-        Self::from(PoolColumnsStorage { columns })
+        Self { columns }
     }
 
     /// Extracts the underlying column vectors inside the store crate.
     pub(crate) fn into_vec(self) -> Vec<Vec<CellWord>> {
-        PoolColumnsStorage::from(self).columns
+        self.columns
     }
 
     /// Borrows the underlying column vectors mutably inside the store crate.
     pub(crate) fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>> {
-        &mut self.as_mut().columns
+        &mut self.columns
     }
 }
 

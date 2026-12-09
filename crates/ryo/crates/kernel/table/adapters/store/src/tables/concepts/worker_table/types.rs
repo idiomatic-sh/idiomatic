@@ -100,19 +100,12 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
     pub context: Rc<WorkerContext<P, I>>,
 }
 
-/// Internal storage slot for `WorkerTable`.
-#[derive(Debug)]
-pub(super) struct WorkerTableStorage<P: ColumnPool, I> {
-    /// Shared inner table state (`None` only during `Drop`).
-    pub inner: Option<Rc<WorkerTableInner<P, I>>>,
-}
-
 /// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
 /// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
 ///
 /// Internal table layout is private and cannot be reached by callers:
 ///
-/// ```compile_fail,E0609
+/// ```compile_fail,E0616
 /// use instrumentation::Off;
 /// use ryo_store::{ColumnPoolService, Stores, WorkerTable};
 ///
@@ -121,31 +114,22 @@ pub(super) struct WorkerTableStorage<P: ColumnPool, I> {
 /// }
 /// ```
 #[derive(Debug)]
-pub struct WorkerTable<P: ColumnPool, I>(WorkerTableStorage<P, I>);
-
-impl<P: ColumnPool, I> From<WorkerTableStorage<P, I>> for WorkerTable<P, I> {
-    fn from(storage: WorkerTableStorage<P, I>) -> Self {
-        Self(storage)
-    }
-}
-
-impl<P: ColumnPool, I> AsRef<WorkerTableStorage<P, I>> for WorkerTable<P, I> {
-    fn as_ref(&self) -> &WorkerTableStorage<P, I> {
-        &self.0
-    }
+pub struct WorkerTable<P: ColumnPool, I> {
+    /// Shared inner table state (`None` only during `Drop`).
+    pub(super) inner: Option<Rc<WorkerTableInner<P, I>>>,
 }
 
 impl<P: ColumnPool, I: Instruments> Clone for WorkerTable<P, I> {
     fn clone(&self) -> WorkerTable<P, I> {
-        Self(WorkerTableStorage {
-            inner: self.0.inner.as_ref().map(Rc::clone),
-        })
+        Self {
+            inner: self.inner.as_ref().map(Rc::clone),
+        }
     }
 }
 
 impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
     fn drop(&mut self) {
-        let Some(rc) = self.0.inner.take() else {
+        let Some(rc) = self.inner.take() else {
             return;
         };
         if let Ok(inner) = Rc::try_unwrap(rc) {

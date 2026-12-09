@@ -80,37 +80,9 @@ impl Clone for PoolRegistry {
     }
 }
 
-/// Internal column vector batch owned by `PoolColumns`.
-#[derive(Debug, Default)]
-pub(super) struct PoolColumnsStorage {
-    /// Pooled column buffers.
-    pub columns: Vec<Vec<CellWord>>,
-}
-
 /// A table's list of columns, as the pool hands out and reclaims it.
 #[derive(Debug, Default)]
-pub struct PoolColumns(PoolColumnsStorage);
-
-impl From<PoolColumnsStorage> for PoolColumns {
-    fn from(storage: PoolColumnsStorage) -> Self {
-        Self(storage)
-    }
-}
-
-impl From<PoolColumns> for PoolColumnsStorage {
-    fn from(columns: PoolColumns) -> Self {
-        columns.0
-    }
-}
-
-impl AsRef<PoolColumnsStorage> for PoolColumns {
-    fn as_ref(&self) -> &PoolColumnsStorage {
-        &self.0
-    }
-}
-
-impl AsMut<PoolColumnsStorage> for PoolColumns {
-    fn as_mut(&mut self) -> &mut PoolColumnsStorage {
-        &mut self.0
-    }
+pub struct PoolColumns {
+    /// Pooled column buffers.
+    pub(super) columns: Vec<Vec<CellWord>>,
 }

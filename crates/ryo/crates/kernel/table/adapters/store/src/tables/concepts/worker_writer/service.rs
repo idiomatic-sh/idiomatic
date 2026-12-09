@@ -1,8 +1,7 @@
 //! `WriterService`, `TableWrite`, `TableFill`, and validated-fill construction for `WorkerWriter` and `WorkerFiller`.
 
 use super::types::{
-    FillerBuffers, FillerParts, ValidatedFill, ValidatedFillStorage, WorkerFiller,
-    WorkerFillerStorage, WorkerWriter, WorkerWriterStorage, WriteState,
+    FillerBuffers, FillerParts, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
 };
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
@@ -31,7 +30,7 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
         context: Rc<WorkerContext<P, I>>,
     ) -> Self {
         let pre_acquired = Count::from(columns.len());
-        Self::from(WorkerWriterStorage {
+        Self {
             shape,
             columns,
             pre_acquired,
@@ -41,67 +40,67 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
             rows: RowCount::from(0),
             context,
             state: WriteState::Open,
-        })
+        }
     }
 
     /// Borrows the writer's shape.
     pub(crate) fn shape(&self) -> &Shape {
-        &self.as_ref().shape
+        &self.shape
     }
 
     /// Borrows the writer's mutable column buffers.
     pub(crate) fn columns_mut(&mut self) -> &mut Vec<Vec<CellWord>> {
-        &mut self.as_mut().columns
+        &mut self.columns
     }
 
     /// Returns how many columns were pre-acquired at open time.
     pub(crate) fn pre_acquired(&self) -> Count {
-        self.as_ref().pre_acquired
+        self.pre_acquired
     }
 
     /// Returns the next column index eligible for `TableFill::take`.
     pub(crate) fn next_take(&self) -> Count {
-        self.as_ref().next_take
+        self.next_take
     }
 
     /// Updates the next column index eligible for `TableFill::take`.
     pub(crate) fn set_next_take(&mut self, index: Count) {
-        self.as_mut().next_take = index;
+        self.next_take = index;
     }
 
     /// Returns the row-room hint supplied when this writer was opened.
     pub(crate) fn room_hint(&self) -> RowCount {
-        self.as_ref().room_hint
+        self.room_hint
     }
 
     /// Returns how many columns have been populated so far.
     pub(crate) fn filled_columns(&self) -> Count {
-        self.as_ref().filled_columns
+        self.filled_columns
     }
 
     /// Updates how many columns have been populated so far.
     pub(crate) fn set_filled_columns(&mut self, count: Count) {
-        self.as_mut().filled_columns = count;
+        self.filled_columns = count;
     }
 
     /// Returns how many rows have been written so far.
     pub(crate) fn rows(&self) -> RowCount {
-        self.as_ref().rows
+        self.rows
     }
 
     /// Updates how many rows have been written so far.
     pub(crate) fn set_rows(&mut self, rows: RowCount) {
-        self.as_mut().rows = rows;
+        self.rows = rows;
     }
 
     /// Borrows the shared worker context.
     pub(crate) fn context(&self) -> &Rc<WorkerContext<P, I>> {
-        &self.as_ref().context
+        &self.context
     }
 
     /// Marks the writer finished so `Drop` will not return its columns to the pool.
     pub(crate) fn mark_finished(&mut self) {
-        self.as_mut().state = WriteState::Finished;
+        self.state = WriteState::Finished;
     }
 }
 
@@ -115,7 +114,7 @@ impl<P, I> WorkerFiller<P, I> {
         width: Count,
         context: Rc<WorkerContext<P, I>>,
     ) -> Self {
-        Self::from(WorkerFillerStorage {
+        Self {
             shape,
             buffers: FillerBuffers {
                 spare,
@@ -123,38 +122,37 @@ impl<P, I> WorkerFiller<P, I> {
                 submitted: Vec::with_capacity(usize::from(width)),
             },
             context,
-        })
+        }
     }
 
     /// Pops one reusable cleared column vector from the fill spare.
     pub(crate) fn pop_available(&mut self) -> Vec<CellWord> {
-        let mut buffer = self.as_mut().buffers.available.pop().unwrap_or_default();
+        let mut buffer = self.buffers.available.pop().unwrap_or_default();
         buffer.clear();
         buffer
     }
 
     /// Appends a completed column vector to the submitted fill.
     pub(crate) fn push_submitted(&mut self, cells: Vec<CellWord>) {
-        self.as_mut().buffers.submitted.push(cells);
+        self.buffers.submitted.push(cells);
     }
 
     /// Borrows the measuring adapter from the shared worker context.
     pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().context.instruments
+        &self.context.instruments
     }
 
     /// Consumes the filler into its shape, spare cell, and submitted columns, returning unused spares.
-    pub(crate) fn into_parts(self) -> FillerParts {
-        let mut storage = WorkerFillerStorage::from(self);
-        let mut unused = core::mem::take(&mut storage.buffers.available);
+    pub(crate) fn into_parts(mut self) -> FillerParts {
+        let mut unused = core::mem::take(&mut self.buffers.available);
         if !unused.is_empty() {
             unused.reverse();
-            return_spare(&storage.buffers.spare, unused);
+            return_spare(&self.buffers.spare, unused);
         }
         FillerParts {
-            shape: storage.shape,
-            spare: Rc::clone(&storage.buffers.spare),
-            submitted: core::mem::take(&mut storage.buffers.submitted),
+            shape: self.shape,
+            spare: Rc::clone(&self.buffers.spare),
+            submitted: core::mem::take(&mut self.buffers.submitted),
         }
     }
 }
@@ -163,17 +161,17 @@ impl<P: ColumnPool, I> ValidatedFill<P, I> {
     /// Wraps a validated `FilledInner` together with its shared worker context.
     #[must_use = "discarding the validated fill drops its filled columns"]
     pub(crate) fn from_parts(inner: Rc<FilledInner>, context: Rc<WorkerContext<P, I>>) -> Self {
-        Self::from(ValidatedFillStorage { inner, context })
+        Self { inner, context }
     }
 
     /// Borrows the shared `FilledInner`.
     pub(crate) fn inner(&self) -> &Rc<FilledInner> {
-        &self.as_ref().inner
+        &self.inner
     }
 
     /// Borrows the shared worker context.
     pub(crate) fn context(&self) -> &Rc<WorkerContext<P, I>> {
-        &self.as_ref().context
+        &self.context
     }
 }
 

@@ -1,6 +1,6 @@
 //! `PackTables` implementation and `PackService` for `Store`.
 
-use super::types::{PackService, PackServiceStorage, Store, StoreStorage};
+use super::types::{PackService, Store};
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::distinct::service::DistinctService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
@@ -29,8 +29,11 @@ use std::sync::Arc;
 impl<I> PackService<I> {
     /// Constructs a table packing service from its worker room and population services.
     #[must_use = "discarding the pack service drops its room and population handles"]
-    pub(crate) fn new(rooms: Rc<RoomService<I>>, population: Rc<PopulationService<I>>) -> Self {
-        Self::from(PackServiceStorage { rooms, population })
+    pub(crate) const fn new(
+        rooms: Rc<RoomService<I>>,
+        population: Rc<PopulationService<I>>,
+    ) -> Self {
+        Self { rooms, population }
     }
 }
 
@@ -46,7 +49,7 @@ impl<P: ColumnPool, I> Store<P, I> {
         let distinct = DistinctService::new(Rc::clone(&context));
         let writers = WriterService::new(Rc::clone(&context));
         let packs = PackService::new(Rc::clone(&context.rooms), Rc::clone(&context.population));
-        Self::from(StoreStorage {
+        Self {
             context,
             distinct,
             writers,
@@ -54,42 +57,42 @@ impl<P: ColumnPool, I> Store<P, I> {
             packs,
             _share: share,
             _not_send: PhantomData,
-        })
+        }
     }
 
     /// Borrows the measuring adapter.
     pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().context.instruments
+        &self.context.instruments
     }
 
     /// Borrows the worker room service.
     pub(crate) fn room_service(&self) -> &RoomService<I> {
-        &self.as_ref().context.rooms
+        &self.context.rooms
     }
 
     /// Borrows the row deduplication and distinct-key service.
-    pub(crate) fn distinct_service(&self) -> &DistinctService<P, I> {
-        &self.as_ref().distinct
+    pub(crate) const fn distinct_service(&self) -> &DistinctService<P, I> {
+        &self.distinct
     }
 
     /// Borrows the writer, filler, and fill-validation service.
-    pub(crate) fn writer_service(&self) -> &WriterService<P, I> {
-        &self.as_ref().writers
+    pub(crate) const fn writer_service(&self) -> &WriterService<P, I> {
+        &self.writers
     }
 
     /// Borrows the population assembly and materialization service.
     pub(crate) fn population_service(&self) -> &PopulationService<I> {
-        &self.as_ref().context.population
+        &self.context.population
     }
 
     /// Borrows the table constructor service.
-    pub(crate) fn table_service(&self) -> &TableService<P, I> {
-        &self.as_ref().tables
+    pub(crate) const fn table_service(&self) -> &TableService<P, I> {
+        &self.tables
     }
 
     /// Borrows the table packing service.
-    pub(crate) fn pack_service(&self) -> &PackService<I> {
-        &self.as_ref().packs
+    pub(crate) const fn pack_service(&self) -> &PackService<I> {
+        &self.packs
     }
 }
 
@@ -123,7 +126,7 @@ impl<I: Instruments> PackService<I> {
                     shape: width,
                 });
             }
-            return Ok(self.as_ref().rooms.empty_packed(shape));
+            return Ok(self.rooms.empty_packed(shape));
         }
 
         let mut packed_columns: Vec<Arc<StoredWords>> = Vec::with_capacity(expected_width);
@@ -156,10 +159,10 @@ impl<I: Instruments> PackService<I> {
             });
         }
 
-        let canonical_shape = self.as_ref().rooms.intern_shape(shape);
+        let canonical_shape = self.rooms.intern_shape(shape);
         let home = HomeFile(u32::try_from(u64::from(origin)).unwrap_or(0));
         Ok(PackedTable::from_parts_with_id(
-            self.as_ref().rooms.next_packed_id(),
+            self.rooms.next_packed_id(),
             canonical_shape,
             rows,
             home,
@@ -169,7 +172,7 @@ impl<I: Instruments> PackService<I> {
 
     /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
     fn store_words(&self, words: Words) -> Arc<StoredWords> {
-        Arc::new(StoredWords::new(self.as_ref().rooms.next_words_id(), words))
+        Arc::new(StoredWords::new(self.rooms.next_words_id(), words))
     }
 
     /// Adopts an existing `Arc<StoredWords>` backing when `storage` already holds compatible immutable storage,
@@ -189,7 +192,7 @@ impl<I: Instruments> PackService<I> {
                 .and_then(|piece| piece.columns.get(col_idx))
                 .map_or_else(|| self.store_words(Words::Constant(NULL_WORD)), Arc::clone),
             TableStorage::Population(pop) => {
-                let full = self.as_ref().population.materialize(pop);
+                let full = self.population.materialize(pop);
                 full.columns.get(col_idx).map_or_else(
                     || self.store_words(Words::Constant(NULL_WORD)),
                     |col| {

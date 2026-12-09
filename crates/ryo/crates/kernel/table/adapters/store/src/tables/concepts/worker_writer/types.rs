@@ -18,59 +18,37 @@ pub(crate) enum WriteState {
     Finished,
 }
 
-/// Internal storage of a `WorkerWriter`.
-#[derive(Debug)]
-pub(super) struct WorkerWriterStorage<P: ColumnPool, I> {
-    /// Declared shape being written.
-    pub shape: Shape,
-    /// Acquired or retained column buffers.
-    pub columns: Vec<Vec<CellWord>>,
-    /// Number of columns pre-acquired in `columns` at open time.
-    pub pre_acquired: Count,
-    /// Next column slot eligible for `TableFill::take` without extra pool borrowing.
-    pub next_take: Count,
-    /// Initial row-room hint supplied at open time.
-    pub room_hint: RowCount,
-    /// Count of columns populated so far.
-    pub filled_columns: Count,
-    /// Number of rows written so far.
-    pub rows: RowCount,
-    /// Shared worker context holding pool, instruments, room, index, and table services.
-    pub context: Rc<WorkerContext<P, I>>,
-    /// Open vs finished lifecycle state for `Drop`.
-    pub state: WriteState,
-}
-
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
 #[derive(Debug)]
-pub struct WorkerWriter<P: ColumnPool, I>(WorkerWriterStorage<P, I>);
-
-impl<P: ColumnPool, I> From<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
-    fn from(storage: WorkerWriterStorage<P, I>) -> Self {
-        Self(storage)
-    }
-}
-
-impl<P: ColumnPool, I> AsRef<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
-    fn as_ref(&self) -> &WorkerWriterStorage<P, I> {
-        &self.0
-    }
-}
-
-impl<P: ColumnPool, I> AsMut<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
-    fn as_mut(&mut self) -> &mut WorkerWriterStorage<P, I> {
-        &mut self.0
-    }
+pub struct WorkerWriter<P: ColumnPool, I> {
+    /// Declared shape being written.
+    pub(super) shape: Shape,
+    /// Acquired or retained column buffers.
+    pub(super) columns: Vec<Vec<CellWord>>,
+    /// Number of columns pre-acquired in `columns` at open time.
+    pub(super) pre_acquired: Count,
+    /// Next column slot eligible for `TableFill::take` without extra pool borrowing.
+    pub(super) next_take: Count,
+    /// Initial row-room hint supplied at open time.
+    pub(super) room_hint: RowCount,
+    /// Count of columns populated so far.
+    pub(super) filled_columns: Count,
+    /// Number of rows written so far.
+    pub(super) rows: RowCount,
+    /// Shared worker context holding pool, instruments, room, index, and table services.
+    pub(super) context: Rc<WorkerContext<P, I>>,
+    /// Open vs finished lifecycle state for `Drop`.
+    pub(super) state: WriteState,
 }
 
 impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
     fn drop(&mut self) {
-        if self.0.state == WriteState::Finished {
+        if self.state == WriteState::Finished {
             return;
         }
-        let columns = core::mem::take(&mut self.0.columns);
+        let columns = core::mem::take(&mut self.columns);
         if !columns.is_empty() || columns.capacity() > 0 {
-            self.0.context.pool.give(PoolColumns::from_vec(columns));
+            self.context.pool.give(PoolColumns::from_vec(columns));
         }
     }
 }
@@ -111,75 +89,31 @@ impl Drop for FillerBuffers {
     }
 }
 
-/// Internal storage of a `WorkerFiller`.
-#[derive(Debug)]
-pub(super) struct WorkerFillerStorage<P, I> {
-    /// Declared shape being filled.
-    pub shape: Shape,
-    /// Owned spare and submitted column buffers with automatic spare return on drop.
-    pub buffers: FillerBuffers,
-    /// Shared worker context holding the measuring adapter for fill operations.
-    pub context: Rc<WorkerContext<P, I>>,
-}
-
 /// A language's fill being written column by column over a `PreparedShape`'s spare.
 #[derive(Debug)]
-pub struct WorkerFiller<P, I>(WorkerFillerStorage<P, I>);
-
-impl<P, I> From<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
-    fn from(storage: WorkerFillerStorage<P, I>) -> Self {
-        Self(storage)
-    }
-}
-
-impl<P, I> From<WorkerFiller<P, I>> for WorkerFillerStorage<P, I> {
-    fn from(filler: WorkerFiller<P, I>) -> Self {
-        filler.0
-    }
-}
-
-impl<P, I> AsRef<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
-    fn as_ref(&self) -> &WorkerFillerStorage<P, I> {
-        &self.0
-    }
-}
-
-impl<P, I> AsMut<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
-    fn as_mut(&mut self) -> &mut WorkerFillerStorage<P, I> {
-        &mut self.0
-    }
-}
-
-/// Internal storage of a `ValidatedFill`.
-#[derive(Debug)]
-pub(super) struct ValidatedFillStorage<P: ColumnPool, I> {
-    /// Shared validated filled table payload.
-    pub inner: Rc<FilledInner>,
-    /// Shared worker context binding tables created from this fill.
-    pub context: Rc<WorkerContext<P, I>>,
+pub struct WorkerFiller<P, I> {
+    /// Declared shape being filled.
+    pub(super) shape: Shape,
+    /// Owned spare and submitted column buffers with automatic spare return on drop.
+    pub(super) buffers: FillerBuffers,
+    /// Shared worker context holding the measuring adapter for fill operations.
+    pub(super) context: Rc<WorkerContext<P, I>>,
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
 #[derive(Debug)]
-pub struct ValidatedFill<P: ColumnPool, I>(ValidatedFillStorage<P, I>);
-
-impl<P: ColumnPool, I> From<ValidatedFillStorage<P, I>> for ValidatedFill<P, I> {
-    fn from(storage: ValidatedFillStorage<P, I>) -> Self {
-        Self(storage)
-    }
-}
-
-impl<P: ColumnPool, I> AsRef<ValidatedFillStorage<P, I>> for ValidatedFill<P, I> {
-    fn as_ref(&self) -> &ValidatedFillStorage<P, I> {
-        &self.0
-    }
+pub struct ValidatedFill<P: ColumnPool, I> {
+    /// Shared validated filled table payload.
+    pub(super) inner: Rc<FilledInner>,
+    /// Shared worker context binding tables created from this fill.
+    pub(super) context: Rc<WorkerContext<P, I>>,
 }
 
 impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
     fn clone(&self) -> Self {
-        Self(ValidatedFillStorage {
-            inner: Rc::clone(&self.0.inner),
-            context: Rc::clone(&self.0.context),
-        })
+        Self {
+            inner: Rc::clone(&self.inner),
+            context: Rc::clone(&self.context),
+        }
     }
 }

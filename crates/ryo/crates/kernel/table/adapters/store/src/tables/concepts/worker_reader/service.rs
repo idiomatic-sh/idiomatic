@@ -21,8 +21,8 @@ impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
     /// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
     #[inline]
     #[must_use = "discarding the reader drops the table view"]
-    pub(crate) fn from_source(source: ReaderSource<'t, P, I>) -> Self {
-        Self::from(source)
+    pub(crate) const fn from_source(source: ReaderSource<'t, P, I>) -> Self {
+        Self(source)
     }
 
     /// Opens a `Copy` `WorkerReader` borrowing `table`.
@@ -38,16 +38,16 @@ impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
     /// Returns the underlying `ReaderSource`.
     #[inline]
     #[must_use = "discarding the source drops the reader backing"]
-    pub(crate) fn source(&self) -> ReaderSource<'t, P, I> {
-        *self.as_ref()
+    pub(crate) const fn source(&self) -> ReaderSource<'t, P, I> {
+        self.0
     }
 }
 
 impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
     /// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
     #[must_use = "discarding the piece iterator skips all matching pieces"]
-    pub(crate) fn from_cursor(cursor: PiecesCursor<'t, P, I>) -> Self {
-        Self::from(cursor)
+    pub(crate) const fn from_cursor(cursor: PiecesCursor<'t, P, I>) -> Self {
+        Self(cursor)
     }
 
     /// Opens a `WorkerPieces` iterator for `table` on `(column, key)`.
@@ -78,8 +78,8 @@ impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
     }
 
     /// Borrows the underlying iterator cursor mutably.
-    pub(crate) fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
-        self.as_mut()
+    pub(crate) const fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
+        &mut self.0
     }
 }
 

@@ -1,8 +1,6 @@
 //! `ColumnRead` implementation and `ColumnService` lent-column translation.
 
-use super::types::{
-    ColumnCache, ColumnCursor, ReadAsks, WorkerColumn, unwrap_worker_column, wrap_worker_column,
-};
+use super::types::{ColumnCache, ColumnCursor, ReadAsks, WorkerColumn};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
@@ -20,14 +18,14 @@ impl<'c> WorkerColumn<'c> {
     #[inline]
     #[must_use = "discarding the column cursor drops the column view"]
     pub(crate) const fn from_cursor(cursor: ColumnCursor<'c>) -> Self {
-        wrap_worker_column(cursor)
+        Self(cursor)
     }
 
     /// Returns the underlying cursor variant.
     #[inline]
     #[must_use = "discarding the cursor drops the column view"]
     pub(crate) const fn cursor(self) -> ColumnCursor<'c> {
-        unwrap_worker_column(self)
+        self.0
     }
 }
 

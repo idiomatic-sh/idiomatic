@@ -1,6 +1,6 @@
 //! Preparing shapes and recycling per-shape fill spare columns.
 
-use super::types::{PreparedShape, PreparedShapeStorage};
+use super::types::PreparedShape;
 use ryo_table::{CellWord, Count, Shape};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,20 +11,20 @@ const MAX_SPARE_COLUMNS: usize = 64;
 impl PreparedShape {
     /// Creates a worker-local prepared shape with an empty fill spare.
     pub(crate) fn from_shape(shape: Shape) -> Self {
-        Self::from(PreparedShapeStorage {
+        Self {
             shape,
             spare: Rc::new(RefCell::new(Vec::new())),
-        })
+        }
     }
 
     /// Borrows the canonical shape handle.
     pub(crate) fn shape(&self) -> &Shape {
-        &self.as_ref().shape
+        &self.shape
     }
 
     /// Borrows the per-shape fill spare cell.
     pub(crate) fn spare(&self) -> &Rc<RefCell<Vec<Vec<CellWord>>>> {
-        &self.as_ref().spare
+        &self.spare
     }
 }
 

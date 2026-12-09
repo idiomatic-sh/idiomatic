@@ -5,7 +5,6 @@ use crate::tables::concepts::population::types::{PieceSelection, Population};
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::concepts::worker_table::types::{FilledInner, WorkerTableInner};
-use instrumentation::Instruments;
 use ryo_table::Count;
 use std::marker::PhantomData;
 
@@ -38,35 +37,16 @@ impl<P: ColumnPool, I> Copy for ReaderSource<'_, P, I> {}
 
 /// A `Copy` reader over one table or piece (pointers only, no destructor).
 #[derive(Debug)]
-pub struct WorkerReader<'t, P: ColumnPool, I>(ReaderSource<'t, P, I>);
+pub struct WorkerReader<'t, P: ColumnPool, I>(pub(super) ReaderSource<'t, P, I>);
 
-impl<'t, P: ColumnPool, I> From<ReaderSource<'t, P, I>> for WorkerReader<'t, P, I> {
-    #[inline]
-    fn from(source: ReaderSource<'t, P, I>) -> Self {
-        Self(source)
-    }
-}
-
-impl<'t, P: ColumnPool, I> AsRef<ReaderSource<'t, P, I>> for WorkerReader<'t, P, I> {
-    #[inline]
-    fn as_ref(&self) -> &ReaderSource<'t, P, I> {
-        &self.0
-    }
-}
-
-// ignore: idiomatic.arch/no-lint-suppressions - outbound/store/api.txt:160 mandates hand-written Clone with I: Instruments bound (derive requires I: Clone) which triggers clippy::expl_impl_clone_on_copy
-#[expect(
-    clippy::expl_impl_clone_on_copy,
-    reason = "derive would require P: Copy, I: Copy instead of api.txt I: Instruments bound"
-)]
-impl<P: ColumnPool, I: Instruments> Clone for WorkerReader<'_, P, I> {
+impl<P: ColumnPool, I> Clone for WorkerReader<'_, P, I> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: ColumnPool, I: Instruments> Copy for WorkerReader<'_, P, I> {}
+impl<P: ColumnPool, I> Copy for WorkerReader<'_, P, I> {}
 
 /// Iterator state for `WorkerPieces`.
 #[derive(Debug)]
@@ -90,20 +70,7 @@ pub(crate) enum PiecesCursor<'t, P: ColumnPool, I> {
 
 /// Iterator over the pieces of a table a key can inhabit, each a `WorkerReader` read in place.
 #[derive(Debug)]
-pub struct WorkerPieces<'t, P: ColumnPool, I>(PiecesCursor<'t, P, I>);
-
-impl<'t, P: ColumnPool, I> From<PiecesCursor<'t, P, I>> for WorkerPieces<'t, P, I> {
-    #[inline]
-    fn from(cursor: PiecesCursor<'t, P, I>) -> Self {
-        Self(cursor)
-    }
-}
-
-impl<'t, P: ColumnPool, I> AsMut<PiecesCursor<'t, P, I>> for WorkerPieces<'t, P, I> {
-    fn as_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
-        &mut self.0
-    }
-}
+pub struct WorkerPieces<'t, P: ColumnPool, I>(pub(super) PiecesCursor<'t, P, I>);
 
 /// Raw untranslated `Copy` reader returned by `Tables::raw` for validated fill extent checks.
 #[derive(Clone, Copy, Debug)]

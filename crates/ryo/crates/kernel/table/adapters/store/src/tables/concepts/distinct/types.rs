@@ -44,40 +44,18 @@ impl Drop for SharedKeyVec {
     }
 }
 
-/// Internal cursor state owned by `DistinctKeys`.
-#[derive(Debug)]
-pub(super) struct DistinctKeysState {
-    /// Shared or inline key backing.
-    pub storage: DistinctKeysStorage,
-    /// Zero-based index of the next key to yield.
-    pub position: Count,
-}
-
 /// Owned sorted unique-key iterator with independent cursor position and shared backing.
 #[derive(Debug)]
-pub struct DistinctKeys(DistinctKeysState);
-
-impl From<DistinctKeysState> for DistinctKeys {
-    fn from(state: DistinctKeysState) -> Self {
-        Self(state)
-    }
-}
-
-impl AsRef<DistinctKeysState> for DistinctKeys {
-    fn as_ref(&self) -> &DistinctKeysState {
-        &self.0
-    }
-}
-
-impl AsMut<DistinctKeysState> for DistinctKeys {
-    fn as_mut(&mut self) -> &mut DistinctKeysState {
-        &mut self.0
-    }
+pub struct DistinctKeys {
+    /// Shared or inline key backing.
+    pub(super) storage: DistinctKeysStorage,
+    /// Zero-based index of the next key to yield.
+    pub(super) position: Count,
 }
 
 impl Clone for DistinctKeys {
     fn clone(&self) -> Self {
-        let storage = match &self.0.storage {
+        let storage = match &self.storage {
             DistinctKeysStorage::Inline { word, len } => DistinctKeysStorage::Inline {
                 word: *word,
                 len: *len,
@@ -88,9 +66,9 @@ impl Clone for DistinctKeys {
             },
             DistinctKeysStorage::Shared(shared) => DistinctKeysStorage::Shared(Rc::clone(shared)),
         };
-        Self(DistinctKeysState {
+        Self {
             storage,
-            position: self.0.position,
-        })
+            position: self.position,
+        }
     }
 }

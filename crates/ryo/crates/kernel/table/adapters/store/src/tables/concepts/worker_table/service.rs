@@ -2,7 +2,6 @@
 
 use super::types::{
     FilledInner, OwnedInner, TableId, TableStorage, WorkerContext, WorkerTable, WorkerTableInner,
-    WorkerTableStorage,
 };
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::kept_indexes::service::{IndexService, rows_for};
@@ -50,20 +49,20 @@ impl<P: ColumnPool, I> WorkerTable<P, I> {
     /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops its backing storage"]
     pub(crate) fn from_inner(inner: Rc<WorkerTableInner<P, I>>) -> Self {
-        Self::from(WorkerTableStorage { inner: Some(inner) })
+        Self { inner: Some(inner) }
     }
 
     /// Borrows the inner table storage if still attached.
     #[must_use = "discarding the inner reference drops the table view"]
     pub(crate) fn inner(&self) -> Option<&WorkerTableInner<P, I>> {
-        self.as_ref().inner.as_deref()
+        self.inner.as_deref()
     }
 
     /// Borrows the shared `Rc` inner handle in tests asserting zero-copy sharing.
     #[cfg(test)]
     #[must_use = "discarding the Rc reference drops the sharing assertion"]
     pub(crate) fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<P, I>>> {
-        self.as_ref().inner.as_ref()
+        self.inner.as_ref()
     }
 
     /// Returns the row count of this `WorkerTable`.

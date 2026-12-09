@@ -22,36 +22,20 @@ pub(crate) struct SchemaHash(pub u64);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct HomeFile(pub u32);
 
-/// Internal storage of a sendable packed table block.
-#[derive(Debug)]
-pub(super) struct PackedTableStorage {
-    /// Stable domain identifier for cache lookup and piece equality.
-    pub id: PackedId,
-    /// Interned canonical shape shared across packed blocks.
-    pub shape: Shape,
-    /// Number of rows stored in this block.
-    pub rows: RowCount,
-    /// Home file ordinal (`0` for empty blocks).
-    pub home: HomeFile,
-    /// Shared compact per-column word storage with stable `WordsId`s.
-    pub columns: Arc<[Arc<StoredWords>]>,
-}
-
 /// A table's sendable form (`Send + Sync`): holds the canonical `Shape`, row count,
 /// home file ordinal, and shared compact columns (`Arc<[Arc<StoredWords>]>`).
 #[derive(Debug)]
-pub struct PackedTable(PackedTableStorage);
-
-impl From<PackedTableStorage> for PackedTable {
-    fn from(storage: PackedTableStorage) -> Self {
-        Self(storage)
-    }
-}
-
-impl AsRef<PackedTableStorage> for PackedTable {
-    fn as_ref(&self) -> &PackedTableStorage {
-        &self.0
-    }
+pub struct PackedTable {
+    /// Stable domain identifier for cache lookup and piece equality.
+    pub(super) id: PackedId,
+    /// Interned canonical shape shared across packed blocks.
+    pub(super) shape: Shape,
+    /// Number of rows stored in this block.
+    pub(super) rows: RowCount,
+    /// Home file ordinal (`0` for empty blocks).
+    pub(super) home: HomeFile,
+    /// Shared compact per-column word storage with stable `WordsId`s.
+    pub(super) columns: Arc<[Arc<StoredWords>]>,
 }
 
 /// Content-hashed interner so equal `Shape` declarations share one canonical `Shape` allocation.

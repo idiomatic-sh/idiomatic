@@ -1,8 +1,6 @@
 //! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
 
-use super::types::{
-    HomeFile, PackedId, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner,
-};
+use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
@@ -59,13 +57,13 @@ impl PackedTable {
         home: HomeFile,
         columns: Arc<[Arc<StoredWords>]>,
     ) -> Self {
-        Self::from(PackedTableStorage {
+        Self {
             id,
             shape,
             rows,
             home,
             columns,
-        })
+        }
     }
 
     /// Builds a `PackedTable` with a fresh standalone `PackedId`.
@@ -81,27 +79,27 @@ impl PackedTable {
 
     /// Returns the stable domain identifier of this packed block.
     pub(crate) fn id(&self) -> PackedId {
-        self.as_ref().id
+        self.id
     }
 
     /// Borrows the canonical `Shape`.
     pub(crate) fn shape(&self) -> &Shape {
-        &self.as_ref().shape
+        &self.shape
     }
 
     /// Returns the row count of this packed block.
     pub(crate) fn row_count(&self) -> RowCount {
-        self.as_ref().rows
+        self.rows
     }
 
     /// Returns the home file ordinal of this packed block.
     pub(crate) fn home(&self) -> HomeFile {
-        self.as_ref().home
+        self.home
     }
 
     /// Borrows the shared packed column slice.
     pub(crate) fn columns(&self) -> &Arc<[Arc<StoredWords>]> {
-        &self.as_ref().columns
+        &self.columns
     }
 }
 

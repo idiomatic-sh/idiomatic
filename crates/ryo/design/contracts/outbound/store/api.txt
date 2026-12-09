@@ -94,7 +94,8 @@ pub fn ryo_store::column_pool::interface::ColumnPool::give(&self, ryo_store::col
 pub struct ryo_store::column_pool::types::PoolColumns  [derives: Debug, Default]
 pub fn ryo_store::column_pool::types::PoolColumns::with_capacity(ryo_table::Count) -> Self
 pub fn ryo_store::column_pool::types::PoolColumns::take_from(&mut self, &mut Self, ryo_table::RowCount, ryo_table::Count)
-pub struct ryo_store::Store<P: ryo_store::column_pool::interface::ColumnPool, I>  [derives: Debug]
+pub struct ryo_store::Store<P: ryo_store::column_pool::interface::ColumnPool, I>
+impl<P: ryo_store::column_pool::interface::ColumnPool + core::fmt::Debug, I: core::fmt::Debug> core::fmt::Debug for ryo_store::Store<P, I>  [hand-written]
 impl<P: ryo_store::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::PackTables for ryo_store::Store<P, I>
 pub type ryo_store::Store::Table = ryo_store::WorkerTable<P, I>
 pub type ryo_store::Store::Packed = ryo_store::PackedTable
@@ -157,8 +158,8 @@ pub fn ryo_store::WorkerTable::clone(&self) -> ryo_store::WorkerTable<P, I>
 impl<P: ryo_store::column_pool::interface::ColumnPool, I> core::ops::drop::Drop for ryo_store::WorkerTable<P, I>
 pub fn ryo_store::WorkerTable::drop(&mut self)
 pub struct ryo_store::WorkerReader<'t, P: ryo_store::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::WorkerReader<'_, P, I>  [hand-written]
-impl<P: ryo_store::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
+impl<P: ryo_store::column_pool::interface::ColumnPool, I> core::clone::Clone for ryo_store::WorkerReader<'_, P, I>  [hand-written]
+impl<P: ryo_store::column_pool::interface::ColumnPool, I> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
 impl<P: ryo_store::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::StoredRead for ryo_store::WorkerReader<'_, P, I>
 pub fn ryo_store::WorkerReader::width(&self) -> ryo_table::Count
 pub fn ryo_store::WorkerReader::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind

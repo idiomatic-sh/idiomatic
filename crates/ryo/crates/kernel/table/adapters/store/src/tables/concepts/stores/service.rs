@@ -1,6 +1,6 @@
 //! `StoreFactory` implementation and constructors for `Stores`.
 
-use super::types::{Stores, StoresStorage, wrap_stores};
+use super::types::Stores;
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::store::types::Store;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
@@ -17,17 +17,17 @@ impl<P, I> Stores<P, I> {
         P: ColumnPool,
         I: Instruments,
     {
-        wrap_stores(StoresStorage { pool, instruments })
+        Self { pool, instruments }
     }
 
     /// Borrows the injected column pool.
     pub(crate) fn pool(&self) -> &P {
-        &self.as_ref().pool
+        &self.pool
     }
 
     /// Borrows the injected measuring adapter.
     pub(crate) fn instruments(&self) -> &I {
-        &self.as_ref().instruments
+        &self.instruments
     }
 }
 
