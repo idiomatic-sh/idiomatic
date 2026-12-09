@@ -1,22 +1,34 @@
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 
+use crate::fake_store::FakeStores;
 use crate::program_builder::{
-    base, build_programs, catalog_plan_relation, catalog_shape, col_glob_any, local_planned_rule,
-    select_where,
+    base, build_programs, catalog_plan_relation, catalog_shape, col_glob_any, linked_language,
+    local_planned_rule, select_where,
 };
 use crate::recorder::PointLog;
-use crate::rule_builder::{build_mixed_programs, project_cols, split_planned_rule};
-use crate::scan_builder::assert_rows;
-use crate::scan_harness::{ScanHarnessSpec, enabled_rule, with_scan_worker};
-use crate::subject::{
-    EnabledRule, ExecutablePermission, FileLanguage, FileRead, FileRefusal, InputReadFailure,
-    ManifestRole, ProjectNotes, ProviderFault, RowKeeping, RuleAnswer, RuleCount, Selection,
-    SelectionNumber, SyntaxGate,
+use crate::rule_builder::{
+    build_mixed_programs, col_eq_text, expr_and, project_cols, split_planned_rule,
 };
-use ryo_language::SourcePath;
+use crate::scan_builder::{
+    DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
+    scan_service_with,
+};
+use crate::scan_harness::{ScanHarnessSpec, enabled_rule, with_scan_worker};
+use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_language};
+use crate::store_recorder::Crossings;
+use crate::subject::{
+    BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
+    FileLanguage, FileRead, FileRefusal, InputReadFailure, JobRules, ManifestRole, ProjectNotes,
+    ProviderFault, RowKeeping, RuleAnswer, RuleCount, Scan as _, ScanInputs, ScanLanguage,
+    ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements, Selection, SelectionNumber, SyntaxGate,
+    WorkerState as _,
+};
+use crate::walk_fixture::{DemoFileProject, demo_connection};
+use instrumentation::Off;
+use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
-use ryo_relations::Relation;
-use ryo_table::{RowCount, StoredRead as _, Tables};
+use ryo_relations::{FileId, Relation};
+use ryo_table::{Count, RowCount, StoredRead as _, Tables, WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -64,11 +76,21 @@ fn assert_scan_points(log: &PointLog) {
 }
 
 fn build_local_programs() -> ryo_programs::Programs {
+    // Rule 0 (B4 Option A): pure identity-preserving Project over Function certifies ExactCandidate.
     let rule_exact = local_planned_rule(
         0_u32,
+        vec![base(1_u32), project_cols(0_usize, &["file", "span", "id"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    // Rule 1 (B4 Option A): filtering Select over Function runs through operators (never certified).
+    let rule_select = local_planned_rule(
+        1_u32,
         vec![
-            base(0_u32),
-            select_where(0_usize, col_glob_any("text", "target_fn")),
+            base(1_u32),
+            select_where(0_usize, col_glob_any("name", "target_fn")),
             project_cols(1_usize, &["file", "span", "id"]),
         ],
         2_usize,
@@ -76,13 +98,25 @@ fn build_local_programs() -> ryo_programs::Programs {
         0_u32,
         &["span"],
     );
-    let rule_func = local_planned_rule(1_u32, vec![base(1_u32)], 0_usize, "file", 2_u32, &["span"]);
+    // Rule 2: syntax-tree word clause keeps PositionWords projected and skips absent files.
+    let rule_tree_skip = local_planned_rule(
+        2_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_glob_any("text", "absent_kw")),
+        ],
+        1_usize,
+        "file",
+        0_u32,
+        &[],
+    );
+    let rule_func = local_planned_rule(3_u32, vec![base(1_u32)], 0_usize, "file", 2_u32, &["span"]);
     build_programs(
         &[
             catalog_plan_relation(Relation::SyntaxTree),
             catalog_plan_relation(Relation::Function),
         ],
-        &[rule_exact, rule_func],
+        &[rule_exact, rule_select, rule_tree_skip, rule_func],
         &KIND_NAMES,
     )
 }
@@ -99,13 +133,18 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
         programs: &programs,
         supplied_relations: &[Relation::SyntaxTree, Relation::Function],
         offered_relations: &[Relation::SyntaxTree, Relation::Function],
-        rule_count: 2_usize,
+        rule_count: 4_usize,
         unclaimed_count: 0_usize,
         paths: &paths,
     };
     with_scan_worker(&log, &spec, |session| {
-        assert_eq!(session.places.len(), 2_usize);
-        let places = [session.places[0], session.places[1]];
+        assert_eq!(session.places.len(), 4_usize);
+        let places = [
+            session.places[0],
+            session.places[1],
+            session.places[2],
+            session.places[3],
+        ];
         let enabled_alpha = [
             enabled_rule(
                 places[0],
@@ -115,6 +154,18 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             ),
             enabled_rule(
                 places[1],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            enabled_rule(
+                places[2],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            enabled_rule(
+                places[3],
                 SyntaxGate::AcceptedOnly,
                 RowKeeping::EveryRow,
                 0_u32,
@@ -130,18 +181,23 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
         );
         res_alpha.status.expect("alpha scan ok");
         assert_eq!(res_alpha.counters.certified, RuleCount::from(1_u64));
-        assert_rows(&answers_alpha.rules[0].answer, 1_usize, "certified rule 0");
-        assert_rows(&answers_alpha.rules[1].answer, 2_usize, "function rule 1");
+        assert_rows(&answers_alpha.rules[0].answer, 2_usize, "certified rule 0");
+        assert_rows(&answers_alpha.rules[1].answer, 1_usize, "select rule 1");
+        assert!(matches!(
+            answers_alpha.rules[2].answer,
+            RuleAnswer::Empty { .. }
+        ));
+        assert_rows(&answers_alpha.rules[3].answer, 2_usize, "function rule 3");
 
         let enabled_dup = [
             enabled_rule(
-                places[1],
+                places[3],
                 SyntaxGate::AcceptedOnly,
                 RowKeeping::EveryRow,
                 0_u32,
             ),
             enabled_rule(
-                places[1],
+                places[3],
                 SyntaxGate::AcceptedOnly,
                 RowKeeping::OnePerKey,
                 1_u32,
@@ -357,4 +413,238 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
         }
     });
     log.assert_all_balanced();
+}
+
+fn build_crossing_programs() -> ryo_programs::Programs {
+    let rule_cert = local_planned_rule(
+        0_u32,
+        vec![base(1_u32), project_cols(0_usize, &["file", "span", "id"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let rule_owned = local_planned_rule(
+        1_u32,
+        vec![
+            base(1_u32),
+            project_cols(0_usize, &["file", "name"]),
+            select_where(
+                1_usize,
+                expr_and(col_eq_text("name", "fn_000"), col_eq_text("name", "fn_001")),
+            ),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &[],
+    );
+    let rule_tree_skip = local_planned_rule(
+        2_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_glob_any("text", "absent_kw")),
+        ],
+        1_usize,
+        "file",
+        0_u32,
+        &[],
+    );
+    build_programs(
+        &[
+            catalog_plan_relation(Relation::SyntaxTree),
+            catalog_plan_relation(Relation::Function),
+        ],
+        &[rule_cert, rule_owned, rule_tree_skip],
+        &KIND_NAMES,
+    )
+}
+
+fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_count: usize) {
+    assert_eq!(
+        snap.owned_cell, 0_usize,
+        "ScanService must never issue scalar owned_cell reads (got {})",
+        snap.owned_cell
+    );
+    assert_eq!(
+        snap.fact_cell, 0_usize,
+        "ScanService must never issue scalar fact_cell reads (got {})",
+        snap.fact_cell
+    );
+    assert_eq!(
+        snap.raw_columns, 4_usize,
+        "4 raw columns validated on Function"
+    );
+    assert_eq!(snap.set_calls, 1_usize, "1 gather/append call for Project");
+    assert_eq!(
+        snap.gathered_cells,
+        2_usize * row_count,
+        "Project gathers exactly 2*N cells"
+    );
+    assert_eq!(
+        snap.owned_at, 2_usize,
+        "indexed Select probes fn_000 (row 0) and reads its owned name cell for both conjuncts"
+    );
+    assert_eq!(
+        snap.fact_at,
+        8_usize * row_count,
+        "exact fact_at crossings must equal cells read"
+    );
+}
+
+fn scan_crossing_file<'a>(
+    service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off, Crossings>>,
+    scratch: &mut <crate::subject::ScanService<
+        crate::scan_builder::DemoScanEnv<Off, Crossings>,
+    > as ScanWorkers>::Scratch<'a>,
+    crossings: &Crossings,
+    file_idx: u32,
+    path: SourcePath<'_>,
+    row_count: usize,
+    enabled: &[EnabledRule],
+) -> crate::store_recorder::CrossingSnapshot {
+    let observe = DemoFileProject(ProjectSearchScope::Undeclared);
+    let root = RootPath::from("/repo".to_owned());
+    let projects: [DemoProjectTables; 0] = [];
+    let mut sink = RecordingSink::default();
+    let src: String = (0_usize..row_count)
+        .map(|idx| format!("fn_{idx:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut answers = FileAnswers::default();
+    crossings.reset();
+    let outcome = service.scan(
+        make_scan_file(
+            FileId::from(file_idx),
+            path,
+            FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+            FileRead::Available {
+                bytes: FileBytes::from(src.as_bytes()),
+                executable: ExecutablePermission::NotExecutable,
+            },
+            EnabledRules {
+                selection: Selection::Common(SelectionNumber::from(0_u32)),
+                rules: enabled,
+            },
+            &observe,
+            &projects,
+            ProjectNotes::Unwanted,
+            Ok(ExecutablePermission::NotExecutable),
+            &root,
+        ),
+        scratch,
+        &mut answers,
+        &mut sink,
+    );
+    outcome.status.expect("crossing scan ok");
+    let snap = crossings.snapshot();
+    assert_eq!(outcome.counters.certified, RuleCount::from(1_u64));
+    assert_rows(&answers.rules[0].answer, row_count, "certified rows");
+    assert!(matches!(answers.rules[1].answer, RuleAnswer::Empty { .. }));
+    assert_crossing_snapshot(snap, row_count);
+    snap
+}
+
+#[test]
+fn scan_crossings_equal_the_cells_read() {
+    let crossings = Crossings::default();
+    let service = scan_service_with(Off, FakeStores(crossings.clone()));
+    let programs = build_crossing_programs();
+    let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
+    let linked = linked_language(
+        "alpha",
+        &KIND_NAMES,
+        &[Relation::SyntaxTree, Relation::Function],
+    );
+    let offers = [
+        available_offer(Relation::SyntaxTree),
+        available_offer(Relation::Function),
+    ];
+    let (kinds, fields) = (demo_kinds(), demo_fields());
+    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let languages = [ScanLanguage {
+        connection: &conn,
+        linked: &linked,
+        screen: &screen_lang,
+    }];
+    let loads = [ScanLoad {
+        programs: &programs,
+        requirements: &reqs,
+    }];
+    let bindings = [
+        make_scan_binding(0_u32),
+        make_scan_binding(1_u32),
+        make_scan_binding(2_u32),
+    ];
+    let places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+        BindingPlace(Count::from(2_usize)),
+    ];
+    let targets = [ScanTarget {
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        bindings: &places,
+    }];
+    let paths = [
+        SourcePath::from("src/cross_n.ext"),
+        SourcePath::from("src/cross_4n.ext"),
+    ];
+    let hosts: [DemoHost; 0] = [];
+    let shared = service.share(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &languages,
+        targets: &targets,
+        paths: &paths,
+        hosted: &hosts,
+    });
+    let mut scratch = service.open(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+    );
+    let enabled = [
+        enabled_rule(
+            places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        ),
+        enabled_rule(
+            places[1],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        ),
+        enabled_rule(
+            places[2],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        ),
+    ];
+
+    let small_snap = scan_crossing_file(
+        &service,
+        &mut scratch,
+        &crossings,
+        0_u32,
+        paths[0],
+        16_usize,
+        &enabled,
+    );
+    let large_snap = scan_crossing_file(
+        &service,
+        &mut scratch,
+        &crossings,
+        1_u32,
+        paths[1],
+        64_usize,
+        &enabled,
+    );
+    scratch.close();
+    assert_eq!(
+        large_snap.gathered_cells,
+        4_usize * small_snap.gathered_cells
+    );
 }

@@ -5,6 +5,7 @@ use super::types::RepeatEligibility;
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
@@ -12,7 +13,6 @@ use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
@@ -20,11 +20,10 @@ use ryo_table::{
 };
 use std::sync::RwLock;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 fn dummy_packed() -> <TestStore as ryo_table::PackTables>::Packed {
-    let mut store =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,

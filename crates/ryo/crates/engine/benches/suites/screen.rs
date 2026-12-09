@@ -4,12 +4,13 @@ use crate::corpus::{
     FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
     write_file_tree,
 };
+use crate::fake_store::{FakeReader, FakeStore, FakeStores, FakeTable};
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
     build_screen_service, screen_vocab,
 };
-use crate::walk::fill_token_links;
+use crate::walk::{fill_functions, fill_token_links};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
@@ -23,27 +24,27 @@ use ryo_plan::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::{Bind as _, BindLanguage, BindRequest, BoundPrograms, Programs};
 use ryo_relations::{FileId, Relation};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, PreparedShape, Store, Stores, WorkerReader, WorkerTable};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellWord, ColumnNumber, Count, Position, StoreFactory as _, StoredRead as _, Tables as _,
-    WorkerShare,
+    CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowNumber, Shape, StoreFactory as _,
+    StoredRead as _, TableColumns as _, Tables as _, WorkerShare,
 };
 use ryo_tree::{ElementForm, FileTree, TreeRead as _, tree_write};
 use std::hint::black_box;
 
 /// Worker store type used by screen benchmarks.
-type BenchStore = Store<ColumnPoolService<Off>, Off>;
+type BenchStore = FakeStore;
 /// Worker table type used by screen benchmarks.
-type BenchTable = WorkerTable<ColumnPoolService<Off>, Off>;
+type BenchTable = FakeTable;
 
-/// Pre-built per-file `(path, source, tree, parse, words, token_links)`.
+/// Pre-built per-file `(path, source, tree, parse, words, functions, token_links)`.
 struct PreparedFile(
     String,
     Vec<u8>,
     FileTree,
     ParseRecovery,
     Vec<TextId>,
+    BenchTable,
     BenchTable,
 );
 /// Borrowed [`ScreenFile`] view `(file, store, dict, empty_table)`.
@@ -57,7 +58,7 @@ struct CorpusScreenFile<'a>(
 impl ScreenFile for CorpusScreenFile<'_> {
     type Tree = FileTree;
     type Reader<'r>
-        = WorkerReader<'r, ColumnPoolService<Off>, Off>
+        = FakeReader<'r>
     where
         Self: 'r;
     fn tree(&self) -> &Self::Tree {
@@ -87,26 +88,48 @@ impl ScreenFile for CorpusScreenFile<'_> {
         &[]
     }
     fn rows_known(&self, relation: Relation) -> RowsKnown {
-        let has = relation == Relation::TokenLink && usize::from(self.1.read(&self.0.5).rows()) > 0;
-        if has {
+        let rows = if relation == Relation::Function {
+            usize::from(self.1.read(&self.0.5).rows())
+        } else if relation == Relation::TokenLink {
+            usize::from(self.1.read(&self.0.6).rows())
+        } else {
+            0_usize
+        };
+        if rows > 0_usize {
             RowsKnown::Rows
         } else {
             RowsKnown::NoRows
         }
     }
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
-        Facts::Rows(self.1.read(if relation == Relation::TokenLink {
+        let table = if relation == Relation::Function {
             &self.0.5
+        } else if relation == Relation::TokenLink {
+            &self.0.6
         } else {
             self.3
-        }))
+        };
+        Facts::Rows(self.1.read(table))
     }
     fn any_word(
         &self,
-        _: Relation,
-        _: ColumnNumber,
-        _: impl FnMut(ScreenWord<'_>) -> WordMatch,
+        relation: Relation,
+        column: ColumnNumber,
+        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
     ) -> WordScan {
+        if relation != Relation::Function {
+            return WordScan::NoneMatched;
+        }
+        let reader = self.1.read(&self.0.5);
+        let cursor = reader.column(column);
+        for row_idx in 0_usize..usize::from(reader.rows()) {
+            let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+            if let Ok(word_id) = u32::try_from(u64::from(cursor.at(row)))
+                && test(ScreenWord::Known(TextId::from(word_id))) == WordMatch::Matches
+            {
+                return WordScan::Matched;
+            }
+        }
         WordScan::NoneMatched
     }
     fn test_text(
@@ -132,7 +155,8 @@ fn prepare_file(
     idx: u32,
     file: &FixtureFile,
     store: &mut BenchStore,
-    shape: &PreparedShape,
+    fn_shape: &Shape,
+    link_shape: &Shape,
     dict: &mut Dictionary,
 ) -> Result<PreparedFile, ReplayError> {
     let mut tree = FileTree::default();
@@ -165,13 +189,22 @@ fn prepare_file(
         };
         words.push(word);
     }
-    let links = fill_token_links(FileId::from(idx), &file.links, store, shape, dict)?;
+    let funcs = fill_functions(
+        FileId::from(idx),
+        Some(&tree),
+        &file.source,
+        store,
+        fn_shape,
+        dict,
+    )?;
+    let links = fill_token_links(FileId::from(idx), &file.links, store, link_shape, dict)?;
     Ok(PreparedFile(
         file.path.clone(),
         file.source.clone(),
         tree,
         parse,
         words,
+        funcs,
         links,
     ))
 }
@@ -221,10 +254,11 @@ where
         },
         &mut dict,
     );
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = store.prepare(&relation_shape(Relation::TokenLink));
-    let empty_table = fill_token_links(FileId::from(0), &[], &mut store, &shape, &mut dict)?;
+    let fn_shape = store.prepare(&relation_shape(Relation::Function));
+    let link_shape = store.prepare(&relation_shape(Relation::TokenLink));
+    let empty_table = fill_token_links(FileId::from(0), &[], &mut store, &link_shape, &mut dict)?;
     let files = raw
         .iter()
         .enumerate()
@@ -233,7 +267,8 @@ where
                 u32::try_from(idx).unwrap_or(u32::MAX),
                 file,
                 &mut store,
-                &shape,
+                &fn_shape,
+                &link_shape,
                 &mut dict,
             )
         })

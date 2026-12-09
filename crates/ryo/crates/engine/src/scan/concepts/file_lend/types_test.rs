@@ -4,6 +4,7 @@ use super::types::{WorkerFile, WorkerFileParts};
 use crate::scan::concepts::crossing_origins::types::SinkEvent;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, OpenCounters};
+use crate::scan::service_test::fake_store::FakeStore;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, ScanFile,
     Selection,
@@ -14,11 +15,10 @@ use ryo_language::{
     RootPath, SourcePath,
 };
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Store};
 use ryo_tree::LocateService;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct DummyObserve(ProjectSearchScope);
 impl FileProject for DummyObserve {

@@ -2,6 +2,7 @@
 
 use super::schema::{locate_emit_candidates, resolve_admitted_paths};
 use super::types::LocateCache;
+use crate::cross_file::service_test::fake_store::FakeStores;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
@@ -11,7 +12,6 @@ use ryo_language::{FilePath, SourcePath};
 use ryo_operators::PlanNodeId;
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
     TableWrite as _, WorkerShare,
@@ -58,7 +58,7 @@ fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
 
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![

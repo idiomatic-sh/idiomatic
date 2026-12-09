@@ -1,9 +1,9 @@
 //! Unit tests for `locate_answer_row`.
 
 use super::schema::locate_answer_row;
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, RowCount, RowNumber, Shape, ShapeColumn,
     TableWrite as _, WorkerShare,
@@ -12,7 +12,7 @@ use ryo_tree::{FileTree, Line, LineColumn, LocateService, TreeWrite as _};
 
 #[test]
 fn locate_answer_row_resolves_span_and_node_columns() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![

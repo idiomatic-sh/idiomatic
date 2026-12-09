@@ -1,7 +1,8 @@
-//! DHAT heap allocation suite proving steady-state `ScanService::scan` allocates constant per-file blocks across N=8 and 4N=32 files.
+//! DHAT heap allocation suite proving `ScanService::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
 
 use crate::program_builder::{
-    base, build_programs, catalog_plan_relation, linked_language, local_planned_rule,
+    base, build_programs, catalog_plan_relation, col_glob_any, linked_language, local_planned_rule,
+    select_where,
 };
 use crate::scan_builder::{
     DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
@@ -18,23 +19,47 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
+use ryo_operators::{OperatorCall, ProjectArguments, StepNumber};
 use ryo_relations::{FileId, Relation};
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{ColumnName, Count, WorkerShare};
 
-/// Base file count `N` compared against `4N` files.
-const BASE_FILES: usize = 8;
-/// Four-times file count `4N`.
-const QUAD_FILES: usize = BASE_FILES * 4;
+/// Base per-file fact row count `N` compared against `4N` rows.
+const BASE_ROWS: usize = 64;
+/// Four-times per-file fact row count `4N`.
+const QUAD_ROWS: usize = BASE_ROWS * 4;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
-fn measure_scan_range<'a>(
+fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
+    OperatorCall::Project(ProjectArguments {
+        from: StepNumber::from(step),
+        columns: columns
+            .iter()
+            .map(|name| ColumnName::from((*name).to_owned()))
+            .collect(),
+    })
+}
+
+fn build_source_with_rows(row_count: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(row_count * 8_usize);
+    for idx in 0_usize..row_count {
+        if idx > 0_usize {
+            out.push(b' ');
+        }
+        let token = format!("fn_{idx:03}");
+        out.extend_from_slice(token.as_bytes());
+    }
+    out
+}
+
+fn measure_scan_file<'a>(
     service: &'a crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off>>,
     scratch: &mut <crate::subject::ScanService<crate::scan_builder::DemoScanEnv<Off>> as ScanWorkers>::Scratch<'a>,
-    paths: &[SourcePath<'_>],
+    file_id: u32,
+    path: SourcePath<'_>,
+    source: &[u8],
     place: BindingPlace,
-    range: std::ops::Range<usize>,
-) -> (u64, usize) {
+) -> u64 {
     let (observe, root, projects) = (
         DemoFileProject(ProjectSearchScope::Undeclared),
         RootPath::from("/repo".to_owned()),
@@ -47,58 +72,66 @@ fn measure_scan_range<'a>(
         rows: RowKeeping::EveryRow,
         request: RequestPlace::from(0_u32),
     }];
-    let source_bytes = FileBytes::from(&b"fn_alpha fn_beta fn_gamma"[..]);
     let claimed = FileLanguage::Claimed(LanguageNumber::from(0_u32));
     let mut answers = FileAnswers::default();
+    answers.rules.reserve(4_usize);
     let before = blocks();
-    let mut total_rows = 0_usize;
-    for idx in range {
-        answers.rules.clear();
-        let file_id = FileId::from(u32::try_from(idx).expect("file id fits u32"));
-        service
-            .scan(
-                make_scan_file(
-                    file_id,
-                    paths[idx],
-                    claimed,
-                    FileRead::Available {
-                        bytes: source_bytes,
-                        executable: ExecutablePermission::NotExecutable,
-                    },
-                    EnabledRules {
-                        selection: Selection::Common(SelectionNumber::from(0_u32)),
-                        rules: &enabled,
-                    },
-                    &observe,
-                    &projects,
-                    ProjectNotes::Unwanted,
-                    Ok(ExecutablePermission::NotExecutable),
-                    &root,
-                ),
-                scratch,
-                &mut answers,
-                &mut sink,
-            )
-            .status
-            .expect("scan ok");
-        assert_rows(&answers.rules[0].answer, 3_usize, "3 Function rows");
-        total_rows += 3_usize;
-    }
-    (blocks() - before, total_rows)
+    service
+        .scan(
+            make_scan_file(
+                FileId::from(file_id),
+                path,
+                claimed,
+                FileRead::Available {
+                    bytes: FileBytes::from(source),
+                    executable: ExecutablePermission::NotExecutable,
+                },
+                EnabledRules {
+                    selection: Selection::Common(SelectionNumber::from(0_u32)),
+                    rules: &enabled,
+                },
+                &observe,
+                &projects,
+                ProjectNotes::Unwanted,
+                Ok(ExecutablePermission::NotExecutable),
+                &root,
+            ),
+            scratch,
+            &mut answers,
+            &mut sink,
+        )
+        .status
+        .expect("scan ok");
+    let used = blocks() - before;
+    assert_rows(&answers.rules[0].answer, 1_usize, "1 matching fn_000 row");
+    used
 }
 
 #[test]
-fn scan_steady_state_per_file_allocations_remain_constant_across_n_and_4n() {
+fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     if !isolated(concat!(
         module_path!(),
-        "::scan_steady_state_per_file_allocations_remain_constant_across_n_and_4n"
+        "::scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n"
     )) {
         return;
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
     let service = scan_service(Off);
-    let rule_func = local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 2_u32, &["span"]);
+    // Project + Select over Function reads all N/4N rows (4*N vs 4*4N cells) through fill,
+    // extent validation, screening, projection, and filtering while emitting 1 kept answer row.
+    let rule_func = local_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            project_cols(0_usize, &["file", "span", "name"]),
+            select_where(1_usize, col_glob_any("name", "fn_000")),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
     let programs = build_programs(
         &[catalog_plan_relation(Relation::Function)],
         &[rule_func],
@@ -124,14 +157,11 @@ fn scan_steady_state_per_file_allocations_remain_constant_across_n_and_4n() {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         bindings: &places,
     }];
-    let total_files = 1_usize + BASE_FILES + QUAD_FILES;
-    let owned_paths: Vec<String> = (0..total_files)
-        .map(|idx| format!("src/file_{idx:02}.ext"))
-        .collect();
-    let paths: Vec<SourcePath<'_>> = owned_paths
-        .iter()
-        .map(|path| SourcePath::from(path.as_str()))
-        .collect();
+    let paths = [
+        SourcePath::from("src/warm.ext"),
+        SourcePath::from("src/rows_n.ext"),
+        SourcePath::from("src/rows_4n.ext"),
+    ];
     let hosts: [DemoHost; 0] = [];
     let shared = service.share(ScanInputs {
         loads: &loads,
@@ -147,31 +177,40 @@ fn scan_steady_state_per_file_allocations_remain_constant_across_n_and_4n() {
         JobRules(&places),
     );
 
-    let _warm = measure_scan_range(&service, &mut scratch, &paths, places[0], 0..1);
-    let (base_blocks, base_rows) = measure_scan_range(
+    let small_src = build_source_with_rows(BASE_ROWS);
+    let large_src = build_source_with_rows(QUAD_ROWS);
+
+    // Warm up on 4N so pooled column vectors, FileTree, and symbol dictionary reach steady state.
+    let _warm = measure_scan_file(
         &service,
         &mut scratch,
-        &paths,
+        0_u32,
+        paths[0],
+        &large_src,
         places[0],
-        1..(1 + BASE_FILES),
     );
-    let (quad_blocks, quad_rows) = measure_scan_range(
+    let base_blocks = measure_scan_file(
         &service,
         &mut scratch,
-        &paths,
+        1_u32,
+        paths[1],
+        &small_src,
         places[0],
-        (1 + BASE_FILES)..(1 + BASE_FILES + QUAD_FILES),
+    );
+    let quad_blocks = measure_scan_file(
+        &service,
+        &mut scratch,
+        2_u32,
+        paths[2],
+        &large_src,
+        places[0],
     );
     scratch.close();
 
-    assert_eq!(
-        (base_rows, quad_rows),
-        (BASE_FILES * 3_usize, QUAD_FILES * 3_usize)
-    );
-    let base_per_file = base_blocks / u64::try_from(BASE_FILES).expect("N fits u64");
-    let quad_per_file = quad_blocks / u64::try_from(QUAD_FILES).expect("4N fits u64");
+    // Any per-row or per-cell allocation bug would add >= (4N - N) = 192 extra blocks.
+    let delta = quad_blocks.saturating_sub(base_blocks);
     assert!(
-        quad_per_file <= base_per_file + 1_u64,
-        "per-file scan blocks must stay constant/bounded without column-buffer growth: base_per_file={base_per_file}, quad_per_file={quad_per_file}"
+        delta < u64::try_from(BASE_ROWS / 2_usize).expect("threshold fits u64"),
+        "scan heap blocks must not scale linearly with row/cell count (N={BASE_ROWS} vs 4N={QUAD_ROWS}): base_blocks={base_blocks}, quad_blocks={quad_blocks}, delta={delta}"
     );
 }

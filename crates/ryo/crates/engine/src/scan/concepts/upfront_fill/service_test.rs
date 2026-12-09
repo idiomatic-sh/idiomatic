@@ -9,12 +9,12 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, Wor
 use crate::scan::concepts::file_relations::types::WordTranslationCache;
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::{
     BindingLayout, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead,
     ProjectNotes, ScanFile, Selection,
 };
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
-use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
     Bytes, Coverage, FactSource, FilePath, FileProject, FileRelation, FillCompleteness,
@@ -29,7 +29,6 @@ use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
     FactForm, FileId, LanguageName, Provenance, Relation, RowScope,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellWord, ColumnNumber, Count, TableFill, WorkerShare};
 use ryo_tree::KindBits;
@@ -327,7 +326,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         }],
     );
     let group = make_group(bound);
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),

@@ -3,6 +3,7 @@
 use super::fixtures::{KINDS, ParityEnv};
 use crate::screen::interface::{Screen as _, ScreenFile};
 use crate::screen::service::ScreenService;
+use crate::screen::service_test::fake_store::{FakeStore, FakeStores, FakeTable};
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
@@ -19,7 +20,6 @@ use ryo_operators::{
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{Cells as _, CellsService, Relation, Value};
-use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, Offset, RowCount, RowNumber, StoredRead,
@@ -28,8 +28,8 @@ use ryo_table::{
 use ryo_tree::{FileTree, KindBits, NO_FIELD, TreeRead as _, TreeWrite as _};
 use std::collections::BTreeSet;
 
-type ParityStore = Store<ColumnPoolService<Off>, Off>;
-type ParityTable = WorkerTable<ColumnPoolService<Off>, Off>;
+type ParityStore = FakeStore;
+type ParityTable = FakeTable;
 
 #[derive(Clone, Copy)]
 pub(super) struct NoReader;
@@ -282,7 +282,7 @@ pub(super) fn eval_spans_screen_off(
         StopsService::new(Off),
         Off,
     );
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut inputs = EvalInputs {

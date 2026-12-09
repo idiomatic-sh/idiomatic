@@ -1,5 +1,6 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 
+use crate::fake_store::{FakeStore, FakeStores};
 use crate::scan_builder::DemoHost;
 use crate::subject::{
     CrossFileEnv, CrossFileService, CrossFileSpread, MissingContribution, RuleBudget,
@@ -16,14 +17,13 @@ use ryo_relations::file_package::FilePackageRow;
 use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
 };
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type ProjectStore = Store<ColumnPoolService<Off>, Off>;
-type ProjectStores = Stores<ColumnPoolService<Off>, Off>;
+type ProjectStore = FakeStore;
+type ProjectStores = FakeStores;
 type ProjectRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
@@ -150,7 +150,7 @@ where
 {
     CrossFileService::new(
         port,
-        Stores::new(ColumnPoolService::new(Off), Off),
+        FakeStores::default(),
         CatalogService,
         DescriptionService,
         RunService::new(

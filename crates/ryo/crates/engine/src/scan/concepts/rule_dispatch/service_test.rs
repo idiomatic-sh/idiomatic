@@ -11,6 +11,7 @@ use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnsw
 use crate::scan::concepts::rule_dispatch::types::QueuedFrontierKind;
 use crate::scan::concepts::rule_eval::service::EvalServices;
 use crate::scan::errors::{BindingRefusal, FileRefusal};
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::{
     EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, JobRules,
     ProjectNotes, RequestPlace, ScanFile, ScanInputs, Selection, SyntaxGate,
@@ -30,14 +31,13 @@ use ryo_operators::{
 use ryo_plan::BindingNumber;
 use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
 use ryo_relations::{CatalogService, FileId, LanguageName, TermsService};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, Intern};
 use ryo_table::{Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct EmptyHost;
 impl HostTables for EmptyHost {
@@ -213,7 +213,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         cut_bindings,
         open_counters: crate::scan::concepts::outcomes::types::OpenCounters::default(),
     });
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut core = open_worker_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),

@@ -9,6 +9,7 @@ use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslation
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::FileBytes;
 use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
@@ -21,7 +22,6 @@ use ryo_operators::{
 };
 use ryo_programs::InputSource;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Missing, RelationName};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn, StoreFactory as _,
@@ -30,7 +30,7 @@ use ryo_table::{
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn eval_services_and_node_run_target_are_copy() {
@@ -146,7 +146,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),

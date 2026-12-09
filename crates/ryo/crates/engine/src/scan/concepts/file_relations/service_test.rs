@@ -7,8 +7,8 @@ use super::service::{
 };
 use super::types::{EngineRelationKind, ExtentBounds, WordTranslationCache};
 use crate::scan::errors::{FileRefusal, ProviderFault};
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
-use instrumentation::Off;
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FilePath,
     FileProject, FileRelation, FileRows, FillCompleteness, LanguageNaming, NamedRequest,
@@ -19,7 +19,6 @@ use ryo_operators::HostedNumber;
 use ryo_relations::{
     Catalog as _, CatalogService, DescriptionService, FileId, LanguageName, Relation, RelationName,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
@@ -141,7 +140,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
         Count::from(2_usize)
     );
 
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -196,7 +195,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
 
 #[test]
 fn extent_validation_detects_all_four_provider_faults() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -293,7 +292,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         name: ryo_relations::catalog::service::name_ref_literal(b"custom.rel"),
         columns: &COLS,
     };
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());

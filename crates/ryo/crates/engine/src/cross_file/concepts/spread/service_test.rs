@@ -5,16 +5,16 @@ use super::service::SerialSpread;
 use super::types::{CrossFileJobs, JobAnswers};
 use crate::cross_file::constants::{CROSS_FILE_SPREAD, CROSS_FILE_SPREAD_JOB};
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{CrossFileAnswer, ShardCount, ShardOrdinal};
 use crate::scan::concepts::outcomes::types::RuleAnswer;
 use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::RuleOrdinal;
-use ryo_store::{ColumnPoolService, Store};
 use ryo_table::Count;
 use std::sync::{Arc, Mutex};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[derive(Clone, Default)]
 struct PointTracker {

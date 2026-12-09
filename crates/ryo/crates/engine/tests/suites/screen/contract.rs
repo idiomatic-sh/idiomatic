@@ -12,6 +12,7 @@ use crate::screen_fixture::{
     FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
     screen_language, screen_service,
 };
+use crate::store_recorder::Crossings;
 use crate::subject::{
     LocationColumn, Occupancy, ParseRecovery, Presence, Screen as _, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
@@ -27,8 +28,18 @@ const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
 fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     let service = screen_service(log.clone());
+    // Rule 0 (B4 Option A): pure identity-preserving Project over exact-eligible Function certifies ExactCandidate.
     let rule0 = local_planned_rule(
         0_u32,
+        vec![base(1_u32), project_cols(0_usize, &["file", "span", "id"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    // Rule 1 (B4 Option A): filtering Select + Project must return Run (never ExactCandidate).
+    let rule1 = local_planned_rule(
+        1_u32,
         vec![
             base(0_u32),
             select_where(0_usize, col_glob_any("text", "target_fn")),
@@ -38,17 +49,6 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         "file",
         0_u32,
         &["span"],
-    );
-    let rule1 = local_planned_rule(
-        1_u32,
-        vec![
-            base(0_u32),
-            select_where(0_usize, col_glob_any("text", "target_fn")),
-        ],
-        1_usize,
-        "file",
-        0_u32,
-        &[],
     );
     let tree_shape = catalog_shape(Relation::SyntaxTree);
     let rule2 = split_planned_rule(
@@ -68,18 +68,28 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         &[],
     );
     let programs = build_mixed_programs(
-        &[catalog_plan_relation(Relation::SyntaxTree)],
+        &[
+            catalog_plan_relation(Relation::SyntaxTree),
+            catalog_plan_relation(Relation::Function),
+        ],
         &[rule0, rule1, rule2],
         &KIND_NAMES,
     );
-    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
+    let lang = linked_language(
+        "alpha",
+        &KIND_NAMES,
+        &[Relation::SyntaxTree, Relation::Function],
+    );
     let (bound, mut owner_dict) = bind_programs(
         &programs,
         Some(&lang),
         &KIND_NAMES,
         &[(0, 0), (1, 1), (2, 2)],
     );
-    let offers = [available_offer(Relation::SyntaxTree)];
+    let offers = [
+        available_offer(Relation::SyntaxTree),
+        available_offer(Relation::Function),
+    ];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::default();
@@ -151,8 +161,8 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
     ];
     let mut scratch = ScreenScratch::default();
 
-    // File 1: `target_fn` present, `call_x` absent -> ExactCandidate, Run, Absent.
-    let file1 = make_projected_file(
+    // File 1: `Function` populated + `target_fn` present, `call_x` absent -> ExactCandidate, Run, Absent.
+    let mut file1 = make_projected_file(
         &programs,
         "src/alpha.ext",
         b"target_fn helper_fn",
@@ -160,6 +170,15 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
             (KIND_FUNC, Some(FIELD_NAME), 0_u32, 9_u32),
             (KIND_FUNC, Some(FIELD_NAME), 10_u32, 19_u32),
         ],
+    );
+    file1.set_fact_rows(
+        Relation::Function,
+        &[vec![
+            CellWord::from(1_u64),
+            CellWord::from(0_u64),
+            CellWord::from(0_u64),
+            CellWord::from(9_u64),
+        ]],
     );
     let mut verdicts = [Verdict::Run; 3];
     service.contents(&screens, &bindings, &file1, &mut scratch, &mut verdicts);
@@ -183,15 +202,21 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
     let positions: Vec<Position> = located[0].nodes.iter().collect();
     assert_eq!(positions, vec![Position::from(1_u32)]);
     assert_eq!(
+        scratch.located(&screens, bindings[1]).count(),
+        0_usize,
+        "B4 Option A: filtering Select rule must not produce exact located nodes"
+    );
+    assert_eq!(
         scratch.absent(bindings[2]),
         &[Presence::Present, Presence::Absent]
     );
 
-    // File 2: empty -> Skip in contents, DeferredEmpty for split rule in checks.
-    let file2 = make_projected_file(&programs, "src/empty.ext", b"", &[]);
+    // File 2: empty -> filled rule0 stays Run until checks, syntax rule1 skips in contents, split rule2 defers to DeferredEmpty.
+    let mut file2 = make_projected_file(&programs, "src/empty.ext", b"", &[]);
+    file2.set_fact_rows(Relation::Function, &[]);
     let mut verdicts2 = [Verdict::Run; 3];
     service.contents(&screens, &bindings, &file2, &mut scratch, &mut verdicts2);
-    assert_eq!(verdicts2, [Verdict::Skip, Verdict::Skip, Verdict::Run]);
+    assert_eq!(verdicts2, [Verdict::Run, Verdict::Skip, Verdict::Run]);
     service.checks(&screens, &bindings, &file2, &mut scratch, &mut verdicts2);
     assert_eq!(
         verdicts2,
@@ -202,8 +227,8 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
         &[Presence::Absent, Presence::Absent]
     );
 
-    // File 3: both present -> ExactCandidate, Run, Run.
-    let file3 = make_projected_file(
+    // File 3: both present + Function populated -> ExactCandidate, Run, Run.
+    let mut file3 = make_projected_file(
         &programs,
         "src/both.ext",
         b"target_fn call_x",
@@ -211,6 +236,15 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
             (KIND_FUNC, Some(FIELD_NAME), 0_u32, 9_u32),
             (KIND_CALL, None, 10_u32, 16_u32),
         ],
+    );
+    file3.set_fact_rows(
+        Relation::Function,
+        &[vec![
+            CellWord::from(1_u64),
+            CellWord::from(0_u64),
+            CellWord::from(0_u64),
+            CellWord::from(9_u64),
+        ]],
     );
     let mut verdicts3 = [Verdict::Run; 3];
     service.contents(&screens, &bindings, &file3, &mut scratch, &mut verdicts3);
@@ -251,7 +285,7 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
     let mut scratch = ScreenScratch::default();
     let mut present_file = make_projected_file(&programs, "src/clean.ext", b"", &[]);
     let zero = CellWord::from(0_u64);
-    present_file.add_fact_row(Relation::Function, &[zero, zero, zero, zero]);
+    present_file.set_fact_rows(Relation::Function, &[vec![zero, zero, zero, zero]]);
     let mut present_verdicts = [Verdict::Skip];
     service.contents(
         &screens,
@@ -274,7 +308,7 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
     );
 
     let mut file = make_projected_file(&programs, "src/clean.ext", b"", &[]);
-    file.mark_empty(Relation::Function);
+    file.set_fact_rows(Relation::Function, &[]);
 
     let mut verdicts = [Verdict::Run];
     service.contents(&screens, &bindings, &file, &mut scratch, &mut verdicts);
@@ -394,4 +428,107 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     assert_eq!(ver_c, [Verdict::Run]);
     assert_eq!(file_c.text_probes.get(), 0_usize);
     log.assert_all_balanced();
+}
+
+#[test]
+fn screen_crossings_equal_the_cells_read() {
+    let service = screen_service(instrumentation::Off);
+    let rule_exact = local_planned_rule(
+        0_u32,
+        vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = build_programs(
+        &[catalog_plan_relation(Relation::Function)],
+        &[rule_exact],
+        &KIND_NAMES,
+    );
+    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [available_offer(Relation::Function)];
+    let (kinds, fields) = (demo_kinds(), demo_fields());
+    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let reqs = ScreenRequirements::default();
+    let screens = service.prepare_screens(
+        &programs,
+        &reqs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        ScreenTarget::Claimed(&screen_lang),
+        &mut owner_dict,
+    );
+    let bindings = [BindingNumber(Count::from(0_usize))];
+    let mut scratch = ScreenScratch::default();
+
+    for row_count in [32_usize, 128_usize] {
+        let crossings = Crossings::default();
+        let mut src = Vec::new();
+        let mut tokens = Vec::with_capacity(row_count);
+        let mut rows = Vec::with_capacity(row_count);
+        for idx in 0_usize..row_count {
+            if idx > 0_usize {
+                src.push(b' ');
+            }
+            let start = u32::try_from(src.len()).expect("start fits u32");
+            let label = format!("fn_{idx:03}");
+            src.extend_from_slice(label.as_bytes());
+            let end = u32::try_from(src.len()).expect("end fits u32");
+            tokens.push((KIND_FUNC, Some(FIELD_NAME), start, end));
+            let pos = u64::try_from(idx + 1_usize).expect("pos fits u64");
+            let span = (u64::from(start) << 32_u32) | u64::from(end);
+            rows.push(vec![
+                CellWord::from(pos),
+                CellWord::from(0_u64),
+                CellWord::from(0_u64),
+                CellWord::from(span),
+            ]);
+        }
+        let mut dict =
+            ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(&programs));
+        let words = project_words(&mut dict, &src, &tokens);
+        let mut file = FakeScreenFile::with_counter(
+            build_tree(
+                KIND_ROOT,
+                u32::try_from(src.len()).expect("len fits u32"),
+                &tokens,
+            ),
+            &src,
+            "src/crossings.ext",
+            dict,
+            Some(words),
+            crossings.clone(),
+        );
+        file.set_fact_rows(Relation::Function, &rows);
+        crossings.reset();
+
+        let mut verdicts = [Verdict::Run];
+        service.contents(&screens, &bindings, &file, &mut scratch, &mut verdicts);
+        service.checks(&screens, &bindings, &file, &mut scratch, &mut verdicts);
+        assert_eq!(verdicts, [Verdict::ExactCandidate]);
+        let located: Vec<_> = scratch.located(&screens, bindings[0]).collect();
+        assert_eq!(located.len(), 1_usize);
+        assert_eq!(located[0].nodes.iter().count(), row_count);
+
+        let snap = crossings.snapshot();
+        assert_eq!(
+            snap.owned_cell, 0_usize,
+            "ScreenService must never issue scalar owned_cell reads"
+        );
+        assert_eq!(
+            snap.fact_cell, 0_usize,
+            "ScreenService must read fact tables through column cursors, never scalar cell()"
+        );
+        assert_eq!(
+            snap.owned_at, 0_usize,
+            "ScreenService reads filled language facts, not owned tables"
+        );
+        assert_eq!(
+            snap.fact_at, row_count,
+            "ScreenService must read exactly 1 key cell per row ({row_count}), got {}",
+            snap.fact_at
+        );
+    }
 }

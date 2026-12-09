@@ -12,6 +12,7 @@ use crate::cross_file::concepts::last_reader::types::{
 };
 use crate::cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulationSlot};
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{
     BudgetCheck, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
     ShardCount, ShardOrdinal,
@@ -33,7 +34,6 @@ use ryo_operators::{
     RuleOrdinal, Run,
 };
 use ryo_relations::{CatalogService, FileId};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, PackTables as _, PackedColumn, RowCount, Shape,
@@ -43,7 +43,7 @@ use ryo_tree::LocateService;
 use std::path::Path;
 use std::sync::{Mutex, RwLock};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct NoHost;
 impl HostTables for NoHost {
@@ -168,7 +168,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     let retained = ClosedPopulations::new();
     let tracker = ReaderTracker::default();
     let groups = vec![vec![single_work_entry(0_usize, 0_u32, 0_u32)]];
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let locate = LocateService::new(Off);
 
     // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
@@ -238,9 +238,7 @@ impl RuleBudget for ObserveReleaseBudget<'_> {
     }
 }
 
-#[test]
-fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+fn build_one_block_joined(stores: &FakeStores) -> JoinedHandovers<TestStore> {
     let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
@@ -283,25 +281,36 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
             partial: Box::new([]),
         },
     );
+    joined
+}
 
-    let inv = [FilePath::from("a.txt".to_owned())];
+fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) -> ReaderTracker {
+    let file0 = FileId::from(0_u32);
     let items = [
         ReaderItem {
             binding: BindingPlace(Count::from(0_usize)),
             request: RequestPlace::from(0_u32),
-            inventory: &inv,
-            files: &inv,
+            inventory: inv,
+            files: inv,
             frontier_files: &[file0],
         },
         ReaderItem {
             binding: BindingPlace(Count::from(0_usize)),
             request: RequestPlace::from(1_u32),
-            inventory: &inv,
-            files: &inv,
+            inventory: inv,
+            files: inv,
             frontier_files: &[],
         },
     ];
-    let tracker = count_readers(&items, &joined, &Off);
+    count_readers(&items, joined, &Off)
+}
+
+#[test]
+fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
+    let stores = FakeStores::default();
+    let joined = build_one_block_joined(&stores);
+    let inv = [FilePath::from("a.txt".to_owned())];
+    let tracker = build_release_tracker(&inv, &joined);
     assert_eq!(joined.live_block_count(), Count::from(1_usize));
     assert_eq!(joined.live_frontier_count(), Count::from(1_usize));
 
@@ -371,22 +380,19 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     .into_ordered();
     assert_eq!(answers.len(), 2_usize);
 
-    // Entry 0 observed 1 live block/frontier; entry 1 observed 0 BEFORE run_shard ended!
     let snaps = budget.snapshots.lock().expect("lock snapshots");
-    assert_eq!(
-        *snaps,
-        vec![
-            (
-                RuleOrdinal::from(0_u32),
-                Count::from(1_usize),
-                Count::from(1_usize)
-            ),
-            (
-                RuleOrdinal::from(1_u32),
-                Count::from(0_usize),
-                Count::from(0_usize)
-            ),
-        ]
-    );
+    let expected = [
+        (
+            RuleOrdinal::from(0_u32),
+            Count::from(1_usize),
+            Count::from(1_usize),
+        ),
+        (
+            RuleOrdinal::from(1_u32),
+            Count::from(0_usize),
+            Count::from(0_usize),
+        ),
+    ];
+    assert_eq!(snaps.as_slice(), &expected);
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 }

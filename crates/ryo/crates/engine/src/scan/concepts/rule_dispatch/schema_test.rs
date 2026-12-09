@@ -2,9 +2,8 @@
 
 use super::schema::{flush_buffer_counts, inc_rule};
 use crate::scan::concepts::outcomes::types::{RuleCount, ScanCounters};
-use instrumentation::Off;
+use crate::scan::service_test::fake_store::FakeStores;
 use ryo_operators::StepCount;
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{Count, WorkerShare};
 
 #[test]
@@ -17,7 +16,7 @@ fn inc_rule_increments_monotonically() {
 
 #[test]
 fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let buffers = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut counters = ScanCounters {
         step_runs: StepCount::from(5_u64),

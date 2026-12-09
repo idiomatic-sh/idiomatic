@@ -737,14 +737,11 @@ dependencies = [
  "idiomatic-sh-ryo-programs",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-replay",
- "idiomatic-sh-ryo-store",
  "idiomatic-sh-ryo-symbols",
  "idiomatic-sh-ryo-table",
  "idiomatic-sh-ryo-tree",
  "regex",
  "rustc-hash 2.1.3",
- "sha2",
- "smallvec",
  "thiserror",
 ]
 

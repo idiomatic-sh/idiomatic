@@ -10,10 +10,10 @@ use crate::scan::concepts::crossing_origins::service::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::WordTranslationCache;
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile as _;
 use crate::screen::types::{Facts, ParseRecovery, ProjectionCoverage, ScreenScratch, Screens};
-use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
@@ -23,7 +23,6 @@ use ryo_language::{
 use ryo_operators::PreparedProgram;
 use ryo_programs::InputSource;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{
     CellKind, CellWord, Count, RowCount, StoreFactory as _, StoredRead as _, TableFill, WorkerShare,
@@ -101,7 +100,7 @@ impl FactSource for LazyCheckFacts {
 )]
 #[test]
 fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
-    type TestStore = Store<ColumnPoolService<Off>, Off>;
+    type TestStore = FakeStore;
     let rel = *CatalogService
         .all()
         .iter()
@@ -129,7 +128,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),

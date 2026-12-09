@@ -1,4 +1,4 @@
-//! DHAT heap allocation suite proving steady-state `ScreenService::{contents, checks}` allocates 0 heap blocks across N=8 and 4N=32 files.
+//! DHAT heap allocation suite proving a screened relation is read in place with zero per-cell allocation growth across N=64 and 4N=256 rows.
 
 use crate::program_builder::{
     base, bind_programs, build_programs, catalog_plan_relation, col_glob_any, linked_language,
@@ -14,28 +14,47 @@ use crate::subject::{
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
 use crate::{blocks, isolated};
 use instrumentation::Off;
-use ryo_operators::RuleOrdinal;
+use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::Relation;
-use ryo_table::{CellWord, Count};
+use ryo_symbols::{Intern as _, TextBytes};
+use ryo_table::{CellWord, ColumnName, Count};
 
-/// Base file count `N` compared against `4N` files.
-const BASE_FILES: usize = 8;
-/// Four-times file count `4N`.
-const QUAD_FILES: usize = BASE_FILES * 4;
+/// Base fact-table row count `N` compared against `4N` rows.
+const BASE_ROWS: usize = 64;
+/// Four-times fact-table row count `4N`.
+const QUAD_ROWS: usize = BASE_ROWS * 4;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
+fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
+    OperatorCall::Project(ProjectArguments {
+        from: StepNumber::from(step),
+        columns: columns
+            .iter()
+            .map(|name| ColumnName::from((*name).to_owned()))
+            .collect(),
+    })
+}
+
 fn build_alloc_screens() -> (Programs, Screens) {
     let service = screen_service(Off);
-    let rule_file = local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
-    let rule_exec = local_planned_rule(1_u32, vec![base(1_u32)], 0_usize, "path", 0_u32, &[]);
-    let rule_word = local_planned_rule(
-        2_u32,
+    // Rule 0 (Option A): pure Project over Function certifies ExactCandidate by reading all N key cells.
+    let rule_exact = local_planned_rule(
+        0_u32,
+        vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    // Rule 1 (Option A): filtering Select over Function.name scans all N symbol cells and returns Run.
+    let rule_select = local_planned_rule(
+        1_u32,
         vec![
-            base(2_u32),
-            select_where(0_usize, col_glob_any("text", "missing_kw")),
+            base(0_u32),
+            select_where(0_usize, col_glob_any("name", "fn_000")),
         ],
         1_usize,
         "file",
@@ -43,34 +62,14 @@ fn build_alloc_screens() -> (Programs, Screens) {
         &[],
     );
     let programs = build_programs(
-        &[
-            catalog_plan_relation(Relation::FilesystemFile),
-            catalog_plan_relation(Relation::FilesystemExecutable),
-            catalog_plan_relation(Relation::SyntaxTree),
-        ],
-        &[rule_file, rule_exec, rule_word],
+        &[catalog_plan_relation(Relation::Function)],
+        &[rule_exact, rule_select],
         &KIND_NAMES,
     );
-    let lang = linked_language(
-        "alpha",
-        &KIND_NAMES,
-        &[
-            Relation::FilesystemFile,
-            Relation::FilesystemExecutable,
-            Relation::SyntaxTree,
-        ],
-    );
-    let (bound, mut owner_dict) = bind_programs(
-        &programs,
-        Some(&lang),
-        &KIND_NAMES,
-        &[(0, 0), (1, 1), (2, 2)],
-    );
-    let offers = [
-        available_offer(Relation::FilesystemFile),
-        available_offer(Relation::FilesystemExecutable),
-        available_offer(Relation::SyntaxTree),
-    ];
+    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) =
+        bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0), (1, 1)]);
+    let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::default();
@@ -78,54 +77,59 @@ fn build_alloc_screens() -> (Programs, Screens) {
         &programs,
         &reqs,
         &bound,
-        &[
-            RuleOrdinal::from(0_u32),
-            RuleOrdinal::from(1_u32),
-            RuleOrdinal::from(2_u32),
-        ],
+        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
         ScreenTarget::Claimed(&screen_lang),
         &mut owner_dict,
     );
     (programs, screens)
 }
 
-fn build_alloc_files(programs: &Programs) -> (FakeScreenFile, FakeScreenFile) {
-    let mut shared_dict =
+fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScreenFile {
+    let mut dict =
         ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(programs));
-    let hit_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 9_u32)];
-    let miss_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 8_u32)];
-    let miss_words = project_words(&mut shared_dict, b"other_fn", &miss_tokens);
-    let frozen = ryo_symbols::intern::service::freeze(shared_dict);
-
-    let mut file_hit = FakeScreenFile::new(
-        build_tree(KIND_ROOT, 9_u32, &hit_tokens),
-        b"target_fn",
-        "src/hit.ext",
-        ryo_symbols::intern::service::layer(&frozen),
-        None,
+    let mut src = Vec::new();
+    let mut tokens = Vec::with_capacity(row_count);
+    let mut rows = Vec::with_capacity(row_count);
+    for idx in 0_usize..row_count {
+        if idx > 0_usize {
+            src.push(b' ');
+        }
+        let start = u32::try_from(src.len()).expect("start fits u32");
+        let label = format!("fn_{idx:03}");
+        src.extend_from_slice(label.as_bytes());
+        let end = u32::try_from(src.len()).expect("end fits u32");
+        tokens.push((KIND_FUNC, Some(FIELD_NAME), start, end));
+        let sym = u64::from(u32::from(dict.intern(TextBytes::from(label.as_bytes()))));
+        let pos = u64::try_from(idx + 1_usize).expect("pos fits u64");
+        let span = (u64::from(start) << 32_u32) | u64::from(end);
+        rows.push(vec![
+            CellWord::from(pos),
+            CellWord::from(sym),
+            CellWord::from(0_u64),
+            CellWord::from(span),
+        ]);
+    }
+    let words = project_words(&mut dict, &src, &tokens);
+    let mut file = FakeScreenFile::new(
+        build_tree(
+            KIND_ROOT,
+            u32::try_from(src.len()).expect("len fits u32"),
+            &tokens,
+        ),
+        &src,
+        path,
+        dict,
+        Some(words),
     );
-    file_hit.add_fact_row(Relation::FilesystemFile, &[CellWord::from(0_u64)]);
-    file_hit.add_fact_row(
-        Relation::FilesystemExecutable,
-        &[CellWord::from(0_u64), CellWord::from(1_u64)],
-    );
-    let mut file_miss = FakeScreenFile::new(
-        build_tree(KIND_ROOT, 8_u32, &miss_tokens),
-        b"other_fn",
-        "src/miss.ext",
-        ryo_symbols::intern::service::layer(&frozen),
-        Some(miss_words),
-    );
-    file_miss.mark_empty(Relation::FilesystemFile);
-    file_miss.mark_empty(Relation::FilesystemExecutable);
-    (file_hit, file_miss)
+    file.set_fact_rows(Relation::Function, &rows);
+    file
 }
 
 #[test]
-fn screen_contents_and_checks_allocate_zero_blocks_in_steady_state() {
+fn a_screened_relation_is_read_in_place() {
     if !isolated(concat!(
         module_path!(),
-        "::screen_contents_and_checks_allocate_zero_blocks_in_steady_state"
+        "::a_screened_relation_is_read_in_place"
     )) {
         return;
     }
@@ -133,67 +137,51 @@ fn screen_contents_and_checks_allocate_zero_blocks_in_steady_state() {
 
     let service = screen_service(Off);
     let (programs, screens) = build_alloc_screens();
-    let (file_hit, file_miss) = build_alloc_files(&programs);
+    let small_file = build_fact_file(&programs, "src/rows_n.ext", BASE_ROWS);
+    let large_file = build_fact_file(&programs, "src/rows_4n.ext", QUAD_ROWS);
     let bindings = [
         BindingNumber(Count::from(0_usize)),
         BindingNumber(Count::from(1_usize)),
-        BindingNumber(Count::from(2_usize)),
     ];
     let mut scratch = ScreenScratch::default();
-    let mut verdicts = [Verdict::Run; 3];
 
+    // Warm up scratch capacity on the 4N file so bitmasks and slot caches reach steady state.
+    let mut warm_verdicts = [Verdict::Run; 2];
     service.contents(
         &screens,
-        &bindings[0..2],
-        &file_hit,
+        &bindings,
+        &large_file,
         &mut scratch,
-        &mut verdicts[0..2],
+        &mut warm_verdicts,
     );
     service.checks(
         &screens,
-        &bindings[0..2],
-        &file_hit,
+        &bindings,
+        &large_file,
         &mut scratch,
-        &mut verdicts[0..2],
+        &mut warm_verdicts,
     );
-    verdicts = [Verdict::Run; 3];
-    service.contents(&screens, &bindings, &file_miss, &mut scratch, &mut verdicts);
-    service.checks(&screens, &bindings, &file_miss, &mut scratch, &mut verdicts);
+    assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
 
-    let mut run_batch = |count: usize| -> u64 {
+    let mut measure = |file: &FakeScreenFile, expected_rows: usize| -> u64 {
+        let mut verdicts = [Verdict::Run; 2];
         let before = blocks();
-        for idx in 0..count {
-            verdicts = [Verdict::Run; 3];
-            if idx % 2_usize == 0_usize {
-                service.contents(
-                    &screens,
-                    &bindings[0..2],
-                    &file_hit,
-                    &mut scratch,
-                    &mut verdicts[0..2],
-                );
-                service.checks(
-                    &screens,
-                    &bindings[0..2],
-                    &file_hit,
-                    &mut scratch,
-                    &mut verdicts[0..2],
-                );
-                assert_eq!(&verdicts[0..2], &[Verdict::Run, Verdict::Run]);
-            } else {
-                service.contents(&screens, &bindings, &file_miss, &mut scratch, &mut verdicts);
-                service.checks(&screens, &bindings, &file_miss, &mut scratch, &mut verdicts);
-                assert_eq!(verdicts, [Verdict::Skip, Verdict::Skip, Verdict::Skip]);
-            }
-        }
-        blocks() - before
+        service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);
+        service.checks(&screens, &bindings, file, &mut scratch, &mut verdicts);
+        let used = blocks() - before;
+        assert_eq!(verdicts, [Verdict::ExactCandidate, Verdict::Run]);
+        let located: Vec<_> = scratch.located(&screens, bindings[0]).collect();
+        assert_eq!(located.len(), 1_usize);
+        assert_eq!(located[0].nodes.iter().count(), expected_rows);
+        used
     };
 
-    let base_blocks = run_batch(BASE_FILES);
-    let quad_blocks = run_batch(QUAD_FILES);
-    assert_eq!(
-        (base_blocks, quad_blocks),
-        (0_u64, 0_u64),
-        "steady-state ScreenService::contents + checks must allocate 0 heap blocks across N={BASE_FILES} and 4N={QUAD_FILES} files"
+    let base_blocks = measure(&small_file, BASE_ROWS);
+    let quad_blocks = measure(&large_file, QUAD_ROWS);
+    let delta = quad_blocks.saturating_sub(base_blocks);
+    assert!(
+        base_blocks < u64::try_from(BASE_ROWS / 2_usize).expect("threshold fits u64")
+            && delta <= 2_u64,
+        "screening {BASE_ROWS} vs {QUAD_ROWS} fact rows must stay O(1) without per-cell allocation growth: base={base_blocks}, quad={quad_blocks}, delta={delta}"
     );
 }

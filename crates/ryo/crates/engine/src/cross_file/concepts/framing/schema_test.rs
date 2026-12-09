@@ -1,6 +1,7 @@
 //! Unit tests for `bind_request_hosts` and `number_inventory`.
 
 use super::schema::{bind_request_hosts, number_inventory};
+use crate::cross_file::service_test::fake_store::FakeStores;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::{BindingLayout, HostSource, ScanBinding};
@@ -10,7 +11,6 @@ use ryo_language::FilePath;
 use ryo_operators::{HostedNumber, RuleOrdinal};
 use ryo_plan::BindingSlice;
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, Shape, ShapeColumn, TableFill, WorkerShare,
@@ -47,7 +47,7 @@ impl HostTables for MockHost {
 
 #[test]
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());

@@ -3,7 +3,7 @@
 use super::service::{InventoryPresence, build_inventory_table, map_collected_cell};
 use super::types::{PhaseInputs, PhaseRender, PhaseResources, checked_file_id};
 use crate::cross_file::constants::NULL_WORD;
-use instrumentation::Off;
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::{
@@ -11,7 +11,6 @@ use ryo_operators::{
     Resources as _, RunPhase,
 };
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
@@ -19,7 +18,7 @@ use ryo_table::{
 use ryo_tree::FileTree;
 use std::collections::BTreeSet;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
@@ -85,7 +84,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
 
 #[test]
 fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut missing = BTreeSet::new();

@@ -4,11 +4,10 @@ use super::service::{
     BatchPopulation, CarryBatch, CarryRestriction, CrossingRegistry, CrossingSlot, table_row_count,
 };
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
-use instrumentation::Off;
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_plan::{BindingNumber, Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
     TableWrite as _, WorkerShare,
@@ -96,8 +95,8 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
 
 #[test]
 fn carry_batch_shares_only_unrestricted_registered_outputs() {
-    type TestStore = Store<ColumnPoolService<Off>, Off>;
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    type TestStore = FakeStore;
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {

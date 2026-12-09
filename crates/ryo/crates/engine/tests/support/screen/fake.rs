@@ -1,5 +1,6 @@
-//! `ScreenFile` double backed by a real `FileTree` and pooled `ryo_store` tables, plus `ScreenService` factory.
+//! `ScreenFile` double backed by a real `FileTree` and pooled local fake tables, plus `ScreenService` factory.
 
+use crate::fake_store::{CrossingCounter, FakeStore, FakeStores, FakeTable, NoCount};
 use crate::subject::{
     Availability, ClausesService, Completeness, DomainDemand, Facts, Numbering, Offered,
     ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage, RelationOffer,
@@ -11,11 +12,10 @@ use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, Source
 use ryo_operators::{CompareService, FrontierPlace};
 use ryo_plan::BindingNumber;
 use ryo_relations::{CatalogService, DescriptionService, Expansions, Relation};
-use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellWord, ColumnNumber, Count, NameText, Offset, RowCount, StoreFactory as _, TableWrite as _,
-    Tables as _, WorkerShare,
+    CellWord, ColumnNumber, Count, NameText, Offset, RowCount, StoreFactory as _, TableFill as _,
+    TableWrite as _, Tables as _, WorkerShare,
 };
 use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
 use std::borrow::Cow;
@@ -123,9 +123,6 @@ pub(crate) fn available_offer(relation: Relation) -> RelationOffer {
     }
 }
 
-type ScreenStore = Store<ColumnPoolService<Off>, Off>;
-type ScreenTable = WorkerTable<ColumnPoolService<Off>, Off>;
-
 /// Builds a real `FileTree` with one root node and token children `(kind, field, start, end)`.
 pub(crate) fn build_tree(
     root_kind: u16,
@@ -150,8 +147,11 @@ pub(crate) fn build_tree(
     tree
 }
 
-/// Real `ScreenFile` double backed by `FileTree`, `Dictionary`, and pooled `ryo_store` tables.
-pub(crate) struct FakeScreenFile {
+/// Real `ScreenFile` double backed by `FileTree`, `Dictionary`, and pooled local fake tables.
+pub(crate) struct FakeScreenFile<C = NoCount>
+where
+    C: CrossingCounter,
+{
     pub tree: FileTree,
     pub source: Vec<u8>,
     pub path: String,
@@ -159,9 +159,9 @@ pub(crate) struct FakeScreenFile {
     pub words: Option<Vec<TextId>>,
     pub complete: Completeness,
     pub partial: Vec<Relation>,
-    pub store: ScreenStore,
-    pub empty_table: ScreenTable,
-    pub tables: HashMap<Relation, ScreenTable>,
+    pub store: FakeStore<C>,
+    pub empty_table: FakeTable<C>,
+    pub tables: HashMap<Relation, FakeTable<C>>,
     pub rows_known: HashMap<Relation, RowsKnown>,
     pub dict: Dictionary,
     pub field_words: Cow<'static, [CellWord]>,
@@ -169,7 +169,7 @@ pub(crate) struct FakeScreenFile {
     pub text_probes: std::cell::Cell<usize>,
 }
 
-impl FakeScreenFile {
+impl FakeScreenFile<NoCount> {
     /// Creates a complete `FakeScreenFile` with `tree`, `source`, `path`, and `dict`.
     pub(crate) fn new(
         tree: FileTree,
@@ -178,7 +178,24 @@ impl FakeScreenFile {
         dict: Dictionary,
         words: Option<Vec<TextId>>,
     ) -> Self {
-        let factory = Stores::new(ColumnPoolService::new(Off), Off);
+        Self::with_counter(tree, source, path, dict, words, NoCount)
+    }
+}
+
+impl<C> FakeScreenFile<C>
+where
+    C: CrossingCounter,
+{
+    /// Creates a complete `FakeScreenFile` backed by a local store observing `counter`.
+    pub(crate) fn with_counter(
+        tree: FileTree,
+        source: &[u8],
+        path: &str,
+        dict: Dictionary,
+        words: Option<Vec<TextId>>,
+        counter: C,
+    ) -> Self {
+        let factory = FakeStores(counter);
         let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
         let shape = crate::program_builder::catalog_shape(Relation::Function);
         let prepared = store.prepare(&shape);
@@ -207,26 +224,41 @@ impl FakeScreenFile {
         }
     }
 
-    /// Populates `relation` with one row of `cells` inside the pooled store.
-    pub(crate) fn add_fact_row(&mut self, relation: Relation, cells: &[CellWord]) {
+    /// Populates `relation` with `rows` as a filled language table inside the local store.
+    pub(crate) fn set_fact_rows(&mut self, relation: Relation, rows: &[Vec<CellWord>]) {
         let shape = crate::program_builder::catalog_shape(relation);
+        let width = ryo_table::table::service::columns(&shape).len();
         let prepared = self.store.prepare(&shape);
-        let mut writer = self.store.write(&prepared, RowCount::from(1_usize));
-        writer.row(cells);
-        let table = writer.finish();
+        let mut filler = self.store.write_filled(&prepared);
+        for col_idx in 0_usize..width {
+            let mut col = filler.take();
+            col.reserve(rows.len());
+            for row in rows {
+                col.push(row[col_idx]);
+            }
+            ryo_table::TableFill::column(&mut filler, col);
+        }
+        let validated = self.store.filled(filler).expect("valid fact fill");
+        let table = self.store.bound(&validated);
         let _old = self.tables.insert(relation, table);
-        let _prev = self.rows_known.insert(relation, RowsKnown::Rows);
-    }
-
-    /// Marks `relation` as known empty without allocating a non-empty table.
-    pub(crate) fn mark_empty(&mut self, relation: Relation) {
-        let _prev = self.rows_known.insert(relation, RowsKnown::NoRows);
+        let known = if rows.is_empty() {
+            RowsKnown::NoRows
+        } else {
+            RowsKnown::Rows
+        };
+        let _prev = self.rows_known.insert(relation, known);
     }
 }
 
-impl ScreenFile for FakeScreenFile {
+impl<C> ScreenFile for FakeScreenFile<C>
+where
+    C: CrossingCounter,
+{
     type Tree = FileTree;
-    type Reader<'r> = <ScreenStore as ryo_table::Tables>::Reader<'r>;
+    type Reader<'r>
+        = <FakeStore<C> as ryo_table::Tables>::Reader<'r>
+    where
+        Self: 'r;
 
     fn tree(&self) -> &Self::Tree {
         &self.tree

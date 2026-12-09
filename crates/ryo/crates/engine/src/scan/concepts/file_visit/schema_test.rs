@@ -10,18 +10,17 @@ use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleOutcome,
 };
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::FakeStore;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, RequestPlace, ScanBinding, Selection,
     SyntaxGate,
 };
 use crate::screen::types::Screens;
-use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 use ryo_relations::{Catalog as _, CatalogService, Relation};
-use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{ColumnNumber, Count};
 use ryo_tree::Presence;
@@ -29,7 +28,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    type TestStore = Store<ColumnPoolService<Off>, Off>;
+    type TestStore = FakeStore;
     let frozen = FrozenScan::<()>::from_state(FrozenScanState {
         bindings: &[],
         languages: &[],
@@ -127,7 +126,7 @@ fn make_group(places: &[(BindingPlace, Option<Relation>)]) -> PreparedGroup {
 )]
 #[test]
 fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_rules() {
-    type TestStore = Store<ColumnPoolService<Off>, Off>;
+    type TestStore = FakeStore;
     let rel = CatalogService.all()[0];
     let places = [0_usize, 1, 2].map(|i| BindingPlace(Count::from(i)));
     let bindings = [

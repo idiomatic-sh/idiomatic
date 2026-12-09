@@ -8,6 +8,7 @@ use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, JobRules, RequestPlace, ScanBinding,
     ScanInputs, ScanLoad, ScanTarget, Selection, SelectionNumber, SyntaxGate,
@@ -19,7 +20,6 @@ use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
 use ryo_table::{CellWord, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{LocateService, Presence};
@@ -145,7 +145,7 @@ fn prepare_open_and_common_vs_individual_demand_memoization() {
     };
 
     let frozen = prepare_frozen_scan(inputs, &RefusingBind, &EmptyScreen, &CatalogService, &Off);
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let locate = LocateService::new(Off);
     let mut core = open_worker_core(
         &frozen,
@@ -270,7 +270,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     };
 
     let frozen = prepare_frozen_scan(inputs, &RefusingBind, &EmptyScreen, &CatalogService, &Off);
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let locate = LocateService::new(Off);
     let core = open_worker_core(
         &frozen,

@@ -2,6 +2,7 @@
 
 use super::service::{EmptinessProof, covered_empty, reachable_partials, restrict_uncertain};
 use super::types::{IncompleteRead, IncompleteScope};
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores, FakeTable};
 use instrumentation::Off;
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, CompareService,
@@ -12,7 +13,6 @@ use ryo_operators::{
     TextCarriage,
 };
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
 use ryo_symbols::{Dictionary, FrozenDictionary, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -21,8 +21,8 @@ use ryo_table::{
 use ryo_tree::FileTree;
 use std::sync::Mutex;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
-type TestTable = WorkerTable<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
+type TestTable = FakeTable;
 
 struct DummyInputs {
     tree: FileTree,
@@ -248,7 +248,7 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 #[test]
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {
@@ -347,7 +347,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
     let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {

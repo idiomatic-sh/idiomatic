@@ -5,19 +5,19 @@ use super::types::{
     OwnedAuthority, PopulationCatalog, PopulationState, ProjectPopulation,
 };
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
+use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{ProjectAuthority, ProjectReach, ProjectRoot};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_operators::RuleOrdinal;
 use ryo_relations::Relation;
-use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, PackTables};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type StorePacked = <Store<ColumnPoolService<Off>, Off> as PackTables>::Packed;
+type StorePacked = <FakeStore as PackTables>::Packed;
 
 fn empty_collected() -> CollectedPopulation<StorePacked> {
     CollectedPopulation {

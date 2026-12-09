@@ -8,9 +8,9 @@ use ryo_operators::{
     AliasName, ColumnSet, Comparator, CompareService, CountMark, ExpressionColumn, FrontierPlace,
     Function, FunctionCall, InputNumber, KernelsService, LiteralText, LogicalNode, OperatorCall,
     PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _,
-    PrepareService, ProbeMark, RelationInput, RowComparison, RowCondition, RuleOrdinal,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedExpression, SharedItems,
-    SourceAlias, StepNumber, StepScope, SubjectScope,
+    PrepareService, ProbeMark, ProjectArguments, RelationInput, RowComparison, RowCondition,
+    RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedExpression,
+    SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
     BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, Lower as _,
@@ -49,7 +49,18 @@ const fn bench_admission() -> Admission {
     }
 }
 
-/// Builds a single-source `OperatorCall::Select` over step 0, optionally filtering `text`.
+/// Builds a pure identity-preserving `OperatorCall::Project` over step 0 (B4 Option A exact path).
+fn single_project(cols: &[&str]) -> OperatorCall {
+    OperatorCall::Project(ProjectArguments {
+        from: StepNumber::from(0),
+        columns: cols
+            .iter()
+            .map(|col| ColumnName::from((*col).to_owned()))
+            .collect(),
+    })
+}
+
+/// Builds a single-source `OperatorCall::Select` over step 0, filtering `name` when `glob_word` is given.
 fn single_select(cols: &[&str], glob_word: Option<&str>) -> OperatorCall {
     let items: Vec<_> = cols
         .iter()
@@ -62,7 +73,7 @@ fn single_select(cols: &[&str], glob_word: Option<&str>) -> OperatorCall {
         let lit = PlanExpression::Literal(PlanConstant::Text(LiteralText::from(word.to_owned())));
         let call = FunctionCall {
             function: Function::GlobAny,
-            arguments: vec![col_expr("text", None), PlanExpression::List(vec![lit])],
+            arguments: vec![col_expr("name", None), PlanExpression::List(vec![lit])],
         };
         RowCondition::Tested(SharedExpression::from(PlanExpression::Call(call)))
     });
@@ -266,8 +277,9 @@ fn admit_local_rule(
     }
 }
 
-/// Builds a 3-rule `Programs`: Rule 0 (`syntax-tree` exact/skip), Rule 1 (`token-link` productive),
-/// and Rule 2 (split `token-link` joined with `workspace-member`).
+/// Builds a 3-rule `Programs`: Rule 0 (`function` pure `Project` certifying Option A `ExactCandidate`),
+/// Rule 1 (`function` filtering `Select` returning `Run`/`Skip` under Option A), and Rule 2 (split
+/// `token-link` joined with `workspace-member`).
 pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
     let (lower, prepare) = (
         build_lower(),
@@ -276,9 +288,9 @@ pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
     let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let (split_rule, split_entry) = build_split_rule(&prepare, &mut dict);
-    let mk_local = |ord: u32, rel_in: u32, sel: OperatorCall, subj: &str| PlannedRule {
+    let mk_local = |ord: u32, rel_in: u32, op: OperatorCall, subj: &str| PlannedRule {
         rule: RuleOrdinal::from(ord),
-        steps: vec![OperatorCall::Base(RelationInput::from(rel_in)), sel],
+        steps: vec![OperatorCall::Base(RelationInput::from(rel_in)), op],
         emit: RuleEmit::Written(PlanEmit {
             step: StepNumber::from(1),
             subject: EmitSubject::from(subj.to_owned()),
@@ -297,21 +309,16 @@ pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
     let plan = Plan {
         relations: vec![
             mk_rel("workspace-member", Relation::WorkspaceMember),
-            mk_rel("syntax-tree", Relation::SyntaxTree),
+            mk_rel("function", Relation::Function),
             mk_rel("token-link", Relation::TokenLink),
         ],
         rules: vec![
+            mk_local(0, 1, single_project(&["id", "file", "span"]), "id"),
             mk_local(
-                0,
+                1,
                 1,
                 single_select(&["id", "file", "span"], Some(present_word)),
                 "id",
-            ),
-            mk_local(
-                1,
-                2,
-                single_select(&["source", "link_kind", "file", "span"], None),
-                "source",
             ),
             split_rule,
         ],
@@ -326,8 +333,8 @@ pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
             .collect(),
     };
     let entries = vec![
-        admit_local_rule(&lower, &prepare, &plan, &mut dict, 0, "syntax-tree"),
-        admit_local_rule(&lower, &prepare, &plan, &mut dict, 1, "token-link"),
+        admit_local_rule(&lower, &prepare, &plan, &mut dict, 0, "function"),
+        admit_local_rule(&lower, &prepare, &plan, &mut dict, 1, "function"),
         split_entry,
     ];
     ryo_programs::load::service::programs(

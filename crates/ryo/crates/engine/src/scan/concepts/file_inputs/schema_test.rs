@@ -6,10 +6,10 @@ use super::types::{
 };
 use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile as _;
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage, RowsKnown};
-use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
@@ -24,7 +24,6 @@ use ryo_programs::InputSource;
 use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, FileId, LanguageName, Missing, Relation,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
     CellWord, Count, Position, RowCount, StoreFactory as _, StoredRead as _, TableFill,
@@ -135,7 +134,7 @@ impl FactSource for ModeFacts {
 )]
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));

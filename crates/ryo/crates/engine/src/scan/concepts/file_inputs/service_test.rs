@@ -2,10 +2,10 @@
 
 use super::types::{FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView};
 use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
-use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
@@ -17,7 +17,6 @@ use ryo_operators::{
 };
 use ryo_programs::InputSource;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation};
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellWord, Count, RowCount, StoreFactory as _, StoredRead as _, TableFill, WorkerShare,
@@ -87,7 +86,7 @@ impl FactSource for CountingFacts {
 
 #[test]
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));

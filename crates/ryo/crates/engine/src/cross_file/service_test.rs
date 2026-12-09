@@ -1,6 +1,9 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 
+mod store;
+pub(super) use store::fixtures as fake_store;
+
 use super::concepts::budget::interface::RuleBudget;
 use super::concepts::budget::service::UnboundedBudget;
 use super::concepts::carry::types::Handover;
@@ -23,6 +26,7 @@ use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::CrossFileSink as _;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
+use fake_store::{FakeStore, FakeStores};
 use instrumentation::Off;
 use ryo_language::{
     DependencyFingerprint, EntryObservation, FilePath, FileProject, GivenProjectInventory,
@@ -46,7 +50,6 @@ use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, LanguageName, RelationName,
     RowWriter,
 };
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill};
 use ryo_tree::LocateService;
@@ -54,8 +57,8 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
-type TestStores = Stores<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
+type TestStores = FakeStores;
 
 struct TestHost;
 impl HostTables for TestHost {
@@ -211,7 +214,7 @@ where
 {
     CrossFileService::new(
         TestLang,
-        Stores::new(ColumnPoolService::new(Off), Off),
+        FakeStores::default(),
         CatalogService,
         DescriptionService,
         RunService::new(

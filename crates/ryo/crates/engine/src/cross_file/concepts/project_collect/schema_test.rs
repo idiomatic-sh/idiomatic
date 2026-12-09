@@ -1,13 +1,12 @@
 //! Unit tests for observation sorting/deduplication, receipt matching, and packed slice writing.
 
 use super::schema::{ReceiptCheck, observe_sorted_entries, receipt_matches, write_packed_slice};
-use instrumentation::Off;
+use crate::cross_file::service_test::fake_store::FakeStores;
 use ryo_language::{
     EntryObservation, FilePath, FileProject, ObservedEntries, ObservedEntryState, ProjectEntries,
     ProjectSearchScope,
 };
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -80,7 +79,7 @@ fn observe_sorted_entries_sorts_dedups_and_verifies_receipt() {
 
 #[test]
 fn write_packed_slice_replaces_file_and_interns_symbols() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {

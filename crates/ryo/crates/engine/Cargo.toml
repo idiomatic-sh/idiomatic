@@ -15,7 +15,6 @@ categories = ["development-tools"]
 name = "ryo_engine"
 
 [dependencies]
-bumpalo.workspace = true
 hashbrown.workspace = true
 idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface" }
 idiomatic-sh-ryo-language = { path = "../languages/interface" }
@@ -28,22 +27,22 @@ idiomatic-sh-ryo-table = { path = "../kernel/table/interface" }
 idiomatic-sh-ryo-tree = { path = "../kernel/tree" }
 regex.workspace = true
 rustc-hash.workspace = true
-smallvec.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+bumpalo.workspace = true
 dhat.workspace = true
 divan.workspace = true
 idiomatic-sh-ryo-replay = { path = "../../../../tools/perf/runners/replay" }
-idiomatic-sh-ryo-store = { path = "../kernel/table/adapters/store" }
-sha2.workspace = true
 
 [[test]]
 name = "contracts"
+path = "tests/contracts.rs"
 harness = true
 
 [[test]]
 name = "allocations"
+path = "tests/allocations.rs"
 harness = true
 
 [[bench]]

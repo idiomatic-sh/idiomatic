@@ -5,6 +5,7 @@ use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
 use instrumentation::Off;
@@ -14,16 +15,15 @@ use ryo_operators::{
     PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare};
 use ryo_tree::LocateService;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {

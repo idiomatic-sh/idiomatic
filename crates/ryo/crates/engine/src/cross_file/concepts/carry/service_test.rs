@@ -3,6 +3,7 @@
 use super::service::{finalize_handover, join_handovers};
 use super::types::{Handover, TransferVocabulary};
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, OwnedCutFrontier};
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::Handovers;
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{
@@ -14,14 +15,13 @@ use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
 use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoreFactory as _, StoredRead as _, TableError, TableWrite as _, WorkerShare,
 };
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 fn carry_shape() -> Shape {
     Shape::from(vec![
@@ -106,7 +106,7 @@ fn send_worker_file(
 
 #[test]
 fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buf_a = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut buf_b = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
 
@@ -204,7 +204,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 
 #[test]
 fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
@@ -299,7 +299,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 
 #[test]
 fn missing_destination_absent_returns_missing_public_null() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let src_absent = base_dict.reserve(TextBytes::from(&b""[..]));

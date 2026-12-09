@@ -3,6 +3,7 @@
 use super::service::plan_work_groups;
 use super::types::WorkEntry;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
@@ -23,14 +24,13 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
 };
 use ryo_relations::CatalogService;
-use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::RwLock;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct EmptyHost;
 
@@ -80,7 +80,7 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
     }
 }
 
-fn single_rule_programs() -> Box<Programs> {
+fn single_rule_programs() -> Programs {
     let rule = RuleOrdinal::from(0_u32);
     let mut indices = HashMap::new();
     let _prev = indices.insert(rule, Count::from(0_usize));
@@ -117,12 +117,12 @@ fn single_rule_programs() -> Box<Programs> {
             coverage: Vec::new(),
         }),
     };
-    Box::new(ryo_programs::programs(
+    ryo_programs::programs(
         FrozenDictionary::default(),
         TextId::from(0_u32),
         vec![plan],
         vec![entry],
-    ))
+    )
 }
 
 #[test]
@@ -143,12 +143,11 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
     let joined = empty_joined();
     let p_one = single_rule_programs();
     let p_two = single_rule_programs();
-    let (low, high) =
-        if std::ptr::from_ref(p_one.as_ref()).addr() < std::ptr::from_ref(p_two.as_ref()).addr() {
-            (p_one.as_ref(), p_two.as_ref())
-        } else {
-            (p_two.as_ref(), p_one.as_ref())
-        };
+    let (low, high) = if std::ptr::from_ref(&p_one).addr() < std::ptr::from_ref(&p_two).addr() {
+        (&p_one, &p_two)
+    } else {
+        (&p_two, &p_one)
+    };
 
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;

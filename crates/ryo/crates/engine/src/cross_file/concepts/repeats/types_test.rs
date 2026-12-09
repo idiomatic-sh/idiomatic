@@ -1,11 +1,10 @@
 //! Unit tests for `EvaluatedMemo` and `NodeReuseMemo` state initialization.
 
 use super::types::{EvaluatedMemo, NodeReuseMemo, ReuseDeps, ReuseDisposition, ReuseToggle};
-use instrumentation::Off;
-use ryo_store::{ColumnPoolService, Store};
+use crate::cross_file::service_test::fake_store::FakeStore;
 use ryo_table::Count;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn node_reuse_memo_enables_only_for_multiple_requests() {

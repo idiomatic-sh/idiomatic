@@ -1,6 +1,7 @@
 //! Unit tests for `build_project_population` and `ProjectTables` witness and `reads_in_visit`.
 
 use super::service::build_project_population;
+use crate::cross_file::service_test::fake_store::FakeStores;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
 use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
@@ -17,7 +18,6 @@ use ryo_programs::programs;
 use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, Relation, RowWriter,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, WorkerShare};
 use std::path::Path;
@@ -77,7 +77,7 @@ impl FileProject for EmptyObs {
 
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let progs = programs(
         FrozenDictionary::default(),
         ryo_symbols::TextId::from(0_u32),

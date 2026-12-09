@@ -12,6 +12,7 @@ use crate::scan::concepts::file_visit::types::ScanScratch;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::WorkerState as _;
+use crate::scan::service_test::fake_store::FakeStores;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
@@ -30,7 +31,6 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, FileId, Relation, TermsService};
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::LocateService;
@@ -239,7 +239,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         checks_calls: AtomicUsize::new(0_usize),
     };
     let frozen = prepare_frozen_scan(inputs, &StubBind, &screen, &CatalogService, &Off);
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let locate = LocateService::new(Off);
     let core = open_worker_core(
         &frozen,

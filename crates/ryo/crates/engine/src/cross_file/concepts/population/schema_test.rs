@@ -2,11 +2,11 @@
 
 use super::schema::read_visit_tables;
 use super::types::{PopulationCatalog, VisitContext};
+use crate::cross_file::service_test::fake_store::FakeStores;
 use crate::scan::concepts::crossing_origins::types::ProjectFileRead;
 use crate::scan::concepts::file_relations::schema::catalog_shape;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileLanguage;
-use instrumentation::Off;
 use ryo_language::{
     Bytes, FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath,
@@ -15,7 +15,6 @@ use ryo_relations::{
     Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, FileId,
     HostKind, NameRef, NodeExtent, Relation, RelationLookup, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_store::{ColumnPoolService, Stores};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn, StoredRead as _, WorkerShare};
 use std::path::Path;
@@ -55,7 +54,7 @@ fn sample_visit(files: Vec<FilePath>) -> VisitContext {
 
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
@@ -91,7 +90,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 
 #[test]
 fn unclaimed_file_counts_one_successful_in_visit_read() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
@@ -140,53 +139,53 @@ impl Catalog for SingleColCatalog {
     fn all(&self) -> &'static [Relation] {
         &[Relation::SourceDependency]
     }
-    fn name(&self, rel: Relation) -> NameRef<'static> {
-        CatalogService.name(rel)
+    fn name(&self, relation: Relation) -> NameRef<'static> {
+        CatalogService.name(relation)
     }
     fn relation_named(&self, text: NameRef<'_>) -> RelationLookup {
         CatalogService.relation_named(text)
     }
-    fn relation_of(&self, col: Column) -> Relation {
-        CatalogService.relation_of(col)
+    fn relation_of(&self, column: Column) -> Relation {
+        CatalogService.relation_of(column)
     }
-    fn number_of(&self, rel: Relation) -> Count {
-        CatalogService.number_of(rel)
+    fn number_of(&self, relation: Relation) -> Count {
+        CatalogService.number_of(relation)
     }
-    fn columns(&self, rel: Relation) -> &'static [Column] {
-        CatalogService.columns(rel)
+    fn columns(&self, relation: Relation) -> &'static [Column] {
+        CatalogService.columns(relation)
     }
-    fn column_name(&self, col: Column) -> NameRef<'static> {
-        CatalogService.column_name(col)
+    fn column_name(&self, column: Column) -> NameRef<'static> {
+        CatalogService.column_name(column)
     }
-    fn column_named(&self, rel: Relation, text: NameRef<'_>) -> ColumnLookup {
-        CatalogService.column_named(rel, text)
+    fn column_named(&self, relation: Relation, text: NameRef<'_>) -> ColumnLookup {
+        CatalogService.column_named(relation, text)
     }
-    fn kind(&self, col: Column) -> CellKind {
-        CatalogService.kind(col)
+    fn kind(&self, column: Column) -> CellKind {
+        CatalogService.kind(column)
     }
-    fn kinds(&self, _rel: Relation) -> &'static [CellKind] {
+    fn kinds(&self, _relation: Relation) -> &'static [CellKind] {
         &[CellKind::File]
     }
-    fn fact_form(&self, rel: Relation) -> FactForm {
-        CatalogService.fact_form(rel)
+    fn fact_form(&self, relation: Relation) -> FactForm {
+        CatalogService.fact_form(relation)
     }
-    fn scope_of(&self, rel: Relation) -> RowScope {
-        CatalogService.scope_of(rel)
+    fn scope_of(&self, relation: Relation) -> RowScope {
+        CatalogService.scope_of(relation)
     }
-    fn key_columns(&self, rel: Relation) -> &'static [Column] {
-        CatalogService.key_columns(rel)
+    fn key_columns(&self, relation: Relation) -> &'static [Column] {
+        CatalogService.key_columns(relation)
     }
-    fn is_key(&self, col: Column) -> ColumnKeyness {
-        CatalogService.is_key(col)
+    fn is_key(&self, column: Column) -> ColumnKeyness {
+        CatalogService.is_key(column)
     }
     fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent {
         CatalogService.effective_extent(extent, expansions)
     }
-    fn covers_own_tree_for(&self, rel: Relation, expansions: Expansions) -> TreeCoverage {
-        CatalogService.covers_own_tree_for(rel, expansions)
+    fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage {
+        CatalogService.covers_own_tree_for(relation, expansions)
     }
-    fn tree_reading(&self, rel: Relation) -> TreeReading {
-        CatalogService.tree_reading(rel)
+    fn tree_reading(&self, relation: Relation) -> TreeReading {
+        CatalogService.tree_reading(relation)
     }
     fn host_cell_kind(&self, kind: HostKind) -> CellKind {
         CatalogService.host_cell_kind(kind)
@@ -195,7 +194,7 @@ impl Catalog for SingleColCatalog {
 
 #[test]
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let custom_shape = Shape::from(vec![ShapeColumn {

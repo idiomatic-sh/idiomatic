@@ -2,6 +2,7 @@
 
 use super::service::finalize_handover;
 use super::types::{Handover, TransferVocabulary};
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource, CarryTable};
 use crate::scan::interface::CrossFileSink as _;
@@ -9,14 +10,13 @@ use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, SourcePath};
 use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
     TableWrite as _, WorkerShare,
 };
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn handover_keeps_nothing_of_a_silent_file() {
@@ -65,7 +65,7 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
 
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));

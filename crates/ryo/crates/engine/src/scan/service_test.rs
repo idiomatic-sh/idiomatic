@@ -1,5 +1,8 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `WorkerFile::visit_with`.
 
+#[path = "../../tests/support/fake_store/fake.rs"]
+pub(super) mod fake_store;
+
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
     EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileLanguage, FileLend, FileRead,
@@ -10,6 +13,7 @@ use crate::{
     Screens, Selection, SelectionNumber, SyntaxGate, Verdict, WholeFileOpeners, WholeFileWorker,
     WitnessAvailability, WorkerFile, WorkerState as _,
 };
+use fake_store::{FakeStore, FakeStores, FakeTable};
 use instrumentation::Off;
 use ryo_language::{
     Bytes, FactSource, FilePath, FileProject, FileRelation, LanguageNaming, LanguageNumber,
@@ -26,15 +30,14 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, FileId, Relation, TermsService};
-use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
 use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
 use ryo_tree::{FileTree, LocateService};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
-type TestTable = WorkerTable<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
+type TestTable = FakeTable;
 
 const UNDECLARED: ProjectSearchScope = ProjectSearchScope::Undeclared;
 
@@ -261,7 +264,7 @@ impl ScanEnv for TestStub {
     type Host = Self;
     type Project = Self;
     type Openers = Self;
-    type Stores = Stores<ColumnPoolService<Off>, Off>;
+    type Stores = FakeStores;
     type ScreeningPass = Self;
     type Run = Self;
     type Bind = Self;
@@ -274,7 +277,7 @@ impl ScanEnv for TestStub {
 
 fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
     let stub = TestStub::default();
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let locate = LocateService::new(Off);
     let service = ScanService::new(
         stub,

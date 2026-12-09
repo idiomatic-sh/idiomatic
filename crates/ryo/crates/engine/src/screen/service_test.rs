@@ -1,5 +1,8 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
 
+mod store;
+pub(super) use store::fixtures as fake_store;
+
 use super::concepts::clauses::service::ClausesService;
 use super::concepts::clauses::types::ClauseTable;
 use super::concepts::compile::types::{BindingWitnessPlan, NEED_EMPTY, RootIndex, WitnessProgram};

@@ -7,10 +7,10 @@ use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
+use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::cross_file::types::{PartialPlace, RequestFile};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
-use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
 use ryo_operators::{PreparedProgram, RuleOrdinal, StepScope};
@@ -19,12 +19,11 @@ use ryo_programs::{
     RuleCoverage,
 };
 use ryo_relations::{CatalogService, FileId, RelationName};
-use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
 use std::sync::RwLock;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
     let entry = LoadEntry {

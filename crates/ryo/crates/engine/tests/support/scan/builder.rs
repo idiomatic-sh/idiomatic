@@ -1,5 +1,6 @@
 //! `ScanService` wiring, `WholeFileOpeners`, `HostTables`, `ProjectTables`, `RecordingSink`, and scan helpers.
 
+use crate::fake_store::{CrossingCounter, FakeStore, FakeStores, FakeTable, NoCount};
 use crate::program_builder::{BuilderEnv, bind_service};
 use crate::screen_fixture::{RecordedScreenEnv, screen_service};
 use crate::subject::{
@@ -21,14 +22,10 @@ use ryo_operators::{
 use ryo_plan::BindingSlice;
 use ryo_programs::BindService;
 use ryo_relations::{CatalogService, FileId, TermsService};
-use ryo_store::{ColumnPoolService, Store, Stores, WorkerTable};
 use ryo_table::{Count, RowCount, Shape, StoredRead as _, TableError, Tables};
 use ryo_tree::LocateService;
 use std::sync::Arc;
 
-type EngineStore = Store<ColumnPoolService<Off>, Off>;
-type EngineTable = WorkerTable<ColumnPoolService<Off>, Off>;
-type EngineStores = Stores<ColumnPoolService<Off>, Off>;
 type EngineRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Static host-table double returning no extra caller-hosted tables.
@@ -92,39 +89,45 @@ impl ProjectTables for DemoProjectTables {
 }
 
 /// Generic worker holding an un-erased `TypedReader` opened once from `NumberedWalk`.
-struct TypedDemoWorker<'s, R, I>
+struct TypedDemoWorker<'s, R, I, C>
 where
     I: Instruments + Clone + 'static,
+    C: CrossingCounter + 'static,
 {
-    scan: &'s ScanService<DemoScanEnv<I>>,
+    scan: &'s ScanService<DemoScanEnv<I, C>>,
     reader: R,
 }
 
-impl<R, I> WholeFileWorker<EngineStore, LocateService<Off>, DemoHost, DemoProjectTables>
-    for TypedDemoWorker<'_, R, I>
+impl<R, I, C> WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>
+    for TypedDemoWorker<'_, R, I, C>
 where
     R: TypedReader,
     I: Instruments + Clone + 'static,
+    C: CrossingCounter + 'static,
 {
     fn scan(
         &mut self,
-        file: WorkerFile<'_, '_, EngineStore, LocateService<Off>, DemoHost, DemoProjectTables>,
+        file: WorkerFile<'_, '_, FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>,
     ) -> ScanResult {
         file.visit_with(self.scan, &mut self.reader)
     }
 }
 
 /// Erased worker handle returned by `DemoOpeners::open`, keeping one `TypedReader` per worker.
-pub(crate) struct DemoWorker<'s>(
-    Box<dyn WholeFileWorker<EngineStore, LocateService<Off>, DemoHost, DemoProjectTables> + 's>,
-);
+pub(crate) struct DemoWorker<'s, C = NoCount>(
+    Box<dyn WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables> + 's>,
+)
+where
+    C: CrossingCounter + 'static;
 
-impl WholeFileWorker<EngineStore, LocateService<Off>, DemoHost, DemoProjectTables>
-    for DemoWorker<'_>
+impl<C> WholeFileWorker<FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>
+    for DemoWorker<'_, C>
+where
+    C: CrossingCounter + 'static,
 {
     fn scan(
         &mut self,
-        file: WorkerFile<'_, '_, EngineStore, LocateService<Off>, DemoHost, DemoProjectTables>,
+        file: WorkerFile<'_, '_, FakeStore<C>, LocateService<Off>, DemoHost, DemoProjectTables>,
     ) -> ScanResult {
         self.0.scan(file)
     }
@@ -144,23 +147,24 @@ impl DemoOpeners {
     }
 }
 
-impl<I>
+impl<I, C>
     WholeFileOpeners<
-        EngineStore,
+        FakeStore<C>,
         LocateService<Off>,
         DemoHost,
         DemoProjectTables,
-        ScanService<DemoScanEnv<I>>,
+        ScanService<DemoScanEnv<I, C>>,
     > for DemoOpeners
 where
     I: Instruments + Clone + 'static,
+    C: CrossingCounter + 'static,
 {
-    type Worker<'s> = DemoWorker<'s>;
+    type Worker<'s> = DemoWorker<'s, C>;
 
     fn open<'s>(
         &'s self,
         _language: LanguageNumber,
-        scan: &'s ScanService<DemoScanEnv<I>>,
+        scan: &'s ScanService<DemoScanEnv<I, C>>,
     ) -> Self::Worker<'s> {
         DemoWorker(Box::new(TypedDemoWorker {
             scan,
@@ -181,15 +185,16 @@ where
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
-pub(crate) struct DemoScanEnv<I>(std::marker::PhantomData<I>);
+pub(crate) struct DemoScanEnv<I, C = NoCount>(std::marker::PhantomData<(I, C)>);
 
-impl<I> ScanEnv for DemoScanEnv<I>
+impl<I, C> ScanEnv for DemoScanEnv<I, C>
 where
     I: Instruments + Clone + 'static,
+    C: CrossingCounter + 'static,
 {
     type Host = DemoHost;
     type Project = DemoProjectTables;
-    type Stores = EngineStores;
+    type Stores = FakeStores<C>;
     type Locate = LocateService<Off>;
     type Openers = DemoOpeners;
     type ScreeningPass = ScreeningPassService<DemoPassEnv<I>>;
@@ -201,12 +206,15 @@ where
     type Instruments = I;
 }
 
-/// Builds a full real `ScanService` wired to `instruments`.
-pub(crate) fn scan_service<I>(instruments: I) -> ScanService<DemoScanEnv<I>>
+/// Builds a full real `ScanService` wired to `instruments` and `stores`.
+pub(crate) fn scan_service_with<I, C>(
+    instruments: I,
+    stores: FakeStores<C>,
+) -> ScanService<DemoScanEnv<I, C>>
 where
     I: Instruments + Clone + 'static,
+    C: CrossingCounter + 'static,
 {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
     let pass = ScreeningPassService::new(screen_service(instruments.clone()), instruments.clone());
     let run = RunService::new(
         KernelsService::new(CompareService::new(Off), Off),
@@ -225,6 +233,14 @@ where
         DemoOpeners::new(),
         instruments,
     )
+}
+
+/// Builds a full real `ScanService` wired to `instruments`.
+pub(crate) fn scan_service<I>(instruments: I) -> ScanService<DemoScanEnv<I, NoCount>>
+where
+    I: Instruments + Clone + 'static,
+{
+    scan_service_with(instruments, FakeStores::default())
 }
 
 /// Builds an ordinary `ScanBinding` for `rule` in load 0.
@@ -292,17 +308,17 @@ pub(crate) struct RecordingSink {
     pub manifests: usize,
 }
 
-impl CrossFileSink<EngineStore> for RecordingSink {
+impl<C> CrossFileSink<FakeStore<C>> for RecordingSink
+where
+    C: CrossingCounter + 'static,
+{
     fn carry<'t>(
         &mut self,
         _source: CarrySource<'_>,
-        _buffers: &mut FileBuffers<EngineStore>,
+        _buffers: &mut FileBuffers<FakeStore<C>>,
         _file: FileId,
-        tables: impl IntoIterator<Item = CarryTable<'t, EngineTable>>,
-    ) -> Result<(), TableError>
-    where
-        EngineTable: 't,
-    {
+        tables: impl IntoIterator<Item = CarryTable<'t, FakeTable<C>>>,
+    ) -> Result<(), TableError> {
         self.carried_blocks += tables.into_iter().count();
         Ok(())
     }

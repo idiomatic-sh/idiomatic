@@ -20,6 +20,7 @@ use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile, Selection, SyntaxGate,
@@ -34,7 +35,6 @@ use ryo_language::{
 use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal};
 use ryo_plan::BindingSlice;
 use ryo_relations::{Catalog as _, CatalogService, FileId, Relation, TermsService};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct EmptyHost;
 impl HostTables for EmptyHost {
@@ -218,7 +218,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     });
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = FakeStores::default();
     let mut core = open_worker_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),

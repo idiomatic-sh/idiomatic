@@ -12,7 +12,7 @@ corpus_matrix = true
 [[files]]
 path = "capture.bin"
 roles = ["input", "expected"]
-sha256 = "d975fbb3ec3971e925a0e9e952bd3e88e92569127ab4cd092721dead0f528d34"
+sha256 = "b4b52264ba8284eb7b0b3b2c9d4689428f0a3a46b973bcb6b844c1c653a18195"
 
 [operations]
 "engine.screen.contents_and_checks" = 12
@@ -23,7 +23,7 @@ sha256 = "d975fbb3ec3971e925a0e9e952bd3e88e92569127ab4cd092721dead0f528d34"
 operation = "engine.screen.contents_and_checks"
 point = "screen.checks"
 calls = 12
-counts = { rows_in = 24, rows_out = 12 }
+counts = { rows_in = 24, rows_out = 3 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -84,8 +84,8 @@ counts = {}
 operation = "engine.screen.contents_and_checks"
 point = "screen.witness.run"
 calls = 12
-counts = { rows_in = 24, rows_out = 12 }
-outcomes = { deferred_empty = 10, exact_candidate = 1, run = 12, skip = 1 }
+counts = { rows_in = 24, rows_out = 3 }
+outcomes = { exact_candidate = 11, run = 3, skip = 10 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -132,9 +132,9 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.rule.evaluate"
-calls = 12
+calls = 1
 counts = {}
-outcomes = { productive = 12 }
+outcomes = { productive = 1 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -145,7 +145,7 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.rule.locate"
-calls = 12
+calls = 1
 counts = {}
 
 [[points]]
@@ -224,9 +224,9 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.scan.publish"
-calls = 1
+calls = 12
 counts = {}
-outcomes = { certified = 1 }
+outcomes = { certified = 12 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"

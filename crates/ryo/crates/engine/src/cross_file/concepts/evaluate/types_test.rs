@@ -2,6 +2,7 @@
 
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
+use crate::cross_file::service_test::fake_store::FakeStore;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use instrumentation::Off;
@@ -11,11 +12,10 @@ use ryo_operators::{
     PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_store::{ColumnPoolService, Store};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 #[test]
 fn publish_request_holds_bound_emit_and_scope() {

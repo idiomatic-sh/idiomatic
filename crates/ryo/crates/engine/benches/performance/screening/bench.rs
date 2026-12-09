@@ -81,7 +81,7 @@ pub(crate) fn build_run_service()
     )
 }
 
-/// Builds a linked language supplying `syntax-tree` and `token-link`.
+/// Builds a linked language supplying `function` and `token-link`.
 pub(crate) fn bench_linked_language() -> LinkedLanguage {
     let vocab = KindVocabulary {
         language: LanguageName::from("corpus".to_owned()),
@@ -95,7 +95,7 @@ pub(crate) fn bench_linked_language() -> LinkedLanguage {
     };
     LinkedLanguage {
         vocabulary: vocab,
-        supplies: vec![sup(Relation::SyntaxTree), sup(Relation::TokenLink)],
+        supplies: vec![sup(Relation::Function), sup(Relation::TokenLink)],
         declares: Vec::new(),
     }
 }
@@ -113,7 +113,7 @@ const fn offer(relation: Relation, numbered: Numbering) -> RelationOffer {
 
 /// Relation offers advertised by the corpus language for screening.
 const SCREEN_OFFERS: [RelationOffer; 2] = [
-    offer(Relation::SyntaxTree, Numbering::Numbered),
+    offer(Relation::Function, Numbering::Numbered),
     offer(Relation::TokenLink, Numbering::Unnumbered),
 ];
 

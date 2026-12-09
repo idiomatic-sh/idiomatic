@@ -2,14 +2,13 @@
 
 use super::interface::CarryNumbers;
 use super::schema::{CarryBlock, WorkerTransfer};
-use instrumentation::Off;
-use ryo_store::{ColumnPoolService, Store, Stores};
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoreFactory as _, StoredRead as _, TableError, TableWrite as _, Tables as _, WorkerShare,
 };
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct MapNumbers {
     files: Vec<(u64, u64)>,
@@ -61,8 +60,7 @@ fn sample_shape() -> Shape {
 
 #[test]
 fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
-    let mut store: TestStore =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store: TestStore = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let prepared = store.prepare(&sample_shape());
 
     // Empty table still validates home.
@@ -127,8 +125,7 @@ fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
 
 #[test]
 fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() {
-    let mut store: TestStore =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store: TestStore = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let prepared = store.prepare(&sample_shape());
     let mut w1 = store.write(&prepared, RowCount::from(1_usize));
     w1.row(&[

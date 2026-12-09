@@ -2,23 +2,22 @@
 
 use super::types::{PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
 use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::service_test::fake_store::FakeStore;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes,
     RequestPlace, ScanFile, Selection,
 };
-use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
 use ryo_relations::{FileId, LanguageName};
-use ryo_store::{ColumnPoolService, Store};
 use ryo_table::Count;
 use ryo_tree::Presence;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct DummyObserve(ProjectSearchScope);
 impl FileProject for DummyObserve {

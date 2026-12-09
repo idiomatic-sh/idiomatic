@@ -4,7 +4,8 @@
 use super::service::ensure_closed_population;
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
 use crate::cross_file::concepts::missing::interface::MissingContribution;
-use crate::cross_file::concepts::population::types::ClosedPopulations;
+use crate::cross_file::concepts::population::types::{ClosedPopulationKey, ClosedPopulations};
+use crate::cross_file::service_test::fake_store::{FakeStore, FakeStores};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
@@ -17,14 +18,13 @@ use ryo_language::{
     RootPath, SourcePath, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::FrozenDictionary;
-use ryo_table::{Count, StoreFactory as _, WorkerShare};
+use ryo_table::{Count, PackTables, StoreFactory as _, WorkerShare};
 use std::path::Path;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct MockLang {
     calls: AtomicUsize,
@@ -149,8 +149,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: false,
     };
-    let mut store =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let missing = StubMissing(AtomicUsize::new(0_usize));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [
@@ -228,8 +227,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: true,
     };
-    let mut store =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let missing = StubMissing(AtomicUsize::new(0_usize));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
@@ -260,12 +258,34 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         &mut retained,
         &Off,
     )
-    .err()
-    .expect("must refuse");
+    .expect_err("must refuse");
     assert!(
         matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "project observation receipt differs from its input")
     );
     assert_eq!(retained.len(), Count::from(0_usize));
+}
+
+fn collect_once(
+    lang: &MockLang,
+    store: &mut TestStore,
+    missing: &StubMissing,
+    inputs: &ProjectInputs<'_>,
+    inv_files: &[RequestFile<'_>],
+    joined: &JoinedHandovers<TestStore>,
+    retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
+) -> Result<ClosedPopulationKey, FileRefusal> {
+    ensure_closed_population(
+        lang,
+        store,
+        &CatalogService,
+        missing,
+        inputs,
+        inv_files,
+        joined,
+        &[Relation::PackageDependency],
+        retained,
+        &Off,
+    )
 }
 
 #[test]
@@ -274,8 +294,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         calls: AtomicUsize::new(0_usize),
         bad_receipt: false,
     };
-    let mut store =
-        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1_usize)));
+    let mut store = FakeStores::default().worker(WorkerShare(Count::from(1_usize)));
     let missing = StubMissing(AtomicUsize::new(0_usize));
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
@@ -287,9 +306,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         path: SourcePath::from("a.txt"),
         bytes: FileBytes::from(&b"hello"[..]),
     }];
-    let wanted = [Relation::PackageDependency];
     let mut retained = ClosedPopulations::new();
-
     let mut joined = empty_joined();
     let _prev = joined.notes.insert(
         FileId::from(0_u32),
@@ -307,22 +324,18 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         given_inventory: &given,
         observe: &obs,
     };
-    let _k1 = ensure_closed_population(
+    let _k1 = collect_once(
         &lang,
         &mut store,
-        &CatalogService,
         &missing,
         &usable_inputs,
         &inv_files,
         &joined,
-        &wanted,
         &mut retained,
-        &Off,
     )
     .expect("first ok");
     assert_eq!(lang.calls.load(Ordering::SeqCst), 1_usize);
 
-    // Changing notes bytes must miss cache and re-collect.
     let _prev2 = joined.notes.insert(
         FileId::from(0_u32),
         LanguageNotes {
@@ -330,58 +343,46 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
             bytes: Bytes::from(vec![2_u8]),
         },
     );
-    let _k2 = ensure_closed_population(
+    let _k2 = collect_once(
         &lang,
         &mut store,
-        &CatalogService,
         &missing,
         &usable_inputs,
         &inv_files,
         &joined,
-        &wanted,
         &mut retained,
-        &Off,
     )
     .expect("changed notes ok");
     assert_eq!(lang.calls.load(Ordering::SeqCst), 2_usize);
 
-    // Changing observer live state must detect staleness on hit and re-collect.
     obs.missing_entries.store(true, Ordering::SeqCst);
-    let _k3 = ensure_closed_population(
+    let _k3 = collect_once(
         &lang,
         &mut store,
-        &CatalogService,
         &missing,
         &usable_inputs,
         &inv_files,
         &joined,
-        &wanted,
         &mut retained,
-        &Off,
     )
     .expect("stale evicted ok");
     assert_eq!(lang.calls.load(Ordering::SeqCst), 3_usize);
 
-    // Changing root_check to Refused must miss cache and NOT store refusal in retained.
     let before_len = retained.len();
     let refused_inputs = ProjectInputs {
         root_check: ProjectRoot::Refused(ToolMessage::from("root missing".to_owned())),
         ..usable_inputs
     };
-    let err = ensure_closed_population(
+    let err = collect_once(
         &lang,
         &mut store,
-        &CatalogService,
         &missing,
         &refused_inputs,
         &inv_files,
         &joined,
-        &wanted,
         &mut retained,
-        &Off,
     )
-    .err()
-    .expect("refused root fails");
+    .expect_err("refused root fails");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "root missing"));
     assert_eq!(retained.len(), before_len);
 }

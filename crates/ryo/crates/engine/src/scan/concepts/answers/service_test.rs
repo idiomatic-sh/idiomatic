@@ -7,6 +7,7 @@ use super::types::{
 };
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::FileBytes;
 use crate::screen::concepts::evaluate::types::BitWord;
 use crate::screen::concepts::exact::types::LocationColumn;
@@ -19,7 +20,6 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
@@ -27,7 +27,7 @@ use ryo_table::{
 };
 use ryo_tree::{FileTree, Line, LineColumn, LocateService, TreeWrite as _};
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     let cols: Vec<ColumnName> = ryo_table::table::service::columns(&shape)
@@ -58,7 +58,7 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
 
 #[test]
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -167,7 +167,7 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
 
 #[test]
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
@@ -214,7 +214,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 
 #[test]
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut tree = FileTree::default();

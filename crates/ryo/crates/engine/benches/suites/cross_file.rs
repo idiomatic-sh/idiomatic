@@ -2,6 +2,7 @@
 
 use super::scan::carry_files_into_handovers;
 use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
+use crate::fake_store::{FakeStore, FakeStores};
 use crate::programs::build_engine_programs;
 use crate::screening::build_run_service;
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
@@ -27,7 +28,6 @@ use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_table::{Count, StoredRead as _};
 use ryo_tree::LocateService;
 use std::hint::black_box;
@@ -35,9 +35,9 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 /// Worker store type used by cross-file benchmarks.
-type BenchStore = Store<ColumnPoolService<Off>, Off>;
+type BenchStore = FakeStore;
 /// Shared store factory type used by cross-file benchmarks.
-type BenchStores = Stores<ColumnPoolService<Off>, Off>;
+type BenchStores = FakeStores;
 /// Concrete operator graph runner type used by cross-file benchmarks.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
@@ -167,7 +167,7 @@ where
         .collect();
     let svc = CrossFileService::new(
         BenchLanguagePort(memberships),
-        Stores::new(ColumnPoolService::new(Off), Off),
+        FakeStores::default(),
         CatalogService,
         DescriptionService,
         build_run_service(),

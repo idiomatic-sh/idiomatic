@@ -1,6 +1,7 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
 use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
+use crate::fake_store::{FakeStore, FakeStores};
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchBindEnv, BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
@@ -24,7 +25,6 @@ use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::{CatalogService, LanguageName, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_table::{Count, StoredRead as _, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
@@ -33,7 +33,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 /// Worker store type used by scan benchmarks.
-type BenchStore = Store<ColumnPoolService<Off>, Off>;
+type BenchStore = FakeStore;
 /// Concrete scan service alias used by scan benchmarks.
 type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Worker file alias for `WholeFileWorker` and `WholeFileOpeners`.
@@ -88,7 +88,7 @@ where
 {
     type Host = EmptyHost;
     type Project = EmptyHost;
-    type Stores = Stores<ColumnPoolService<Off>, Off>;
+    type Stores = FakeStores;
     type Locate = LocateService<Off>;
     type Openers = ScanOpeners;
     type ScreeningPass = ScreeningPassService<Self>;
@@ -148,7 +148,7 @@ where
     let svc = ScanService::new(
         ScreeningPassService::new(build_screen_service(Off), kit.clone()),
         build_run_service(),
-        Stores::new(ColumnPoolService::new(Off), Off),
+        FakeStores::default(),
         build_binder(Off),
         build_screen_service(Off),
         LocateService::new(Off),

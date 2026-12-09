@@ -13,6 +13,7 @@ use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
 use crate::scan::concepts::rule_eval::service::EvalServices;
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
+use crate::scan::service_test::fake_store::{FakeStore, FakeStores};
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ManifestRole, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
@@ -34,14 +35,13 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
 use ryo_relations::{CatalogService, FileId, Relation, TermsService};
-use ryo_store::{ColumnPoolService, Store, Stores};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
 use ryo_table::{CellWord, ColumnNumber, Count, Shape, TableFill, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-type TestStore = Store<ColumnPoolService<Off>, Off>;
+type TestStore = FakeStore;
 
 struct EmptyHost;
 impl HostTables for EmptyHost {
@@ -290,7 +290,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         &CatalogService,
         &Off,
     );
-    let factory = Stores::new(ColumnPoolService::new(Off), Off);
+    let factory = FakeStores::default();
     let core = open_worker_core(
         &shared,
         WorkerShare(Count::from(1_usize)),
