@@ -160,3 +160,42 @@ pub fn memory(_settings: NamesSettings) {}
 '''
 then.only = ['idiomatic.arch/port/config-in-factory']
 then.findings = [{ rule = 'idiomatic.arch/port/config-in-factory', path = 'src/outbound/names/interface.rs', line = 3 }]
+
+[[scenarios]]
+id = 'rejects-wrong-port-trait-suffix'
+scenario = 'A non-exposed port trait missing the Port suffix is refused.'
+given.at = 'src/outbound/{port}'
+given.params = { exposed = [] }
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/outbound/names/interface.rs' = '''
+//! Misnamed port trait.
+pub trait Names {
+    fn stored(&self) -> usize;
+}
+'''
+then.only = ['idiomatic.arch/kind-suffix']
+then.findings = [{ rule = 'idiomatic.arch/kind-suffix', path = 'src/outbound/names/interface.rs', line = 2 }]
+
+[[scenarios]]
+id = 'rejects-inherent-impl-in-port-types'
+scenario = 'An inherent impl in a port types.rs is refused.'
+given.at = 'src/outbound/{port}'
+given.params = { exposed = [] }
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/outbound/names/types.rs' = '''
+//! Port types with misplaced impl.
+pub struct Asked { pub name: String }
+impl Asked { pub fn is_empty(&self) -> bool { self.name.is_empty() } }
+'''
+then.only = ['idiomatic.arch/no-inherent-impls']
+then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/outbound/names/types.rs', line = 3 }]

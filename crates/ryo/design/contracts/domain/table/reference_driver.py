@@ -27,28 +27,31 @@ if (
     raise SystemExit("the reference must be a clean detached worktree at " + revision)
 new = Path(__file__).resolve().parents[4]
 old = reference / "crates/ryo"
-pkg = Path("crates/domain/idiomatic-sh-ryo-table")
+new_pkg = Path("crates/kernel/table/interface")
+old_pkg = Path("crates/domain/idiomatic-sh-ryo-table")
 # The reference uses the candidate's real Cargo graph, collector and verification code.
 # The table implementation under comparison stays exactly as recorded by Git.
 joined = Path("tmp")
 (old / joined).mkdir(exist_ok=True)
 for name in ("Cargo.toml", "Cargo.lock"):
     shutil.copy2(new / joined / name, old / joined / name)
-shutil.copytree(new.parents[1] / "tools/instrumentation", reference / "tools/instrumentation",
+shutil.copytree(new.parents[1] / "tools/perf/instrumentation/interface", reference / "tools/perf/instrumentation/interface",
                 ignore=shutil.ignore_patterns("target"), dirs_exist_ok=True)
 members = tomllib.loads((new / joined / "Cargo.toml").read_text())["workspace"]["members"]
 for member in members:
     current = (new / joined / member).resolve()
     previous = old / current.relative_to(new)
-    if current == new / pkg:
-        shutil.copy2(current / "Cargo.toml", previous / "Cargo.toml")
+    if current == new / new_pkg:
+        target_prev = old / old_pkg if (old / old_pkg).exists() else previous
+        target_prev.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(current / "Cargo.toml", target_prev / "Cargo.toml")
         for dev in ("benches", "tests"):
-            shutil.copytree(current / dev, previous / dev, dirs_exist_ok=True)
+            shutil.copytree(current / dev, target_prev / dev, dirs_exist_ok=True)
     else:
         shutil.copytree(current, previous, ignore=shutil.ignore_patterns("target"), dirs_exist_ok=True)
 
 # Adapt only the benchmark driver to the frozen callback and owned-batch API.
-p = old / pkg / "benches/suites/row_lookup.rs"
+p = (old / old_pkg if (old / old_pkg).exists() else old / new_pkg) / "benches/suites/row_lookup.rs"
 s = p.read_text()
 binding = "use ryo_table::row_lookup::service as index;"
 if s.count(binding) != 1:

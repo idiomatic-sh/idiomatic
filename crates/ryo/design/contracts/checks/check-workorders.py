@@ -149,7 +149,7 @@ def plant():
         ("table form (independent fixture)", new),
         ("old form (legacy fixture)", old),
         ("package replay at PR head", new.replace(first, "cargo bench -p demo")),
-        ("package Tastemaker at PR head", new.replace(first, "tm check --root crates/ryo crates/domain/demo")),
+        ("package Tastemaker at PR head", new.replace(first, "tm check --root crates/ryo crates/kernel/demo")),
     )
     for what, text in good:
         out = []

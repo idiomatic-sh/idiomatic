@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The candidate crate that provides the current file tree.
-const PACKAGE: &str = "crates/ryo/crates/domain/idiomatic-sh-ryo-tree";
+const PACKAGE: &str = "crates/ryo/crates/kernel/tree";
 
 /// Read an exact revision or tracked working-tree change from Git.
 fn git(path: &Path, args: &[&str]) -> io::Result<String> {

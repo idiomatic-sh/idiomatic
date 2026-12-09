@@ -226,7 +226,7 @@ def review_coverage(root):
         errors.append(f"{unknown}: unassigned spec role")
     canonical_resources = question_resources(rubric, rubric_lines)
     pages = expected | discovered | {root / name for name in SHARED_SPECS}
-    pages.update(root.parents[1] / "tools" / tool / "README.md" for tool in ("benchmark", "profiler"))
+    pages.update(root.parents[3] / "tools/perf/runners" / tool / "README.md" for tool in ("replay", "profiler"))
     for page in sorted(pages):
         if not page.is_file():
             errors.append(f"{page}: missing contract")

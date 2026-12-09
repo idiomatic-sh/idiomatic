@@ -16,6 +16,7 @@ templates = [
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/instrumentation/adapters/{*adapter}", count = { min = 0 }, description = "Planned concrete instrumentation adapters (.28), checked by `global-tool-dependencies`." },
   { template = "idiomatic.arch/unchecked", file = "tools/install.py", description = "The repository tool installer." },
   { template = "idiomatic.arch/unchecked", file = "tools/lints/{*tools}", description = "The repository Rust lint plugin." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig", description = "The editor settings every text file is held to." },

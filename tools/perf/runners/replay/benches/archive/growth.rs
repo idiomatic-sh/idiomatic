@@ -67,23 +67,23 @@ fn historical(root: &Path, dest: &Path, owner: Owner) -> io::Result<()> {
     if !archive.wait()?.success() {
         return Err(io::Error::other("immutable Git export failed"));
     }
-    let package = match owner {
+    let folder = match owner {
         Owner::Tree => {
             // Only widen test observation of the genuine crate-private diagnostic iterator. The original
             // row producer also interns words and emits relation rows, which is outside this read workload.
             fs::OpenOptions::new().append(true).open(historical.join("crates/language/src/lib.rs"))?
         .write_all(b"\n/// Count the actual private iterator observed by the external paired tree bench.\npub fn bench_diagnostic_count(table: &domain::node_table::types::NodeTable) -> usize {domain::diagnostics::service::listed(&table.0.diagnostics).count()}\n")?;
-            "idiomatic-sh-ryo-tree"
+            "tree"
         }
-        Owner::Relations => "idiomatic-sh-ryo-relations",
-        Owner::Operators => "idiomatic-sh-ryo-operators",
-        Owner::Ryoql => "idiomatic-sh-ryo-ryoql",
+        Owner::Relations => "relations",
+        Owner::Operators => "operators",
+        Owner::Ryoql => "ryoql",
     };
     let client = dest.join("client");
     fs::create_dir_all(&client)?;
     let source = root
-        .join("crates/ryo/crates/domain")
-        .join(package)
+        .join("crates/ryo/crates/kernel")
+        .join(folder)
         .join("benches/archive/sources");
     if let Owner::Ryoql = owner {
         let original = historical.join("crates/query_language/src");
@@ -103,14 +103,14 @@ fn historical(root: &Path, dest: &Path, owner: Owner) -> io::Result<()> {
         }
         copy_fixtures(
             &root
-                .join("crates/ryo/crates/domain")
-                .join(package)
+                .join("crates/ryo/crates/kernel")
+                .join(folder)
                 .join("tests/fixtures/check/django"),
             &client.join("django"),
         )?;
     }
     let replay = toml::Value::String(
-        root.join("crates/ryo/tools/benchmark")
+        root.join("tools/perf/runners/replay")
             .to_string_lossy()
             .into_owned(),
     )

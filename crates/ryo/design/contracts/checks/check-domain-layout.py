@@ -56,17 +56,19 @@ def main() -> int:
             parser.error(f"unknown domain {args.inventory!r}")
         files, _ = specs[args.inventory]
         print("inventory = [")
+        rel_prefix = "crates/kernel/table/interface" if args.inventory == "table" else f"crates/kernel/{args.inventory}"
         for path in sorted(files):
-            print(f'  {{ path = "crates/domain/{PREFIX}{args.inventory}/{path}" }},')
+            print(f'  {{ path = "{rel_prefix}/{path}" }},')
         print("]")
         return 0
 
     placements = tomllib.loads((RYO / "tastemaker.toml").read_text()).get("rules", [])
     checked = 0
     problems = []
-    for manifest in sorted(PACKAGES.glob("*/Cargo.toml")):
+    manifests = sorted(set(PACKAGES.glob("*/Cargo.toml")) | set(PACKAGES.glob("table/interface/Cargo.toml")))
+    for manifest in manifests:
         package = manifest.parent
-        subject = package.name.removeprefix(PREFIX)
+        subject = "table" if package == PACKAGES / "table" / "interface" else package.name.removeprefix(PREFIX)
         if subject not in specs:
             problems.append(f"{package.name}: missing domain spec")
             continue
@@ -81,7 +83,7 @@ def main() -> int:
             problems.append(f"{subject}: expected one package inventory placement, found {len(scopes)}")
         else:
             params = scopes[0]["params"]
-            selected = [row["path"] for row in params["inventory"]]
+            selected = [row["path"] if isinstance(row, dict) else row for row in params["inventory"]]
             links = params["links"]
             actual_links = {f"{prefix}/{file}" for file in files if (package / file).is_symlink()}
             problems += differences(f"{subject} links", {row["path"] for row in links}, actual_links)

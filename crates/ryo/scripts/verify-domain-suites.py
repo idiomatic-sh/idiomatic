@@ -375,7 +375,7 @@ def joined_packages(product):
             raise ValueError(f"{owner} belongs to both workspaces")
         for dep in package["dependencies"]:
             check_local_dependency(owner, dep, new, instrumentation)
-    for pattern in ("crates/kernel/*/Cargo.toml", "crates/kernel/table/interface/Cargo.toml", "crates/kernel/table/adapters/*/Cargo.toml", "crates/languages/interface/Cargo.toml", "crates/languages/adapters/*/Cargo.toml", "crates/engine/Cargo.toml", "crates/core/*/Cargo.toml", "crates/edges/*/Cargo.toml"):
+    for pattern in ("crates/kernel/*/Cargo.toml", "crates/kernel/table/interface/Cargo.toml", "crates/kernel/table/adapters/*/Cargo.toml", "crates/languages/interface/Cargo.toml", "crates/languages/adapters/*/Cargo.toml", "crates/engine/Cargo.toml", "crates/workflows/*/Cargo.toml", "crates/edges/*/Cargo.toml"):
         for path in product.glob(pattern):
             if path.parent not in new:
                 raise ValueError(f"built package missing from joined Cargo workspace: {path}")

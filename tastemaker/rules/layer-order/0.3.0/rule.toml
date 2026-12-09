@@ -1,0 +1,98 @@
+description = "A local non-dev path dependency never runs from a package in a lower layer to one in a higher layer, the layers being the ordered sets of relative package directory paths `layers` gives."
+why = "Layers keep edges above workflows, workflows above the engine, the engine above languages, and languages above the kernel. Ranking by full relative manifest directory path (`crates/kernel/table/interface`, `crates/languages/interface`, `crates/kernel/table/adapters/store`) avoids collisions when multiple families use `interface/` or `adapters/` directories. Dev dependencies are excluded so tests may reach upwards."
+
+query = '''
+param layers: list<set<string>>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let shipped = select * from "package-dependency" where kind != "dev";
+let edges = project(from=shipped, columns=["source", "target"]);
+let from-dirs = capture(from=edges, path="source", pattern="{*from}/Cargo.toml", captures=["from"]);
+let sources = project(from=from-dirs, columns=["source", "target", "from"]);
+let to-dirs = capture(from=sources, path="target", pattern="{*to}/Cargo.toml", captures=["to"]);
+let targets = project(from=to-dirs, columns=["source", "target", "from", "to"]);
+let ranked-sources = rank(from=targets, column="from", sets=$layers, output="from-layer");
+let ranked = rank(from=ranked-sources, column="to", sets=$layers, output="to-layer");
+let upward = select * from ranked where to-layer < from-layer;
+let documents = select * from tree-nodes where kind = "toml";
+let manifests = project(from=documents, columns=["file", "span"]);
+let located = select l."from" as "from", l."source" as "file", r."span" as "span", l."to" as "to" from upward as l join manifests as r on l."source" = r."file";
+emit located subject "file" key("file", "to");
+'''
+
+[params.layers]
+type = "list<set<string>>"
+description = "Relative package directory paths from the top layer down: the first set is the top layer."
+
+[diagnostic]
+primary = "span"
+message = "`{from}` depends on `{to}`, a package in a layer above it"
+help = "Invert the dependency: move what `{from}` needs from `{to}` down into its own layer or below, or move `{from}` up."
+
+[given]
+include = ['**/Cargo.toml']
+params = { layers = [['crates/edges/app'], ['crates/languages/interface'], ['crates/kernel/table/interface']] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/edges/app", "crates/languages/interface", "crates/kernel/table/interface"]
+'''
+files.'crates/edges/app/Cargo.toml' = '''
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lang = { path = "../../languages/interface" }
+'''
+files.'crates/edges/app/src/lib.rs' = ''
+files.'crates/languages/interface/Cargo.toml' = '''
+[package]
+name = "lang"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+table = { path = "../../kernel/table/interface" }
+'''
+files.'crates/languages/interface/src/lib.rs' = ''
+files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "table"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/kernel/table/interface/src/lib.rs' = ''
+
+[[scenarios]]
+id = 'downward-across-same-named-interface-dirs'
+scenario = 'Two distinct `interface/` crates ranked in different layers pass when dependencies flow downward.'
+
+[[scenarios]]
+id = 'upward-across-same-named-interface-dirs'
+scenario = 'A lower `interface/` crate depending on an upper `interface/` crate is rejected.'
+given.files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "table"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lang = { path = "../../../languages/interface" }
+'''
+then.findings = [
+  { path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'dev-dependency-upward-allowed'
+scenario = 'A dev-dependency from a lower layer to a higher layer is permitted.'
+given.files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "table"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+app = { path = "../../../edges/app" }
+'''

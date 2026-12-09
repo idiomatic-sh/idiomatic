@@ -98,11 +98,30 @@ native_version() {
   cargo metadata --manifest-path "$1" --format-version 1 --locked --offline |
     jq -er '[.packages[] | select(.name == "divan") | .id] | unique | if length == 1 then .[0] else error("expected one native Divan version") end'
 }
+pkg_dir() {
+  local worktree="$1"
+  local short="${pkg#idiomatic-sh-ryo-}"
+  if [[ $pkg == idiomatic-sh-ryo-table && -d "$worktree/crates/ryo/crates/kernel/table/interface" ]]; then
+    echo "crates/ryo/crates/kernel/table/interface"
+  elif [[ -d "$worktree/crates/ryo/crates/kernel/$short" ]]; then
+    echo "crates/ryo/crates/kernel/$short"
+  else
+    echo "crates/ryo/crates/domain/$pkg"
+  fi
+}
+collector_path() {
+  if [[ -f "$1/tools/perf/runners/replay/src/collector.rs" ]]; then
+    echo "tools/perf/runners/replay/src/collector.rs"
+  else
+    echo "crates/ryo/tools/benchmark/src/collector.rs"
+  fi
+}
 divan=$(native_version "$scratch/candidate/crates/ryo/tmp/Cargo.toml")
-collector=tools/perf/runners/replay/src/collector.rs
+cand_collector=$(collector_path "$scratch/candidate")
+cand_pkg_dir=$(pkg_dir "$scratch/candidate")
 if [[ -n $operations ]]; then
   # The frozen binaries predate the stock worker entry point. Preserve their registered functions.
-  legacy=crates/ryo/crates/kernel/$pkg/benches
+  legacy="$(pkg_dir "$scratch/reference")/benches"
   entry=$scratch/reference/$legacy/performance.rs
   worker=tools/perf/runners/replay/src/benches/worker.rs
   if ! grep -q -- '--stock-worker' "$entry"; then
@@ -124,10 +143,11 @@ if [[ -n $operations ]]; then
   if [[ $(native_version "$scratch/reference/crates/ryo/tmp/Cargo.toml") != "$divan" ]]; then
     echo "Native Divan source differs across arms" >&2; exit 1
   fi
-  cmp "$scratch/reference/$collector" "$scratch/candidate/$collector" || { echo "Native pilot clock source differs across arms" >&2; exit 1; }
+  ref_collector=$(collector_path "$scratch/reference")
+  cmp "$scratch/reference/$ref_collector" "$scratch/candidate/$cand_collector" || { echo "Native pilot clock source differs across arms" >&2; exit 1; }
   reference=$(artifact "$scratch/reference" reference)
 else
-  archive=crates/ryo/crates/kernel/$pkg/benches/archive
+  archive=$cand_pkg_dir/benches/archive
   archive_command=build
   case $pkg in
     idiomatic-sh-ryo-relations) archive_command=build-relations ;;
@@ -142,7 +162,7 @@ else
   cp "$scratch/historical/client/Cargo.lock" "$receipt/reference.Cargo.lock"
   sha256sum "$archive"/sources/* tools/perf/runners/replay/benches/archive/{growth,main,process}.rs >"$receipt/reference-source.sha256"
   if [[ $pkg == idiomatic-sh-ryo-ryoql ]]; then
-    fixtures=crates/ryo/crates/kernel/$pkg/tests/fixtures/check/django
+    fixtures=$cand_pkg_dir/tests/fixtures/check/django
     diff --recursive "$fixtures" "$scratch/historical/client/django"
     find "$fixtures" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >"$receipt/reference-fixtures.sha256"
   fi

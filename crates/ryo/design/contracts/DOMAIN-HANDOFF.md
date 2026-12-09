@@ -19,13 +19,13 @@ edges ──▶ workflows ──▶ engine ──▶ languages ──▶ kernel
 ```
 
 ```text
-tools/perf/                       # Repo-wide, zero product deps (global-tool-dependencies)
+tools/perf/                       # Zero product-crate deps (global-tool-dependencies; runners share crates/ryo/tmp workspace metadata until .26 cutover)
 ├── instrumentation/
-│   ├── interface/                #   idiomatic-instrumentation (Instruments trait + Off)
+│   ├── interface/                #   idiomatic-instrumentation (standalone 0-dep Instruments trait + Off)
 │   └── adapters/                 #   clock, allocs, counts, trace, perf, callgrind (.28)
 └── runners/
-    ├── replay/                   #   idiomatic-sh-ryo-replay (4-corpus matrix harness)
-    └── profiler/                 #   idiomatic-sh-ryo-profiler
+    ├── replay/                   #   idiomatic-sh-ryo-replay (4-corpus matrix harness; zero product deps)
+    └── profiler/                 #   idiomatic-sh-ryo-profiler (zero product deps)
 
 crates/ryo/crates/
 ├── edges/                        # Composition & delivery (`sdk`, `cli`)

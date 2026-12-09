@@ -32,7 +32,7 @@ CHECK	PASS	symbols.intern	oracle.spelling-roundtrip	sample=1 matched
 
 If the IDs differ, the suite still checks the spellings, runs later selected cases and returns a failing exit status. Existing timing, operation and point records remain available in the same stream. Use `--case <operation> --samples 1` for a focused replay.
 
-The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes. Table and symbols select a 2% inclusive limit on the candidate’s time per element at 4N versus N. Each operation must meet it in all 14 comparisons. Other callers of the default comparator retain the 0% limit. See the [package qualification rules](../../design/contracts/profiling.md#92-where-the-numbers-come-out).
+The ordinary N/4N growth run reports whether it collected each size. Paired qualification compares each subject with the reference at N and 4N, checks the growth ratio when 4N is also slower, and checks the candidate’s absolute scaling target. A confirmed miss or inconclusive absolute target blocks qualification. The detail field distinguishes those outcomes. Table and symbols select a 2% inclusive limit on the candidate’s time per element at 4N versus N. Each operation must meet it in all 14 comparisons. Other callers of the default comparator retain the 0% limit. See the [package qualification rules](../../../../crates/ryo/design/contracts/profiling.md#92-where-the-numbers-come-out).
 
 The locked Linux comparison records the original reference input batch at each size, then keeps that many prepared inputs resident on both arms. One stock Divan process per source and pair runs 31 groups, alternating the order of N and 4N. Repetitions within each group run sequentially. A seven-sample pilot on both arms sets the same repetition count for both sizes, aiming for 100 µs of timed work with an estimated 16 ms cap per group. The comparator uses the median of the 31 group means. Each group runs the original registration, including its ordinary preparation and page faults.
 
@@ -41,12 +41,12 @@ Both arms use the same randomly selected stack position immediately above the Di
 ## QA checklist
 
 - [ ] Which caller needs each public operation? [Interface ownership](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
-- [ ] Does the service get its dependencies when it’s built? [Dependency injection](../../design/contracts/PATTERN.md#67-injection)
+- [ ] Does the service get its dependencies when it’s built? [Dependency injection](../../../../crates/ryo/design/contracts/PATTERN.md#67-injection)
 - [ ] Can the caller tell a valid empty result from missing input? [Required inputs](https://github.com/idiomatic-sh/idiomatic/blob/d01f8c7c4d054a54d8605b5a4e1e273a997a52ae/.agents/skills/interface-ownership/SKILL.md)
-- [ ] Do the files match the layout in the spec? [Tastemaker placements](../../design/contracts/tm-entries.md#55-package-placements)
-- [ ] Can I replay a real fixture with just this package? [Replay contract](../../design/contracts/profiling.md#replaycase-and-the-shared-runner)
-- [ ] Did the performance checks meet their budgets? [Performance targets](../../design/contracts/BUILD.md#2-success-criteria)
-- [ ] Did this package and its callers pass their checks? [Package checks](../../design/contracts/BUILD.md#22-landing-a-crate-pr) · [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f865102d12333b5dae9835bf41ad51942f064624/.agents/skills/asymptote/SKILL.md)
-- [ ] What test would catch the last accepted review finding? [Review evidence](../../design/contracts/QA-DOCS.md#current-review-evidence)
+- [ ] Do the files match the layout in the spec? [Tastemaker placements](../../../../crates/ryo/design/contracts/tm-entries.md#55-package-placements)
+- [ ] Can I replay a real fixture with just this package? [Replay contract](../../../../crates/ryo/design/contracts/profiling.md#replaycase-and-the-shared-runner)
+- [ ] Did the performance checks meet their budgets? [Performance targets](../../../../crates/ryo/design/contracts/BUILD.md#2-success-criteria)
+- [ ] Did this package and its callers pass their checks? [Package checks](../../../../crates/ryo/design/contracts/BUILD.md#22-landing-a-crate-pr) · [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f865102d12333b5dae9835bf41ad51942f064624/.agents/skills/asymptote/SKILL.md)
+- [ ] What test would catch the last accepted review finding? [Review evidence](../../../../crates/ryo/design/contracts/QA-DOCS.md#current-review-evidence)
 
-[How to record this review](../../design/contracts/REVIEW-CHECKLIST.md#accepted-feedback-review).
+[How to record this review](../../../../crates/ryo/design/contracts/REVIEW-CHECKLIST.md#accepted-feedback-review).

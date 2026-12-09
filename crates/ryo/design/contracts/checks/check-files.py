@@ -317,8 +317,11 @@ def main():
     for folder in sorted(name for name in ACTIVE if name.startswith("domain/")):
         spec = Path(ROOT) / folder / "spec.md"
         files, directories = domain_tree(spec)
-        package = f"crates/ryo/crates/domain/idiomatic-sh-ryo-{spec.parent.name}/"
-        domain_paths[package] = files | directories
+        name = spec.parent.name
+        kernel_pkg = "crates/ryo/crates/kernel/table/interface/" if name == "table" else f"crates/ryo/crates/kernel/{name}/"
+        legacy_pkg = f"crates/ryo/crates/domain/idiomatic-sh-ryo-{name}/"
+        domain_paths[kernel_pkg] = files | directories
+        domain_paths[legacy_pkg] = files | directories
     for mv in sorted(glob.glob(os.path.join(ROOT, "**", "moves.tsv"), recursive=True)
                      + glob.glob(os.path.join(ROOT, "**", "tests.tsv"), recursive=True)):
         sheet_dir = os.path.relpath(os.path.dirname(mv), ROOT)

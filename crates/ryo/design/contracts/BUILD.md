@@ -224,7 +224,7 @@ only when all currently runnable rows pass and later-input rows have an assigned
 Set the SDK workspace listing to crates/edges/idiomatic-sh-ryo-sdk/api.txt. Update the merged Tastemaker inputs,
 release workflow and both CI expectations. Before the first image the coordinator assigns gate preparation to the
 gate-script owner: repair the two layouts, locks, identity, replay cells, Root pricing and diagnostics; require the
-positive and negative plants in .26. Run short-check only after all four images exist. Assemble tools/profiler with
+positive and negative plants in .26. Run short-check only after all four images exist. Assemble tools/perf/runners/profiler with
 benchmark, benchmark_contracts and profile_tools after CLI and benchmarks. Keep standalone images separate.
 At final join perform I6, all queued image, CLI, profile and collector checks, and full workspace checks.
 Hand off the exact clean integration SHA, receipts and manifests with zero pending .26 rows.

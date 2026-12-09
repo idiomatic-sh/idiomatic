@@ -1,4 +1,4 @@
-description = "A use case's `use_case.rs` declares only its struct, `<Name>UseCaseImpl`, the `<Name>Ports` bundle of the ports it is built with, and their impls: any other function, type, constant, static, trait, macro or inline module in the file is a finding, and so is a function of an impl that takes no `self`, but the constructor `new`."
+description = "A use case's `use_case.rs` declares only its struct, `<Name>UseCaseImpl`, `<Name>Ports`, an optional signature-only `<Name>Env` trait (no default method bodies), and their impls: any other function, type, constant, static, trait, macro or inline module in the file is a finding, and so is a function of an impl that takes no `self`, but the constructor `new`."
 why = "A use case only orchestrates its ports; rules live in the domain. A free function, a private type or a second struct beside the use case's struct is the place where a comparison or a rule hides inside the use case, out of the domain's reach and its tests (asymptote's `diff` use case held an 80-line comparison in `fn diff` and an `enum Evidence` beside it). The use case's own private helpers belong in `service.rs` beside it (`local-helpers`), its plain data in `types.rs`, and a rule in a domain concept. The `<Name>Ports` struct, the ports the use case is constructed from (`DownPorts`), is the use case's own wiring and stays beside it. Read as written: the top-level items of the file, a `struct` by its name. Its `impl` blocks of any trait pass, and so do `use` declarations and a `mod` declaration without a body. Not seen: items a macro generates."
 
 query = '''
@@ -16,8 +16,19 @@ let trait-tokens = select l."id" as "id", r."child" as "token" from trait-names 
 let named-traits = select l."id" as "id", r."text" as "name" from trait-tokens as l join tree-tokens as r on l."token" = r."id";
 let env-traits = select * from named-traits where glob_any(name, "{*Env}");
 let foreign-traits = antijoin(left=traits, right=env-traits, left-on=["id"], right-on=["id"]);
+let env-trait-kids = select l."id" as "trait-id", r."child" as "child" from env-traits as l join "syntax-child" as r on l."id" = r."parent";
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let env-lists = select r."id" as "id" from env-trait-kids as l join assoc-lists as r on l."child" = r."id";
+let env-list-kids = select r."child" as "child" from env-lists as l join "syntax-child" as r on l."id" = r."parent";
+let fn-nodes = select * from tree-nodes where kind = "fn";
+let env-fns = select r."id" as "id", r."file" as "file", r."span" as "span" from env-list-kids as l join fn-nodes as r on l."child" = r."id";
+let env-fn-kids = select l."id" as "id", r."child" as "child" from env-fns as l join "syntax-child" as r on l."id" = r."parent";
+let block-exprs = select * from tree-nodes where kind = "block-expr";
+let env-default-fns = select l."id" as "id" from env-fn-kids as l join block-exprs as r on l."child" = r."id";
+let env-default-rows = select l."file" as "file", l."span" as "span" from env-fns as l join env-default-fns as r on l."id" = r."id";
 let other-and-traits = union(left=other-kinds, right=foreign-traits);
-let other-rows = project(from=other-and-traits, columns=["file", "span"]);
+let other-rows-0 = project(from=other-and-traits, columns=["file", "span"]);
+let other-rows = union(left=other-rows-0, right=env-default-rows);
 let structs = select * from top-items where kind = "struct";
 let struct-kids = select l."id" as "id", r."child" as "child" from structs as l join "syntax-child" as r on l."id" = r."parent";
 let name-nodes = select * from tree-nodes where kind = "name";
@@ -34,10 +45,8 @@ let inline = select l."id" as "id" from module-kids as l join bodies as r on l."
 let inline-modules = select l."file" as "file", l."span" as "span" from modules as l join inline as r on l."id" = r."id";
 let impls = select * from top-items where kind = "impl";
 let impl-kids = select r."child" as "child" from impls as l join "syntax-child" as r on l."id" = r."parent";
-let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
 let impl-lists = select r."id" as "id" from impl-kids as l join assoc-lists as r on l."child" = r."id";
 let list-kids = select r."child" as "child" from impl-lists as l join "syntax-child" as r on l."id" = r."parent";
-let fn-nodes = select * from tree-nodes where kind = "fn";
 let assoc-fns = select r."id" as "id", r."file" as "file", r."span" as "span" from list-kids as l join fn-nodes as r on l."child" = r."id";
 let fn-kids = select l."id" as "id", r."child" as "child" from assoc-fns as l join "syntax-child" as r on l."id" = r."parent";
 let param-lists = select * from tree-nodes where kind = "param-list";
@@ -350,4 +359,66 @@ impl GreetUseCase for GreetUseCaseImpl {
 '''
 then.findings = [
   { path = 'src/inbound/use_cases/greet/use_case.rs', line = 19 },
+]
+
+[[scenarios]]
+id = 'env-trait-signature-only-allowed'
+scenario = 'A signature-only `<Name>Env` trait with associated types and no default method bodies passes.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case with a static environment trait.
+
+use super::interface::GreetUseCase;
+
+/// Static collaborators supplied together.
+pub trait GreetEnv: Send + Sync {
+    /// Name lookup port.
+    type Names: NamesPort;
+    /// Borrows the name lookup port.
+    fn names(&self) -> &Self::Names;
+}
+
+/// `greet`, parameterized by its environment.
+pub struct GreetUseCaseImpl<E: GreetEnv> {
+    env: E,
+}
+
+impl<E: GreetEnv> GreetUseCaseImpl<E> {
+    /// Constructs `greet` over `env`.
+    pub const fn new(env: E) -> Self {
+        Self { env }
+    }
+}
+
+impl<E: GreetEnv> GreetUseCase for GreetUseCaseImpl<E> {
+    fn greet(&self, name: &str) -> String {
+        self.env.names().load(name)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'env-trait-default-body-rejected'
+scenario = 'A `<Name>Env` trait hiding logic inside a default method body is rejected.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! Leaky environment trait with default method logic.
+
+use super::interface::GreetUseCase;
+
+/// Environment smuggling logic in a default method body.
+pub trait GreetEnv: Send + Sync {
+    /// Name lookup port.
+    type Names: NamesPort;
+    /// Hidden logic inside the env trait.
+    fn format(&self, name: &str) -> String {
+        format!("hi {name}")
+    }
+}
+
+/// `greet`.
+pub struct GreetUseCaseImpl<E: GreetEnv> {
+    env: E,
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 10 },
 ]

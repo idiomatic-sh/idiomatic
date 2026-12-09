@@ -1,7 +1,7 @@
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
-workspace = { name = "ryo", members = ["crates/kernel/*", "crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
-variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine"] }
+workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
+variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"] }
 
 [[specs]]
 alias = "crate-table"
@@ -1579,20 +1579,21 @@ rule = "idiomatic.arch/test-only-features"
 include = ["Cargo.toml", "**/Cargo.toml"]
 [rules.params]
 features = [
-  "idiomatic-sh-ryo-measure/fixtures",
+  "idiomatic-instrumentation/fixtures",
   "idiomatic-sh-ryo-language/fixtures",
   "idiomatic-sh-ryo-table/fixtures",
+  "idiomatic-sh-ryo-store/fixtures",
   "idiomatic-sh-ryo-tree/fixtures",
+  "idiomatic-sh-ryo-symbols/fixtures",
   "idiomatic-sh-ryo-relations/fixtures",
-  "idiomatic-sh-ryo-screen/fixtures",
-  "idiomatic-sh-ryo-scheduler/fixtures",
-  "idiomatic-sh-ryo-profile/fixtures",
   "idiomatic-sh-ryo-operators/fixtures",
-  "idiomatic-sh-ryo-plan/fixtures",
   "idiomatic-sh-ryo-ryoql/fixtures",
+  "idiomatic-sh-ryo-plan/fixtures",
+  "idiomatic-sh-ryo-programs/fixtures",
+  "idiomatic-sh-ryo-engine/fixtures",
+  "idiomatic-sh-ryo-query/fixtures",
   "idiomatic-sh-ryo-validate/fixtures",
-  "idiomatic-sh-ryo-lint/fixtures",
-  "idiomatic-sh-ryo-corpus/fixtures",
+  "idiomatic-sh-ryo-sdk/fixtures",
   "idiomatic-sh-ryo/fixtures",
   "idiomatic-sh-ryo-css/fixtures",
   "idiomatic-sh-ryo-go/fixtures",
@@ -1603,10 +1604,6 @@ features = [
   "idiomatic-sh-ryo-rust/fixtures",
   "idiomatic-sh-ryo-toml/fixtures",
   "idiomatic-sh-ryo-typescript/fixtures",
-  "idiomatic-sh-ryo-execute/fixtures",
-  "idiomatic-sh-ryo-cross_file/fixtures",
-  "idiomatic-sh-ryo-engine/fixtures",
-  "idiomatic-sh-ryo-query/fixtures",
 ]
 
 [[rules]]
@@ -1703,17 +1700,19 @@ include = ["**/Cargo.toml"]
 exclude = ["crates/edges/cli/Cargo.toml", "**/tests/fixtures/**"]
 [rules.params]
 layers = [
-  ["sdk", "cli"],
-  ["query", "validate"],
-  ["engine"],
-  ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"],
-  ["programs"],
-  ["plan"],
-  ["ryoql"],
-  ["operators"],
-  ["relations"],
-  ["symbols", "tree"],
-  ["store"],
+  ["crates/edges/sdk", "crates/edges/cli"],
+  ["crates/kernel/table/adapters/store"],
+  ["crates/workflows/query", "crates/workflows/validate"],
+  ["crates/engine"],
+  ["crates/languages/adapters/css", "crates/languages/adapters/go", "crates/languages/adapters/html", "crates/languages/adapters/json", "crates/languages/adapters/markdown", "crates/languages/adapters/python", "crates/languages/adapters/rust", "crates/languages/adapters/toml", "crates/languages/adapters/typescript"],
+  ["crates/languages/interface"],
+  ["crates/kernel/programs"],
+  ["crates/kernel/plan"],
+  ["crates/kernel/ryoql"],
+  ["crates/kernel/operators"],
+  ["crates/kernel/relations"],
+  ["crates/kernel/symbols", "crates/kernel/tree"],
+  ["crates/kernel/table/interface"],
 ]
 
 [[rules]]
@@ -1722,8 +1721,8 @@ rule = "idiomatic.arch/layer-order"
 include = ["crates/edges/cli/Cargo.toml"]
 [rules.params]
 layers = [
-  ["sdk"],
-  ["cli"],
+  ["crates/edges/sdk"],
+  ["crates/edges/cli"],
 ]
 
 [[rules]]
@@ -2118,7 +2117,7 @@ description = "A page of the product's docs."
 rule = "idiomatic.ryo/foreign-fixtures"
 include = ["Cargo.toml", "crates/**/Cargo.toml", "benchmarks/**/Cargo.toml"]
 [rules.params]
-features = ["idiomatic-sh-benchmark-contracts/fixtures", "idiomatic-sh-benchmark/fixtures", "idiomatic-sh-profile-tools/fixtures", "idiomatic-sh-ryo-cache/fixtures", "idiomatic-sh-ryo-corpus/fixtures", "idiomatic-sh-ryo-cross_file/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-engine/fixtures", "idiomatic-sh-ryo-execute/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-lint/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-measure/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-profile/fixtures", "idiomatic-sh-ryo-profiler/fixtures", "idiomatic-sh-ryo-programs/fixtures", "idiomatic-sh-ryo-python-ruff-benchmark/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-query/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-rust-clippy-benchmark/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-scheduler/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-sdk/fixtures", "idiomatic-sh-ryo-store/fixtures", "idiomatic-sh-ryo-symbols/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-typescript-oxlint-benchmark/fixtures", "idiomatic-sh-ryo-typescript/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo/fixtures", "ryo-lint-images/fixtures", "tm-project-session/fixtures"]
+features = ["idiomatic-instrumentation/fixtures", "idiomatic-sh-benchmark-contracts/fixtures", "idiomatic-sh-benchmark/fixtures", "idiomatic-sh-profile-tools/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-engine/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-profiler/fixtures", "idiomatic-sh-ryo-programs/fixtures", "idiomatic-sh-ryo-python-ruff-benchmark/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-query/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-replay/fixtures", "idiomatic-sh-ryo-rust-clippy-benchmark/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-sdk/fixtures", "idiomatic-sh-ryo-store/fixtures", "idiomatic-sh-ryo-symbols/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-typescript-oxlint-benchmark/fixtures", "idiomatic-sh-ryo-typescript/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo/fixtures", "ryo-lint-images/fixtures", "tm-project-session/fixtures"]
 
 [[rules]]
 rule = "idiomatic.ryo/contract-fixture-surface"
@@ -2134,7 +2133,7 @@ alias = "domain-table-files"
 rule = "idiomatic.ryo/domain-package-files"
 include = ["crates/kernel/table/interface/**"]
 [rules.params]
-links = [{ path = "crates/kernel/table/interface/LICENSE", target = "../../../../../LICENSE" }]
+links = [{ path = "crates/kernel/table/interface/LICENSE", target = "../../../../../../LICENSE" }]
 inventory = [
   { path = "crates/kernel/table/interface/Cargo.toml" },
   { path = "crates/kernel/table/interface/LICENSE" },

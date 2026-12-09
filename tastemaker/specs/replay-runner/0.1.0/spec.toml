@@ -1,4 +1,4 @@
-description = "Ryo development benchmark, source-owned input replay and measured verification."
+description = "Repo-wide workload replay runner, source-owned input replay and measured verification."
 why = "Each Cargo, capture, collector, report and fixture role is assigned explicitly."
 templates = [
   { alias = "archive-catalog", template = "role", file = "benches/archive/catalog.rs", description = "Authenticate and project cross-package capture inputs.", params = {declaration = "fn number(source: &mut &[u8]) -> io::Result<u32> {}"} },

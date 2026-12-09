@@ -102,3 +102,28 @@ impl NamesPort for NamesMemoryAdapter {
 '''
 then.only = ['idiomatic.arch/adapter/stateless-adapters']
 then.findings = [{ rule = 'idiomatic.arch/adapter/stateless-adapters', path = 'src/names/adapters/memory/adapter.rs', line = 3 }]
+
+[[scenarios]]
+id = 'rejects-wrong-adapter-name'
+scenario = 'An adapter struct that does not match `<Port><Dir>Adapter` is refused.'
+given.files.'src/names/adapters/memory/adapter.rs' = '''
+//! Misnamed adapter.
+use crate::outbound::names::interface::NamesPort;
+pub(crate) struct WrongName;
+impl NamesPort for WrongName {
+    fn stored(&self, name: &str) -> Option<&'static str> { (name == "Ada").then_some("hello, Ada") }
+}
+'''
+then.only = ['idiomatic.arch/adapter/adapter-name']
+then.findings = [{ rule = 'idiomatic.arch/adapter/adapter-name', path = 'src/names/adapters/memory/adapter.rs', line = 3 }]
+
+[[scenarios]]
+id = 'rejects-inherent-impl-in-adapter-types'
+scenario = 'An inherent impl in adapter types.rs is refused.'
+given.files.'src/names/adapters/memory/types.rs' = '''
+//! Adapter types with misplaced impl.
+pub struct Entry { pub key: &'static str }
+impl Entry { pub fn len(&self) -> usize { self.key.len() } }
+'''
+then.only = ['idiomatic.arch/no-inherent-impls']
+then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/names/adapters/memory/types.rs', line = 3 }]

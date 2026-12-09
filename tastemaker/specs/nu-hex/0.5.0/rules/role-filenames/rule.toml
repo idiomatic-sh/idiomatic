@@ -142,12 +142,17 @@ let valid-out-ad-shells = select l.path as path from out-ad-shells as l join out
 let out-ad-files = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/{file}", captures=["port", "adapter", "file"]);
 let valid-out-ad-roles = select path from out-ad-files where file in [
   "adapter.rs", "adapter_test.rs",
+  "writer.rs", "writer_test.rs",
+  "connection.rs", "connection_test.rs",
+  "settings.rs", "settings_test.rs",
   "schemas.rs", "schemas_test.rs",
   "types.rs", "types_test.rs",
   "errors.rs", "errors_test.rs",
   "constants.rs", "constants_test.rs",
   "fixtures.rs"
 ];
+let out-ad-fix = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/fixtures/{*rest}", captures=["port", "adapter", "rest"]);
+let valid-out-ad-fix = project(from=out-ad-fix, columns=["path"]);
 let out-ad-sub-files = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts/{sub}/{file}", captures=["port", "adapter", "sub", "file"]);
 let valid-out-ad-sub-roles = select path from out-ad-sub-files where file in [
   "interface.rs", "interface_test.rs",
@@ -165,7 +170,8 @@ let out-ad-sub-parents = project(from=out-ad-sub-beneath, columns=["prefix", "po
 let out-ad-concepts-shells = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts.rs", captures=["port", "adapter"]);
 let valid-out-ad-concepts-shells = select l.path as path from out-ad-concepts-shells as l join out-ad-sub-parents as r on l.prefix = r.prefix and l.port = r.port and l.adapter = r.adapter;
 let out-fix = capture(from=all-src, path="rel", pattern="outbound/{port}/fixtures/{*rest}", captures=["port", "rest"]);
-let valid-out-fix = project(from=out-fix, columns=["path"]);
+let out-fix-paths = project(from=out-fix, columns=["path"]);
+let valid-out-fix = union(left=out-fix-paths, right=valid-out-ad-fix);
 
 let dom-tg = capture(from=all-src, path="rel", pattern="domain/{concept}/{role}_test/{*tail}", captures=["concept", "role", "tail"]);
 let valid-dom-tg = select path, prefix, rel from dom-tg where role in ["interface", "service", "types", "schema", "errors", "constants"];
@@ -256,6 +262,11 @@ given.files.'src/outbound/clock/adapters.rs' = ''
 given.files.'src/outbound/clock/adapters/system.rs' = ''
 given.files.'src/outbound/clock/adapters/system/adapter.rs' = ''
 given.files.'src/outbound/clock/adapters/system/adapter_test.rs' = ''
+given.files.'src/outbound/clock/adapters/system/writer.rs' = ''
+given.files.'src/outbound/clock/adapters/system/connection.rs' = ''
+given.files.'src/outbound/clock/adapters/system/settings.rs' = ''
+given.files.'src/outbound/clock/adapters/system/fixtures.rs' = ''
+given.files.'src/outbound/clock/adapters/system/fixtures/sample.txt' = ''
 
 [[scenarios]]
 id = "rejects-mixed-tier-values-helpers-and-deep-nesting"

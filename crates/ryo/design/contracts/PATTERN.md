@@ -67,7 +67,7 @@ None: the pattern offers no calls. It fixes the shape of every crate's use cases
 The one port every measurable service takes, and its tool adapters:
 
 ```rust
-// tools/instrumentation
+// tools/perf/instrumentation/interface
 /// The measuring seam every measurable service takes through `new`, so tools are injected, never compiled in.
 pub trait Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static {
     /// What `enter` hands to `leave`; `Unmeasured` (zero-sized) for `Off`, so an off point costs nothing.
@@ -480,7 +480,7 @@ migration have legacy placements at the baseline. Each of their build orders sel
 | `crates/workflows/{query,validate}` | `idiomatic.arch/nu-hex@0.5.0` | One use case per crate (`inbound/use_cases/`, `domain/`, localized `outbound/` ports & adapters); zero `workflows -> workflows` |
 | `crates/edges/sdk` | `idiomatic.arch/sdk` | Pure query SDK (`Engine::query`, `validate`) re-exporting workflow & kernel surface |
 | `crates/edges/cli` | `idiomatic.arch/cli` | `ryo` binary (`query run` + `--limit`/rendering, `query validate`) and compositions |
-| `tools/perf/*` | Root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`) | Repo-wide instrumentation and benchmark/profiler runners; zero product imports |
+| `tools/perf/*` | Root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`) | Zero product-crate dependencies; `instrumentation/interface` is standalone and `runners/*` share `crates/ryo/tmp` workspace metadata until `.26` cutover |
 
 Domain uses idiomatic.arch/concept@0.2.1 for collections and items. Nu-hex places concepts under src/domain/,
 use cases under src/inbound/use_cases/, adapters under each outbound port and operations under src/application/.
@@ -674,7 +674,7 @@ For each per-step point the brief gives its name and this landing line:
 Each metered main passes factory::on(TraceFile(..)) and reads RunClocksPort::clocks. CHECK_SESSION clocks reports
 prep, read_parse, first, second, project, assembly, admission, bound_proofs and worker_cpu. Compare the first seven.
 CHECK_SESSION live phase placeholders stay zero. This composition supersedes the environment selection described by
-REVIEW-CHECKLIST.md N3 and N48. In tools/profiler, ryo-profile passes factory::on(trace_file)
+REVIEW-CHECKLIST.md N3 and N48. In tools/perf/runners/profiler, ryo-profile passes factory::on(trace_file)
 or the tool named by --tool. Its ryo-profile-alloc passes allocations() or heap_snapshot().
 
 Engine crates never import ryo_profile or read clocks, allocator counters, tracing spans or profilers directly.
@@ -786,7 +786,7 @@ Feature: measurement is chosen at the edge
     And it contains 0 ryo_profile symbols
 
   Scenario: measuring one tool
-    Given the tools/profiler package is installed and the profiler test owns an empty scratch repository
+    Given the tools/perf/runners/profiler package is installed and the profiler test owns an empty scratch repository
     When the test creates its own input and runs the clock query there
     Then the profiler exits 0 and writes clock METER rows for entered points to stderr
 

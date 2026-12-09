@@ -33,25 +33,36 @@ at = 'src/short'
 files.'src/short/service.rs' = '''
 //! The `short` application operation.
 
-/// The operation, holding the ports it is given.
+/// The operation, holding the scale it is given.
 pub struct ShortService {
-    /// The store it reads.
-    pub store: u8,
+    scale: u8,
+}
+
+impl ShortService {
+    /// Builds `ShortService` with `scale`.
+    pub const fn new(scale: u8) -> Self {
+        Self { scale }
+    }
+
+    /// Multiplies `value` by the configured scale.
+    pub const fn apply(&self, value: u8) -> u8 {
+        value * self.scale
+    }
 }
 '''
 
 [[scenarios]]
 id = 'service-and-plain-test'
-scenario = 'An application operation with its service and plain #[test] proof has no finding.'
+scenario = 'An application operation with its service and plain #[test] behavioral proof has no finding.'
 given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
 
 use super::service::ShortService;
 
 #[test]
-fn preserves_store_handle() {
-    let svc = ShortService { store: 7 };
-    assert_eq!(svc.store, 7);
+fn applies_configured_scale() {
+    let svc = ShortService::new(7);
+    assert_eq!(svc.apply(3), 21);
 }
 '''
 
@@ -69,7 +80,7 @@ given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
 use super::service::ShortService;
 #[test]
-fn runs() { assert_eq!(ShortService { store: 1 }.store, 1); }
+fn applies_unit_scale() { assert_eq!(ShortService::new(1).apply(5), 5); }
 '''
 given.files.'src/short/concepts.rs' = 'pub(crate) mod helper;'
 given.files.'src/short/concepts/helper.rs' = 'pub(crate) mod service;'
@@ -77,3 +88,40 @@ given.files.'src/short/concepts/helper/service.rs' = '''
 //! Helper.
 pub(crate) fn one() -> u8 { 1 }
 '''
+
+[[scenarios]]
+id = 'rejects-inherent-impl-in-types'
+scenario = 'An inherent impl placed in types.rs is refused.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+use super::service::ShortService;
+#[test]
+fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
+'''
+given.files.'src/short/types.rs' = '''
+//! Plain data with misplaced behavior.
+pub struct Scale { pub factor: u8 }
+impl Scale { pub fn doubled(&self) -> u8 { self.factor * 2 } }
+'''
+then.only = ['idiomatic.arch/no-inherent-impls']
+then.findings = [
+  { rule = 'idiomatic.arch/no-inherent-impls', path = 'src/short/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'rejects-wrong-error-name'
+scenario = 'An errors.rs enum that does not end with Error is refused.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+use super::service::ShortService;
+#[test]
+fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
+'''
+given.files.'src/short/errors.rs' = '''
+//! Bad error enum name.
+pub enum ShortFailure { Overflow }
+'''
+then.only = ['idiomatic.arch/error-name']
+then.findings = [
+  { rule = 'idiomatic.arch/error-name', path = 'src/short/errors.rs', line = 2 },
+]

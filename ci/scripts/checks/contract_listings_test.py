@@ -73,8 +73,8 @@ def test_review_obligations_cover_live_specs_and_require_real_evidence(tmp_path)
     clone = tmp_path / "checkout"
     inputs = set(root.rglob("*.md")) | set(CHECKS.glob("*.py"))
     inputs.add(repository / ".agents/skills/ryo-domain-ownership/SKILL.md")
-    for tool in ("benchmark", "profiler"):
-        inputs.add(repository / "crates/ryo/tools" / tool / "README.md")
+    for tool in ("replay", "profiler"):
+        inputs.add(repository / "tools/perf/runners" / tool / "README.md")
     standalone = repository / "tools/perf/instrumentation/interface"
     inputs.update(standalone / item for item in ("README.md", "checks/isolated.py", "checks/off.py",
                                                 "checks/api.txt", "checks/api-recording.txt", "tests/recording.rs"))
