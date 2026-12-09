@@ -1,7 +1,7 @@
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
-workspace = { name = "ryo", members = ["crates/kernel/*", "crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/core/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
-variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
+workspace = { name = "ryo", members = ["crates/kernel/*", "crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
+variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine"] }
 
 [[specs]]
 alias = "crate-table"
@@ -353,75 +353,40 @@ dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
-alias = "crate-screen"
+alias = "crate-engine"
 spec = "idiomatic.arch/crate"
-include = ["crates/core/idiomatic-sh-ryo-screen"]
+include = ["crates/engine"]
 [specs.params]
-package = "idiomatic-sh-ryo-screen"
-library = "ryo_screen"
+package = "idiomatic-sh-ryo-engine"
+library = "ryo_engine"
+folder = "engine"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
-alias = "nu-hex-screen"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/core/idiomatic-sh-ryo-screen"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
-
-[[specs]]
-alias = "crate-execute"
-spec = "idiomatic.arch/crate"
-include = ["crates/engine"]
-[specs.params]
-package = "idiomatic-sh-ryo-execute"
-library = "ryo_execute"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
-alias = "execute-replays"
-spec = "idiomatic.ryo/hex-replays"
+alias = "engine-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
 include = ["crates/engine"]
 
 [[specs]]
-alias = "nu-hex-execute"
-spec = "idiomatic.arch/nu-hex"
+alias = "domain-adapter-engine"
+spec = "idiomatic.arch/domain-adapter"
 include = ["crates/engine"]
 [specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
-
-[[specs]]
-alias = "crate-cross_file"
-spec = "idiomatic.arch/crate"
-include = ["crates/core/idiomatic-sh-ryo-cross_file"]
-[specs.params]
-package = "idiomatic-sh-ryo-cross_file"
-library = "ryo_cross_file"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
-alias = "nu-hex-cross_file"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/core/idiomatic-sh-ryo-cross_file"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
+normal-packages = [
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-tree",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-plan",
+  "idiomatic-sh-ryo-programs",
+  "idiomatic-sh-ryo-language",
+  "idiomatic-instrumentation",
+]
+dev-packages = ["idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-store"]
+internal-packages = { variable = "internal-packages" }
 
 [[specs]]
 alias = "crate-language"
@@ -430,20 +395,31 @@ include = ["crates/languages/interface"]
 [specs.params]
 package = "idiomatic-sh-ryo-language"
 library = "ryo_language"
+folder = "languages"
+case-layout = "flat_domain_unit"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
-alias = "nu-hex-language"
-spec = "idiomatic.arch/nu-hex"
+alias = "language-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/languages/interface"]
+
+[[specs]]
+alias = "domain-adapter-language"
+spec = "idiomatic.arch/domain-adapter"
 include = ["crates/languages/interface"]
 [specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
+normal-packages = [
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-tree",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-instrumentation",
+]
+dev-packages = ["idiomatic-sh-ryo-replay"]
+internal-packages = { variable = "internal-packages" }
 
 [[specs]]
 alias = "crate-store"
@@ -458,6 +434,11 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "store-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/kernel/table/adapters/store"]
+
+[[specs]]
 alias = "domain-adapter-store"
 spec = "idiomatic.arch/domain-adapter"
 include = ["crates/kernel/table/adapters/store"]
@@ -467,85 +448,24 @@ dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
-alias = "crate-cache"
+alias = "crate-query"
 spec = "idiomatic.arch/crate"
-include = ["crates/outbound/idiomatic-sh-ryo-cache"]
+include = ["crates/workflows/query"]
 [specs.params]
-package = "idiomatic-sh-ryo-cache"
-library = "ryo_cache"
+package = "idiomatic-sh-ryo-query"
+library = "ryo_query"
 binary = "absent"
 distribution = "absent"
 
 [[specs]]
-alias = "nu-hex-cache"
+alias = "query-replays"
+spec = "idiomatic.ryo/hex-replays"
+include = ["crates/workflows/query"]
+
+[[specs]]
+alias = "nu-hex-query"
 spec = "idiomatic.arch/nu-hex"
-include = ["crates/outbound/idiomatic-sh-ryo-cache"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
-
-[[specs]]
-alias = "crate-corpus"
-spec = "idiomatic.arch/crate"
-include = ["crates/outbound/idiomatic-sh-ryo-corpus"]
-[specs.params]
-package = "idiomatic-sh-ryo-corpus"
-library = "ryo_corpus"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
-alias = "nu-hex-corpus"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/outbound/idiomatic-sh-ryo-corpus"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
-
-[[specs]]
-alias = "crate-scheduler"
-spec = "idiomatic.arch/crate"
-include = ["crates/outbound/idiomatic-sh-ryo-scheduler"]
-[specs.params]
-package = "idiomatic-sh-ryo-scheduler"
-library = "ryo_scheduler"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
-alias = "nu-hex-scheduler"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/outbound/idiomatic-sh-ryo-scheduler"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
-
-[[specs]]
-alias = "crate-lint"
-spec = "idiomatic.arch/crate"
-include = ["crates/core/lint"]
-[specs.params]
-package = "idiomatic-sh-ryo-lint"
-library = "ryo_lint"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
-alias = "nu-hex-lint"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/core/lint"]
+include = ["crates/workflows/query"]
 [specs.params]
 exposed = []
 plugins = [
@@ -558,12 +478,12 @@ domain-libraries = { variable = "domain-libraries" }
 
 [[specs]]
 spec = "idiomatic.arch/pipeline"
-include = ["crates/core/lint/src/inbound/use_cases/lint"]
+include = ["crates/workflows/query/src/inbound/use_cases/query"]
 
 [[specs]]
 alias = "crate-validate"
 spec = "idiomatic.arch/crate"
-include = ["crates/core/validate"]
+include = ["crates/workflows/validate"]
 [specs.params]
 package = "idiomatic-sh-ryo-validate"
 library = "ryo_validate"
@@ -571,9 +491,14 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "validate-replays"
+spec = "idiomatic.ryo/hex-replays"
+include = ["crates/workflows/validate"]
+
+[[specs]]
 alias = "nu-hex-validate"
 spec = "idiomatic.arch/nu-hex"
-include = ["crates/core/validate"]
+include = ["crates/workflows/validate"]
 [specs.params]
 exposed = []
 plugins = []
@@ -597,99 +522,92 @@ spec = "idiomatic.arch/sdk"
 include = ["crates/edges/sdk"]
 [specs.params]
 reexports = [
-  { resource = "linter::report", path = "ryo_lint::RoundTally", as = "RoundTally" },
-  { resource = "linter::report", path = "ryo_lint::SessionReportPort", as = "SessionReportPort" },
-  { resource = "linter", path = "ryo_language::GivenProjectInventory", as = "GivenProjectInventory" },
-  { resource = "linter", path = "ryo_language::EntryObservation", as = "EntryObservation" },
-  { resource = "linter", path = "ryo_language::ObservedEntryState", as = "ObservedEntryState" },
-  { resource = "linter", path = "ryo_language::ProjectInventoryCompleteness", as = "ProjectInventoryCompleteness" },
-  { resource = "linter", path = "ryo_lint::ProjectAuthorityInputs", as = "ProjectAuthorityInputs" },
-  { resource = "linter", path = "ryo_lint::RepositorySource", as = "RepositorySource" },
-  { resource = "linter", path = "ryo_lint::ClosedInventory", as = "ClosedInventory" },
-  { resource = "linter", path = "ryo_lint::CaseSource", as = "CaseSource" },
-  { resource = "linter", path = "ryo_lint::Cell", as = "Cell" },
-  { resource = "linter", path = "ryo_lint::Corpus", as = "Corpus" },
-  { resource = "linter", path = "ryo_corpus::CorpusListing", as = "CorpusListing" },
-  { resource = "linter", path = "ryo_lint::Finding", as = "Finding" },
-  { resource = "linter", path = "ryo_lint::FindingColumn", as = "FindingColumn" },
-  { resource = "linter", path = "ryo_lint::FindingKey", as = "FindingKey" },
-  { resource = "linter", path = "ryo_lint::FlagState", as = "FlagState" },
-  { resource = "linter", path = "ryo_lint::HostNumber", as = "HostNumber" },
-  { resource = "linter", path = "ryo_lint::HostRelation", as = "HostRelation" },
-  { resource = "linter", path = "ryo_lint::HostRow", as = "HostRow" },
-  { resource = "linter", path = "ryo_lint::HostRowNumber", as = "HostRowNumber" },
-  { resource = "linter", path = "ryo_lint::HostText", as = "HostText" },
-  { resource = "linter", path = "ryo_lint::Line", as = "Line" },
-  { resource = "linter", path = "ryo_lint::LineColumn", as = "LineColumn" },
-  { resource = "linter", path = "ryo_lint::LintError", as = "LintError" },
-  { resource = "linter", path = "ryo_lint::LintReport", as = "LintReport" },
-  { resource = "linter", path = "ryo_lint::LintRequest", as = "LintRequest" },
-  { resource = "linter", path = "ryo_lint::MemoryBudget", as = "MemoryBudget" },
-  { resource = "linter", path = "ryo_lint::Message", as = "Message" },
-  { resource = "linter", path = "ryo_lint::ObservationBinding", as = "ObservationBinding" },
-  { resource = "linter", path = "ryo_ryoql::ObservationBindingName", as = "ObservationBindingName" },
-  { resource = "linter", path = "ryo_ryoql::ObservationColumn", as = "ObservationColumn" },
-  { resource = "linter", path = "ryo_lint::ParameterCell", as = "ParameterCell" },
-  { resource = "linter", path = "ryo_lint::ParameterNumber", as = "ParameterNumber" },
-  { resource = "linter", path = "ryo_lint::ParameterNumbers", as = "ParameterNumbers" },
-  { resource = "linter", path = "ryo_lint::ParameterTable", as = "ParameterTable" },
-  { resource = "linter", path = "ryo_lint::ParameterText", as = "ParameterText" },
-  { resource = "linter", path = "ryo_lint::ParameterValue", as = "ParameterValue" },
-  { resource = "linter", path = "ryo_lint::Place", as = "Place" },
-  { resource = "linter", path = "ryo_lint::ProducerSelection", as = "ProducerSelection" },
-  { resource = "linter", path = "ryo_lint::Port", as = "Port" },
-  { resource = "linter", path = "ryo_lint::ReadFailure", as = "ReadFailure" },
-  { resource = "linter", path = "ryo_lint::Rule", as = "Rule" },
-  { resource = "linter", path = "ryo_lint::RuleApplicability", as = "RuleApplicability" },
-  { resource = "linter", path = "ryo_lint::SkipReason", as = "SkipReason" },
-  { resource = "linter", path = "ryo_lint::Skipped", as = "Skipped" },
-  { resource = "linter", path = "ryo_lint::Slot", as = "Slot" },
-  { resource = "linter", path = "ryo_lint::SourceLanguage", as = "SourceLanguage" },
-  { resource = "linter", path = "ryo_lint::SourceText", as = "SourceText" },
-  { resource = "linter", path = "ryo_lint::Unknown", as = "Unknown" },
-  { resource = "linter", path = "ryo_lint::Unread", as = "Unread" },
-  { resource = "linter", path = "ryo_lint::Unreadable", as = "Unreadable" },
-  { resource = "linter", path = "ryo_table::ByteSpan", as = "ByteSpan" },
-  { resource = "linter", path = "ryo_table::Offset", as = "Offset" },
-  { resource = "linter", path = "ryo_table::CellKind", as = "CellKind" },
-  { resource = "linter", path = "ryo_table::ColumnName", as = "ColumnName" },
-  { resource = "linter", path = "ryo_table::Count", as = "Count" },
-  { resource = "linter", path = "ryo_corpus::ExecutablePermission", as = "ExecutablePermission" },
-  { resource = "linter", path = "ryo_language::FilePath", as = "FilePath" },
-  { resource = "linter", path = "ryo_lint::Glob", as = "Glob" },
-  { resource = "linter", path = "ryo_lint::GlobRefusal", as = "GlobRefusal" },
-  { resource = "linter", path = "ryo_lint::GlobSchema", as = "GlobSchema" },
-  { resource = "linter", path = "ryo_lint::PathGlobsError", as = "PathGlobsError" },
-  { resource = "linter", path = "ryo_lint::MemoryBytes", as = "MemoryBytes" },
-  { resource = "linter", path = "ryo_corpus::FileSize", as = "FileSize" },
-  { resource = "linter", path = "ryo_cache::CacheError", as = "CacheError" },
-  { resource = "linter", path = "ryo_language::FixedNamesError", as = "FixedNamesError" },
-  { resource = "linter", path = "instrumentation::Off", as = "InstrumentsOff" },
-  { resource = "linter", path = "ryo_relations::HostColumnName", as = "HostColumnName" },
-  { resource = "linter", path = "ryo_relations::HostKind", as = "HostKind" },
-  { resource = "linter", path = "ryo_relations::HostRelationName", as = "HostRelationName" },
-  { resource = "linter", path = "ryo_relations::HostedColumn", as = "HostedColumn" },
-  { resource = "linter", path = "ryo_relations::HostedRelation", as = "HostedRelation" },
-  { resource = "linter", path = "ryo_ryoql::ObservationName", as = "ObservationName" },
-  { resource = "linter", path = "ryo_operators::ParameterName", as = "ParameterName" },
-  { resource = "linter", path = "ryo_language::ProjectSearchScope", as = "ProjectSearchScope" },
-  { resource = "linter", path = "ryo_execute::ProviderFault", as = "ProviderFault" },
-  { resource = "linter", path = "ryo_plan::RuleId", as = "RuleId" },
-  { resource = "linter", path = "ryo_plan::RuleIdSchemaError", as = "RuleIdSchemaError" },
-  { resource = "linter", path = "ryo_plan::WrittenText", as = "WrittenText" },
-  { resource = "linter", path = "ryo_language::LanguageConnection", as = "LanguageConnection" },
-  { resource = "linter", path = "ryo_relations::LanguageName", as = "LanguageName" },
-  { resource = "linter", path = "ryo_language::Recognition", as = "Recognition" },
-  { resource = "linter", path = "ryo_language::PrimaryFileRole", as = "PrimaryFileRole" },
-  { resource = "linter", path = "ryo_language::SourcePath", as = "SourcePath" },
-  { resource = "query", path = "ryo_lint::Heading", as = "Heading" },
-  { resource = "query", path = "ryo_lint::Row", as = "Row" },
-  { resource = "query", path = "ryo_lint::RunError", as = "RunError" },
-  { resource = "query", path = "ryo_lint::RunReport", as = "RunReport" },
-  { resource = "query", path = "ryo_lint::RunRequest", as = "RunRequest" },
-  { resource = "query", path = "ryo_ryoql::BoundObservationInput", as = "BoundObservationInput" },
+  { resource = "query::report", path = "ryo_query::RoundTally", as = "RoundTally" },
+  { resource = "query::report", path = "ryo_query::SessionReportPort", as = "SessionReportPort" },
+  { resource = "query", path = "ryo_language::GivenProjectInventory", as = "GivenProjectInventory" },
+  { resource = "query", path = "ryo_language::EntryObservation", as = "EntryObservation" },
+  { resource = "query", path = "ryo_language::ObservedEntryState", as = "ObservedEntryState" },
+  { resource = "query", path = "ryo_language::ProjectInventoryCompleteness", as = "ProjectInventoryCompleteness" },
+  { resource = "query", path = "ryo_query::ProjectAuthorityInputs", as = "ProjectAuthorityInputs" },
+  { resource = "query", path = "ryo_query::RepositorySource", as = "RepositorySource" },
+  { resource = "query", path = "ryo_query::ClosedInventory", as = "ClosedInventory" },
+  { resource = "query", path = "ryo_query::CaseSource", as = "CaseSource" },
+  { resource = "query", path = "ryo_query::Cell", as = "Cell" },
+  { resource = "query", path = "ryo_query::Corpus", as = "Corpus" },
+  { resource = "query", path = "ryo_query::CorpusListing", as = "CorpusListing" },
+  { resource = "query", path = "ryo_query::EmittedRow", as = "EmittedRow" },
+  { resource = "query", path = "ryo_query::EmittedColumn", as = "EmittedColumn" },
+  { resource = "query", path = "ryo_query::RowKey", as = "RowKey" },
+  { resource = "query", path = "ryo_query::FlagState", as = "FlagState" },
+  { resource = "query", path = "ryo_query::HostNumber", as = "HostNumber" },
+  { resource = "query", path = "ryo_query::HostRelation", as = "HostRelation" },
+  { resource = "query", path = "ryo_query::HostRow", as = "HostRow" },
+  { resource = "query", path = "ryo_query::HostRowNumber", as = "HostRowNumber" },
+  { resource = "query", path = "ryo_query::HostText", as = "HostText" },
+  { resource = "query", path = "ryo_query::Line", as = "Line" },
+  { resource = "query", path = "ryo_query::LineColumn", as = "LineColumn" },
+  { resource = "query", path = "ryo_query::QueryError", as = "QueryError" },
+  { resource = "query", path = "ryo_query::QueryReport", as = "QueryReport" },
+  { resource = "query", path = "ryo_query::QueryRequest", as = "QueryRequest" },
+  { resource = "query", path = "ryo_query::MemoryBudget", as = "MemoryBudget" },
+  { resource = "query", path = "ryo_query::Message", as = "Message" },
+  { resource = "query", path = "ryo_query::ObservationBinding", as = "ObservationBinding" },
   { resource = "query", path = "ryo_ryoql::ObservationBindingName", as = "ObservationBindingName" },
   { resource = "query", path = "ryo_ryoql::ObservationColumn", as = "ObservationColumn" },
+  { resource = "query", path = "ryo_query::ParameterCell", as = "ParameterCell" },
+  { resource = "query", path = "ryo_query::ParameterNumber", as = "ParameterNumber" },
+  { resource = "query", path = "ryo_query::ParameterNumbers", as = "ParameterNumbers" },
+  { resource = "query", path = "ryo_query::ParameterTable", as = "ParameterTable" },
+  { resource = "query", path = "ryo_query::ParameterText", as = "ParameterText" },
+  { resource = "query", path = "ryo_query::ParameterValue", as = "ParameterValue" },
+  { resource = "query", path = "ryo_query::Place", as = "Place" },
+  { resource = "query", path = "ryo_query::ProducerSelection", as = "ProducerSelection" },
+  { resource = "query", path = "ryo_query::Port", as = "Port" },
+  { resource = "query", path = "ryo_query::ReadFailure", as = "ReadFailure" },
+  { resource = "query", path = "ryo_query::NamedQuery", as = "NamedQuery" },
+  { resource = "query", path = "ryo_query::QueryApplicability", as = "QueryApplicability" },
+  { resource = "query", path = "ryo_query::SkipReason", as = "SkipReason" },
+  { resource = "query", path = "ryo_query::Skipped", as = "Skipped" },
+  { resource = "query", path = "ryo_query::Slot", as = "Slot" },
+  { resource = "query", path = "ryo_query::SourceLanguage", as = "SourceLanguage" },
+  { resource = "query", path = "ryo_query::SourceText", as = "SourceText" },
+  { resource = "query", path = "ryo_query::Unknown", as = "Unknown" },
+  { resource = "query", path = "ryo_query::Unread", as = "Unread" },
+  { resource = "query", path = "ryo_query::Unreadable", as = "Unreadable" },
+  { resource = "query", path = "ryo_table::ByteSpan", as = "ByteSpan" },
+  { resource = "query", path = "ryo_table::Offset", as = "Offset" },
+  { resource = "query", path = "ryo_table::CellKind", as = "CellKind" },
+  { resource = "query", path = "ryo_table::ColumnName", as = "ColumnName" },
+  { resource = "query", path = "ryo_table::Count", as = "Count" },
+  { resource = "query", path = "ryo_query::ExecutablePermission", as = "ExecutablePermission" },
+  { resource = "query", path = "ryo_language::FilePath", as = "FilePath" },
+  { resource = "query", path = "ryo_query::Glob", as = "Glob" },
+  { resource = "query", path = "ryo_query::GlobRefusal", as = "GlobRefusal" },
+  { resource = "query", path = "ryo_query::GlobSchema", as = "GlobSchema" },
+  { resource = "query", path = "ryo_query::PathGlobsError", as = "PathGlobsError" },
+  { resource = "query", path = "ryo_query::MemoryBytes", as = "MemoryBytes" },
+  { resource = "query", path = "ryo_query::FileSize", as = "FileSize" },
+  { resource = "query", path = "ryo_query::CacheError", as = "CacheError" },
+  { resource = "query", path = "ryo_language::FixedNamesError", as = "FixedNamesError" },
+  { resource = "query", path = "instrumentation::Off", as = "InstrumentsOff" },
+  { resource = "query", path = "ryo_relations::HostColumnName", as = "HostColumnName" },
+  { resource = "query", path = "ryo_relations::HostKind", as = "HostKind" },
+  { resource = "query", path = "ryo_relations::HostRelationName", as = "HostRelationName" },
+  { resource = "query", path = "ryo_relations::HostedColumn", as = "HostedColumn" },
+  { resource = "query", path = "ryo_relations::HostedRelation", as = "HostedRelation" },
+  { resource = "query", path = "ryo_ryoql::ObservationName", as = "ObservationName" },
+  { resource = "query", path = "ryo_operators::ParameterName", as = "ParameterName" },
+  { resource = "query", path = "ryo_language::ProjectSearchScope", as = "ProjectSearchScope" },
+  { resource = "query", path = "ryo_engine::ProviderFault", as = "ProviderFault" },
+  { resource = "query", path = "ryo_plan::RuleId", as = "RuleId" },
+  { resource = "query", path = "ryo_plan::RuleIdSchemaError", as = "RuleIdSchemaError" },
+  { resource = "query", path = "ryo_plan::WrittenText", as = "WrittenText" },
+  { resource = "query", path = "ryo_language::LanguageConnection", as = "LanguageConnection" },
+  { resource = "query", path = "ryo_relations::LanguageName", as = "LanguageName" },
+  { resource = "query", path = "ryo_language::Recognition", as = "Recognition" },
+  { resource = "query", path = "ryo_language::PrimaryFileRole", as = "PrimaryFileRole" },
+  { resource = "query", path = "ryo_language::SourcePath", as = "SourcePath" },
+  { resource = "query", path = "ryo_ryoql::BoundObservationInput", as = "BoundObservationInput" },
   { resource = "query", path = "ryo_ryoql::Attribution", as = "Attribution" },
   { resource = "query", path = "ryo_ryoql::CatalogContent", as = "CatalogContent" },
   { resource = "query", path = "ryo_operators::OperatorName", as = "OperatorName" },
@@ -708,7 +626,6 @@ reexports = [
   { resource = "query", path = "ryo_ryoql::RefusedQuery", as = "RefusedQuery" },
   { resource = "query", path = "ryo_relations::RelationName", as = "RelationName" },
   { resource = "query", path = "ryo_table::RowCount", as = "RowCount" },
-  { resource = "query", path = "ryo_lint::RowLimit", as = "RowLimit" },
   { resource = "query", path = "ryo_ryoql::RyoQlQuery", as = "RyoQlQuery" },
   { resource = "query", path = "ryo_ryoql::QueryText", as = "QueryText" },
   { resource = "query", path = "ryo_operators::StepCount", as = "StepCount" },
@@ -747,16 +664,6 @@ include = ["crates/languages/adapters/{lang}"]
 spec = "idiomatic.ryo/provider-imports"
 include = ["crates/languages/adapters/{lang}/src", "crates/languages/adapters/{lang}/tests", "crates/languages/adapters/{lang}/benchmarks/provider"]
 imports = { default = "deny", allow = ["benchmark::*", "ryo_language::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }
-
-[[specs]]
-alias = "crate-profile"
-spec = "idiomatic.arch/crate"
-include = ["crates/outbound/idiomatic-sh-ryo-profile"]
-[specs.params]
-package = "idiomatic-sh-ryo-profile"
-library = "ryo_profile"
-binary = "absent"
-distribution = "absent"
 
 [[specs]]
 alias = "package-css"
@@ -847,18 +754,6 @@ package = "idiomatic-sh-ryo-typescript"
 library = "ryo_typescript"
 binary = "absent"
 distribution = "absent"
-
-[[specs]]
-alias = "nu-hex-profile"
-spec = "idiomatic.arch/nu-hex"
-include = ["crates/outbound/idiomatic-sh-ryo-profile"]
-[specs.params]
-exposed = []
-plugins = []
-implements = []
-concept-implements = []
-item-trait = []
-domain-libraries = { variable = "domain-libraries" }
 
 [[specs]]
 spec = "idiomatic.arch/idiomatic-rust"
@@ -1446,23 +1341,23 @@ except = [
 
 [[rules]]
 rule = "idiomatic.arch/operator-meaning-once"
-include = ["crates/kernel/operators/src/**", "engine/src/**"]
+include = ["crates/kernel/operators/src/**", "crates/engine/src/**"]
 exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"]
 [rules.params]
 calls = [
   "{OperatorCall,*::OperatorCall}::*",
 ]
 engine = [
-  "engine/src/**",
+  "crates/engine/src/**",
 ]
 kinds = [
   "crates/kernel/operators/src/operator_catalog/types.rs",
 ]
 modules = [
-  "engine/src/**",
+  "crates/engine/src/**",
 ]
 functions = [
-  "engine/src/**",
+  "crates/engine/src/**",
 ]
 engine-calls = [
   "{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}",
@@ -1470,7 +1365,7 @@ engine-calls = [
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/core/idiomatic-sh-ryo-screen/Cargo.toml"]
+include = ["crates/engine/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
@@ -1484,48 +1379,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-language",
   "idiomatic-instrumentation",
 ]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["engine/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-plan",
-  "idiomatic-sh-ryo-programs",
-  "idiomatic-sh-ryo-screen",
-  "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-corpus",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/core/idiomatic-sh-ryo-cross_file/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-relations",
-  "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-plan",
-  "idiomatic-sh-ryo-programs",
-  "idiomatic-sh-ryo-execute",
-  "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-scheduler",
-  "idiomatic-sh-ryo-corpus",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
+dev-packages = ["idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-store"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1540,7 +1394,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-operators",
   "idiomatic-instrumentation",
 ]
-dev-packages = []
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1555,38 +1409,7 @@ dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/outbound/idiomatic-sh-ryo-cache/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-language",
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/outbound/idiomatic-sh-ryo-scheduler/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-instrumentation",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/core/lint/Cargo.toml"]
+include = ["crates/workflows/query/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
@@ -1598,20 +1421,15 @@ allowed-packages = [
   "idiomatic-sh-ryo-ryoql",
   "idiomatic-sh-ryo-plan",
   "idiomatic-sh-ryo-programs",
-  "idiomatic-sh-ryo-screen",
-  "idiomatic-sh-ryo-execute",
-  "idiomatic-sh-ryo-cross_file",
+  "idiomatic-sh-ryo-engine",
   "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-corpus",
-  "idiomatic-sh-ryo-cache",
-  "idiomatic-sh-ryo-scheduler",
   "idiomatic-instrumentation",
 ]
-dev-packages = []
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/core/validate/Cargo.toml"]
+include = ["crates/workflows/validate/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
@@ -1623,7 +1441,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-language",
   "idiomatic-instrumentation",
 ]
-dev-packages = []
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
@@ -1631,22 +1449,17 @@ include = ["crates/edges/sdk/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
-  "idiomatic-sh-ryo-lint",
+  "idiomatic-sh-ryo-query",
   "idiomatic-sh-ryo-validate",
+  "idiomatic-sh-ryo-engine",
   "idiomatic-sh-ryo-programs",
   "idiomatic-sh-ryo-ryoql",
   "idiomatic-sh-ryo-plan",
   "idiomatic-sh-ryo-operators",
   "idiomatic-sh-ryo-relations",
   "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-screen",
-  "idiomatic-sh-ryo-execute",
-  "idiomatic-sh-ryo-cross_file",
   "idiomatic-sh-ryo-language",
   "idiomatic-sh-ryo-store",
-  "idiomatic-sh-ryo-cache",
-  "idiomatic-sh-ryo-corpus",
-  "idiomatic-sh-ryo-scheduler",
   "idiomatic-sh-ryo-tree",
   "idiomatic-instrumentation",
 ]
@@ -1658,20 +1471,15 @@ include = ["crates/edges/cli/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
-  "idiomatic-sh-ryo-lint",
+  "idiomatic-sh-ryo-query",
   "idiomatic-sh-ryo-validate",
+  "idiomatic-sh-ryo-engine",
   "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-corpus",
-  "idiomatic-sh-ryo-cache",
-  "idiomatic-sh-ryo-scheduler",
   "idiomatic-sh-ryo-store",
   "idiomatic-sh-ryo-programs",
   "idiomatic-sh-ryo-ryoql",
   "idiomatic-sh-ryo-plan",
   "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-screen",
-  "idiomatic-sh-ryo-execute",
-  "idiomatic-sh-ryo-cross_file",
   "idiomatic-sh-ryo-relations",
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-css",
@@ -1797,6 +1605,8 @@ features = [
   "idiomatic-sh-ryo-typescript/fixtures",
   "idiomatic-sh-ryo-execute/fixtures",
   "idiomatic-sh-ryo-cross_file/fixtures",
+  "idiomatic-sh-ryo-engine/fixtures",
+  "idiomatic-sh-ryo-query/fixtures",
 ]
 
 [[rules]]
@@ -1811,16 +1621,6 @@ allowed-packages = [
   "idiomatic-sh-ryo-rust",
   "idiomatic-instrumentation",
   "idiomatic-sh-ryo-profile",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1872,18 +1672,18 @@ exclude = ["**/*_test.rs"]
 [[rules]]
 alias = "service-takes-instruments"
 rule = "idiomatic.ryo/service-takes-instruments"
-include = ["crates/core/idiomatic-sh-ryo-cross_file/src/domain/spread/service.rs", "crates/core/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/cross_file/use_case.rs", "crates/core/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/project_population/use_case.rs", "crates/core/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/receive/use_case.rs", "engine/src/domain/screening_pass/service.rs", "engine/src/inbound/use_cases/scan/use_case.rs", "crates/core/idiomatic-sh-ryo-screen/src/domain/clauses/service.rs", "crates/core/idiomatic-sh-ryo-screen/src/domain/price/service.rs", "crates/core/idiomatic-sh-ryo-screen/src/domain/witness_run/service.rs", "crates/core/idiomatic-sh-ryo-screen/src/inbound/use_cases/prepare_screens/use_case.rs", "crates/core/idiomatic-sh-ryo-screen/src/inbound/use_cases/screen/use_case.rs", "crates/kernel/operators/src/compare/service.rs", "crates/kernel/operators/src/kernels/service.rs", "crates/kernel/operators/src/operator_catalog/service.rs", "crates/kernel/operators/src/prepare/service.rs", "crates/kernel/operators/src/run/service.rs", "crates/kernel/operators/src/stops/service.rs", "crates/kernel/plan/src/lower/service.rs", "crates/kernel/plan/src/partition/service.rs", "crates/kernel/plan/src/passes/service.rs", "crates/kernel/programs/src/bind/service.rs", "crates/kernel/programs/src/load/service.rs", "crates/kernel/ryoql/src/check/service.rs", "crates/kernel/ryoql/src/parse/service.rs", "crates/kernel/ryoql/src/syntax/service.rs", "crates/kernel/tree/src/locate/service.rs", "crates/core/lint/src/inbound/use_cases/lint/use_case.rs", "crates/core/validate/src/inbound/use_cases/validate/use_case.rs", "crates/outbound/idiomatic-sh-ryo-scheduler/src/inbound/use_cases/spread/use_case.rs", "crates/outbound/idiomatic-sh-ryo-scheduler/src/inbound/use_cases/workers_to_start/use_case.rs", "crates/kernel/table/adapters/store/src/domain/tables/stores/value.rs"]
-exclude = ["crates/kernel/idiomatic-sh-ryo-measure/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "crates/outbound/idiomatic-sh-ryo-profile/**"]
+include = ["crates/engine/src/screen/service.rs", "crates/engine/src/scan/service.rs", "crates/engine/src/cross_file/service.rs", "crates/kernel/operators/src/compare/service.rs", "crates/kernel/operators/src/kernels/service.rs", "crates/kernel/operators/src/operator_catalog/service.rs", "crates/kernel/operators/src/prepare/service.rs", "crates/kernel/operators/src/run/service.rs", "crates/kernel/operators/src/stops/service.rs", "crates/kernel/plan/src/lower/service.rs", "crates/kernel/plan/src/partition/service.rs", "crates/kernel/plan/src/passes/service.rs", "crates/kernel/programs/src/bind/service.rs", "crates/kernel/programs/src/load/service.rs", "crates/kernel/ryoql/src/check/service.rs", "crates/kernel/ryoql/src/parse/service.rs", "crates/kernel/ryoql/src/syntax/service.rs", "crates/kernel/tree/src/locate/service.rs", "crates/workflows/query/src/inbound/use_cases/query/use_case.rs", "crates/workflows/validate/src/inbound/use_cases/validate/use_case.rs", "crates/kernel/table/adapters/store/src/tables/service.rs"]
+exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"]
 
 [[rules]]
 alias = "instruments-composed-at-edge"
 rule = "idiomatic.ryo/instruments-composed-at-edge"
-include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/core/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/**/*.rs"]
-exclude = ["crates/outbound/idiomatic-sh-ryo-profile/**"]
+include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/**/*.rs"]
+exclude = []
 [rules.params]
 plain = [
   "crates/edges/cli/src/main.rs",
-  "crates/edges/sdk/src/resources/linter/lint/entry.rs",
+  "crates/edges/sdk/src/resources/query/entry.rs",
   "benchmarks/lint_images/bin/{vec,vec_ts,vec_rust}.rs",
 ]
 metered = ["benchmarks/lint_images/bin/{vec_metered,vec_ts_metered,vec_rust_metered}.rs"]
@@ -1903,21 +1703,17 @@ include = ["**/Cargo.toml"]
 exclude = ["crates/edges/cli/Cargo.toml", "**/tests/fixtures/**"]
 [rules.params]
 layers = [
-  ["idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"],
-  ["idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-validate"],
-  ["idiomatic-sh-ryo-cross_file"],
-  ["idiomatic-sh-ryo-execute"],
-  ["idiomatic-sh-ryo-screen"],
-  ["idiomatic-sh-ryo-css", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-profile"],
-  ["idiomatic-sh-ryo-language", "idiomatic-sh-ryo-scheduler"],
-  ["idiomatic-sh-ryo-programs"],
-  ["idiomatic-sh-ryo-plan"],
-  ["idiomatic-sh-ryo-ryoql"],
-  ["idiomatic-sh-ryo-operators"],
-  ["idiomatic-sh-ryo-relations"],
-  ["idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-tree"],
-  ["idiomatic-sh-ryo-table"],
-  ["idiomatic-instrumentation"],
+  ["sdk", "cli"],
+  ["query", "validate"],
+  ["engine"],
+  ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"],
+  ["programs"],
+  ["plan"],
+  ["ryoql"],
+  ["operators"],
+  ["relations"],
+  ["symbols", "tree"],
+  ["store"],
 ]
 
 [[rules]]
@@ -1926,8 +1722,8 @@ rule = "idiomatic.arch/layer-order"
 include = ["crates/edges/cli/Cargo.toml"]
 [rules.params]
 layers = [
-  ["idiomatic-sh-ryo-sdk"],
-  ["idiomatic-sh-ryo"],
+  ["sdk"],
+  ["cli"],
 ]
 
 [[rules]]
@@ -1936,7 +1732,7 @@ include = ["crates/languages/interface/src/**/*.rs", "crates/kernel/relations/sr
 
 [[rules]]
 rule = "idiomatic.ryo/fact-reads-through-lookup"
-include = ["crates/kernel/plan/src/**", "engine/src/**"]
+include = ["crates/kernel/plan/src/**", "crates/engine/src/**"]
 exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"]
 [rules.params]
 forbidden = [
@@ -1945,10 +1741,10 @@ forbidden = [
 
 [[rules]]
 rule = "idiomatic.arch/entry-traits-witnessed"
-include = ["crates/core/lint/src/inbound/use_cases/lint/interface.rs", "crates/edges/sdk/src/domain/wiring/types.rs"]
+include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/edges/sdk/src/domain/wiring/types.rs"]
 [rules.params]
 interfaces = [
-  "crates/core/lint/src/inbound/use_cases/lint/interface.rs",
+  "crates/workflows/query/src/inbound/use_cases/query/interface.rs",
 ]
 witness = [
   "crates/edges/sdk/src/domain/wiring/types.rs",
@@ -1983,7 +1779,7 @@ description = "A collection has an interface.rs exactly when its items import it
 
 [[rules]]
 rule = "idiomatic.arch/no-language-names"
-include = ["crates/kernel/**/*.rs", "crates/core/**/*.rs", "crates/outbound/**/*.rs", "crates/inbound/**/*.rs"]
+include = ["crates/kernel/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs"]
 [rules.params]
 languages = [
   "css",
@@ -2024,31 +1820,31 @@ include = ["crates/languages/interface/tests/compile_fail.rs"]
 
 [[rules]]
 rule = "idiomatic.ryo/derived-view-acquisition"
-include = ["crates/core/lint/src/**"]
+include = ["crates/workflows/query/src/**"]
 [rules.params]
 confined = { variable = "confined-derived-names" }
-owner-concept = "engine/src/domain/scanning/**"
+owner-concept = "crates/engine/src/scan/**"
 
 [[rules]]
 rule = "idiomatic.ryo/derived-view-acquisition"
-include = ["engine/src/**", "crates/kernel/operators/src/**"]
+include = ["crates/engine/src/**", "crates/kernel/operators/src/**"]
 [rules.params]
 confined = { variable = "confined-derived-names" }
-owner-concept = "engine/src/domain/scanning/**"
+owner-concept = "crates/engine/src/scan/**"
 
 [[rules]]
 rule = "idiomatic.ryo/runtime-authority"
-include = ["engine/src/**", "crates/kernel/operators/src/**", "crates/kernel/programs/src/**"]
+include = ["crates/engine/src/**", "crates/kernel/operators/src/**", "crates/kernel/programs/src/**"]
 [rules.params]
 owner-records = [{ record = "BoundPrograms", owner = "crates/kernel/programs/src/bind/types.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/kernel/operators/src/prepare/types.rs", visibility = "private" }]
 
 [[rules]]
 rule = "idiomatic.ryo/program-implementation-boundary"
-include = ["crates/core/lint/src/**", "crates/kernel/programs/src/**", "engine/src/**"]
+include = ["crates/workflows/query/src/**", "crates/kernel/programs/src/**", "crates/engine/src/**"]
 
 [[rules]]
 rule = "idiomatic.ryo/relation-columns-by-name"
-include = ["crates/kernel/plan/src/**", "crates/kernel/ryoql/src/**", "crates/core/lint/src/**"]
+include = ["crates/kernel/plan/src/**", "crates/kernel/ryoql/src/**", "crates/workflows/query/src/**"]
 exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures/**", "**/fixtures.rs", "**/tests/**", "**/acceptance.rs"]
 
 [[rules]]
@@ -2075,7 +1871,7 @@ field = ["name"]
 
 [[rules]]
 rule = "idiomatic.ryo/no-path-to"
-include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/core/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
+include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
 [rules.params]
 owned = [
   # Winnow consumes a borrowed RyoQL text. The declared grammar modules own its calls.
@@ -2085,12 +1881,12 @@ owned = [
 bans = [
   { scope = "crates/kernel/**/src/**/*.rs", exclude = "{**/*_test.rs,**/*_test/**,**/fixtures.rs,**/fixtures/**,**/test.rs}", forbidden = "winnow::*" },
   { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" },
-  { scope = "crates/core/lint/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
+  { scope = "crates/workflows/query/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
   { scope = "crates/kernel/programs/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
-  { scope = "crates/core/**/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
+  { scope = "crates/engine/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
   { scope = "crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs", exclude = "__no_file__", forbidden = "{*ThreadPoolBuilder*,*build_global,rayon::ThreadPool::new}" },
-  { scope = "crates/**/*.rs", exclude = "{crates/outbound/idiomatic-sh-ryo-scheduler/src/outbound/scheduler/adapters/{rayon,rayon_over}/**,crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs}", forbidden = "{rayon::*,rayon}" },
-  { scope = "{crates/**/*.rs,tools/**/*.rs,benchmarks/lint_images/bin/*.rs}", exclude = "crates/outbound/idiomatic-sh-ryo-profile/**", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
+  { scope = "crates/**/*.rs", exclude = "{crates/workflows/query/src/outbound/scheduler/adapters/{rayon,rayon_over}/**,crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs}", forbidden = "{rayon::*,rayon}" },
+  { scope = "{crates/**/*.rs,tools/**/*.rs,benchmarks/lint_images/bin/*.rs}", exclude = "__no_file__", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
 ]
 
 [[templates]]
@@ -2143,8 +1939,8 @@ description = "The allocation target owns its language double, engines and alloc
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/core/lint/tests/contract/mod.rs"
-description = "The lint allocation target owns its fake corpus and comparison."
+file = "crates/workflows/query/tests/contract/mod.rs"
+description = "The query workflow allocation target owns its fake corpus and comparison."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
@@ -2172,8 +1968,8 @@ breaks = "a reader that allocates in every element is not the library's, and the
 
 [[templates]]
 template = "idiomatic.arch/lint-allocation-test"
-file = "crates/core/lint/tests/allocation.rs"
-description = "The allocation row of the whole per-file path over the core's own corpus (the fake language), run alone in its process; a language's own allocation test is in the language."
+file = "crates/workflows/query/tests/allocation.rs"
+description = "The allocation row of the whole per-file path over the workflow's own corpus (the fake language), run alone in its process; a language's own allocation test is in the language."
 
 [[templates]]
 template = "idiomatic.arch/cargo-workspace"
@@ -2322,7 +2118,7 @@ description = "A page of the product's docs."
 rule = "idiomatic.ryo/foreign-fixtures"
 include = ["Cargo.toml", "crates/**/Cargo.toml", "benchmarks/**/Cargo.toml"]
 [rules.params]
-features = ["idiomatic-sh-benchmark-contracts/fixtures", "idiomatic-sh-benchmark/fixtures", "idiomatic-sh-profile-tools/fixtures", "idiomatic-sh-ryo-cache/fixtures", "idiomatic-sh-ryo-corpus/fixtures", "idiomatic-sh-ryo-cross_file/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-execute/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-lint/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-measure/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-profile/fixtures", "idiomatic-sh-ryo-profiler/fixtures", "idiomatic-sh-ryo-programs/fixtures", "idiomatic-sh-ryo-python-ruff-benchmark/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-rust-clippy-benchmark/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-scheduler/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-sdk/fixtures", "idiomatic-sh-ryo-store/fixtures", "idiomatic-sh-ryo-symbols/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-typescript-oxlint-benchmark/fixtures", "idiomatic-sh-ryo-typescript/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo/fixtures", "ryo-lint-images/fixtures", "tm-project-session/fixtures"]
+features = ["idiomatic-sh-benchmark-contracts/fixtures", "idiomatic-sh-benchmark/fixtures", "idiomatic-sh-profile-tools/fixtures", "idiomatic-sh-ryo-cache/fixtures", "idiomatic-sh-ryo-corpus/fixtures", "idiomatic-sh-ryo-cross_file/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-engine/fixtures", "idiomatic-sh-ryo-execute/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-lint/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-measure/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-profile/fixtures", "idiomatic-sh-ryo-profiler/fixtures", "idiomatic-sh-ryo-programs/fixtures", "idiomatic-sh-ryo-python-ruff-benchmark/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-query/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-rust-clippy-benchmark/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-scheduler/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-sdk/fixtures", "idiomatic-sh-ryo-store/fixtures", "idiomatic-sh-ryo-symbols/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-typescript-oxlint-benchmark/fixtures", "idiomatic-sh-ryo-typescript/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo/fixtures", "ryo-lint-images/fixtures", "tm-project-session/fixtures"]
 
 [[rules]]
 rule = "idiomatic.ryo/contract-fixture-surface"

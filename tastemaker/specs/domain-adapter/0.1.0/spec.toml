@@ -1,5 +1,5 @@
-description = "A domain implementation crate (such as an in-memory table store) organized by domain concepts with opaque handles and zero hex layers."
-why = "Implements a domain contract (like `ryo_table::Tables`) using the exact same concept/subconcept role-filename layout as `idiomatic.arch/domain`, while allowing opaque private-field handles (`WorkerTable`, `Store`, `PackedTable`) and constructor-injected collaborators."
+description = "A pure in-memory domain or domain-adapter crate (such as `kernel/table/adapters/store`, `engine`, or `languages/interface`) organized by domain concepts with opaque handles and zero hex layers."
+why = "Implements domain contracts or cohesive pure in-memory execution stages using the exact same concept/subconcept role-filename layout as `idiomatic.arch/domain`, while allowing opaque private-field handles (`WorkerTable`, `Store`, `FileBuffers`) and constructor-injected collaborators with zero I/O."
 specs = [
   { spec = "idiomatic.arch/concept@0.3.2", include = ["src/{concept}"], description = "Each concept contributes pure role files and optional single-level private sub-concepts under `concepts/`." },
 ]

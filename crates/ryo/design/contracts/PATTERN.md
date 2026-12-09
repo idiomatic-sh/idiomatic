@@ -46,8 +46,8 @@ packs, cases and references live under tools/ or languages/*/benchmarks/. Apply 
 | Lend | Pass a `&mut` borrow to a callee for one call; the callee never keeps it. |
 | `Instruments` | The one measuring trait in `tools/perf/instrumentation/interface`; `Off` is its no-op implementation. |
 | Build 139 | The reference build of today's engine, commit `2a207464c`. |
-| nu-hex | Layout for single-use-case hexagonal cores (`core/{lint,query,validate}`), version 0.5.0: plain `#[test]`, static generic / `Env` DI, single-level `concepts/`, unbypassable `role-filenames`, localized `src/outbound/`. |
-| domain-adapter | Layout for opaque domain implementations (`kernel/table/adapters/store`), version 0.1.0: pure `domain` concept layout with opaque private-field handles and zero hex layers. |
+| nu-hex | Layout for single-use-case hexagonal workflows (`workflows/{query,validate}`), version 0.5.0: plain `#[test]`, static generic / `Env` DI, single-level `concepts/`, unbypassable `role-filenames`, localized `src/outbound/`. |
+| domain-adapter | Layout for pure in-memory domain crates with opaque private-field handles (`kernel/table/adapters/store`, `engine`, `languages/interface`), version 0.1.0: pure `domain` concept layout with zero hex layers and zero I/O. |
 | interface / adapters | Universal crate-family convention (`tools/perf/instrumentation/{interface, adapters}`, `kernel/table/{interface, adapters}`, `languages/{interface, adapters}`): contract crate beside its concrete implementations. |
 
 ## 4. Context
@@ -159,8 +159,7 @@ of 6.1.
 3. **Dependencies are injected at construction** (6.7). A composed service receives its long-lived collaborators;
    per-worker state is made from an injected factory; an operation takes the entity it acts on and what its caller
    lends it for one call. The composition root supplies concrete collaborators; tests inject the same interfaces.
-4. **`kernel/`** crates are pure building blocks (`domain@0.2.8` or `domain-adapter@0.1.0`, zero hex layers); **`languages/`** pairs the plugin `interface/` with nine isolated parser `adapters/`; **`engine/`** owns pure in-memory execution (`screen`, `scan`, `cross_file`) with zero I/O; **`core/`** holds independent single-use-case `nu-hex@0.5.0` cores (`lint`, `query`, `validate`) with localized `src/outbound/` ports and **zero `core -> core` imports**; **`edges/`** (`sdk`, `cli`) composes them. Dependencies flow strictly one way: **`edges -> core -> engine -> kernel`**.
-   and adapters (nu-hex), because they touch the outside.
+4. **`kernel/`** crates are pure relational building blocks (`domain@0.2.8` or `domain-adapter@0.1.0`, zero hex layers); **`languages/`** pairs the plugin `interface/` (`domain-adapter@0.1.0`) with nine isolated parser `adapters/`; **`engine/`** is one pure in-memory query VM crate (`screen`, `scan`, `cross_file` under `domain-adapter@0.1.0`) with zero I/O; **`workflows/`** holds two independent single-use-case `nu-hex@0.5.0` crates (`query`, `validate`) with localized `src/outbound/` ports and **zero `workflows -> workflows` imports**; **`edges/`** (`sdk`, `cli`) composes them. Dependencies flow strictly one way: **`edges -> workflows -> engine -> languages -> kernel`** (enforced on `Cargo.toml` by `idiomatic.arch/layer-order` and `idiomatic.arch/internal-package-allowlist`).
 
 | Id | Requirement | Verified by |
 |---|---|---|
@@ -475,13 +474,13 @@ migration have legacy placements at the baseline. Each of their build orders sel
 
 | Namespace | Crate spec | Inside |
 |---|---|---|
-| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.6 | Concepts and role files; domain imports only |
-| Unmigrated `crates/domain/*` | idiomatic.arch/domain@0.1.4 | Earlier concepts, values and collections |
-| application, outbound and inbound under crates/ | idiomatic.arch/nu-hex@0.4.1 | Concepts, use cases and ports |
-| `crates/languages/*` | `idiomatic.ryo/language@0.5.1` | Walk, project, collections and syntax adapter |
-| `crates/edges/idiomatic-sh-ryo-sdk` | `idiomatic.arch/sdk` | Resources re-exporting the inbound crates' surface |
-| `crates/edges/idiomatic-sh-ryo` | `idiomatic.arch/cli` | The command tree and the compositions |
-| Tools and benchmark images | tm-entries.md 5.5 and 5.12 | Per target manifest |
+| `crates/kernel/{table/interface,symbols,tree,relations,operators,ryoql,plan,programs}` | `idiomatic.arch/domain@0.2.8` + `domain-benchmarks@0.3.2` | Concepts, single-level `concepts/`, role files; kernel imports only |
+| `crates/kernel/table/adapters/store`, `crates/engine`, `crates/languages/interface` | `idiomatic.arch/domain-adapter@0.1.0` + `domain-benchmarks@0.3.2` | Pure in-memory concepts with opaque private-field handles; zero hex layers, zero I/O |
+| `crates/languages/adapters/{css..typescript}` | `idiomatic.ryo/language` + `provider-package` | Walk, project, collections and syntax adapter |
+| `crates/workflows/{query,validate}` | `idiomatic.arch/nu-hex@0.5.0` | One use case per crate (`inbound/use_cases/`, `domain/`, localized `outbound/` ports & adapters); zero `workflows -> workflows` |
+| `crates/edges/sdk` | `idiomatic.arch/sdk` | Pure query SDK (`Engine::query`, `validate`) re-exporting workflow & kernel surface |
+| `crates/edges/cli` | `idiomatic.arch/cli` | `ryo` binary (`query run` + `--limit`/rendering, `query validate`) and compositions |
+| `tools/perf/*` | Root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`) | Repo-wide instrumentation and benchmark/profiler runners; zero product imports |
 
 Domain uses idiomatic.arch/concept@0.2.1 for collections and items. Nu-hex places concepts under src/domain/,
 use cases under src/inbound/use_cases/, adapters under each outbound port and operations under src/application/.

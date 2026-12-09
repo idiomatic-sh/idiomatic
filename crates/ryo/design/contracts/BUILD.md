@@ -189,12 +189,14 @@ directly with another. Within the last wave CLI joins before the benchmark and p
 | Wave | Work orders | Beads |
 |---|---|---|
 | Foundation | reviewed design, repository ownership, instrumentation, recorder, Ryo benchmark, Ryo profiler | .30.1–.30.6 |
-| 1 | domain/table, domain/symbols, domain/tree, domain/relations, domain/operators, domain/ryoql, domain/plan, domain/programs, one green PR each | .4, .6, .5, .7, .8, .9, .10, .11 |
-| 2 | outbound/store, outbound/cache, outbound/scheduler, outbound/profile | .16, .17, .19, .28 |
-| 3 | outbound/language, outbound/corpus, languages (nine packages) | .15, .18, .20 |
-| 4 | inbound/validate, application/screen, application/execute, application/project | .22, .12, .13, .14 |
-| 5 | inbound/lint, edges/sdk and edges/cli | .21, .23, .24 |
-| 6 | integrated benchmark images, collector wiring and the release gate | .25, .26, .27, .28 |
+| 1 | `kernel/table/interface`, `kernel/symbols`, `kernel/tree`, `kernel/relations`, `kernel/operators`, `kernel/ryoql`, `kernel/plan`, `kernel/programs`, one green PR each + PR #108 ring layout & Tastemaker enforcement | .4, .6, .5, .7, .8, .9, .10, .11 |
+| 2 | `kernel/table/adapters/store` (pause for owner audit), `tools/perf/instrumentation/adapters/*` | .16, .28 |
+| 3 | `languages/interface`, `languages/adapters/{css..typescript}` (nine packages) | .15, .20 |
+| 4 | `engine/` (single pure in-memory VM crate: `screen`, `scan`, `cross_file`) | .12, .13, .14 |
+| 5 | `workflows/validate`, `workflows/query` (single pure query execution use case with localized `outbound/{cache,corpus,scheduler,memory,path_globs,session_report}`; retires old `inbound/lint` + `RowsUseCase` split), `edges/sdk` and `edges/cli` | .17–.19, .21, .22, .23, .24 |
+| 6 | integrated benchmark images, collector wiring, Tastemaker SDK adapter rename, and the release gate | .25, .26, .27 |
+
+> **Architecture revision (PR #108, Stack #107):** Dependencies follow the strict one-way ring DAG **`edges → workflows → engine → languages → kernel`** enforced by `idiomatic.arch/layer-order` and `idiomatic.arch/internal-package-allowlist` in `crates/ryo/tastemaker.toml`. `screen`, `scan`, and `cross_file` consolidate into one pure in-memory `crates/engine` crate (`domain-adapter@0.1.0`); `cache`, `corpus`, and `scheduler` localize as `src/outbound/` ports inside `crates/workflows/query` (`nu-hex@0.5.0`); and Ryo adopts pure query vocabulary (`workflows/query` + `workflows/validate`, with CLI `--limit` / table rendering in `edges/cli` and lint policy in Tastemaker). See [DOMAIN-HANDOFF.md](DOMAIN-HANDOFF.md) for the live crate-by-crate status table.
 
 ### Step 4. Integrate and gate each wave
 
@@ -257,22 +259,18 @@ PRs and joined SHA. .26 maintains the stack. The owner alone merges PR 25 into c
 | 7 | [domain/ryoql](domain/ryoql/spec.md) | .9 | `claude/ryo-tree-ryoql` | `claude/ryo-tree-operators` | .9 replays parsing and checking on captured rule text and verifies the results or diagnostics. |
 | 8 | [domain/plan](domain/plan/spec.md) | .10 | `claude/ryo-tree-plan` | `claude/ryo-tree-ryoql` | .10 replays lowering and planning from captured inputs and checks the resulting plan against the recorded result. |
 | 9 | [domain/programs](domain/programs/spec.md) | .11 | `claude/ryo-tree-programs` | `claude/ryo-tree-plan` | .11 restores the actual rule load and binding inputs and verifies the prepared result. |
-| 10 | outbound/store | .16 | `claude/ryo-tree-store` | `claude/ryo-tree-programs` | .16 replays store services with the captured worker share and table state. Verify results and that a measured index build receives the store kit. |
-| 11 | outbound/cache | .17 | `claude/ryo-tree-cache` | `claude/ryo-tree-store` | .17 exercises each concrete cache adapter with recorded keys and starting state. Verify hit/miss and retained data. |
-| 12 | outbound/scheduler | .19 | `claude/ryo-tree-scheduler` | `claude/ryo-tree-cache` | .19 exercises each scheduler implementation with a recorded job set and worker configuration. Verify jobs and outcomes and retain the worker count with the reading. |
-| 13 | outbound/profile | .28 | `claude/ryo-tree-profile` | `claude/ryo-tree-scheduler` | .28 supplies real collector adapters. Run an isolated case with the applicable tools and validate outputs and documented host refusals. Queue process checks until profiler assembly after CLI. |
-| 14 | outbound/language | .15 | `claude/ryo-tree-language` | `claude/ryo-tree-profile` | .15 replays the applicable linked-language roles and verifies the ordered observations at the provider boundary. |
-| 15 | outbound/corpus | .18 | `claude/ryo-tree-corpus` | `claude/ryo-tree-language` | .18 replays inventory and corpus reads through their concrete adapters and verifies files and bytes for the pinned corpus. |
-| 16 | languages | .20 | `claude/ryo-tree-languages` | `claude/ryo-tree-corpus` | .20 runs each of the nine providers against its own pinned real source input through its language placement and existing provider target. Preserve production forwarding through the language contract. |
-| 17 | inbound/validate | .22 | `claude/ryo-tree-validate` | `claude/ryo-tree-languages` | .22 drives the validate use case with its recorded inputs and verifies diagnostics, including their order. |
-| 18 | application/screen | .12 | `claude/ryo-tree-screen` | `claude/ryo-tree-validate` | .12 exercises the screen use case and its service separately. Compare recorded decisions for the same file and rules. |
-| 19 | application/execute | .13 | `claude/ryo-tree-execute` | `claude/ryo-tree-screen` | .13 runs scan and each covered service independently, including private roles through the optimized package test harness. Demonstrate scan orchestration and the screening pass on the captured file. |
-| 20 | application/project | .14 | `claude/ryo-tree-project` | `claude/ryo-tree-execute` | .14 replays the cross-file use cases with recorded handovers and verifies project results. |
-| 21 | inbound/lint | .21 | `claude/ryo-tree-lint` | `claude/ryo-tree-project` | .21 replays lint orchestration with recorded session state. Check the kit handed down the real lint pipeline at integration. |
-| 22 | edges/sdk | .23 | `claude/ryo-tree-sdk` | `claude/ryo-tree-lint` | .23 tests the default and instrumented SDK compositions. Use a recorder to verify forwarding through a real session. |
-| 23 | edges/cli | .24 | `claude/ryo-tree-cli` | `claude/ryo-tree-sdk` | .24 runs the plain CLI and metered command composition on the same pinned workload. Compare findings and check which root selected the kit. |
-| 24 | benchmarks | .25 | `claude/ryo-tree-benchmarks` | `claude/ryo-tree-cli` | .25 joins the shared collector to the metered process and crate runner. Link runs by corpus revision, fixture digest and expected production point. Reuse the distinct allocator and hardware evidence procedures. |
-| 25 | integration | .26 | `claude/ryo-tree-integration` | `claude/tm-one-path` | .26 reruns crate proofs at each join and the pinned metered Django run on the final SHA. .27 judges that same SHA against the existing bar and identity gates. |
+| 9a | [Layout & standards](https://github.com/idiomatic-sh/idiomatic/pull/108) | architecture | `claude/ryo-layout-v2` | `claude/ryo-tree-programs` | Locks `edges → workflows → engine → languages → kernel` and `tools/perf/` with Tastemaker `layer-order`, `internal-package-allowlist`, `domain-adapter@0.1.0`, and `nu-hex@0.5.0`. |
+| 10 | `kernel/table/adapters/store` | .16 | `claude/ryo-tree-store` | `claude/ryo-layout-v2` | .16 replays store services with the captured worker share and table state across all 4 corpora. Verify results, allocations, and that a measured index build receives the store kit. **Hard owner review pause.** |
+| 11 | `tools/perf/instrumentation/adapters/*` | .28 | `claude/ryo-tree-profile` | `claude/ryo-tree-store` | .28 supplies real collector adapters under `tools/perf/instrumentation/adapters/`. Run an isolated case with the applicable tools and validate outputs and documented host refusals. |
+| 12 | `languages/interface` | .15 | `claude/ryo-tree-language` | `claude/ryo-tree-profile` | .15 replays the applicable linked-language roles and verifies the ordered observations at the provider boundary under `domain-adapter@0.1.0`. |
+| 13 | `languages/adapters/{css..typescript}` | .20 | `claude/ryo-tree-languages` | `claude/ryo-tree-language` | .20 runs each of the nine providers against its own pinned real source input through its language placement and existing provider target. Preserve production forwarding through the language contract. |
+| 14 | `engine` (`screen` + `scan` + `cross_file`) | .12–.14 | `claude/ryo-tree-engine` | `claude/ryo-tree-languages` | Single pure in-memory VM crate (`domain-adapter@0.1.0` + `domain-benchmarks@0.3.2`) replaying screening, per-file scan, and cross-file joins on captured inputs with zero I/O. |
+| 15 | `workflows/validate` | .22 | `claude/ryo-tree-validate` | `claude/ryo-tree-engine` | .22 drives the `nu-hex@0.5.0` validate use case with its recorded inputs and verifies diagnostics, including their order. |
+| 16 | `workflows/query` (localized `outbound/{cache,corpus,scheduler,memory,path_globs,session_report}`) | .17–.19, .21 | `claude/ryo-tree-query` | `claude/ryo-tree-validate` | Single pure query execution use case (`nu-hex@0.5.0`), retiring the `lint` vs `rows` split. Replays orchestration, cache hit/miss, corpus reads, and worker scheduling; verifies the kit flows down the real pipeline. |
+| 17 | `edges/sdk` | .23 | `claude/ryo-tree-sdk` | `claude/ryo-tree-query` | .23 tests default and instrumented `Engine::query` + `validate` SDK compositions with a recorder verifying forwarding through a real session. |
+| 18 | `edges/cli` | .24 | `claude/ryo-tree-cli` | `claude/ryo-tree-sdk` | .24 runs plain and metered `ryo query run` (`--limit` and rendering owned at the edge) and `ryo query validate` on the pinned workloads. |
+| 19 | benchmarks & collector wiring | .25 | `claude/ryo-tree-benchmarks` | `claude/ryo-tree-cli` | .25 joins the shared collector to the metered process and crate runner. Link runs by corpus revision, fixture digest and expected production point. |
+| 20 | integration & cutover | .26–.27 | `claude/ryo-tree-integration` | `claude/tm-one-path` | .26 reruns crate proofs at each join, migrates Tastemaker's single Ryo boundary adapter to `Engine::query`, and rebases onto `projects/` (`#97`). .27 judges that SHA against the bar and identity gates. |
 
 ### The benchmarks that prove the code
 

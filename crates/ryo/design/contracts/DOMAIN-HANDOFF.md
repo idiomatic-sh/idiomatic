@@ -1,6 +1,6 @@
-# Ryo refactor handoff · 8 December 2026
+# Ryo refactor handoff · 9 December 2026
 
-Ship the refactored Ryo engine through its existing SDK and CLI, with the same findings and the fastest proven mechanism for each job. A builder must be able to restore real corpus inputs and measure one crate alone. The same recording implementation must also follow an entire metered execution from its composition root to the actual work. Start with the [contract index](START.md), [settled decisions](DECISIONS.md) and [build plan](BUILD.md). Trace three real callers in the [dataflow map](dataflow.md): CLI `ryo query run`, a ten-worker benchmark with a warm rerun, and Tastemaker `tm check` through the SDK.
+Ship the refactored Ryo code query engine through its SDK and CLI, with identical findings and the fastest proven mechanism for each job. A builder must be able to restore real corpus inputs and measure one crate alone. The same recording implementation must also follow an entire metered execution from its composition root to the actual work. Start with the [contract index](START.md), [settled decisions](DECISIONS.md) and [build plan](BUILD.md). Trace three real callers in the [dataflow map](dataflow.md): CLI `ryo query run`, a ten-worker benchmark with a warm rerun, and Tastemaker `tm check` through the SDK.
 
 ## Build epic
 
@@ -10,19 +10,53 @@ Ship the refactored Ryo engine through its existing SDK and CLI, with the same f
 BEADS_DIR=/workspaces/idiomatic/.beads bd show ryo-fmx3.1.13.23.5
 ```
 
-## Roadmap and approval points
+## Locked ring architecture
 
-1. **Foundation.** Repo-wide performance tooling lives under `tools/perf/`: `tools/perf/instrumentation/{interface, adapters}` (the zero-dependency `Instruments` trait + `Off` beside its concrete measuring adapters) and `tools/perf/runners/{replay, profiler}` (the generic replay harness and profiler CLI). Every tool under `tools/perf/` remains free of product-package dependencies, including dev dependencies, so `ryo`, `tastemaker`, and `asymptote` share one measurement stack. [Tooling ownership](tooling-ownership.md)
-2. **Kernel building blocks (`crates/ryo/crates/kernel/`).** Eight pure `domain@0.2.8` crates (`table/interface`, `symbols`, `tree`, `relations`, `operators`, `ryoql`, `plan`, `programs`) plus the in-memory table implementation (`table/adapters/store` on `domain-adapter@0.1.0`). Audit **one Store** implementation end-to-end before proceeding to `languages/`, `engine/`, `core/`, and `edges/`.
-3. **Languages, engine, and single-use-case cores.**
-   - `crates/ryo/crates/languages/{interface, adapters/{css,go,html,json,markdown,python,rust,toml,typescript}}`: plugin contract beside its nine isolated parser adapters.
-   - `crates/ryo/crates/engine/`: pure in-memory execution (`screen`, `scan`, `cross_file`) over `kernel/` + `languages/interface` — zero disk, cache, corpus, or CLI dependencies.
-   - `crates/ryo/crates/core/{lint, query, validate}`: three independent **single-use-case** `nu-hex@0.5.0` cores with **zero `core -> core` imports** and localized `src/outbound/` ports (`lint` owns `cache`, `corpus`, `scheduler`, `memory`; `query` owns `corpus`, `scheduler`, `memory`; `validate` has zero I/O or execution deps).
-4. **Delivery (`crates/ryo/crates/edges/{sdk, cli}`).** Composition roots wire `kernel/`, `languages/`, `engine/`, `core/`, and `tools/perf/instrumentation/`. Integration (.26) joins the packages and produces evidence on one clean SHA. Release judgment (.27) uses that SHA. Until it passes, the shipped workspace remains `crates/ryo/Cargo.toml`; refactor packages use `crates/ryo/tmp/Cargo.toml`. .26 owns the eventual release cutover. The owner controls the merge.
+Dependencies flow strictly one way down five named rings — enforced on every `Cargo.toml` by `idiomatic.arch/layer-order` (`crate-layers`) and `idiomatic.arch/internal-package-allowlist` in `crates/ryo/tastemaker.toml`:
+
+```text
+edges ──▶ workflows ──▶ engine ──▶ languages ──▶ kernel
+```
+
+```text
+tools/perf/                       # Repo-wide, zero product deps (global-tool-dependencies)
+├── instrumentation/
+│   ├── interface/                #   idiomatic-instrumentation (Instruments trait + Off)
+│   └── adapters/                 #   clock, allocs, counts, trace, perf, callgrind (.28)
+└── runners/
+    ├── replay/                   #   idiomatic-sh-ryo-replay (4-corpus matrix harness)
+    └── profiler/                 #   idiomatic-sh-ryo-profiler
+
+crates/ryo/crates/
+├── edges/                        # Composition & delivery (`sdk`, `cli`)
+│   ├── sdk/                      #   idiomatic-sh-ryo-sdk (lib `ryo`: Engine::query, validate)
+│   └── cli/                      #   idiomatic-sh-ryo (bin `ryo`: `query run` + `--limit`/render, `query validate`)
+├── workflows/                    # Two independent single-use-case nu-hex@0.5.0 crates (zero workflows -> workflows)
+│   ├── query/                    #   idiomatic-sh-ryo-query (ONE execution use case + localized outbound/{cache,corpus,scheduler,memory,path_globs,session_report})
+│   └── validate/                 #   idiomatic-sh-ryo-validate (check + judge a RyoQL query; zero I/O, zero engine dep)
+├── engine/                       # ONE pure in-memory query VM crate (`domain-adapter@0.1.0` + `domain-benchmarks@0.3.2`)
+│   └── src/{screen, scan, cross_file}/
+├── languages/                    # Pluggable language parsers (`interface/` + `adapters/`)
+│   ├── interface/                #   idiomatic-sh-ryo-language (`domain-adapter@0.1.0` + `domain-benchmarks@0.3.2`)
+│   └── adapters/{css,go,html,json,markdown,python,rust,toml,typescript}/
+└── kernel/                       # Pure relational building blocks (`domain@0.2.8` / `domain-adapter@0.1.0`)
+    ├── table/
+    │   ├── interface/            #   idiomatic-sh-ryo-table (`domain@0.2.8`)
+    │   └── adapters/store/       #   idiomatic-sh-ryo-store (`domain-adapter@0.1.0` + `domain-benchmarks@0.3.2`)
+    └── {symbols, tree, relations, operators, ryoql, plan, programs}/
+```
+
+Key settled architectural decisions:
+
+1. **Pure query vocabulary (`workflows/query`, no `lint` vs `rows` split).** Ryo is a code query engine, not a linter (Tastemaker owns severities, messages, suppressions, and pass/fail policy and maps Ryo's emitted rows into lint findings). `workflows/query` owns the **single** query execution use case; `edges/cli` applies `--limit` and table/JSON/Markdown formatting at the CLI edge. No duplicate `RowsUseCase` or `core/lint` crate.
+2. **One pure in-memory `engine/` crate.** `screen`, `scan`, and `cross_file` live together as concepts inside `crates/ryo/crates/engine/` (`idiomatic-sh-ryo-engine`) under `domain-adapter@0.1.0` + `domain-benchmarks@0.3.2` — zero disk, zero cache, zero threads, zero artificial boundary glue between stages, and one clean `cargo bench -p idiomatic-sh-ryo-engine` target for hot-loop profiling.
+3. **Every crate is enforced by a Tastemaker spec.** `kernel/*` → `domain@0.2.8` / `domain-adapter@0.1.0`; `languages/interface` + `engine` → `domain-adapter@0.1.0` + `domain-benchmarks@0.3.2`; `languages/adapters/*` → `idiomatic.ryo/language` + `provider-package`; `workflows/{query, validate}` → `nu-hex@0.5.0`; `edges/{sdk, cli}` → `sdk` / `cli`; `tools/perf/*` → root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`).
+4. **Universal `interface/` + `adapters/` convention.** Applied identically across `tools/perf/instrumentation/`, `crates/ryo/crates/kernel/table/`, and `crates/ryo/crates/languages/`.
+5. **Cutover & workspace.** Until integration (`.26`) and release judgment (`.27`) pass, the shipped workspace remains `crates/ryo/Cargo.toml`; refactor packages build in `crates/ryo/tmp/Cargo.toml`. Rebasing onto `origin/main`'s `crates/` → `projects/` layout (`#97`) waits until `.26` cutover.
 
 ## Resume here
 
-All eight `kernel/` domain crates and the single-word layout + spec restructure (`claude/ryo-layout-v2`) are published as open draft PRs and **paused for owner review** before starting `kernel/table/adapters/store` (`.16`).
+All eight `kernel/` domain crates and the single-word layout + spec enforcement pass ([#108](https://github.com/idiomatic-sh/idiomatic/pull/108), `claude/ryo-layout-v2`) are published on GitHub Stack #107. Next up: **`kernel/table/adapters/store` (`.16`)**, followed by a hard owner review pause before moving to `languages/`, `engine/`, `workflows/`, and `edges/`.
 
 | Crate / Milestone | Path | Published implementation | Bead | Review |
 |---|---|---|---|---|
@@ -35,37 +69,36 @@ All eight `kernel/` domain crates and the single-word layout + spec restructure 
 | RyoQL | `crates/ryo/crates/kernel/ryoql` | [#103](https://github.com/idiomatic-sh/idiomatic/pull/103) · `edc31d8a18` | .9 closed | [Spec](domain/ryoql/spec.md) · [QA](domain/ryoql/qa.md) |
 | Plan | `crates/ryo/crates/kernel/plan` | [#104](https://github.com/idiomatic-sh/idiomatic/pull/104) · `17407b3783` | .10 closed | [Spec](domain/plan/spec.md) · [QA](domain/plan/qa.md) |
 | Programs | `crates/ryo/crates/kernel/programs` | [#105](https://github.com/idiomatic-sh/idiomatic/pull/105) · `97cde9abfd` | .11 closed | [Spec](domain/programs/spec.md) · [QA](domain/programs/qa.md) |
-| Layout & Standards | `tools/perf/`, `crates/ryo/crates/kernel/` | `claude/ryo-layout-v2` | architecture | `domain-adapter@0.1.0` · `nu-hex@0.5.0` · single-word rings |
+| Layout & Standards | `tools/perf/`, `crates/ryo/crates/`, `tastemaker/specs/` | [#108](https://github.com/idiomatic-sh/idiomatic/pull/108) · `claude/ryo-layout-v2` | architecture | `edges → workflows → engine → languages → kernel` · `domain-adapter@0.1.0` · `nu-hex@0.5.0` |
 
 All eight kernel crates run on `idiomatic.arch/domain@0.2.8` + `idiomatic.arch/concept@0.3.2` + `idiomatic.arch/subconcept@0.1.0` + `idiomatic.ryo/domain-benchmarks@0.3.2` (enforcing unbypassable `role-filenames` across `src/**` and single-level `src/<concept>/concepts/<subconcept>/` sub-concepts), while `tools/perf/{instrumentation/interface, runners/{replay, profiler}}` run under root `tastemaker.toml` (`global-instrumentation`, `replay-runner`, `profiler-tool`, `global-tool-dependencies`).
 
 Multi-corpus replay (`django`, `dagster`, `vscode`, `ruff` via `tools/perf/runners/replay/corpora.toml` and `ryo_replay::Suite::run_corpus_matrix`) is verified green across **all eight** kernel crates: `table` (`108/108`), `symbols` (`88/88`), `tree` (`156/156`), `relations` (`124/124`), `operators` (`228/228`), `ryoql` (`1408/1408`), `plan` (`780/780`), and `programs` (`140/140`) — `3,032/3,032` checks passed, `0` failed. Independent Claude Code Opus reviews on `plan` and `programs` are resolved with regression tests and recorded in [Plan QA](domain/plan/qa.md) and [Programs QA](domain/programs/qa.md); canonicalizing local step operands in `plan` reduced `ruff` merged nodes by 34.5% (`275 -> 180`) and `vscode` from `213 -> 202`. [Operators QA](domain/operators/qa.md) · [RyoQL QA](domain/ryoql/qa.md) · [Traced store](../../crates/kernel/operators/tests/support/tables/fake.rs)
 
-## Remaining crates (locked single-word ring architecture)
+## Remaining crates (execution order)
 
-Dependencies flow strictly one way: **`edges → core → engine → kernel`** (with `languages/adapters → languages/interface → kernel`, zero `core → core` imports, and `tools/perf/` independent of all products). Every contract/implementation family uses **`interface/` + `adapters/`**.
-
-| Target path | Spec | Contract reference | Child Bead |
-|---|---|---|---|
-| `crates/ryo/crates/kernel/table/adapters/store` | `domain-adapter@0.1.0` | [store](outbound/store/spec.md) | `.16` |
-| `tools/perf/instrumentation/adapters/*` | `global-tool-dependencies` | [profile](outbound/profile/spec.md) | `.28` |
-| `crates/ryo/crates/languages/interface` | `domain@0.2.8` / `domain-adapter` | [language](outbound/language/spec.md) | `.15` |
-| `crates/ryo/crates/languages/adapters/{css..typescript}` | `provider-package` | [languages](languages/spec.md) | `.20` |
-| `crates/ryo/crates/engine` | `domain-adapter` / `nu-hex` | [screen](application/screen/spec.md), [execute](application/execute/spec.md), [project](application/project/spec.md) | `.12`–`.14` |
-| `crates/ryo/crates/core/validate` | `nu-hex@0.5.0` (1 use case) | [validate](inbound/validate/spec.md) | `.22` |
-| `crates/ryo/crates/core/query` | `nu-hex@0.5.0` (1 use case: `rows`, localized `outbound/{corpus,scheduler,memory}`) | [lint](inbound/lint/spec.md) (`rows`) | `.18`, `.19`, `.21` |
-| `crates/ryo/crates/core/lint` | `nu-hex@0.5.0` (1 use case: `lint`, localized `outbound/{cache,corpus,scheduler,memory}`) | [lint](inbound/lint/spec.md), [cache](outbound/cache/spec.md), [corpus](outbound/corpus/spec.md), [scheduler](outbound/scheduler/spec.md) | `.17`–`.19`, `.21` |
-| `crates/ryo/crates/edges/{sdk, cli}` | `sdk`, `cli` | [SDK](edges/sdk/spec.md), [CLI](edges/cli/spec.md) | `.23`, `.24` |
+| Order | Target path | Package / lib | Tastemaker spec | Contract reference | Child Bead |
+|---|---|---|---|---|---|
+| **1 (next)** | `crates/ryo/crates/kernel/table/adapters/store` | `idiomatic-sh-ryo-store` / `ryo_store` | `domain-adapter@0.1.0` + `domain-benchmarks@0.3.2` | [store](outbound/store/spec.md) | `.16` |
+| *Pause* | Owner audit of `store` end-to-end before leaving `kernel/` | — | — | — | — |
+| **2** | `tools/perf/instrumentation/adapters/*` | `idiomatic-sh-ryo-profile` / `ryo_profile` | `global-tool-dependencies` | [profile](outbound/profile/spec.md) | `.28` |
+| **3** | `crates/ryo/crates/languages/interface` | `idiomatic-sh-ryo-language` / `ryo_language` | `domain-adapter@0.1.0` + `domain-benchmarks@0.3.2` | [language](outbound/language/spec.md) | `.15` |
+| **4** | `crates/ryo/crates/languages/adapters/{css..typescript}` | `idiomatic-sh-ryo-{lang}` | `idiomatic.ryo/language` + `provider-package` | [languages](languages/spec.md) | `.20` |
+| **5** | `crates/ryo/crates/engine` | `idiomatic-sh-ryo-engine` / `ryo_engine` | `domain-adapter@0.1.0` + `domain-benchmarks@0.3.2` | [screen](application/screen/spec.md), [execute](application/execute/spec.md), [project](application/project/spec.md) | `.12`–`.14` |
+| **6** | `crates/ryo/crates/workflows/validate` | `idiomatic-sh-ryo-validate` / `ryo_validate` | `nu-hex@0.5.0` (1 use case) | [validate](inbound/validate/spec.md) | `.22` |
+| **7** | `crates/ryo/crates/workflows/query` | `idiomatic-sh-ryo-query` / `ryo_query` | `nu-hex@0.5.0` (1 use case; localized `outbound/{cache,corpus,scheduler,memory,path_globs,session_report}`) | [lint](inbound/lint/spec.md) (pure query rename), [cache](outbound/cache/spec.md), [corpus](outbound/corpus/spec.md), [scheduler](outbound/scheduler/spec.md) | `.17`–`.19`, `.21` |
+| **8** | `crates/ryo/crates/edges/{sdk, cli}` | `idiomatic-sh-ryo-sdk` (`ryo`), `idiomatic-sh-ryo` (`ryo_cli`) | `idiomatic.arch/sdk`, `idiomatic.arch/cli` | [SDK](edges/sdk/spec.md), [CLI](edges/cli/spec.md) (`--limit`/table render at edge) | `.23`, `.24` |
+| **9** | Integration, benchmarks, cutover & release judgment | — | — | [BUILD](BUILD.md) | `.25`–`.27` |
 
 ## How to land one crate
 
 1. Read its `spec.md` directory tree, `brief.md`, `sheet.md`, signed `api.txt`, `moves.tsv` and `tests.tsv`. Follow each move to its actual caller and each original test to its executable replacement. Check `tests/fit.rs` as an external consumer and record evidence in `qa.md`. For a conflict or inherited failure, cite the caller, source and measured impact, take it to the contract owner and continue independent work. [BUILD §6](BUILD.md#6-if-the-work-order-is-wrong)
 2. Keep records passive. Put decisions with the caller that needs them. Express required inputs with domain primitives and model absence only when meaningful. Have the composition root choose collaborators and inject them when constructing the service. [Architecture](PATTERN.md) · [Ryo ownership skill](../../../../.agents/skills/ryo-domain-ownership/SKILL.md)
-3. Restore independent captured inputs and expected outputs in the crate. D8 keeps fixtures, fakes and helpers private to their owning package. Drive real ports through a `ReplayCase`; for nu-hex, exercise each specified use case, service and concrete adapter independently. All eight domain crates (`table`, `symbols`, `tree`, `relations`, `operators`, `ryoql`, `plan`, `programs`) register their replay subjects through `ryo_replay::Suite::run_corpus_matrix`, which enforces the standard four-corpus matrix (`STANDARD_CORPORA = ["django", "dagster", "vscode", "ruff"]`) at replay time and is cross-checked by `crates/ryo/scripts/verify-domain-suites.py`. Use `crates/ryo/scripts/capture-corpus-fixtures.py` to inspect pinned revisions (`django` `36b5f39d93`, `dagster` `176cae912b`, `vscode` `1c26ea3347`, `ruff` `3ccbf96311`), extract build-139 (`2a207464ce`) rules/fragments, and write/verify hash-pinned `case.toml` manifests. Record points, counts, outcomes, allocations and paired timings as applicable. Preserve separate verdicts for correctness, historical costs and any signed absolute budget. Compare the winning fork **per mechanism**; `5e10c3cbdd` is a Python reference, and build 139 (`2a207464ce`) supplies the documented historical comparisons. [Replay contract](profiling.md#replaycase-and-the-shared-runner) · [Measured upgrades](upgrades.md)
+3. Restore independent captured inputs and expected outputs in the crate. D8 keeps fixtures, fakes and helpers private to their owning package. Drive real ports through a `ReplayCase`; for nu-hex, exercise each specified use case, service and concrete adapter independently. All domain, domain-adapter, and engine crates register their replay subjects through `ryo_replay::Suite::run_corpus_matrix`, which enforces the standard four-corpus matrix (`STANDARD_CORPORA = ["django", "dagster", "vscode", "ruff"]`) at replay time and is cross-checked by `crates/ryo/scripts/verify-domain-suites.py`. Use `crates/ryo/scripts/capture-corpus-fixtures.py` to inspect pinned revisions (`django` `36b5f39d93`, `dagster` `176cae912b`, `vscode` `1c26ea3347`, `ruff` `3ccbf96311`), extract build-139 (`2a207464ce`) rules/fragments, and write/verify hash-pinned `case.toml` manifests. Record points, counts, outcomes, allocations and paired timings as applicable. Preserve separate verdicts for correctness, historical costs and any signed absolute budget. Compare the winning fork **per mechanism**; `5e10c3cbdd` is a Python reference, and build 139 (`2a207464ce`) supplies the documented historical comparisons. [Replay contract](profiling.md#replaycase-and-the-shared-runner) · [Measured upgrades](upgrades.md)
 4. Run the package gates, native Tastemaker, signed API comparison and affected callers. From the repository root with pinned tools and cached dependencies:
 
 ```sh
-p=idiomatic-sh-ryo-operators  # or idiomatic-sh-ryo-ryoql
+p=idiomatic-sh-ryo-store
 m=crates/ryo/tmp/Cargo.toml
 cargo +1.100.0 test --offline --locked --manifest-path "$m" -p "$p" --all-features --no-fail-fast
 cargo +1.100.0 clippy --offline --locked --manifest-path "$m" -p "$p" --all-targets --all-features -- -D warnings
@@ -73,8 +106,7 @@ cargo +1.100.0 bench --offline --locked --manifest-path "$m" -p "$p" --bench per
 asymptote check --root crates/ryo --groups check
 ```
 
-
-On this stack, compare the PR with its actual base using `asymptote check --root crates/ryo --since <base-ref>`. In CI, run the registered `joined-lints` and `joined-build` tools through their declared groups. Ask the owner before registering a new check or accepting a higher baseline. Commit and push code, specs and QA each turn. Restack consumers, verify remote PR heads and run independent Claude review on the joined changes. Give each finding a disposition and regression proof before advancing. [Landing gates](scope-build.md#crate-pr-landing-gates) · [Review questions](REVIEW-CHECKLIST.md#accepted-feedback-review)
+On this stack, compare the PR with its actual base using `asymptote check --root crates/ryo --since <base-ref>`. In CI, run the registered `joined-lints` and `joined-build` tools through their declared groups. Ask the owner before registering a new check or accepting a higher baseline. Commit and push code, specs and QA each turn. Restack consumers, verify remote PR heads and run independent review on the joined changes. Give each finding a disposition and regression proof before advancing. [Landing gates](scope-build.md#crate-pr-landing-gates) · [Review questions](REVIEW-CHECKLIST.md#accepted-feedback-review)
 
 ## Release signoff
 
