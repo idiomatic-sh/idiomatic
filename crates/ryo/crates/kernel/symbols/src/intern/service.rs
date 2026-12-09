@@ -46,17 +46,21 @@ pub fn clear(dictionary: &mut Dictionary) {
     dictionary.prefix = ReadPrefix::Base;
     dictionary.next = dictionary.base.count();
     if let Some(slots) = dictionary.own.as_mut().and_then(Arc::get_mut) {
-        drop(slots.view.0.take());
-        slots.first = TextId::from(u32::try_from(u64::from(dictionary.next)).unwrap_or_default());
-        match &mut slots.ordinary {
-            OrdinaryIndex::Compact(index) => index.clear(),
-            OrdinaryIndex::Wide(index) => index.clear(),
+        if let Ok(first) = u32::try_from(u64::from(dictionary.next)) {
+            drop(slots.view.0.take());
+            slots.first = TextId::from(first);
+            match &mut slots.ordinary {
+                OrdinaryIndex::Compact(index) => index.clear(),
+                OrdinaryIndex::Wide(index) => index.clear(),
+            }
+            match &mut slots.boundaries {
+                SlotBounds::Small(small) => small.truncate(1),
+                SlotBounds::Full(full) => full.truncate(1),
+            }
+            slots.bytes.0.clear();
+        } else {
+            dictionary.own = None;
         }
-        match &mut slots.boundaries {
-            SlotBounds::Small(small) => small.truncate(1),
-            SlotBounds::Full(full) => full.truncate(1),
-        }
-        slots.bytes.0.clear();
     } else {
         dictionary.own = None;
     }
@@ -194,15 +198,17 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionar
 
 /// Check the combined slot number before mutating any buffer.
 pub(super) fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
-    loop {
-        let converted = u32::try_from(u64::from(next));
-        match converted {
-            Ok(id) => return TextId::from(id),
-            Err(error) => match operation {
-                SlotOperation::Intern => assert!(converted.is_ok(), "word ID: {error:?}"),
-                SlotOperation::Reserve => assert!(converted.is_ok(), "word id: {error:?}"),
-            },
-        }
+    match u32::try_from(u64::from(next)) {
+        Ok(id) => TextId::from(id),
+        // ignore: idiomatic.arch/no-lint-suppressions - Intern::intern returns TextId infallibly so u32::MAX overflow must abort rather than silently alias TextId(0)
+        #[expect(
+            clippy::panic,
+            reason = "dictionary ID overflow cannot be recovered without aliasing TextId(0)"
+        )]
+        Err(error) => match operation {
+            SlotOperation::Intern => panic!("word ID: {error:?}"),
+            SlotOperation::Reserve => panic!("word id: {error:?}"),
+        },
     }
 }
 
