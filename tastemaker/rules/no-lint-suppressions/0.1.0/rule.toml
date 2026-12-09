@@ -1,0 +1,97 @@
+description = "A file carries at most `max-suppressions` `#[allow(..)]` or `#[expect(..)]` lint-suppression attributes."
+why = "Suppressing lints with `#[allow]` or `#[expect]` masks warnings instead of resolving the underlying design or code issue. In production source (`max-suppressions = 0`), fix the underlying lint instead of suppressing it; when a suppression is genuinely exceptional, document it with a justified `// tastemaker:ignore`. Read from `decorates`: any outer or inner attribute whose normalized target is `allow` or `expect`."
+
+query = '''
+param max-suppressions: integer;
+let suppressions = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."target" as "target" from "decorates" as l where glob_any(l."target", "{allow,expect}");
+let per-file = group-count(from=suppressions, keys=["file"], count="count", distinct="occurrence");
+let over-files = select * from per-file where count > $max-suppressions;
+let findings = select l."file" as "file", l."span" as "span", l."target" as "target", r."count" as "count" from suppressions as l join over-files as r on l."file" = r."file";
+emit findings subject "file" key("span");
+'''
+
+[params.max-suppressions]
+type = "integer"
+description = "Maximum number of `#[allow]` or `#[expect]` attributes permitted in one file (0 bans all lint suppressions)."
+
+[diagnostic]
+primary = "span"
+message = "`#[{target}(..)]` lint suppression in `{file}` ({count} in file)"
+help = "Fix the underlying lint instead of suppressing it with `#[allow]` or `#[expect]`; if a suppression is genuinely unavoidable, add a documented `// tastemaker:ignore`."
+
+[given]
+include = ['**/*.rs']
+params = { max-suppressions = 0 }
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'clean-code-passes'
+scenario = 'Code with derives and cfg attributes but no allow or expect passes.'
+given.files.'src/lib.rs' = '''
+#[derive(Clone, Debug)]
+pub struct Point {
+    pub x: i32,
+}
+
+#[cfg(unix)]
+pub fn platform() -> &'static str {
+    "unix"
+}
+'''
+
+[[scenarios]]
+id = 'allow-and-expect-flagged-at-zero'
+scenario = 'Both #[allow(..)], #![allow(..)], and #[expect(..)] are reported when max-suppressions is 0.'
+given.files.'src/lib.rs' = '''
+#![allow(dead_code)]
+
+#[allow(clippy::too_many_arguments)]
+pub fn first() {}
+
+#[expect(clippy::cast_possible_truncation, reason = "bounded")]
+pub fn second(x: usize) -> u32 {
+    x as u32
+}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 1 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'within-nonzero-limit-passes'
+scenario = 'Two suppressions pass when max-suppressions is 2.'
+given.params = { max-suppressions = 2 }
+given.files.'src/lib.rs' = '''
+#[allow(dead_code)]
+fn first() {}
+
+#[expect(dead_code)]
+fn second() {}
+'''
+
+[[scenarios]]
+id = 'over-nonzero-limit-flagged'
+scenario = 'Three mixed allow/expect suppressions are reported when max-suppressions is 2.'
+given.params = { max-suppressions = 2 }
+given.files.'src/lib.rs' = '''
+#[allow(dead_code)]
+fn first() {}
+
+#[expect(dead_code)]
+fn second() {}
+
+#[allow(unused_variables)]
+fn third(x: u8) {}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 1 },
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/lib.rs', line = 7 },
+]

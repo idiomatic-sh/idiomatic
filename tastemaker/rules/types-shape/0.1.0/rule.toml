@@ -1,0 +1,184 @@
+description = "A `types.rs` file holds data definitions and trait implementations only: no inherent `impl` blocks and no free functions (except `pub(super) const fn` transparent single-field newtype wrappers)."
+why = "Data types in `types.rs` represent values, their fields, and their trait contracts (`From`, `AsRef`, `Display`, `Drop`, derives). Putting behavior in inherent `impl` blocks or smuggling helper logic as free `fn` items inside `types.rs` breaks the separation between data and behavior; algorithms and operations belong in `service.rs`. The single structural exception matches `domain/transparent-types`: a `pub(super) const fn` taking one argument whose body solely wraps or unwraps a single-field tuple struct defined in the same `types.rs` (needed for `const` construction of opaque newtypes in sibling `service.rs`/`constants.rs`)."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let type-files = select * from tree-nodes where kind = "source-file" and glob_any(file, "{**/types.rs,types.rs}");
+let top-edges = select l."id" as "root", r."child" as "child" from type-files as l join "syntax-child" as r on l."id" = r."parent";
+let top-items = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span" from top-edges as l join tree-nodes as r on l."child" = r."id";
+let free = select l."id" as "id", l."file" as "file", l."span" as "span" from top-items as l where l."kind" = "fn";
+let fn-children = select l."id" as "fun", l."file" as "file", r."child" as "child" from free as l join "syntax-child" as r on l."id" = r."parent";
+let vis = select l."fun" as "fun", r."id" as "id" from fn-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "visibility";
+let super-tokens = select id from "syntax-tree" where kind = "super-kw";
+let supers = axis(from=vis, relation="syntax-child", direction=descendant, domain=super-tokens);
+let restricted-names = select id from "syntax-tree" where kind in ["colon2", "in-kw"];
+let broad-vis = axis(from=vis, relation="syntax-child", direction=descendant, domain=restricted-names);
+let scoped = antijoin(left=supers, right=broad-vis, left-on=["fun"], right-on=["fun"]);
+let const-tokens = select id from "syntax-tree" where kind = "const-kw";
+let constant = select l."fun" as "fun" from fn-children as l join const-tokens as r on l."child" = r."id";
+let params-free = select owner as "fun", name from "parameter";
+let several = select l."fun" as "fun" from params-free as l join params-free as r on l."fun" = r."fun" where l."name" != r."name";
+let unique-param = antijoin(left=params-free, right=several, left-on=["fun"], right-on=["fun"]);
+let local-records = select file, name from "defines" where kind = "struct";
+let body = select l."fun" as "fun", l."file" as "file", r."id" as "id" from fn-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "block-expr";
+let contents = axis(from=body, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let free-shape = select l."fun" as "fun", l."file" as "file", r."kind" as "kind", r."id" as "id" from contents as l join tree-nodes as r on l."related" = r."id";
+let bad-shape = select fun from free-shape where kind not in ["stmt-list", "call-expr", "arg-list", "path-expr", "path", "path-segment", "name-ref", "field-expr"];
+let identifiers-free = select id, text from "syntax-tree" where kind = "ident";
+let occurrences = axis(from=body, relation="syntax-child", direction=descendant, domain=identifiers-free);
+let names-free = select l."fun" as "fun", r."text" as "name" from occurrences as l join identifiers-free as r on l."related" = r."id";
+let calls-free = select l."fun" as "fun", l."file" as "file", r."target" as "name" from free-shape as l join "static-call" as r on l."id" = r."occurrence";
+let matches-type = select l."fun" as "fun", l."name" as "name" from calls-free as l join local-records as r on l."file" = r."file" and l."name" = r."name";
+let call-nodes = select fun, id from free-shape where kind = "call-expr";
+let several-calls = select l."fun" as "fun" from call-nodes as l join call-nodes as r on l."fun" = r."fun" where l."id" != r."id";
+let fields-free = select fun, id from free-shape where kind = "field-expr";
+let multi-fields = select l."fun" as "fun" from fields-free as l join fields-free as r on l."fun" = r."fun" where l."id" != r."id";
+let non-parameters = antijoin(left=names-free, right=unique-param, left-on=["fun", "name"], right-on=["fun", "name"]);
+let foreign-names = antijoin(left=non-parameters, right=matches-type, left-on=["fun", "name"], right-on=["fun", "name"]);
+let passed = select l."fun" as "fun" from names-free as l join unique-param as r on l."fun" = r."fun" and l."name" = r."name";
+let raw-wrap = select l."fun" as "fun" from matches-type as l join constant as r on l."fun" = r."fun";
+let arg-lists-free = select fun, id from free-shape where kind = "arg-list";
+let path-values = select id from tree-nodes where kind = "path-expr";
+let arguments = select l."fun" as "fun", r."child" as "child" from arg-lists-free as l join "syntax-child" as r on l."id" = r."parent";
+let passed-values = select l."fun" as "fun", r."id" as "id" from arguments as l join path-values as r on l."child" = r."id";
+let multiple-values = select l."fun" as "fun" from passed-values as l join passed-values as r on l."fun" = r."fun" where l."id" != r."id";
+let one-wrap = antijoin(left=raw-wrap, right=multiple-values, left-on=["fun"], right-on=["fun"]);
+let pure-wrap = antijoin(left=one-wrap, right=fields-free, left-on=["fun"], right-on=["fun"]);
+let wrap = antijoin(left=pure-wrap, right=several-calls, left-on=["fun"], right-on=["fun"]);
+let zero = select id from "syntax-tree" where text = "0";
+let zero-index = axis(from=fields-free, relation="syntax-child", direction=descendant, domain=zero);
+let single = antijoin(left=zero-index, right=multi-fields, left-on=["fun"], right-on=["fun"]);
+let unwrapped = antijoin(left=single, right=call-nodes, left-on=["fun"], right-on=["fun"]);
+let param-nodes = select id from tree-nodes where kind = "param-list";
+let lists-free = select l."fun" as "fun", l."file" as "file", r."id" as "id" from fn-children as l join param-nodes as r on l."child" = r."id";
+let arg-idents = axis(from=lists-free, relation="syntax-child", direction=descendant, domain=identifiers-free);
+let types-free = select l."fun" as "fun", l."file" as "file", r."text" as "name" from arg-idents as l join identifiers-free as r on l."related" = r."id";
+let local-parameters = select l."fun" as "fun" from types-free as l join local-records as r on l."file" = r."file" and l."name" = r."name";
+let projectable = select l."fun" as "fun" from unwrapped as l join local-parameters as r on l."fun" = r."fun";
+let candidates = union(left=wrap, right=projectable);
+let taken = select l."fun" as "fun" from candidates as l join passed as r on l."fun" = r."fun";
+let private-candidates = select l."fun" as "fun" from taken as l join scoped as r on l."fun" = r."fun";
+let clean = antijoin(left=private-candidates, right=bad-shape, left-on=["fun"], right-on=["fun"]);
+let legitimate = antijoin(left=clean, right=foreign-names, left-on=["fun"], right-on=["fun"]);
+let rejected-fns = antijoin(left=free, right=legitimate, left-on=["id"], right-on=["fun"]);
+let free-fns-proj = project(from=rejected-fns, columns=["file", "span"]);
+let free-fns = extend(from=free-fns-proj, values={"problem": "declares a free function"});
+let type-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/types.rs,types.rs}");
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let trait-impl-ids = select l."parent" as "id" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let inherent-impls-raw = antijoin(left=type-impls, right=trait-impl-ids, left-on=["id"], right-on=["id"]);
+let inherent-proj = project(from=inherent-impls-raw, columns=["file", "span"]);
+let inherent-impls = extend(from=inherent-proj, values={"problem": "declares an inherent `impl` block"});
+let findings = union(left=free-fns, right=inherent-impls);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{file}` {problem}"
+help = "`types.rs` holds data types (`struct`, `enum`, `type`, `const`) and trait `impl`s (`From`, `AsRef`, `Display`, `Drop`); move inherent `impl` blocks and free functions into `service.rs`."
+
+[given]
+include = ['**/types.rs']
+
+[[scenarios]]
+id = 'structs-enums-consts-and-trait-impls-pass'
+scenario = 'Structs, enums, type aliases, constants, and trait impls (From, AsRef, Display, Drop) pass.'
+given.files.'src/pool/types.rs' = '''
+//! Pool data types.
+
+pub const DEFAULT_CAP: usize = 16;
+
+pub type Slot = u32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Empty,
+    Ready(Slot),
+}
+
+impl From<usize> for Batch {
+    fn from(count: usize) -> Self {
+        Self { count }
+    }
+}
+
+impl AsRef<usize> for Batch {
+    fn as_ref(&self) -> &usize {
+        &self.count
+    }
+}
+
+impl std::fmt::Display for Batch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.count)
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {}
+}
+'''
+
+[[scenarios]]
+id = 'inherent-impl-flagged'
+scenario = 'An inherent impl block in types.rs is reported.'
+given.files.'src/pool/types.rs' = '''
+pub struct Batch {
+    pub count: usize,
+}
+
+impl Batch {
+    pub const fn new(count: usize) -> Self {
+        Self { count }
+    }
+}
+'''
+then.findings = [
+  { path = 'src/pool/types.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'free-function-flagged'
+scenario = 'A free helper function in types.rs is reported.'
+given.files.'src/pool/types.rs' = '''
+pub struct Batch {
+    pub count: usize,
+}
+
+pub fn make_batch(count: usize) -> Batch {
+    Batch { count }
+}
+'''
+then.findings = [
+  { path = 'src/pool/types.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'both-inherent-impl-and-free-function-flagged'
+scenario = 'Both an inherent impl and a free function in types.rs are reported.'
+given.files.'src/pool/types.rs' = '''
+pub struct Batch {
+    pub count: usize,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+fn helper(count: usize) -> usize {
+    count + 1
+}
+'''
+then.findings = [
+  { path = 'src/pool/types.rs', line = 5 },
+  { path = 'src/pool/types.rs', line = 11 },
+]

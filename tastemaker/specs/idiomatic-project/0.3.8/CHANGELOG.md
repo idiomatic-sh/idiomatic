@@ -1,0 +1,8 @@
+# idiomatic-project 0.3.8
+
+- Update `file-length` from `0.3.0` (single 400-line budget) to `0.4.0` (soft-guideline wording) split into two entries:
+  - Production and general source (`file-length-source`, excluding test files, lockfiles, fixtures, and hash-bound benchmark evidence): `max-lines = 800`, targeting cohesive Rust/Python/TypeScript modules so services are not artificially shattered with drilled parameters.
+  - Test files (`file-length-tests`, matching `**/*_test.rs`, `**/test.rs`, `**/*_test/**`, `**/tests/**` and excluding `**/tests/fixtures/**` and `**/tests/ui/**`): `max-lines = 1200`.
+- Add `idiomatic.arch/closed-test-targets@0.1.0` parameterized by `allowed-test-targets` to close top-level `tests/<stem>.rs` names and require explicit `[[test]]` declarations in each crate's `Cargo.toml`.
+- Add `idiomatic.arch/markdown-paths-exist@0.1.0` to verify local file and directory links in Markdown documents against `filesystem.file`.
+- Add `no-machine-paths-in-ui` (`idiomatic.arch/no-machine-paths-shipped@0.1.0` on `**/tests/ui/**/*.rs`) to catch machine-specific paths in UI Rust test sources without removing `**/tests/**` from the main exclude.

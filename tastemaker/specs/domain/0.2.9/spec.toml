@@ -22,9 +22,14 @@ rules = [
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain code has no external I/O." },
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
+  { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
+  { rule = "idiomatic.arch/types-shape@0.1.0", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
+  { rule = "idiomatic.arch/no-process-globals@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain source declares no `static` items and invokes no `thread_local!` macros." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
 ]
 
 [params]
+adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation; [] declares none." }
 composed-services = { type = "list<table>", description = "Exact service, contract and dependency names accepted for composed services." }
 declarations = { type = "list<table>", description = "For each generated enum name its concept, data owner (types or a registered child), source and callback in the sibling schema, and enum name (output). Register one row per enum a callback emits." }
 data-children = { type = "list<table>", description = "Private out-of-line children of types.rs: each row names its concept and child. These files obey the same data-only rules." }
@@ -39,7 +44,7 @@ internal-packages = { type = "list<string>", description = "All internal package
 files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
-specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { composed-services = [{ concept="query", owner="Checker", contract="Check", dependency="syntax", environment="Build", factory="with" }, { concept="query", owner="Checker", contract="Check", dependency="catalog", environment="Build", factory="with" }], declarations = [], data-children = [], services = [], trait-services = [], collections = ["operators"], internal-packages = ["engine", "edge", "replay", "metrics"], normal-packages = ["engine", "metrics"], dev-packages = ["replay"] } }]
+specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { adapter-packages = ["store-adapter"], composed-services = [{ concept="query", owner="Checker", contract="Check", dependency="syntax", environment="Build", factory="with" }, { concept="query", owner="Checker", contract="Check", dependency="catalog", environment="Build", factory="with" }], declarations = [], data-children = [], services = [], trait-services = [], collections = ["operators"], internal-packages = ["engine", "edge", "replay", "metrics"], normal-packages = ["engine", "metrics"], dev-packages = ["replay"] } }]
 templates = [
   { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
   { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
@@ -975,7 +980,7 @@ scenario = "Adding a manual [[templates]] entry in tastemaker.toml cannot smuggl
 given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
-specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { composed-services = [], declarations = [], data-children = [], services = [], trait-services = [], collections = ["operators"], internal-packages = ["engine", "edge", "replay", "metrics"], normal-packages = ["engine", "metrics"], dev-packages = ["replay"] } }]
+specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { adapter-packages = ["store-adapter"], composed-services = [], declarations = [], data-children = [], services = [], trait-services = [], collections = ["operators"], internal-packages = ["engine", "edge", "replay", "metrics"], normal-packages = ["engine", "metrics"], dev-packages = ["replay"] } }]
 templates = [
   { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
   { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
@@ -997,3 +1002,47 @@ pub fn find_first(rows: &[usize], key: usize) -> Option<usize> {
 '''
 then.only = ["idiomatic.arch/domain/role-filenames"]
 then.findings = [{ rule = "idiomatic.arch/domain/role-filenames", path = "engine/src/row_lookup/service/classify.rs" }]
+
+[[scenarios]]
+id = "schema-and-types-reject-behavior-and-globals"
+scenario = "Free functions in schema.rs and types.rs, process globals in service.rs, and concrete adapter dependencies in Cargo.toml are reported."
+given.files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+store-adapter = "0.1"
+'''
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+pub mod types;
+'''
+given.files.'engine/src/table/schema.rs' = '''
+pub struct Schema(pub Vec<String>);
+pub fn width(schema: &Schema) -> usize { schema.0.len() }
+'''
+given.files.'engine/src/table/types.rs' = '''
+pub struct Count(pub usize);
+pub fn make_count(n: usize) -> Count { Count(n) }
+'''
+given.files.'engine/src/row_lookup/service.rs' = '''
+static LAST: usize = 0;
+pub fn first(rows: &[usize], key: usize) -> Option<usize> {
+    let _ = LAST;
+    rows.iter().position(|row| *row == key)
+}
+'''
+then.only = [
+  "idiomatic.arch/schema-shape",
+  "idiomatic.arch/types-shape",
+  "idiomatic.arch/no-process-globals",
+  "idiomatic.arch/no-adapter-dependencies",
+]
+then.findings = [
+  { rule = "idiomatic.arch/schema-shape", path = "engine/src/table/schema.rs", line = 2 },
+  { rule = "idiomatic.arch/types-shape", path = "engine/src/table/types.rs", line = 2 },
+  { rule = "idiomatic.arch/no-process-globals", path = "engine/src/row_lookup/service.rs", line = 1 },
+  { rule = "idiomatic.arch/no-adapter-dependencies", path = "engine/Cargo.toml", line = 1 },
+]

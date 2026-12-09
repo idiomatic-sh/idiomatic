@@ -1,0 +1,167 @@
+description = "Calls to listed vocabulary constructors occur only inside a `From<...>` trait implementation for a listed target type."
+why = "Scattering vocabulary literal constructors across `constants.rs` or `service.rs` creates an open, fragmented string/identifier surface. Centralize every crate's vocabulary literals in a single crate-private enum implementing `From<YourEnum> for TargetType` so every emitted name is closed, exhaustive, and inspectable in one place."
+
+query = '''
+param constructors: set<string>;
+param target-types: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let raw-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."target" as "target" from "static-call" as l;
+let call-imp = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."resolved" as "target" from raw-calls as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let call-unimp = antijoin(left=raw-calls, right=call-imp, left-on=["occurrence"], right-on=["occurrence"]);
+let call-res = union(left=call-imp, right=call-unimp);
+let call-stripped = replace(from=call-res, text="target", pattern="^.*::", replacement="", output="ctor_name");
+let fn-ctor-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."ctor_name" as "ctor_name" from call-stripped as l where glob_any(l."ctor_name", $constructors);
+let macro-calls = select * from tree-nodes where kind = "macro-call";
+let paths = select * from tree-nodes where kind = "path";
+let macro-children = select l."id" as "occurrence", l."file" as "file", l."span" as "span", r."child" as "child" from macro-calls as l join "syntax-child" as r on l."id" = r."parent";
+let macro-paths = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."id" as "path" from macro-children as l join paths as r on l."child" = r."id";
+let macro-refs = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."target" as "target" from macro-paths as l join "reference" as r on l."path" = r."occurrence";
+let macro-imp = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."resolved" as "target" from macro-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let macro-unimp = antijoin(left=macro-refs, right=macro-imp, left-on=["occurrence"], right-on=["occurrence"]);
+let macro-res = union(left=macro-imp, right=macro-unimp);
+let macro-stripped = replace(from=macro-res, text="target", pattern="^.*::", replacement="", output="ctor_name");
+let macro-ctor-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."ctor_name" as "ctor_name" from macro-stripped as l where glob_any(l."ctor_name", $constructors);
+let all-ctor-calls = union(left=fn-ctor-calls, right=macro-ctor-calls);
+let impls = select * from tree-nodes where kind = "impl";
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let impl-for = select l."parent" as "impl_id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from impls as l join impl-for as r on l."id" = r."impl_id";
+let impl-children = select l."impl_id" as "impl_id", l."file" as "file", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let path-types = select * from tree-nodes where kind = "path-type";
+let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-imp = select l."ptype" as "ptype", r."resolved" as "target" from ptype-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-leaf = replace(from=ptype-res, text="target", pattern="^.*::", replacement="", output="leaf_name");
+let impl-ptypes = select l."impl_id" as "impl_id", l."for_ord" as "for_ord", l."ord" as "ord", r."leaf_name" as "leaf_name" from impl-children as l join ptype-leaf as r on l."child" = r."ptype";
+let from-trait-impls = select l."impl_id" as "id" from impl-ptypes as l where l."ord" < l."for_ord" and l."leaf_name" = "From";
+let target-type-impls = select l."impl_id" as "id" from impl-ptypes as l where l."ord" > l."for_ord" and glob_any(l."leaf_name", $target-types);
+let valid-impls = select l."id" as "id" from from-trait-impls as l join target-type-impls as r on l."id" = r."id";
+let valid-desc = axis(from=valid-impls, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let valid-nodes = select l."related" as "occurrence" from valid-desc as l;
+let scattered = antijoin(left=all-ctor-calls, right=valid-nodes, left-on=["occurrence"], right-on=["occurrence"]);
+let findings = project(from=scattered, columns=["file", "span", "ctor_name"]);
+emit findings subject "file" key("span");
+'''
+
+[params.constructors]
+type = "set<string>"
+description = "Vocabulary literal constructor function or macro names (e.g. `[\"label_literal\"]`) that must only be called inside a closed `From` mapping."
+
+[params.target-types]
+type = "set<string>"
+description = "Target vocabulary type names (e.g. `[\"MetricLabel\"]`) whose `From<...>` trait implementation may invoke the listed constructors."
+
+[diagnostic]
+primary = "span"
+message = "vocabulary constructor `{ctor_name}` called outside a `From<...>` mapping impl"
+help = "Centralize vocabulary literals in a single crate-private enum implementing `From<YourEnum> for TargetType` instead of scattering bare constants or inline constructor calls."
+
+[given]
+include = ['src/**/*.rs']
+exclude = ['**/*_test.rs', '**/test.rs', '**/*_test/**', '**/tests/**', '**/benches/**', '**/fixtures.rs', '**/fixtures/**']
+params = { constructors = ['label_literal'], target-types = ['MetricLabel'] }
+files.'src/lib.rs' = '''
+pub mod metrics;
+'''
+
+[[scenarios]]
+id = 'centralized-from-impl-passes'
+scenario = 'Calling the vocabulary constructor inside impl From<CrateMetric> for MetricLabel passes.'
+given.files.'src/metrics/types.rs' = '''
+use crate::vocab::{MetricLabel, label_literal};
+
+pub(crate) enum CrateMetric {
+    Parse,
+    Plan,
+}
+
+impl From<CrateMetric> for MetricLabel {
+    fn from(metric: CrateMetric) -> Self {
+        match metric {
+            CrateMetric::Parse => label_literal("parse"),
+            CrateMetric::Plan => label_literal("plan"),
+        }
+    }
+}
+'''
+
+[[scenarios]]
+id = 'qualified-core-from-and-qualified-target-passes'
+scenario = 'Qualified core::convert::From and qualified target type path pass.'
+given.files.'src/metrics/types.rs' = '''
+pub(crate) enum CrateMetric {
+    Run,
+}
+
+impl core::convert::From<CrateMetric> for crate::vocab::MetricLabel {
+    fn from(metric: CrateMetric) -> Self {
+        match metric {
+            CrateMetric::Run => crate::vocab::label_literal("run"),
+        }
+    }
+}
+'''
+
+[[scenarios]]
+id = 'scattered-const-and-service-calls-flagged'
+scenario = 'Bare const declarations and inline calls in service.rs or inherent impls are reported.'
+given.files.'src/metrics/constants.rs' = '''
+use crate::vocab::{MetricLabel, label_literal};
+
+pub const PARSE: MetricLabel = label_literal("parse");
+'''
+given.files.'src/metrics/service.rs' = '''
+use crate::vocab::{MetricLabel, label_literal as make_label};
+
+pub fn record() -> MetricLabel {
+    make_label("inline")
+}
+
+pub struct Runner;
+
+impl Runner {
+    pub fn label(&self) -> MetricLabel {
+        crate::vocab::label_literal("method")
+    }
+}
+'''
+then.findings = [
+  { path = 'src/metrics/constants.rs', line = 3 },
+  { path = 'src/metrics/service.rs', line = 4 },
+  { path = 'src/metrics/service.rs', line = 11 },
+]
+
+[[scenarios]]
+id = 'from-impl-for-wrong-target-type-flagged'
+scenario = 'A From impl targeting a type not in target-types does not permit calling the constructor.'
+given.files.'src/metrics/types.rs' = '''
+use crate::vocab::label_literal;
+
+pub struct Wrapper;
+
+impl From<u8> for Wrapper {
+    fn from(_: u8) -> Self {
+        let _ = label_literal("wrong_target");
+        Self
+    }
+}
+'''
+then.findings = [
+  { path = 'src/metrics/types.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'empty-constructors-passes'
+scenario = 'When constructors is empty, no findings are emitted.'
+given.params = { constructors = [], target-types = [] }
+given.files.'src/metrics/service.rs' = '''
+pub fn record() {
+    let _ = label_literal("anything");
+}
+'''

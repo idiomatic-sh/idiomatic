@@ -1,0 +1,82 @@
+description = "Production Rust code uses static dispatch rather than `dyn` trait objects."
+why = "Dynamic dispatch (`dyn Trait`) hides concrete types behind vtables, blocks monomorphization and inlining, and pushes polymorphism into runtime allocations. Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; where dynamic dispatch is genuinely required at a heterogeneous plugin boundary, add a documented `// tastemaker:ignore`."
+
+query = '''
+let dyn-types = select l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."kind" = "dyn-trait-type" and l."text" = "";
+emit dyn-types subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`dyn` trait object used in production code"
+help = "Prefer static dispatch via generic type parameters or associated types on an `*Env` trait; if dynamic dispatch is genuinely required at a heterogeneous plugin edge, add a justified `// tastemaker:ignore`."
+
+[given]
+include = ['src/**/*.rs']
+exclude = ['**/*_test.rs', '**/test.rs', '**/*_test/**', '**/tests/**', '**/benches/**', '**/fixtures.rs', '**/fixtures/**']
+files.'src/lib.rs' = '''
+pub trait Store {
+    fn count(&self) -> usize;
+}
+'''
+
+[[scenarios]]
+id = 'static-generics-and-impl-trait-pass'
+scenario = 'Generic type parameters, where bounds, associated types, and impl Trait pass.'
+given.files.'src/service.rs' = '''
+use crate::Store;
+
+pub trait Env: Send + Sync {
+    type Store: Store;
+}
+
+pub struct Runner<S> {
+    store: S,
+}
+
+impl<S: Store> Runner<S> {
+    pub fn count(&self) -> usize {
+        self.store.count()
+    }
+}
+
+pub fn run(store: &impl Store) -> usize {
+    store.count()
+}
+'''
+
+[[scenarios]]
+id = 'dyn-in-refs-boxes-arcs-and-bounds-flagged'
+scenario = 'Any dyn trait object (&dyn, &mut dyn, Box<dyn>, Arc<dyn>, &(dyn A + Send)) is reported.'
+given.files.'src/service.rs' = '''
+use std::sync::Arc;
+use crate::Store;
+
+pub struct Holder {
+    pub store: Arc<dyn Store>,
+}
+
+pub fn borrow(store: &dyn Store) -> usize {
+    store.count()
+}
+
+pub fn boxed(f: Box<dyn Fn(usize) -> usize + Send>) -> usize {
+    f(1)
+}
+'''
+then.findings = [
+  { path = 'src/service.rs', line = 5 },
+  { path = 'src/service.rs', line = 8 },
+  { path = 'src/service.rs', line = 12 },
+]
+
+[[scenarios]]
+id = 'tests-and-fixtures-excluded'
+scenario = 'dyn trait objects inside excluded test and fixture files pass.'
+given.files.'src/service_test.rs' = '''
+use crate::Store;
+
+fn check(store: &dyn Store) -> usize {
+    store.count()
+}
+'''
