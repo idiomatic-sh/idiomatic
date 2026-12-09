@@ -19,7 +19,7 @@ use crate::scan::types::{
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
-    RelationNeeds, SymbolTable, Symbols, TypedReader, WalkRequest,
+    RelationNeeds, SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest,
 };
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_table::{Count, TableError, Tables};
@@ -268,10 +268,12 @@ where
             result: None,
         };
         let visit_res = reader.visit(
-            request,
-            RelationNeeds(&demand.relations),
-            &demand.named,
-            file.observe,
+            VisitRequest {
+                request,
+                needs: RelationNeeds(&demand.relations),
+                named: &demand.named,
+                project: file.observe,
+            },
             &mut tree,
             &mut symbols,
             &mut consumer,

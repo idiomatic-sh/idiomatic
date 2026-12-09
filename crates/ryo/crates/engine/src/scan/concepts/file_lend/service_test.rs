@@ -23,9 +23,9 @@ use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;
 use ryo_language::{
-    FilePath, FileProject, FileRelation, LanguageNaming, NoteRequest, NumberedConsumer,
-    ObservedEntries, ObservedEntryState, ProjectSearchScope, RelationNeeds, RootPath, SourcePath,
-    SymbolTableService, Symbols, TypedReader, WalkError, WalkRequest,
+    FilePath, FileProject, LanguageNaming, NoteRequest, NumberedConsumer, ObservedEntries,
+    ObservedEntryState, ProjectSearchScope, RootPath, SourcePath, SymbolTableService, Symbols,
+    TypedReader, VisitRequest, WalkError,
 };
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
@@ -222,10 +222,7 @@ struct FailingReader {
 impl TypedReader for FailingReader {
     fn visit(
         &mut self,
-        _request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
-        _named: &[&FileRelation],
-        _project: &dyn FileProject,
+        _visit: VisitRequest<'_>,
         _tree: &mut FileTree,
         _symbols: &mut Symbols,
         _consumer: &mut impl NumberedConsumer,

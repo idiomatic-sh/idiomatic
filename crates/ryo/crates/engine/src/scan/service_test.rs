@@ -1,7 +1,6 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `WorkerFile::visit_with`.
 
 #[cfg(test)]
-#[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 
@@ -18,10 +17,9 @@ use crate::{
 use fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_language::{
-    Bytes, FilePath, FileProject, FileRelation, LanguageNaming, LanguageNumber, ManifestText,
-    NoteRequest, NumberedConsumer, ObservedEntries, ObservedEntryState, ProjectSearchScope,
-    RelationNeeds, RootPath, SourcePath, SymbolTableService, Symbols, TypedReader, WalkError,
-    WalkRequest,
+    Bytes, FilePath, FileProject, LanguageNaming, LanguageNumber, ManifestText, NoteRequest,
+    NumberedConsumer, ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath,
+    SourcePath, SymbolTableService, Symbols, TypedReader, VisitRequest, WalkError,
 };
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
@@ -208,10 +206,7 @@ impl Run<TestStore> for TestStub {
 impl TypedReader for TestStub {
     fn visit(
         &mut self,
-        _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
-        _: &[&FileRelation],
-        _: &dyn FileProject,
+        _: VisitRequest<'_>,
         _: &mut FileTree,
         _: &mut Symbols,
         _: &mut impl NumberedConsumer,
