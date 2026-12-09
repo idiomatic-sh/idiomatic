@@ -1,5 +1,4 @@
 //! Verify literal step predicate extraction and source column resolution.
-use super::schema::{read_column, source, tests};
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
 };
@@ -7,6 +6,7 @@ use crate::operator_catalog::collections::operators::select::types::SelectArgume
 use crate::operator_catalog::types::{
     CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
 };
+use crate::prepare::concepts::demands::service::{read_column, source, tests};
 use ryo_symbols::{FrozenDictionary, intern::service::layer};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 

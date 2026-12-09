@@ -41,7 +41,7 @@ pub(crate) fn run(
         EdgeKeys::Written(names) => names.as_slice(),
         EdgeKeys::Unwritten => &[],
     };
-    crate::kernels::schema::traverse(
+    crate::operator_catalog::collections::operators::closure::item::traverse(
         scratch,
         endpoints,
         partitions,
@@ -50,7 +50,7 @@ pub(crate) fn run(
         writer,
         crate::kernels::schema::Destinations::Fixed,
     )
-    .map_err(crate::kernels::schema::graph_fault)
+    .map_err(crate::operator_catalog::collections::operators::closure::item::graph_fault)
 }
 
 item!(Follow, EdgeArguments);

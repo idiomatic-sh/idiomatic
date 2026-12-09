@@ -8,15 +8,13 @@ use crate::expansion::concepts::state::types::{
     RollbackMark, ShapeSlot, StepLen,
 };
 use crate::expansion::concepts::statements::service::lower_lets;
-use crate::expansion::interface::ExpandRequest;
+use crate::expansion::interface::{ExpandRequest, ExpansionContext};
 use crate::expansion::types::{
     ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
 use crate::lower::types::{
     EmitSubject, PackRule, PlanEmit, PlanLoweringError, RuleEmit, RuleRole, WrittenText,
 };
-use ryo_operators::OperatorCatalog;
-use ryo_relations::Catalog;
 use ryo_ryoql::check::service::observation_name_text;
 use ryo_ryoql::parse::service::{
     fragments as parsed_fragments, program as shared_program, text as unread_text,
@@ -27,10 +25,9 @@ use ryo_table::Shape;
 use ryo_tree::Presence;
 
 /// Run the full two-pass expansion (producers first, then deferred observers) for one pack.
-pub(crate) fn expand_pack_inner<C, O>(request: &ExpandRequest<'_, C, O>) -> ExpandedPack
+pub(crate) fn expand_pack_inner<E>(request: &ExpandRequest<'_, E>) -> ExpandedPack
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let mut expander = PackExpander {
         steps: Steps::from(StepsInner {
@@ -44,7 +41,7 @@ where
             unwritten: RuleEmit::Unwritten,
             empty_shape: Shape::from(Vec::new()),
             file_inventory: if let ryo_relations::RelationLookup::Found(rel) =
-                request.catalog.relation_named(ryo_relations::NameRef::from(
+                request.context.relation_named(ryo_relations::NameRef::from(
                     crate::partition::constants::FILE_INVENTORY_NAME,
                 )) {
                 Some(rel)
@@ -60,8 +57,7 @@ where
         instances: hashbrown::HashMap::new(),
         observed: hashbrown::HashMap::new(),
         observations_open: ObservationVisibility::Closed,
-        catalog: request.catalog,
-        operators: request.operators,
+        context: request.context,
         hosted: request.hosted,
         declared: request.declared,
         bound_observations: request.bound_observations,
@@ -104,7 +100,7 @@ where
 }
 
 /// Roll back all steps, relations, and memo entries created after `mark`.
-fn rollback<C, O>(expander: &mut PackExpander<'_, C, O>, mark: &RollbackMark) {
+fn rollback<E>(expander: &mut PackExpander<'_, E>, mark: &RollbackMark) {
     let step_limit = mark.step_count.0;
     let relation_limit = mark.relation_count.0;
     let inner = expander.steps.as_mut();
@@ -133,8 +129,8 @@ fn rollback<C, O>(expander: &mut PackExpander<'_, C, O>, mark: &RollbackMark) {
 }
 
 /// Record a lowered rule outcome into `rules`, `unplanned`, and `Steps.emits`/`emitted`.
-fn record_rule<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn record_rule<E>(
+    expander: &mut PackExpander<'_, E>,
     rules: &mut Vec<ExpandedRule>,
     unplanned: &mut Vec<ExpandedUnplanned>,
     rule: &PackRule,
@@ -167,13 +163,12 @@ fn record_rule<C, O>(
 }
 
 /// Lower one [`PackRule`] into its [`RuleEmit`], recording any declared observations.
-fn lower_pack_rule<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_pack_rule<E>(
+    expander: &mut PackExpander<'_, E>,
     rule: &PackRule,
 ) -> Result<RuleEmit, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     match &rule.program {
         RuleProgram::Parsed(shared) => {
@@ -190,14 +185,13 @@ where
 }
 
 /// Lower a parsed [`WrittenProgram`] for `rule`.
-fn lower_written_program<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_written_program<E>(
+    expander: &mut PackExpander<'_, E>,
     rule: &PackRule,
     program: &WrittenProgram,
 ) -> Result<RuleEmit, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let mut scope = ProgramScope {
         imports: collect_imports(&program.imports),

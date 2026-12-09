@@ -1,8 +1,9 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
-use super::schema::{
-    GraphColumns, Partitions, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
+use super::schema::{GraphColumns, Partitions};
+use crate::operator_catalog::concepts::columns::service::{bind_columns, opened_columns};
+use crate::operator_catalog::concepts::columns::service::{
+    clear_partitions, emit_partitioned, enter_partition, lookup_partition,
 };
-use crate::kernels::concepts::columns::schema::{bind_columns, opened_columns};
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableColumns as _, Tables as _};
 

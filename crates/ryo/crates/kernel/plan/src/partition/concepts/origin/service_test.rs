@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::service::{
     ORIGIN_DEPTH, axis_orientation, native_child_extent, node_origin, union_demands,
@@ -40,8 +41,10 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
     );
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

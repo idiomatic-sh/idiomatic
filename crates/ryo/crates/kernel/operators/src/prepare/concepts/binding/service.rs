@@ -1,9 +1,8 @@
 //! Bind public graph inputs to their worker recipes and physical provider demands.
-use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::shape_of;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::schema::plan_index;
+use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::types::{BoundNode, Consumers, PlanNodeId, Producer};
 use crate::prepare::types::{BoundSource, LogicalProgram, PlanInput, PreparedProgram};
 use crate::prepare::types::{InputNumber, InputSet, RowFailure};
@@ -68,12 +67,22 @@ fn source_shape<'a>(
         .ok_or(OperatorFault::MissingInput)
 }
 /// Validate the execution graph, bind row recipes, then collect the physical demands of each emitted rule.
-pub(crate) fn program(
-    kernels: &impl KernelPrepare,
+pub(crate) fn program<Sym>(
     logical: &LogicalProgram<'_>,
     kind_words: &[CellWord],
-    symbols: &mut impl Intern,
-) -> Result<PreparedProgram, OperatorFault> {
+    symbols: &mut Sym,
+    bind_step: &impl Fn(
+        &PreparedProgram,
+        PlanNodeId,
+        &[&Shape],
+        &[CellWord],
+        &mut Sym,
+    )
+        -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>,
+) -> Result<PreparedProgram, OperatorFault>
+where
+    Sym: Intern,
+{
     validate_ordinals(logical)?;
     let mut graph = PreparedProgram::default();
     for (node, scope) in logical
@@ -100,7 +109,7 @@ pub(crate) fn program(
         let source_shapes = sources.unwrap_or_default();
         let bound = BoundNode {
             call: node.call.clone(),
-            summary: crate::prepare::schema::describe(
+            summary: crate::prepare::concepts::demands::service::describe(
                 node.call,
                 &source_shapes,
                 &output,
@@ -161,7 +170,7 @@ pub(crate) fn program(
             Consumers::Single | Consumers::Shared => Consumers::Shared,
         };
     }
-    let admission_faults = bind_steps(kernels, &mut graph, kind_words, symbols)?;
+    let admission_faults = bind_steps(&mut graph, kind_words, symbols, bind_step)?;
     crate::prepare::concepts::demands::service::collect_demands(
         &mut graph,
         logical,
@@ -195,12 +204,22 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
 }
 
 /// Compile each viable kernel once while preserving row-dependent failure for the worker.
-fn bind_steps(
-    kernels: &impl KernelPrepare,
+fn bind_steps<Sym>(
     graph: &mut PreparedProgram,
     kind_words: &[CellWord],
-    symbols: &mut impl Intern,
-) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
+    symbols: &mut Sym,
+    bind_step: &impl Fn(
+        &PreparedProgram,
+        PlanNodeId,
+        &[&Shape],
+        &[CellWord],
+        &mut Sym,
+    )
+        -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault>,
+) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault>
+where
+    Sym: Intern,
+{
     let mut faults = FxHashMap::default();
     for index in 0..graph.as_ref().nodes.len() {
         let node = graph
@@ -220,7 +239,7 @@ fn bind_steps(
             continue;
         }
         let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-        let result = kernels.prepare(graph, id, &shapes, kind_words, symbols);
+        let result = bind_step(graph, id, &shapes, kind_words, symbols);
         let record = graph
             .as_mut()
             .nodes

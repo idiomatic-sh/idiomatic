@@ -1,19 +1,13 @@
-"""Read the catalog declaration and item schemas at the work orders' pinned revision."""
+"""Read the catalog declaration and item schemas from the live kernel relations crate."""
 from functools import cache
 import re
 from source_checkout import REPO
-import subprocess
 
-PREFIX = "crates/ryo/crates/relations/src/domain/"
-
-
-@cache
-def pinned(path):
-    return subprocess.check_output(["git", "-C", REPO, "show", "2a207464c:" + path], text=True)
+PREFIX = "crates/ryo/crates/kernel/relations/src/catalog/"
 
 
 def source(path):
-    return pinned(PREFIX + path)
+    return (REPO / PREFIX / path).read_text()
 
 
 def macro(text, name):
@@ -25,8 +19,7 @@ def macro(text, name):
 
 @cache
 def catalog_macro():
-    text = macro(source("catalog/service.rs"), "each_relation")
-    return re.sub(r"^ +(?:IndentRegion indent_region|Mention mention) .*?;\n", "", text, flags=re.M)
+    return macro(source("schema.rs"), "each_relation")
 
 
 @cache
@@ -38,14 +31,14 @@ def declarations():
             if row != item + "Row" or column != item + "Column" or module in items:
                 raise ValueError(f"invalid catalog entry {line}")
             items[module] = (item, group, capability)
-    if len(items) != 78:
-        raise ValueError(f"expected 78 active relations, found {len(items)}")
+    if len(items) != 82:
+        raise ValueError(f"expected 82 active relations, found {len(items)}")
     return items
 
 
 @cache
 def item_macro(module):
-    return macro(source(f"relations/collections/relations/{module}/item.rs"), module)
+    return macro(source(f"collections/relations/{module}/item.rs"), module)
 
 
 @cache
@@ -57,7 +50,8 @@ def columns(module):
             match = re.fullmatch(r"\s*(\w+)\s+(\w+):\s*(\w+)\s*=>\s*\w+(?:\([\w:]+\))?;", line)
             if not match:
                 raise ValueError(f"{module}: unrecognized column {line}")
-            result.append(match.groups())
+            field, variant, ty = match.groups()
+            result.append((field, variant, "Span" if ty == "ByteSpan" else ty))
     if not result:
         raise ValueError(f"{module}: no columns")
     return result

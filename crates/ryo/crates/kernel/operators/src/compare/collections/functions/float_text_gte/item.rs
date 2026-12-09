@@ -21,5 +21,5 @@ impl FunctionsItem for FloatTextGreaterOrEqualItem {
     const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
         Ok(BoundComparison::from(BoundPredicate::Finite(number(right))))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::FLOAT_TEXT_GTE;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::FLOAT_TEXT_GTE;
 }

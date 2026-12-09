@@ -223,3 +223,32 @@ impl<S: ryo_table::Tables> AsMut<WorkerStorage<S>> for FileBuffers<S> {
 pub use crate::run::concepts::resources::types::{
     CapturePath, OpenFileBytes, RenderOutcome, RenderRequest,
 };
+
+/// Closed set of measurement points emitted by the operators crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OperatorsPoint {
+    /// Around one `prepare` call.
+    Prepare,
+    /// Preparing one operator step.
+    PrepareStep(crate::operator_catalog::concepts::name::types::OperatorName),
+    /// Binding one scalar comparison function.
+    Bind(crate::compare::types::Function),
+    /// Deriving an operator's output shape.
+    Shape,
+    /// Around a node asked of `run`.
+    Run,
+    /// Around one `Stops::stopped` decision.
+    Stop,
+    /// Around `PlanInputs::fill`.
+    Fill,
+    /// Executing one kernel.
+    Kernel(crate::operator_catalog::concepts::name::types::OperatorName),
+    /// Probing the keyed partner of an antijoin.
+    Probe,
+    /// Probing a partner during select.
+    Band,
+    /// Building reachable adjacency for a seeded join or closure.
+    Adjacency,
+    /// Rendering syntax rows.
+    Render,
+}

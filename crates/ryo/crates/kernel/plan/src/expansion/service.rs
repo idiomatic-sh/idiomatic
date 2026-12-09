@@ -3,15 +3,18 @@
 use crate::expansion::concepts::pack::service::expand_pack_inner;
 use crate::expansion::concepts::state::service::hash_call;
 use crate::expansion::constants::{ROWS_IN, ROWS_OUT};
-use crate::expansion::interface::{Expand, ExpandRequest};
-use crate::expansion::types::{ExpandedPack, InternedStep, SharedSteps, Steps};
+use crate::expansion::interface::{Expand, ExpandRequest, ExpansionContext};
+use crate::expansion::types::{ExpandedPack, ExpansionAccess, InternedStep, SharedSteps, Steps};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::RuleEmit;
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_operators::{OperatorCall, OperatorCatalog, RuleOrdinal, StepInputs, StepNumber};
-use ryo_relations::Catalog;
-use ryo_table::Shape;
+use ryo_operators::{
+    OperatorCall, OperatorCatalog, OperatorFault, OperatorLookup, OperatorName, OperatorWord,
+    RuleOrdinal, StepInputs, StepNumber,
+};
+use ryo_relations::{Catalog, FactForm, HostKind, NameRef, Relation, RelationLookup, RowScope};
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use ryo_tree::Presence;
 
 /// Lends typed calls in step order so a pass can inspect their payloads.
@@ -108,14 +111,71 @@ impl<I> ExpansionService<I> {
     }
 }
 
+impl<C, O> ExpansionContext for ExpansionAccess<'_, C, O>
+where
+    C: Catalog,
+    O: OperatorCatalog,
+{
+    fn relation_named(&self, name: NameRef<'_>) -> RelationLookup {
+        self.catalog.relation_named(name)
+    }
+
+    fn catalog_relation_shape(&self, relation: Relation) -> Shape {
+        let columns: Vec<ShapeColumn> = self
+            .catalog
+            .columns(relation)
+            .iter()
+            .map(|&col| {
+                let col_name: &str = self.catalog.column_name(col).into();
+                ShapeColumn {
+                    name: ColumnName::from(col_name.to_owned()),
+                    kind: self.catalog.kind(col),
+                }
+            })
+            .collect();
+        Shape::from(columns)
+    }
+
+    fn relation_scope(&self, relation: Relation) -> RowScope {
+        self.catalog.scope_of(relation)
+    }
+
+    fn relation_fact_form(&self, relation: Relation) -> FactForm {
+        self.catalog.fact_form(relation)
+    }
+
+    fn host_cell_kind(&self, kind: HostKind) -> CellKind {
+        self.catalog.host_cell_kind(kind)
+    }
+
+    fn operator_word(&self, name: OperatorName) -> OperatorWord<'static> {
+        self.operators.word(name)
+    }
+
+    fn find_operator(&self, word: OperatorWord<'_>) -> OperatorLookup {
+        self.operators.find(word)
+    }
+
+    fn operator_inputs(&self, call: &OperatorCall) -> StepInputs {
+        self.operators.inputs(call)
+    }
+
+    fn operator_shape(
+        &self,
+        call: &OperatorCall,
+        inputs: &[&Shape],
+    ) -> Result<Shape, OperatorFault> {
+        self.operators.shape(call, inputs)
+    }
+}
+
 impl<I> Expand for ExpansionService<I>
 where
     I: Instruments,
 {
-    fn expand<C, O>(&self, request: ExpandRequest<'_, C, O>) -> ExpandedPack
+    fn expand<E>(&self, request: ExpandRequest<'_, E>) -> ExpandedPack
     where
-        C: Catalog,
-        O: OperatorCatalog,
+        E: ExpansionContext,
     {
         let start = self.instruments.enter(PlanPoint::Expansion.into());
         let rules_in = request.pack.rules.len();

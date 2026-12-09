@@ -121,12 +121,13 @@ fn each_module_is_parsed_once_per_session() {
         },
     ];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 1);
     assert_eq!(parsed.packs.len(), 1);
@@ -145,12 +146,13 @@ fn a_blank_rule_never_reaches_the_compiler() {
         rules: &rules,
     }];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
     assert!(parsed.packs.is_empty());
@@ -170,12 +172,13 @@ fn blank_rule_is_refused_before_any_compile() {
         rules: &rules,
     }];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
     assert!(parsed.packs.is_empty());
@@ -209,12 +212,13 @@ fn load_handles_mixed_packs_and_shared_catalogs() {
         },
     ];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert!(parsed.pre_refused.is_empty());
     assert_eq!(parsed.packs.len(), 2);
@@ -244,12 +248,13 @@ fn two_rules_whose_plans_differ_only_in_a_bound_value_do_not_share_a_definition(
         rules: &rules,
     }];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     let forwarded = &parsed.packs[0].rules;
     let key = ParameterName::from("limit".to_owned());
@@ -272,12 +277,13 @@ fn a_sub_plan_two_rules_share_is_lowered_once() {
         rules: &rules,
     }];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert_eq!(parsed.packs.len(), 1);
     assert_eq!(parsed.packs[0].rules.len(), 2);
@@ -328,12 +334,13 @@ fn one_lowering_per_catalog_group() {
         rules: &rules,
     }];
     let parsed = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert_eq!(parsed.packs.len(), 1);
     assert_eq!(parsed.packs[0].rules.len(), 3);
@@ -358,12 +365,13 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
 
     let parse = MockParse::new();
     let empty = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &[],
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert!(empty.packs.is_empty());
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
@@ -382,12 +390,13 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
         rules: &rules,
     }];
     let parsed_mod = parse_packs(
-        &parse,
         &LoadRequest {
             packs: &packs,
             hosted: &[],
             languages: &[],
         },
+        &|modules| parse.modules(modules),
+        &|texts| parse.rules(texts),
     );
     assert!(matches!(
         parsed_mod.pre_refused.get(&RuleOrdinal::from(15_u32)),

@@ -1,7 +1,7 @@
 //! The executable contract for a scalar function selected by the query.
 use crate::compare::types::{BoundComparison, Function};
 use crate::operator_catalog::errors::OperatorFault;
-use instrumentation::PointName;
+use crate::run::types::OperatorsPoint;
 
 /// A function that writes the spelling produced by a query call.
 pub(crate) type WriteText = fn(
@@ -25,5 +25,5 @@ pub(crate) trait FunctionsItem {
     /// Capability used by this function's caller.
     const OPERATION: FunctionOperation;
     /// Point recorded when the caller binds this function.
-    const POINT: PointName;
+    const POINT: OperatorsPoint;
 }

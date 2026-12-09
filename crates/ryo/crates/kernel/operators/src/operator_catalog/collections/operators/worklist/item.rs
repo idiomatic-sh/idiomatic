@@ -90,13 +90,14 @@ pub(crate) fn shape(
     Ok(output.into())
 }
 
-use crate::kernels::concepts::columns::schema::{
-    OpenedColumns, bind_columns, open_column, opened_columns, ordinal, row_numbers,
+use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operator_catalog::concepts::columns::service::{
+    bind_columns, open_column, opened_columns, ordinal, row_numbers,
 };
 use ryo_table::{ColumnNumber, ColumnRead as _, RowNumber, TableColumns, TableWrite};
 
 use crate::operator_catalog::concepts::worklist_lattice::schema::{
-    Lattice, StateId, bottom, join_states, read_lattice, state_id, state_word,
+    BoundRow, Bounds, Lattice, Order, Reach, StateId,
 };
 
 /// A borrowed input relation together with the schema used to bind its columns.
@@ -108,8 +109,305 @@ pub(crate) struct Input<'a, T> {
 }
 
 use crate::operator_catalog::concepts::worklist_traversal::schema::{
-    Output, Scheduled, Traversal, emit, next, reach, start, state,
+    Output, Scheduled, Transition, Traversal,
 };
+
+/// Resolve a bound directly through the original cursor.
+fn bound_word<C>(bounds: &Bounds<C>, source: BoundRow) -> ryo_table::CellWord
+where
+    C: ryo_table::ColumnRead,
+{
+    match source {
+        BoundRow::Lower(row) => bounds.lower.at(row),
+        BoundRow::Upper(row) => bounds.upper.at(row),
+    }
+}
+
+/// Look up an external state in the sorted source positions.
+fn bound_id<C>(
+    bounds: &Bounds<C>,
+    states: &[BoundRow],
+    word: ryo_table::CellWord,
+) -> Result<StateId, OperatorFault>
+where
+    C: ryo_table::ColumnRead,
+{
+    states
+        .binary_search_by_key(&word, |&at| bound_word(bounds, at))
+        .map(StateId)
+        .map_err(|_position| OperatorFault::NotALattice)
+}
+
+/// Return the least state of this validated order.
+pub(crate) const fn bottom<C>(order: &Order<'_, C>) -> StateId {
+    order.bottom
+}
+
+/// Resolve a state supplied by a root or transition.
+pub(crate) fn state_id<C>(
+    order: &Order<'_, C>,
+    word: ryo_table::CellWord,
+) -> Result<StateId, OperatorFault>
+where
+    C: ryo_table::ColumnRead,
+{
+    bound_id(&order.bounds, &order.lattice.states, word)
+}
+
+/// Read the original word of an internally computed state.
+pub(crate) fn state_word<C>(
+    order: &Order<'_, C>,
+    state: StateId,
+) -> Result<ryo_table::CellWord, OperatorFault>
+where
+    C: ryo_table::ColumnRead,
+{
+    order
+        .lattice
+        .states
+        .get(state.0)
+        .map(|&at| bound_word(&order.bounds, at))
+        .ok_or(OperatorFault::NotALattice)
+}
+
+/// Retrieve the unique least upper bound of two known states.
+pub(crate) fn join_states<C>(
+    order: &Order<'_, C>,
+    left: StateId,
+    right: StateId,
+) -> Result<StateId, OperatorFault> {
+    order
+        .lattice
+        .joins
+        .get(left.0 * order.lattice.states.len() + right.0)
+        .copied()
+        .ok_or(OperatorFault::NotALattice)
+}
+
+/// Propagate each pivot's known successors to all states which can reach it.
+fn close_order(order: &mut [Reach], states: ryo_table::Count) -> Result<(), OperatorFault> {
+    let size = usize::from(states);
+    for via in 0..size {
+        let (before, rest) = order
+            .split_at_mut_checked(via * size)
+            .ok_or(OperatorFault::NotALattice)?;
+        let (pivot, after) = rest
+            .split_at_mut_checked(size)
+            .ok_or(OperatorFault::NotALattice)?;
+        for row in before
+            .chunks_exact_mut(size)
+            .chain(after.chunks_exact_mut(size))
+        {
+            if row.get(via) == Some(&Reach::Present) {
+                for (value, &reachable) in row.iter_mut().zip(pivot.iter()) {
+                    *value = (*value).max(reachable);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate antisymmetry and find a least upper bound for every pair of states.
+fn fill_joins(lattice: &mut Lattice, states: ryo_table::Count) -> Result<StateId, OperatorFault> {
+    let size = usize::from(states);
+    let rows = lattice.above.chunks_exact(size);
+    for (index, row) in rows.clone().enumerate() {
+        if row
+            .iter()
+            .zip(rows.clone())
+            .take(index)
+            .any(|(&forward, back)| {
+                forward == Reach::Present && back.get(index) == Some(&Reach::Present)
+            })
+        {
+            return Err(OperatorFault::NotALattice);
+        }
+    }
+    lattice.counts.clear();
+    lattice.counts.extend(
+        rows.clone().map(|row| {
+            ryo_table::Count::from(row.iter().filter(|&&up| up == Reach::Present).count())
+        }),
+    );
+    let bottom = lattice
+        .counts
+        .iter()
+        .position(|&count| count == states)
+        .map(StateId)
+        .ok_or(OperatorFault::NotALattice)?;
+    lattice.joins.clear();
+    for left in rows.clone() {
+        for right in rows.clone() {
+            let common = left.iter().zip(right).map(|(&left_up, &right_up)| {
+                left_up == Reach::Present && right_up == Reach::Present
+            });
+            let (_, (least, state)) = common
+                .clone()
+                .zip(&lattice.counts)
+                .zip(rows.clone().zip(0..size))
+                .filter(|((upper, _), _)| *upper)
+                .max_by_key(|((_, count), _)| *count)
+                .ok_or(OperatorFault::NotALattice)?;
+            if common
+                .zip(least)
+                .any(|(needed, &reachable)| needed && reachable == Reach::Absent)
+            {
+                return Err(OperatorFault::NotALattice);
+            }
+            lattice.joins.push(StateId(state));
+        }
+    }
+    Ok(bottom)
+}
+
+/// Collect the finite lattice, checking the order before processing any roots.
+pub(crate) fn read_lattice<'a, T>(
+    lattice: &'a mut Lattice,
+    table: &'a T,
+    lower: ColumnNumber,
+    upper: ColumnNumber,
+) -> Result<Option<Order<'a, T::Cursor<'a>>>, OperatorFault>
+where
+    T: TableColumns,
+{
+    let low = table.column(lower);
+    let high = if upper == lower {
+        low
+    } else {
+        table.column(upper)
+    };
+    let bounds = Bounds {
+        lower: low,
+        upper: high,
+    };
+    lattice.states.clear();
+    for row in row_numbers(table.rows())? {
+        lattice
+            .states
+            .extend([BoundRow::Lower(row), BoundRow::Upper(row)]);
+    }
+    lattice
+        .states
+        .sort_unstable_by_key(|&at| bound_word(&bounds, at));
+    lattice.states.dedup_by_key(|at| bound_word(&bounds, *at));
+    let size = lattice.states.len();
+    if size == 0 {
+        return Ok(None);
+    }
+    let cells = size.checked_mul(size).ok_or(OperatorFault::NotALattice)?;
+    lattice.above.clear();
+    lattice.above.resize(cells, Reach::Absent);
+    for diagonal in lattice.above.iter_mut().step_by(size + 1) {
+        *diagonal = Reach::Present;
+    }
+    for row in row_numbers(table.rows())? {
+        let from = bound_id(&bounds, &lattice.states, bounds.lower.at(row))?.0;
+        let to = bound_id(&bounds, &lattice.states, bounds.upper.at(row))?.0;
+        *lattice
+            .above
+            .get_mut(from * size + to)
+            .ok_or(OperatorFault::NotALattice)? = Reach::Present;
+    }
+    close_order(&mut lattice.above, size.into())?;
+    let bottom = fill_joins(lattice, size.into())?;
+    Ok(Some(Order {
+        bounds,
+        lattice,
+        bottom,
+    }))
+}
+
+/// Begin a root independently of earlier successes and refusals.
+pub(crate) fn start(
+    traversal: &mut Traversal,
+    first: RowNumber,
+    origin: ryo_table::CellWord,
+    state: StateId,
+) {
+    traversal.held.clear();
+    let _: Option<StateId> = traversal.held.insert(origin, state);
+    traversal.queue.clear();
+    traversal.queue.push_back(Scheduled::Root(first));
+    traversal.emitted.clear();
+}
+
+/// Take the next vertex in transition discovery order.
+pub(crate) fn next(traversal: &mut Traversal) -> Option<Scheduled> {
+    traversal.queue.pop_front()
+}
+
+/// Every queued vertex has an active state.
+pub(crate) fn state(
+    traversal: &Traversal,
+    from: ryo_table::CellWord,
+) -> Result<StateId, OperatorFault> {
+    traversal
+        .held
+        .get(&from)
+        .copied()
+        .ok_or(OperatorFault::NotALattice)
+}
+
+/// Schedule an increased state and report each physical transition at that state once.
+pub(crate) fn reach(
+    traversal: &mut Traversal,
+    lattice: &Order<'_, impl ryo_table::ColumnRead>,
+    edge: RowNumber,
+    to: ryo_table::CellWord,
+    after: ryo_table::CellWord,
+) -> Result<Option<StateId>, OperatorFault> {
+    let old = traversal.held.entry(to).or_insert(bottom(lattice));
+    let reached = join_states(lattice, *old, state_id(lattice, after)?)?;
+    if reached != *old {
+        *old = reached;
+        traversal.queue.push_back(Scheduled::Target(edge));
+    }
+    Ok(traversal
+        .emitted
+        .insert(Transition { edge, reached })
+        .then_some(reached))
+}
+
+/// Forward the original partition columns and the six computed transition fields to the writer.
+pub(crate) fn emit(
+    writer: &mut impl TableWrite,
+    kinds: &[CellKind],
+    first: RowNumber,
+    keys: &[impl ryo_table::ColumnRead],
+    row: &Output,
+) {
+    let prefix = keys.len();
+    crate::operator_catalog::concepts::columns::service::append_row(
+        writer,
+        (prefix + 6).into(),
+        |column| {
+            let slot = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+            if let Some(&kind) = kinds.get(slot) {
+                return kind;
+            }
+            match slot - prefix {
+                0..=2 => row.kinds[0],
+                3 => CellKind::Number,
+                _ => row.kinds[1],
+            }
+        },
+        |column| {
+            let slot = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+            if let Some(cursor) = keys.get(slot) {
+                return cursor.at(first);
+            }
+            match slot - prefix {
+                0 => row.origin,
+                1 => row.from,
+                2 => row.to,
+                3 => row.rank,
+                4 => row.before,
+                _ => row.reached,
+            }
+        },
+    );
+}
 
 /// State retained by one worker between graph runs, including its validated transition index.
 #[derive(Default, Debug)]
@@ -210,7 +508,7 @@ fn index_edges<'a, E, C>(
     edge_shape: &Shape,
     edge_keys: &[impl ryo_table::ColumnRead],
     opened: &mut OpenedColumns<E::Cursor<'a>>,
-    lattice: &crate::operator_catalog::concepts::worklist_lattice::schema::Order<'_, C>,
+    lattice: &Order<'_, C>,
     ordered: &mut Vec<RowNumber>,
 ) -> Result<EdgeColumns<E::Cursor<'a>>, OperatorFault>
 where

@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::lower::types::RelationSource;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService};
@@ -16,8 +17,10 @@ fn relation_resolution_records_catalog_base_steps() {
     );
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

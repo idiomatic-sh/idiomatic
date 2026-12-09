@@ -1,61 +1,25 @@
-//! Standalone checked-query judgment service and conversion traits for plan identifiers.
+//! Standalone checked-query pack preparation and conversion traits for plan identifiers.
 
-use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
-use crate::kind_check::interface::KindCheck as _;
-use crate::kind_check::service::KindCheckService;
-use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::intern::service::{failure_to_plan_error, placeholder_value};
-use crate::lower::concepts::judge::types::JudgeDeps;
-use crate::lower::concepts::split::service::count_reachable_steps;
+use crate::lower::concepts::intern::service::placeholder_value;
+use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::constants::{
     POINT_EXPANSION, POINT_JUDGE, POINT_KIND_CHECK, POINT_LOGICAL, POINT_LOWER, POINT_LOWER_PACK,
     POINT_PARTITION, POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES,
     POINT_TYPING, PlanPoint, SYNTHETIC_QUERY,
 };
-use crate::lower::errors::{PlanError, RuleIdSchemaError};
+use crate::lower::errors::RuleIdSchemaError;
 use crate::lower::types::{
-    DeclaredShape, JudgedQuery, PackPrograms, PackRule, RuleContext, RuleEmit, RuleId, RuleIdText,
-    RuleRole, WrittenText,
+    DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleIdText, RuleRole, WrittenText,
 };
-use crate::passes::interface::Passes;
-use crate::typing::interface::Typing as _;
-use crate::typing::service::TypingService;
-use instrumentation::{Instruments, PointName};
-use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
-use ryo_relations::{Catalog, Description, KindVocabularies, Terms};
-use ryo_ryoql::{CheckError, CheckedQuery, RuleProgram, SharedProgram};
+use instrumentation::{PointName, point_literal};
+use ryo_operators::RuleOrdinal;
+use ryo_ryoql::{CheckedQuery, RuleProgram, SharedProgram};
 use ryo_table::Shape;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Execute `judge` priority: typed checks -> lowering/admission/emit -> kind check.
-pub(crate) fn judge_query<Cmp, Cat, Desc, Trm, Ops, Pas, Inst>(
-    deps: &JudgeDeps<'_, Cmp, Cat, Desc, Trm, Ops, Pas, Inst>,
-    query: &CheckedQuery,
-    kinds: &KindVocabularies,
-) -> Result<JudgedQuery, PlanError>
-where
-    Cmp: Compare + Send + Sync,
-    Cat: Catalog + Send + Sync,
-    Desc: Description + Send + Sync,
-    Trm: Terms + Send + Sync,
-    Ops: OperatorCatalog + Send + Sync,
-    Pas: Passes,
-    Inst: Instruments,
-{
-    let typing = TypingService::new(deps.instruments.clone());
-    let typed = typing
-        .check(query, deps.catalog, deps.description, deps.terms)
-        .map_err(|fault| PlanError::Refused(CheckError::from(*fault)))?;
-
-    if !query.observations.is_empty() {
-        return Ok(JudgedQuery {
-            steps: typed.steps,
-            headings: typed.headings,
-        });
-    }
-
+/// Build the synthetic single-rule pack and declared shapes used when lowering a standalone checked query.
+pub(crate) fn build_judge_pack(query: &CheckedQuery) -> JudgePack {
     let rule_id = RuleId::from(RuleIdText::from(SYNTHETIC_QUERY.to_owned()));
     let mut params = BTreeMap::new();
     for param in &query.parameters {
@@ -86,57 +50,24 @@ where
             shape: Shape::from(named.columns.clone()),
         })
         .collect();
-    let expansion = ExpansionService::new(deps.instruments.clone());
-    let mut expanded = expansion.expand(ExpandRequest {
-        pack: &pack,
-        catalog: deps.catalog,
-        operators: deps.operators,
-        hosted: &query.hosted,
-        declared: &declared,
-        bound_observations: &query.observations,
-    });
-    if let Some(failed) = expanded.unplanned.first() {
-        return Err(failure_to_plan_error(&failed.failure));
-    }
-    deps.passes.mark(&mut expanded.steps);
-    let Some(RuleEmit::Written(written_emit)) = expanded.rules.first().map(|rule| &rule.emit)
-    else {
-        return Err(PlanError::MissingEmit);
-    };
-    if !kinds.0.is_empty() {
-        let kind_checker = KindCheckService::new(deps.instruments.clone());
-        if let KindVerdict::Unknown(unknown) = kind_checker.check(
-            calls(&expanded.steps),
-            &expanded.relations,
-            kinds,
-            deps.catalog,
-            deps.compare,
-        ) {
-            return Err(PlanError::UnknownKind(unknown));
-        }
-    }
-    let steps = count_reachable_steps(deps.operators, calls(&expanded.steps), written_emit.step);
-    Ok(JudgedQuery {
-        steps,
-        headings: typed.headings,
-    })
+    JudgePack { pack, declared }
 }
 
 impl From<PlanPoint> for PointName {
     fn from(point: PlanPoint) -> Self {
         match point {
-            PlanPoint::Lower => POINT_LOWER,
-            PlanPoint::LowerPack => POINT_LOWER_PACK,
-            PlanPoint::Expansion => POINT_EXPANSION,
-            PlanPoint::Typing => POINT_TYPING,
-            PlanPoint::PassUses => POINT_PASS_USES,
-            PlanPoint::PassSemijoins => POINT_PASS_SEMIJOINS,
-            PlanPoint::PassCounts => POINT_PASS_COUNTS,
-            PlanPoint::PassAxes => POINT_PASS_AXES,
-            PlanPoint::Partition => POINT_PARTITION,
-            PlanPoint::KindCheck => POINT_KIND_CHECK,
-            PlanPoint::Logical => POINT_LOGICAL,
-            PlanPoint::Judge => POINT_JUDGE,
+            PlanPoint::Lower => point_literal(POINT_LOWER),
+            PlanPoint::LowerPack => point_literal(POINT_LOWER_PACK),
+            PlanPoint::Expansion => point_literal(POINT_EXPANSION),
+            PlanPoint::Typing => point_literal(POINT_TYPING),
+            PlanPoint::PassUses => point_literal(POINT_PASS_USES),
+            PlanPoint::PassSemijoins => point_literal(POINT_PASS_SEMIJOINS),
+            PlanPoint::PassCounts => point_literal(POINT_PASS_COUNTS),
+            PlanPoint::PassAxes => point_literal(POINT_PASS_AXES),
+            PlanPoint::Partition => point_literal(POINT_PARTITION),
+            PlanPoint::KindCheck => point_literal(POINT_KIND_CHECK),
+            PlanPoint::Logical => point_literal(POINT_LOGICAL),
+            PlanPoint::Judge => point_literal(POINT_JUDGE),
         }
     }
 }

@@ -134,7 +134,7 @@ pub(crate) fn add_to_page(
                     .flat_map(|later| later.iter()),
             ) {
                 if let Some(word) = cell.get()
-                    && u64::from(word.id.0) < ceiling.0
+                    && u64::from(u32::from(word.id)) < ceiling.0
                 {
                     entries.push(HashedSlot {
                         hash: word.hash,
@@ -211,7 +211,7 @@ pub(crate) fn visible_ids(
             })
         },
     )
-    .filter(|entry| u64::from(entry.record.id.0) < entry.limit.0)
+    .filter(|entry| u64::from(u32::from(entry.record.id)) < entry.limit.0)
 }
 
 /// Extend a same-hash chain, or build one radix level around its shared, visible prefix.
@@ -282,7 +282,7 @@ pub(crate) fn publish_history(
         next.members.ceiling = next
             .members
             .ceiling
-            .min(VisibleSlots(u64::from(part.first.0)));
+            .min(VisibleSlots(u64::from(u32::from(part.first))));
         if next.common.is_none() && next.members.node.is_some() {
             next.common = Some(std::mem::take(&mut next.members));
         }
@@ -291,7 +291,7 @@ pub(crate) fn publish_history(
     let mut insert = |slot: TextId| {
         let entry = HashedSlot {
             hash: fingerprint(part, slot),
-            id: TextId(part.first.0 + slot.0),
+            id: TextId::from(u32::from(part.first) + u32::from(slot)),
         };
         if let Some(edge) = add_to_page(&next.members, UNBOUNDED, HashShift(0), &family, entry) {
             next.members = edge;
@@ -300,7 +300,7 @@ pub(crate) fn publish_history(
     match &part.ordinary {
         OrdinaryIndex::Compact(index) => index
             .iter()
-            .for_each(|entry| insert(TextId(u32::from(entry.slot.0)))),
+            .for_each(|entry| insert(TextId::from(u32::from(entry.slot.0)))),
         OrdinaryIndex::Wide(index) => index.iter().for_each(|entry| insert(entry.slot)),
     }
     let count = prior
@@ -373,24 +373,24 @@ pub(crate) fn pack_segment_group(
 pub(crate) fn segment_for(hist: &FragmentHistory, id: TextId) -> Option<&Arc<SymbolSlots>> {
     let mut recent = hist.pending.as_deref();
     while let Some(segment) = recent {
-        if id.0 >= segment.part.first.0 {
+        if id >= segment.part.first {
             return Some(&segment.part);
         }
         recent = segment.older.as_deref();
     }
     let mut forest = hist.segments.as_deref();
     while let Some(list) = forest {
-        if id.0 >= list.tree.first.0 {
+        if id >= list.tree.first {
             let mut node = list.tree.as_ref();
-            while node.newest.first().is_some_and(|part| id.0 < part.first.0) {
+            while node.newest.first().is_some_and(|part| id < part.first) {
                 let children = node.children.as_ref()?;
-                node = if id.0 < children.right.first.0 {
+                node = if id < children.right.first {
                     &children.left
                 } else {
                     &children.right
                 };
             }
-            let end = node.newest.partition_point(|part| part.first.0 <= id.0);
+            let end = node.newest.partition_point(|part| part.first <= id);
             return node.newest.get(..end)?.last();
         }
         forest = list.next.as_deref();

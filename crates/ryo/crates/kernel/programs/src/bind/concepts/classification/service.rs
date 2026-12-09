@@ -1,6 +1,6 @@
 //! File-step input classification and ordinary input resolution.
 
-use super::types::{BindAccum, FilledCandidate, PreparedAttempt};
+use super::types::{BindAccum, CatalogFacts, FilledCandidate, PreparedAttempt};
 use crate::bind::concepts::merge::service::{
     effective_cut, engine_supply, intern_crossings, relation_index, step_phase,
 };
@@ -12,7 +12,7 @@ use ryo_operators::{HostedNumber, OperatorCall, RelationInput};
 use ryo_plan::{
     BindingSlice, Plan, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
 };
-use ryo_relations::{Catalog, FactForm, Relation, RelationName, RowScope, TreeReading};
+use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
 use ryo_symbols::Intern;
 use ryo_table::Count;
 
@@ -56,24 +56,21 @@ fn collect_tree_needs(scan: &StepScan) -> Box<[TreeNeed]> {
     needs.into_boxed_slice()
 }
 
-/// Classify one ordinary unaliased catalog base against the catalog and language supplies.
-fn classify_catalog_base<C>(
-    catalog: &C,
+/// Classify one ordinary unaliased catalog base against its catalog facts and language supplies.
+fn classify_catalog_base(
+    facts: &CatalogFacts,
     language: BindLanguage<'_>,
     input: RelationInput,
     relation: Relation,
     name: &RelationName,
     inputs: &mut [InputSource],
     scan: &mut StepScan,
-) -> Result<(), RuleRefusal>
-where
-    C: Catalog,
-{
+) -> Result<(), RuleRefusal> {
     let index = usize::from(relation_index(input));
-    if catalog.scope_of(relation) == RowScope::Project {
+    if facts.scope == RowScope::Project {
         return Err(RuleRefusal::ProjectFacts { name: name.clone() });
     }
-    match catalog.tree_reading(relation) {
+    match facts.reading {
         TreeReading::Nodes | TreeReading::TokenLinks => scan.words = NeedState::Needed,
         TreeReading::Edges => scan.fields = NeedState::Needed,
         TreeReading::Places | TreeReading::Filled => {}
@@ -87,9 +84,8 @@ where
         }
         return Ok(());
     }
-    let form = catalog.fact_form(relation);
     let is_filled = match language {
-        BindLanguage::Unclaimed => matches!(form, FactForm::Filled { .. }),
+        BindLanguage::Unclaimed => matches!(facts.form, FactForm::Filled { .. }),
         BindLanguage::Claimed(linked) => {
             let supply = linked
                 .supplies
@@ -100,7 +96,7 @@ where
                 Some(Supply::Embedded) => false,
                 Some(Supply::Filled) => true,
                 Some(Supply::Tree | Supply::Unavailable) | None => {
-                    matches!(form, FactForm::Filled { .. })
+                    matches!(facts.form, FactForm::Filled { .. })
                 }
             }
         }
@@ -121,18 +117,15 @@ where
 }
 
 /// Classify one base operator call within a selected file step.
-fn scan_base_step<C>(
-    catalog: &C,
+fn scan_base_step(
     plan: &Plan,
     worker: &WorkerRule,
     language: BindLanguage<'_>,
     input: RelationInput,
     inputs: &mut [InputSource],
     scan: &mut StepScan,
-) -> Result<(), RuleRefusal>
-where
-    C: Catalog,
-{
+    lookup: &impl Fn(Relation) -> CatalogFacts,
+) -> Result<(), RuleRefusal> {
     let input_index = usize::from(relation_index(input));
     let Some(plan_rel) = plan.relations.get(input_index) else {
         return Err(RuleRefusal::NoEngineSchema);
@@ -172,31 +165,31 @@ where
             }
             Ok(())
         }
-        RelationSource::Catalog(relation) => classify_catalog_base(
-            catalog,
-            language,
-            input,
-            relation,
-            &plan_rel.name,
-            inputs,
-            scan,
-        ),
+        RelationSource::Catalog(relation) => {
+            let facts = lookup(relation);
+            classify_catalog_base(
+                &facts,
+                language,
+                input,
+                relation,
+                &plan_rel.name,
+                inputs,
+                scan,
+            )
+        }
     }
 }
 
 /// Scan the selected file steps of one binding and classify its inputs.
-fn scan_binding_steps<C>(
-    catalog: &C,
+fn scan_binding_steps(
     plan: &Plan,
     planned: &PlannedRule,
     worker: &WorkerRule,
     cut: &RuleCut,
     language: BindLanguage<'_>,
     inputs: &mut [InputSource],
-) -> Result<StepScan, RuleRefusal>
-where
-    C: Catalog,
-{
+    lookup: &impl Fn(Relation) -> CatalogFacts,
+) -> Result<StepScan, RuleRefusal> {
     let mut scan = StepScan {
         filled: Vec::new(),
         declared: Vec::new(),
@@ -215,7 +208,7 @@ where
                 scan.render = NeedState::Needed;
             }
             OperatorCall::Base(input) => {
-                scan_base_step(catalog, plan, worker, language, *input, inputs, &mut scan)?;
+                scan_base_step(plan, worker, language, *input, inputs, &mut scan, lookup)?;
             }
             OperatorCall::Antijoin(_)
             | OperatorCall::AsOf(_)
@@ -254,14 +247,12 @@ where
 }
 
 /// Populate `inputs` for ordinary relations not visited in file steps (including project-scope catalog inputs).
-pub(crate) fn fill_remaining_ordinary_inputs<C>(
-    catalog: &C,
+pub(crate) fn fill_remaining_ordinary_inputs(
     plan: &Plan,
     language: BindLanguage<'_>,
     inputs: &mut [InputSource],
-) where
-    C: Catalog,
-{
+    scope_of: &impl Fn(Relation) -> RowScope,
+) {
     for (index, relation) in plan.relations.iter().enumerate() {
         let Some(slot) = inputs.get_mut(index) else {
             continue;
@@ -282,7 +273,7 @@ pub(crate) fn fill_remaining_ordinary_inputs<C>(
                 }
             }
             RelationSource::Catalog(rel) => {
-                if catalog.scope_of(rel) == RowScope::Project {
+                if scope_of(rel) == RowScope::Project {
                     *slot = InputSource::Project(relation.name.clone());
                 }
             }
@@ -292,17 +283,14 @@ pub(crate) fn fill_remaining_ordinary_inputs<C>(
 }
 
 /// Classify a single requested binding before merging surviving bindings.
-pub(crate) fn classify_binding<'a, C>(
-    catalog: &C,
+pub(crate) fn classify_binding<'a>(
     programs: &'a Programs,
     worker: &WorkerRule,
     language: BindLanguage<'_>,
     words: &mut impl Intern,
     accum: &mut BindAccum<'a>,
-) -> Result<PreparedAttempt, RuleRefusal>
-where
-    C: Catalog,
-{
+    lookup: &impl Fn(Relation) -> CatalogFacts,
+) -> Result<PreparedAttempt, RuleRefusal> {
     if let Some(refusal) = load_refusal(programs, worker.rule) {
         return Err(refusal.clone());
     }
@@ -327,13 +315,13 @@ where
     }
     let cut = effective_cut(planned, worker.slice);
     let scan = scan_binding_steps(
-        catalog,
         plan,
         planned,
         worker,
         &cut,
         language,
         &mut accum.inputs,
+        lookup,
     )?;
     let tree = collect_tree_needs(&scan);
     let crossings = intern_crossings(&cut, words);

@@ -82,3 +82,34 @@ impl<'a> From<&'a UnreadQuery> for UnreadReason<'a> {
         Self(&value.0)
     }
 }
+
+/// Measuring points recorded by `ryoql`'s services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum RyoqlPoint {
+    /// `ryoql.parse.modules`.
+    ParseModules,
+    /// `ryoql.parse.rules`.
+    ParseRules,
+    /// `ryoql.syntax.read`.
+    SyntaxRead,
+    /// `ryoql.syntax.fragment`.
+    SyntaxFragment,
+    /// `ryoql.syntax.bundle`.
+    SyntaxBundle,
+    /// `ryoql.syntax.root`.
+    SyntaxRoot,
+    /// `ryoql.check`.
+    Check,
+    /// `ryoql.check.parsed`.
+    CheckParsed,
+    /// `ryoql.check.link`.
+    CheckLink,
+    /// `ryoql.check.inputs`.
+    CheckInputs,
+    /// `ryoql.check.validate`.
+    CheckValidate,
+    /// `ryoql.check.locate`.
+    Locate,
+    /// `ryoql.check.summary`.
+    CheckSummary,
+}

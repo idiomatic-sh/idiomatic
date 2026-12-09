@@ -56,7 +56,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
     use ryo_symbols::{Intern as _, Lookup as _};
     use ryo_table::ColumnRead as _;
     let column = ordinal(shape, &arguments.text)?;

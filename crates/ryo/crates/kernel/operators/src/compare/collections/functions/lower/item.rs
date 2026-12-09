@@ -22,5 +22,5 @@ impl FunctionsItem for LowerItem {
         .into_bytes();
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::LOWER;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::LOWER;
 }

@@ -61,5 +61,5 @@ impl FunctionsItem for NaturalLessItem {
             String::from_utf8_lossy(right.into()).into_owned().into(),
         )))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::NATURAL_LT;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::NATURAL_LT;
 }

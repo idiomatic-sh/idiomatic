@@ -31,5 +31,5 @@ impl FunctionsItem for NumericGreaterOrEqualItem {
             right,
         ))))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::NUMERIC_GTE;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::NUMERIC_GTE;
 }

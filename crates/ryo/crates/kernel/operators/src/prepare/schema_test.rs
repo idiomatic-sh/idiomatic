@@ -1,5 +1,5 @@
 //! Source-bound prechecks cannot turn a disjunction across two columns into a rejection.
-use super::schema::describe;
+use super::concepts::demands::service::describe;
 use crate::{
     CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall, OperatorCall,
     PlanConstant, PlanExpression, ProbeMark, RowCondition, SelectArguments, SelectSource,

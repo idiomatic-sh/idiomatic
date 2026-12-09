@@ -15,5 +15,5 @@ impl FunctionsItem for GlobAnyItem {
             ]),
         )))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::GLOB_ANY;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::GLOB_ANY;
 }

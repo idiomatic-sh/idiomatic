@@ -136,3 +136,11 @@ pub(crate) struct InternedStep {
     /// Dense ordinal of the interned step.
     pub step: StepNumber,
 }
+
+/// Borrowed catalog and operator-catalog pair implementing [`crate::expansion::interface::ExpansionContext`].
+pub(crate) struct ExpansionAccess<'a, C, O> {
+    /// Built-in relation catalog.
+    pub catalog: &'a C,
+    /// Operator catalog.
+    pub operators: &'a O,
+}

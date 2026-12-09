@@ -1,9 +1,45 @@
 //! The native representation of each tree word round-trips without loss.
 
 use super::{
-    ChildOrdinal, DiagnosticCode, ExpansionId, Extent, FieldCode, Flags, KindBits, MaskWord,
-    PropertyId,
+    ChildOrdinal, DiagnosticCode, ExpansionId, Extent, FieldCode, FileTree, FileTreeStorage, Flags,
+    KindBits, KindsBitmap, KindsPresent, MaskWord, PropertyId,
 };
+
+impl<I> From<FileTreeStorage<I>> for FileTree<I> {
+    fn from(storage: FileTreeStorage<I>) -> Self {
+        Self(storage)
+    }
+}
+
+impl<I> AsRef<FileTreeStorage<I>> for FileTree<I> {
+    fn as_ref(&self) -> &FileTreeStorage<I> {
+        &self.0
+    }
+}
+
+impl<I> AsMut<FileTreeStorage<I>> for FileTree<I> {
+    fn as_mut(&mut self) -> &mut FileTreeStorage<I> {
+        &mut self.0
+    }
+}
+
+impl From<KindsBitmap> for KindsPresent {
+    fn from(bitmap: KindsBitmap) -> Self {
+        Self(bitmap)
+    }
+}
+
+impl AsRef<KindsBitmap> for KindsPresent {
+    fn as_ref(&self) -> &KindsBitmap {
+        &self.0
+    }
+}
+
+impl AsMut<KindsBitmap> for KindsPresent {
+    fn as_mut(&mut self) -> &mut KindsBitmap {
+        &mut self.0
+    }
+}
 
 impl From<u64> for MaskWord {
     fn from(value: u64) -> Self {

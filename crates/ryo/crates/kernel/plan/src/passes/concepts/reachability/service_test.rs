@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::passes::concepts::reachability::service::{
     kept_source, multiplicity_view, probed_source, row_behavior,
 };
@@ -23,8 +24,10 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
     let pack = single_pack("r0", query);
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

@@ -23,5 +23,5 @@ impl FunctionsItem for SnakeItem {
         .into_bytes();
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::SNAKE;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::SNAKE;
 }

@@ -1,7 +1,7 @@
 //! Arguments of the group-ordinal operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 
 /// `group-ordinal`: every row with its place among the rows of its key, in the order column's order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -43,7 +43,7 @@ pub(crate) fn run(
     arguments: &GroupOrdinalArguments,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{
+    use crate::operator_catalog::concepts::columns::service::{
         all_columns, cursors, ordinal, ordinals, row_numbers,
     };
     use ryo_table::ColumnRead as _;
@@ -76,7 +76,7 @@ pub(crate) fn run(
         let suffix = u64::try_from(rank)
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?
             .into();
-        crate::kernels::concepts::columns::schema::with_field(
+        crate::operator_catalog::concepts::columns::service::with_field(
             writer,
             source,
             &whole,

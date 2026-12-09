@@ -9,13 +9,19 @@ use crate::typing::concepts::select::service::{
 };
 use crate::typing::constants::ROWS_IN;
 use crate::typing::errors::TypingError;
-use crate::typing::interface::Typing;
-use crate::typing::types::{ColumnKey, TypingState};
-use crate::typing::types::{LocatedFault, TypedQuery};
+use crate::typing::interface::{Typing, TypingContext};
+use crate::typing::types::{
+    ColumnKey, LocatedFault, NativeEdges, TypedColumn, TypedQuery, TypedStep, TypingAccess,
+    TypingState,
+};
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_operators::StepCount;
-use ryo_relations::{Catalog, Description, RelationName, Terms};
+use ryo_operators::{StepCount, StepScope};
+use ryo_relations::{
+    Catalog, Description, HostKind, NameRef, RelationLookup, RelationName, RowScope, Terms,
+    TreeReading, WordBlock,
+};
 use ryo_ryoql::{Attribution, CheckError, CheckedQuery, Expression, RefusalMessage};
+use ryo_table::{CellKind, ColumnName, NameText};
 
 impl From<LocatedFault> for CheckError {
     fn from(value: LocatedFault) -> Self {
@@ -86,21 +92,69 @@ impl<I> TypingService<I> {
     }
 }
 
-impl<I: Instruments> Typing for TypingService<I> {
-    fn check<C, D, T>(
-        &self,
-        query: &CheckedQuery,
-        catalog: &C,
-        description: &D,
-        terms: &T,
-    ) -> Result<TypedQuery, Box<LocatedFault>>
+impl<C, D, T> TypingContext for TypingAccess<'_, C, D, T>
+where
+    C: Catalog,
+    D: Description,
+    T: Terms,
+{
+    fn catalog_step(&self, name: NameRef<'_>) -> Option<TypedStep> {
+        let RelationLookup::Found(rel) = self.catalog.relation_named(name) else {
+            return None;
+        };
+        let fields = self
+            .catalog
+            .columns(rel)
+            .iter()
+            .map(|&col| {
+                let col_name: &str = self.catalog.column_name(col).into();
+                TypedColumn {
+                    name: ColumnName::from(col_name.to_owned()),
+                    kind: self.catalog.kind(col),
+                    words: self.description.vocabulary_of(col),
+                }
+            })
+            .collect();
+        let scope = match self.catalog.scope_of(rel) {
+            RowScope::File => StepScope::PerFile,
+            RowScope::Project => StepScope::CrossFile,
+        };
+        let native_edges = if self.catalog.tree_reading(rel) == TreeReading::Edges {
+            NativeEdges::Native
+        } else {
+            NativeEdges::Other
+        };
+        Some(TypedStep {
+            name: None,
+            fields,
+            scope,
+            native_edges,
+        })
+    }
+
+    fn host_cell_kind(&self, kind: HostKind) -> CellKind {
+        self.catalog.host_cell_kind(kind)
+    }
+
+    fn term_words(&self, block: WordBlock) -> Vec<NameText<'static>> {
+        self.terms.words_of(block)
+    }
+
+    fn term_owner(&self, block: WordBlock) -> NameText<'static> {
+        self.terms.owner_of(block)
+    }
+}
+
+impl<I> Typing for TypingService<I>
+where
+    I: Instruments,
+{
+    fn check<E>(&self, query: &CheckedQuery, context: &E) -> Result<TypedQuery, Box<LocatedFault>>
     where
-        C: Catalog,
-        D: Description,
-        T: Terms,
+        E: TypingContext,
     {
         let start = self.instruments.enter(PlanPoint::Typing.into());
-        let mut checker = new_typing_state(query, catalog, description, terms);
+        let mut checker = new_typing_state(query, context);
         let result = run_typing(&mut checker);
         let typed_steps = checker.step_count.0;
         self.instruments.leave(
@@ -120,13 +174,9 @@ fn box_fault(origin: Attribution, error: TypingError) -> Box<LocatedFault> {
 }
 
 /// Run all typed checks in statement order and verify emit/observation columns.
-fn run_typing<C, D, T>(
-    state: &mut TypingState<'_, C, D, T>,
-) -> Result<TypedQuery, Box<LocatedFault>>
+fn run_typing<E>(state: &mut TypingState<'_, E>) -> Result<TypedQuery, Box<LocatedFault>>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let program = &state.query.linked;
     for let_step in &program.steps {

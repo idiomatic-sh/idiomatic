@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, ProbeMark};
@@ -18,8 +19,10 @@ fn select_marks_marks_semijoin_and_pushdown() {
     let pack = single_pack("r0", query);
     let mut expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

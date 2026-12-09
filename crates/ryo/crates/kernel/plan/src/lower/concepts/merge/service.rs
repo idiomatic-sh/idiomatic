@@ -3,29 +3,26 @@
 use crate::expansion::service::remap_call;
 use crate::lower::concepts::bases::service::resolve_worker_base;
 use crate::lower::concepts::bases::types::{
-    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration, OwnedInput,
+    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
+    OwnedInput,
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey, PreparedLogical};
 use crate::lower::types::{BindingSlice, Plan, RuleEmit, WorkerRule};
 use crate::partition::types::{RuleCut, RuleSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
-    InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RuleOrdinal, StepNumber, StepScope,
+    InputNumber, OperatorCall, PlanNodeId, RuleOrdinal, StepInputs, StepNumber, StepScope,
 };
-use ryo_relations::Catalog;
+use ryo_relations::Relation;
 use std::collections::BTreeMap;
 
 /// Build the merged logical graph for `rules` over `plan`.
-pub(crate) fn build_logical_plan<'p, C, O>(
-    catalog: &C,
-    operators: &O,
+pub(crate) fn build_logical_plan<'p>(
     plan: &'p Plan,
     rules: &[WorkerRule],
-) -> PreparedLogical<'p>
-where
-    C: Catalog,
-    O: OperatorCatalog,
-{
+    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
+    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
+) -> PreparedLogical<'p> {
     let mut builder = LogicalBuilder {
         declarations: Vec::new(),
         declared_set: FxHashSet::default(),
@@ -39,11 +36,11 @@ where
         let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_idx).unwrap_or(u32::MAX));
         merge_worker_rule(
             &mut builder,
-            catalog,
-            operators,
             plan,
             dense_ordinal,
             worker_rule,
+            lookup_catalog,
+            step_inputs,
         );
     }
     PreparedLogical {
@@ -56,17 +53,14 @@ where
 }
 
 /// Merge one [`WorkerRule`] into `builder`.
-fn merge_worker_rule<'p, C, O>(
+fn merge_worker_rule<'p>(
     builder: &mut LogicalBuilder<'p>,
-    catalog: &C,
-    operators: &O,
     plan: &'p Plan,
     dense_ordinal: RuleOrdinal,
     worker_rule: &WorkerRule,
-) where
-    C: Catalog,
-    O: OperatorCatalog,
-{
+    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
+    step_inputs: &impl Fn(&OperatorCall) -> StepInputs,
+) {
     let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
         return;
     };
@@ -86,7 +80,7 @@ fn merge_worker_rule<'p, C, O>(
             .copied()
             .unwrap_or(StepScope::CrossFile);
         let inputs = if let OperatorCall::Base(rel_input) = call {
-            let resolved = resolve_worker_base(catalog, plan, worker_rule, *rel_input);
+            let resolved = resolve_worker_base(plan, worker_rule, *rel_input, lookup_catalog);
             if builder.declared_set.insert(resolved.owned.clone()) {
                 builder.declarations.push(OwnedDeclaration {
                     input: resolved.owned.clone(),
@@ -95,8 +89,7 @@ fn merge_worker_rule<'p, C, O>(
             }
             vec![resolved.owned]
         } else {
-            operators
-                .inputs(call)
+            step_inputs(call)
                 .0
                 .into_iter()
                 .filter_map(|src| {

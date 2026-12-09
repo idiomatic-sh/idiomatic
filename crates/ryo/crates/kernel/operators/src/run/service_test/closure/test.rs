@@ -48,7 +48,10 @@ fn succeeds() -> Result<(), OperatorFault> {
 /// A seeded walk must return its physical writer on a refusal after opening it.
 #[test]
 fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
-    use crate::kernels::schema::{Endpoints, GraphScratch, graph_fault, index_reachable};
+    use crate::kernels::schema::{Endpoints, GraphScratch};
+    use crate::operator_catalog::collections::operators::closure::item::{
+        graph_fault, index_reachable,
+    };
     use crate::operator_catalog::collections::operators::select::item;
     use crate::operator_catalog::concepts::select_execution::service as seed;
     use crate::test_tables::{PORTS, PortCall, Store};

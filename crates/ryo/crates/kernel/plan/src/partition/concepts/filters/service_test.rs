@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::partition::concepts::filters::service::{crossing_columns, crossing_keys};
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepNumber};
@@ -17,8 +18,10 @@ fn crossing_filters_extract_read_columns_and_symbol_keys() {
     let pack = single_pack("r0", query);
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

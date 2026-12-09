@@ -1,8 +1,9 @@
 //! Wire names observed at the stops boundary.
-use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
+use crate::run::types::OperatorsPoint;
+use instrumentation::{OutcomeName, outcome_literal};
 
 /// Admission decision for one requested node.
-pub(super) const STOP: PointName = point_literal(b"operators.stop");
+pub(super) const STOP: OperatorsPoint = OperatorsPoint::Stop;
 
 /// The node can be skipped on this file.
 pub(super) const EMPTY: OutcomeName = outcome_literal(b"Empty");

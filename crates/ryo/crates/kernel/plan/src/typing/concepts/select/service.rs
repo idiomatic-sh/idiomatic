@@ -13,12 +13,13 @@ use crate::typing::constants::{
     TYPE_SPAN, TYPE_SYMBOL, TYPE_TEXT,
 };
 use crate::typing::errors::TypingError;
+use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     ColumnKey, FieldIndex, JoinSideAlias, KindCompat, NativeEdges, OperandKind, RelationLookupKey,
     SideColumn, TypeWord, TypedColumn, TypedStep, TypingState,
 };
 use ryo_operators::StepScope;
-use ryo_relations::{Catalog, Description, Terms, Vocabulary};
+use ryo_relations::Vocabulary;
 use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_name_text};
 use ryo_ryoql::{
     ArgumentValue, Columns, FragmentContract, Joining, ParameterType, QueryOrigin,
@@ -27,15 +28,13 @@ use ryo_ryoql::{
 use ryo_table::{CellKind, ColumnName};
 
 /// Type a `Select` expression (single source or 2-way `Join`).
-pub(crate) fn type_select<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_select<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     select: &Select,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let left = resolve_source(state, &select.from)?;
     match &select.join {
@@ -129,8 +128,8 @@ where
 }
 
 /// Type projected select items (including computed scalar functions).
-fn project_select<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+fn project_select<E>(
+    state: &TypingState<'_, E>,
     columns: &Columns,
     fields: &[TypedColumn],
     sides: &[SideColumn<'_>],
@@ -189,14 +188,12 @@ fn project_select<C, D, T>(
 }
 
 /// Check fragment input contracts before a fragment's first expanded step.
-pub(crate) fn check_fragment_inputs<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn check_fragment_inputs<E>(
+    state: &TypingState<'_, E>,
     contract: &FragmentContract,
 ) -> Result<(), TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     for input in &contract.inputs {
         let mut origin = contract.origin.clone();
@@ -245,8 +242,8 @@ where
 }
 
 /// Check fragment output contract after the fragment's result step.
-pub(crate) fn check_fragment_output<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn check_fragment_output<E>(
+    state: &TypingState<'_, E>,
     contract: &FragmentContract,
 ) -> Result<(), TypingError> {
     let fields = state

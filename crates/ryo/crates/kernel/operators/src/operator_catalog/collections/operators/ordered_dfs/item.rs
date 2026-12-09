@@ -253,7 +253,7 @@ fn emit_visit(
     visit: &EdgeVisit,
 ) {
     let prefix = bound_roots.len();
-    crate::kernels::concepts::columns::schema::append(
+    crate::operator_catalog::concepts::columns::service::append_row(
         out,
         (prefix + 4).into(),
         |column| {
@@ -275,10 +275,10 @@ fn emit_visit(
     );
 }
 
-use crate::kernels::concepts::columns::schema::{
+use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, row_numbers,
 };
-use crate::kernels::concepts::partitions::schema::{clear_partitions, enter_partition};
+use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
 
 /// Walk each distinct root and emit every visited edge in deterministic depth-first order.
 pub(crate) fn run(

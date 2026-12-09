@@ -25,7 +25,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
             &writer,
             HashedSlot {
                 hash: collision,
-                id: TextId(ordinal),
+                id: TextId::from(ordinal),
             },
         ) {
             simulated.members = root;
@@ -44,7 +44,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
                     collision,
                     VisibleSlots(u64::from(ordinal) + 1)
                 ),
-                Some(TextId(number))
+                Some(TextId::from(number))
             );
             if number >= 7 {
                 assert_eq!(
@@ -78,7 +78,7 @@ fn empty_membership_history() -> crate::lookup::types::FragmentHistory {
         drop(share(&worker));
     }
     let view = share(&worker);
-    let SymbolSnapshot::Persistent { history, .. } = view.0.as_ref() else {
+    let SymbolSnapshot::Persistent { history, .. } = view.as_ref().0.as_ref() else {
         panic!("fixture needs sealed ID ranges");
     };
     let mut simulated = history.clone();
@@ -105,7 +105,7 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
             &writer,
             HashedSlot {
                 hash: high_nibble(number),
-                id: TextId(number),
+                id: TextId::from(number),
             },
         ) {
             history.members = replacement;
@@ -128,7 +128,7 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
                 hash,
                 UNBOUNDED
             ),
-            Some(TextId(number))
+            Some(TextId::from(number))
         );
     }
 }
@@ -159,7 +159,7 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             &writer,
             HashedSlot {
                 hash: collision,
-                id: TextId(number),
+                id: TextId::from(number),
             },
         ) {
             root = replacement;
@@ -191,7 +191,7 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             &fresh,
             HashedSlot {
                 hash,
-                id: TextId(number),
+                id: TextId::from(number),
             },
         ) {
             fork = replacement;
@@ -207,10 +207,10 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             UNBOUNDED,
         )
     };
-    assert_eq!(lookup(19, collision), Some(TextId(19)));
+    assert_eq!(lookup(19, collision), Some(TextId::from(19)));
     assert_eq!(lookup(20, collision), None);
-    assert_eq!(lookup(21, collision), Some(TextId(21)));
-    assert_eq!(lookup(20, different), Some(TextId(20)));
+    assert_eq!(lookup(21, collision), Some(TextId::from(21)));
+    assert_eq!(lookup(20, different), Some(TextId::from(20)));
     assert_eq!(lookup(22, collision), None);
     assert_eq!(lookup(41, collision), None);
 }
@@ -225,7 +225,7 @@ fn dropping_a_long_collision_history_fits_on_a_small_stack() {
             let mut head = None;
             for ordinal in 0..65_536 {
                 head = Some(Arc::new(CollisionId {
-                    id: TextId(ordinal),
+                    id: TextId::from(ordinal),
                     older: head,
                     older_limit: super::service::UNBOUNDED,
                 }));
@@ -258,7 +258,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
     let SymbolSnapshot::Persistent {
         publication: TailPublication::Shared(cache),
         ..
-    } = parent.0.as_ref()
+    } = parent.as_ref().0.as_ref()
     else {
         panic!("multiword parent must defer indexing until first edited child publication");
     };
@@ -277,7 +277,8 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
                 for _round in 0_u8..4 {
                     let id = worker.intern(private.as_slice().into());
                     let view = share(&worker);
-                    let SymbolSnapshot::Persistent { history, .. } = view.0.as_ref() else {
+                    let SymbolSnapshot::Persistent { history, .. } = view.as_ref().0.as_ref()
+                    else {
                         panic!("edited child has a retained history");
                     };
                     let cached = cache.get().unwrap();
@@ -289,14 +290,14 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
                     if history.family.is_some() {
                         let _previous = owners.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     } else {
-                        assert_eq!(history.members.ceiling.0, parent.count().0);
+                        assert_eq!(history.members.ceiling.0, u64::from(parent.count()));
                     }
                     assert_eq!(view.find(private.as_slice().into()), TextLookup::Found(id));
                     assert_eq!(
                         view.find(b"reserved on parent".as_slice().into()),
                         TextLookup::Missing
                     );
-                    assert_eq!(view.text(reserved).0, b"reserved on parent");
+                    assert_eq!(<&[u8]>::from(view.text(reserved)), b"reserved on parent");
                     let _next = worker.intern(b"second private word".as_slice().into());
                     let child = share(&worker);
                     for other in 0_u32..8 {
@@ -338,8 +339,8 @@ fn delayed_sibling_keeps_its_own_words_at_reused_ids() {
         let late_word = (number + 512).to_le_bytes();
         let id = late.intern(late_word.as_slice().into());
         let view = share(&late);
-        assert_eq!(first.text(id).0, first_word);
-        assert_eq!(view.text(id).0, late_word);
+        assert_eq!(<&[u8]>::from(first.text(id)), first_word);
+        assert_eq!(<&[u8]>::from(view.text(id)), late_word);
         assert_eq!(
             view.find(late_word.as_slice().into()),
             TextLookup::Found(id)
@@ -375,7 +376,7 @@ fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_sam
     let view = freeze(late);
     assert_eq!(ordinary, reserved);
     assert_eq!(indexed.find(spelling.into()), TextLookup::Found(ordinary));
-    assert_eq!(view.text(reserved).0, spelling);
+    assert_eq!(<&[u8]>::from(view.text(reserved)), spelling);
     assert_eq!(view.find(spelling.into()), TextLookup::Missing);
 }
 

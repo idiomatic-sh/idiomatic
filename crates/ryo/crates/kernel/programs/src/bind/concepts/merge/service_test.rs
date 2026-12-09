@@ -94,6 +94,10 @@ fn crossings_equal_tip() {
         EngineSupply::Filesystem
     );
     assert_eq!(
+        engine_supply(Relation::FilesystemLine),
+        EngineSupply::Filesystem
+    );
+    assert_eq!(
         engine_supply(Relation::Function),
         EngineSupply::LanguageOrCatalog
     );

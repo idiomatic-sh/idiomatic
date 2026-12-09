@@ -46,7 +46,7 @@ pub(crate) fn run(
 ) -> Result<(), OperatorFault> {
     write(
         input,
-        crate::kernels::concepts::columns::schema::ordinal(shape, &arguments.span)?,
+        crate::operator_catalog::concepts::columns::service::ordinal(shape, &arguments.span)?,
         writer,
     )
 }
@@ -57,7 +57,7 @@ pub(super) fn write(
     column: ryo_table::ColumnNumber,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{require_spans, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
     use ryo_table::ColumnRead as _;
     require_spans(input, [column])?;
     let span = input.column(column);

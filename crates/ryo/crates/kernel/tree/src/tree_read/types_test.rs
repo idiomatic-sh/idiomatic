@@ -181,12 +181,12 @@ fn kinds_past_the_fourth_word_are_present() {
     writer_state.leave_node(1.into());
     let set = finished(&mut writer_state).kinds_present();
     assert_eq!(kinds(set).map(u16::from).collect::<Vec<_>>(), [3, 329]);
-    assert_eq!(set.0.len(), 6);
+    assert_eq!(set.as_ref().0.len(), 6);
     let observed = {
         let codes = kinds(set)
             .map(|kind| u32::from(u16::from(kind)))
             .collect::<Vec<_>>();
-        [codes[0], codes[1], width(set.0.len()), 0, 0, 0]
+        [codes[0], codes[1], width(set.as_ref().0.len()), 0, 0, 0]
     };
     observation(
         "kinds_past_the_fourth_word_are_present",

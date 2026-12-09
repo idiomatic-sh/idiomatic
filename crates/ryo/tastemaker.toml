@@ -1,7 +1,7 @@
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
 workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
-variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"] }
+variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], adapter-packages = ["idiomatic-sh-ryo-store", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-profile"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"] }
 
 [[specs]]
 alias = "crate-table"
@@ -23,6 +23,7 @@ alias = "domain-table"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/table/interface"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = []
 services = [{ concept = "row_lookup", owner = "IndexBuilder", dependency = "instruments", operation = "build" }]
 declarations = []
@@ -55,6 +56,7 @@ alias = "domain-tree"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/tree"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = []
 services = []
 declarations = []
@@ -80,6 +82,7 @@ alias = "domain-symbols"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/symbols"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = []
 services = []
 declarations = []
@@ -146,6 +149,7 @@ alias = "domain-relations"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/relations"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = []
 services = []
 declarations = [
@@ -199,6 +203,7 @@ alias = "domain-operators"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/operators"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = [
   { concept = "operator_catalog", owner = "OperatorCatalogService", contract = "OperatorCatalog", dependency = "instruments", environment = "", factory = "" },
   { concept = "compare", owner = "CompareService", contract = "Compare", dependency = "instruments", environment = "", factory = "" },
@@ -229,6 +234,7 @@ alias = "domain-ryoql"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/ryoql"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = [
   { concept = "check", owner = "CheckService", contract = "Check", dependency = "syntax", environment = "CheckEnv", factory = "" },
   { concept = "check", owner = "CheckService", contract = "Check", dependency = "catalog", environment = "CheckEnv", factory = "" },
@@ -269,6 +275,7 @@ alias = "domain-plan"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/plan"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = [
   { concept = "lower", owner = "LowerService", contract = "Lower", dependency = "compare", environment = "LowerEnv", factory = "" },
   { concept = "lower", owner = "LowerService", contract = "Lower", dependency = "catalog", environment = "LowerEnv", factory = "" },
@@ -324,6 +331,7 @@ alias = "domain-programs"
 spec = "idiomatic.arch/domain"
 include = ["crates/kernel/programs"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 composed-services = [
   { concept = "load", owner = "LoadService", contract = "Load", dependency = "parse", environment = "LoadEnv", factory = "" },
   { concept = "load", owner = "LoadService", contract = "Load", dependency = "lower", environment = "LoadEnv", factory = "" },
@@ -374,6 +382,7 @@ alias = "domain-adapter-engine"
 spec = "idiomatic.arch/domain-adapter"
 include = ["crates/engine"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 normal-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-tree",
@@ -410,6 +419,7 @@ alias = "domain-adapter-language"
 spec = "idiomatic.arch/domain-adapter"
 include = ["crates/languages/interface"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 normal-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-tree",
@@ -443,6 +453,7 @@ alias = "domain-adapter-store"
 spec = "idiomatic.arch/domain-adapter"
 include = ["crates/kernel/table/adapters/store"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 normal-packages = ["idiomatic-sh-ryo-table", "idiomatic-instrumentation"]
 dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
@@ -467,6 +478,7 @@ alias = "nu-hex-query"
 spec = "idiomatic.arch/nu-hex"
 include = ["crates/workflows/query"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 exposed = []
 plugins = [
   "path_globs",
@@ -500,6 +512,7 @@ alias = "nu-hex-validate"
 spec = "idiomatic.arch/nu-hex"
 include = ["crates/workflows/validate"]
 [specs.params]
+adapter-packages = { variable = "adapter-packages" }
 exposed = []
 plugins = []
 implements = []
@@ -759,6 +772,9 @@ distribution = "absent"
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
+vocabulary-constructors = ["point_literal"]
+vocabulary-targets = ["PointName"]
+concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"]
 concept-roles = [
   { path = "crates/kernel/operators/src/kernels/schema.rs" },
   { path = "crates/kernel/operators/src/kernels/service.rs" },
@@ -1274,6 +1290,7 @@ spec = "idiomatic.arch/idiomatic-project"
 include = ["."]
 description = "The rules every product of the monorepo is held to: file length, catch-all names, the Cargo workspace and no tab-separated tables."
 [specs.params]
+allowed-test-targets = ["allocations", "bdd", "check", "compile_fail", "contracts", "fit", "points"]
 cli = "crates/edges/cli"
 
 [[specs]]
@@ -2247,6 +2264,7 @@ inventory = [
   { path = "crates/kernel/symbols/src/intern/service.rs" },
   { path = "crates/kernel/symbols/src/intern/service_test.rs" },
   { path = "crates/kernel/symbols/src/intern/types.rs" },
+  { path = "crates/kernel/symbols/src/intern/types_test.rs" },
   { path = "crates/kernel/symbols/src/lib.rs" },
   { path = "crates/kernel/symbols/src/lookup.rs" },
   { path = "crates/kernel/symbols/src/lookup/interface.rs" },
@@ -3309,6 +3327,10 @@ inventory = [
   { path = "crates/kernel/relations/src/catalog/collections/relations/directive/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/directive/item_test.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/directive.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/document_link/constants.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/document_link/item.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/document_link/item_test.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/document_link.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/embedded_expression/constants.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/embedded_expression/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/embedded_expression/item_test.rs" },
@@ -3337,6 +3359,10 @@ inventory = [
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_file/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_file/item_test.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_file.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line/constants.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line/item.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line/item_test.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line_count/constants.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line_count/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/filesystem_line_count/item_test.rs" },
@@ -3385,6 +3411,10 @@ inventory = [
   { path = "crates/kernel/relations/src/catalog/collections/relations/identifier/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/identifier/item_test.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/identifier.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/impl_block/constants.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/impl_block/item.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/impl_block/item_test.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/impl_block.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/implicit_symbol/constants.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/implicit_symbol/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/implicit_symbol/item_test.rs" },
@@ -3534,6 +3564,10 @@ inventory = [
   { path = "crates/kernel/relations/src/catalog/collections/relations/token_link/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/token_link/item_test.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/token_link.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/type_bound/constants.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/type_bound/item.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/type_bound/item_test.rs" },
+  { path = "crates/kernel/relations/src/catalog/collections/relations/type_bound.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/visibility/constants.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/visibility/item.rs" },
   { path = "crates/kernel/relations/src/catalog/collections/relations/visibility/item_test.rs" },
@@ -3754,8 +3788,6 @@ inventory = [
   { path = "crates/kernel/tree/src/tree_write.rs" },
   { path = "crates/kernel/tree/src/tree_write/constants.rs" },
   { path = "crates/kernel/tree/src/tree_write/interface.rs" },
-  { path = "crates/kernel/tree/src/tree_write/schema.rs" },
-  { path = "crates/kernel/tree/src/tree_write/schema_test.rs" },
   { path = "crates/kernel/tree/src/tree_write/service.rs" },
   { path = "crates/kernel/tree/src/tree_write/service_test.rs" },
   { path = "crates/kernel/tree/src/tree_write/types.rs" },

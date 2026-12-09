@@ -623,14 +623,22 @@ pub struct QueryTrace;
 
 External syntax adapters borrow root_id(), root(), and modules().sources() in catalog key order. CatalogSource lends
 the lookup name, document id and text separately. syntax::service::query_source_id_text lends the id spelling. Eq compares contents.
-CatalogIdentity retains the catalog's Arc and compares and hashes its address. During one scope encoding, lint
-indexes a HashMap by catalog.identity(), digesting ordered (name, document id, text) triples once per backing.
-Frame that content digest after every rule's root id and text, including cache hits. Separate equal backings encode
-identically. Addresses stay inside the temporary map.
+CatalogIdentity retains the immutable catalog and compares and hashes its ordered module contents deterministically
+(no raw pointer address identity). During one scope encoding, lint indexes a HashMap by catalog.identity(), digesting
+ordered (name, document id, text) triples once per equal catalog. Frame that content digest after every rule's root id
+and text, including cache hits. Separate equal backings encode identically.
 Checking tests supplied membership with a private BTreeMap::contains_key
 lookup, also used for with_modules collisions. Only then does expansion look up a parsed fragment.
 ParsedModules::from takes the fragment map by value. SharedProgram::from takes the written program by value.
 The empty parsed map is ParsedModules::default(). Each value lends its contents to the next stage.
+
+Built-in AST-step sugar `let out = syntax_path(from=<source>, kinds=["k1", ..., "kn"]);` (with optional `id="id"`
+column name on `from`, defaulting to `"id"`, and ignored when shadowed by an import named `syntax_path`) desugars
+deterministically during parsing into standard `select` steps over `"syntax-child"` and `"syntax-tree"` (filtered by
+`kind = "k_i"`), using deterministic non-colliding synthetic step names and emitting final step `out` with columns
+`(from, id, file, span, text)`. Empty `kinds=[]`, non-list `kinds`, non-string or blank elements in `kinds`, missing
+`from`/`kinds`, invalid `from`/`id`, unknown arguments, and duplicate arguments are refused at the call's `QuerySpan`
+as `SyntaxError` (`CheckError::Syntax` through `Check`).
 
 `TryFrom<QueryView>` validates borrowed text before making shared storage. Both standalone conversions use BlankQuery
 ("a query is not blank"). with_modules checks BlankRootText ("root query text is blank"), BlankSourceId

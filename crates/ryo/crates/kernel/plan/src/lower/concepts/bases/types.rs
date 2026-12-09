@@ -4,8 +4,18 @@ use ryo_operators::{
     HostedNumber, InputNumber, ObservationBindingId, OperatorCall, PlanNodeId, RelationInput,
     RuleOrdinal, StepScope, SubjectScope, TreeForm,
 };
-use ryo_relations::Relation;
+use ryo_relations::{NameRef, Relation, TreeReading};
 use ryo_table::{ColumnNumber, Count, Shape};
+
+/// Catalog metadata needed to resolve a catalog base relation into a logical input.
+pub(crate) struct CatalogBaseInfo {
+    /// Slot index in the caller's catalog set.
+    pub slot: Count,
+    /// Native tree reading or filled form.
+    pub reading: TreeReading,
+    /// Native column names when `reading == TreeReading::Nodes`.
+    pub node_columns: Vec<NameRef<'static>>,
+}
 
 /// Owned representation of a [`ryo_operators::PlanInput`] stored before constructing borrowed [`ryo_operators::LogicalProgram`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

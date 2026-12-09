@@ -59,7 +59,7 @@ pub(crate) fn mark_axes(steps: &mut Steps) -> MarkCount {
             let mut next = *axis;
             next.exists = ExistsMark::Marked;
             let call = OperatorCall::Axis(next);
-            let next_inputs = step_inputs(&call);
+            let next_inputs = step_inputs(steps, step_number);
             replace(steps, step_number, call, next_inputs);
         }
     }

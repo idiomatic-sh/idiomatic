@@ -47,7 +47,7 @@ pub(crate) fn mark_semijoins(steps: &mut Steps) -> MarkCount {
             let mut next = select.clone();
             next.probe = ProbeMark::Probed(patch.probed);
             let call = OperatorCall::Select(next);
-            let next_inputs = step_inputs(&call);
+            let next_inputs = step_inputs(steps, patch.step);
             replace(steps, patch.step, call, next_inputs);
         }
     }
@@ -94,7 +94,7 @@ pub(crate) fn mark_counts(steps: &mut Steps) -> MarkCount {
             next.probe = ProbeMark::Probed(patch.probed);
             next.count = CountMark::Counted;
             let call = OperatorCall::Select(next);
-            let next_inputs = step_inputs(&call);
+            let next_inputs = step_inputs(steps, patch.step);
             replace(steps, patch.step, call, next_inputs);
         }
     }
@@ -130,7 +130,7 @@ pub(crate) fn mark_pushdowns(steps: &mut Steps) -> MarkCount {
             let mut next = join.clone();
             next.probe = ProbeMark::Filtered(Box::new(patch.condition.clone()));
             let call = OperatorCall::Select(next);
-            let next_inputs = step_inputs(&call);
+            let next_inputs = step_inputs(steps, patch.step);
             replace(steps, patch.step, call, next_inputs);
         }
     }

@@ -2,9 +2,7 @@
 
 use crate::expansion::service::{calls, readers};
 use crate::expansion::types::Steps;
-use crate::passes::concepts::expressions::service::{
-    aliases_read, conjuncts, read_alias, step_inputs,
-};
+use crate::passes::concepts::expressions::service::{aliases_read, conjuncts, read_alias};
 use crate::passes::concepts::expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
     Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
@@ -26,7 +24,11 @@ pub(crate) fn probed_source(kept: KeptSource) -> SourceOrdinal {
 }
 
 /// Return every input role under which `step` consumes `input`.
-fn input_roles(step: &OperatorCall, input: StepNumber) -> Vec<InputRole> {
+fn input_roles(
+    step: &OperatorCall,
+    reader_inputs: &[StepNumber],
+    input: StepNumber,
+) -> Vec<InputRole> {
     let mut roles = Vec::new();
     match step {
         OperatorCall::Select(_) => roles.push(InputRole::From),
@@ -106,7 +108,7 @@ fn input_roles(step: &OperatorCall, input: StepNumber) -> Vec<InputRole> {
         | OperatorCall::Rank(_)
         | OperatorCall::FitsRendered(_)
         | OperatorCall::RenderSyntax(_) => {
-            if step_inputs(step).0.contains(&input) {
+            if reader_inputs.contains(&input) {
                 roles.push(InputRole::From);
             }
         }
@@ -185,7 +187,12 @@ pub(crate) fn multiplicity_view(
         let Some(read_step) = all_calls.get(usize::from(reader)) else {
             continue;
         };
-        for role in input_roles(read_step, step) {
+        let reader_inputs = steps
+            .as_ref()
+            .inputs
+            .get(usize::from(reader))
+            .map_or(&[][..], Vec::as_slice);
+        for role in input_roles(read_step, reader_inputs, step) {
             let passes = match read_step {
                 OperatorCall::Antijoin(_) if role == InputRole::Right => MultiplicityView::Blind,
                 OperatorCall::Union(_)

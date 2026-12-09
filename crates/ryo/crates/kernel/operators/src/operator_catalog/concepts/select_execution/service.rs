@@ -56,7 +56,9 @@ pub(crate) fn visit(
                 (lhs, rhs, left, right)
             };
             let driving_key = driver.column(driving_column);
-            for at in crate::kernels::concepts::columns::schema::row_numbers(driver.rows())? {
+            for at in
+                crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
+            {
                 let key = driving_key.at(at);
                 if u64::from(key) == u64::MAX {
                     continue;
@@ -211,29 +213,37 @@ where
     let keys = driver.column(projection.key);
     let residuals = projection.residual.map(|column| driver.column(column));
     let walked = (|| {
-        for number in crate::kernels::concepts::columns::schema::row_numbers(driver.rows())? {
+        for number in
+            crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
+        {
             let origin = keys.at(number);
             if u64::from(origin) == u64::MAX {
                 continue;
             }
             let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-            crate::kernels::schema::reachable_from(scratch, columns, &[], origin, |reached| {
-                if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
-                    return;
-                }
-                if fields.is_empty() {
-                    writer.row(&[]);
-                }
-                for (field, source) in &mut fields {
-                    let word = match source {
-                        ProjectedValue::Driver(cursor) => cursor.at(number),
-                        ProjectedValue::Origin => origin,
-                        ProjectedValue::Destination => reached,
-                    };
-                    field.push(word);
-                }
-            })
-            .map_err(crate::kernels::schema::graph_fault)?;
+            crate::operator_catalog::collections::operators::closure::item::reachable_from(
+                scratch,
+                columns,
+                &[],
+                origin,
+                |reached| {
+                    if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
+                        return;
+                    }
+                    if fields.is_empty() {
+                        writer.row(&[]);
+                    }
+                    for (field, source) in &mut fields {
+                        let word = match source {
+                            ProjectedValue::Driver(cursor) => cursor.at(number),
+                            ProjectedValue::Origin => origin,
+                            ProjectedValue::Destination => reached,
+                        };
+                        field.push(word);
+                    }
+                },
+            )
+            .map_err(crate::operator_catalog::collections::operators::closure::item::graph_fault)?;
         }
         Ok(())
     })();

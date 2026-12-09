@@ -2,6 +2,7 @@
 
 use super::errors::ObservationInputsError;
 use super::service::validate_inputs;
+use ryo_relations::Catalog as _;
 use ryo_table::CellKind;
 
 use crate::{BoundObservationInput, ObservationBindingName, ObservationColumn};
@@ -65,7 +66,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::BlankColumn => vec![declaration("observed", &[" "])],
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
-    validate_inputs(&ryo_relations::CatalogService, &[], &hosted, &inputs)
+    let lookup_relation = |name: crate::QueryView<'_>| {
+        ryo_relations::CatalogService.relation_named(<&str>::from(name).into())
+    };
+    validate_inputs(&lookup_relation, &[], &hosted, &inputs)
 }
 
 #[test]

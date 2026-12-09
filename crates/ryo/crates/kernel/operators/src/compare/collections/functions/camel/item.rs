@@ -23,5 +23,5 @@ impl FunctionsItem for CamelItem {
         .into_bytes();
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::CAMEL;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::CAMEL;
 }

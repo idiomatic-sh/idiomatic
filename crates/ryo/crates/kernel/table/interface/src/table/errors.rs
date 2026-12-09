@@ -1,7 +1,7 @@
 //! Refusals from table operations.
 
-use super::schema::{Shape, stored_columns};
-use super::types::{CellKind, CellWord, ColumnName, Count};
+use super::schema::Shape;
+use super::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use core::fmt;
 
 /// Refusals shared by table operations and worker handover. `Display` prints build 139's text, named per variant; the
@@ -92,23 +92,21 @@ fn differing_schemas(
 
 /// Write the ordered column names using the caller’s debug-list formatting.
 fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let columns: &[ShapeColumn] = shape.as_ref().as_ref();
     output
         .debug_list()
-        .entries(
-            stored_columns(shape)
-                .iter()
-                .map(|column| column.name.as_ref()),
-        )
+        .entries(columns.iter().map(|column| column.name.as_ref()))
         .finish()
 }
 
 /// Writes the spellings used by the provider schema diagnostic.
 fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let columns: &[ShapeColumn] = shape.as_ref().as_ref();
     names(shape, output)?;
     write!(output, " ")?;
     output
         .debug_list()
-        .entries(stored_columns(shape).iter().map(|column| {
+        .entries(columns.iter().map(|column| {
             fmt::from_fn(move |formatter| match column.kind {
                 CellKind::Symbol => write!(formatter, "Sym"),
                 CellKind::Number => write!(formatter, "Num"),

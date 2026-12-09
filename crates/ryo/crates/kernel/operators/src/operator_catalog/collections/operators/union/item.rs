@@ -1,5 +1,5 @@
 //! Arguments of the union operator.
-use crate::compare::interface::Compare;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -50,7 +50,7 @@ where
         .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
         && usize::from(rhs.width()) == right_columns.len();
     if !aligned {
-        let rows = crate::kernels::concepts::columns::schema::row_numbers(rhs.rows())?;
+        let rows = crate::operator_catalog::concepts::columns::service::row_numbers(rhs.rows())?;
         numbers.clear();
         numbers.extend(rows);
     }
@@ -74,7 +74,7 @@ fn bind_recipe<C>(
     _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
 where
-    C: Compare,
+    C: ScalarCompare,
 {
     Ok({
         let [left, right] = inputs else {
@@ -83,7 +83,9 @@ where
         crate::kernels::concepts::recipe::types::BoundOperation::Columns(
             ryo_table::table::service::columns(left)
                 .iter()
-                .map(|col| crate::kernels::concepts::columns::schema::ordinal(right, &col.name))
+                .map(|col| {
+                    crate::operator_catalog::concepts::columns::service::ordinal(right, &col.name)
+                })
                 .collect::<Result<_, _>>()?,
         )
     })

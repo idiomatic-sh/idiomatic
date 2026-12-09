@@ -5,7 +5,7 @@ use crate::operator_catalog::concepts::arguments::types::{
 };
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 
 /// Partitioning, comparison order and the output ordinal columns.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -155,7 +155,9 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{
+        cursors, ordinal, ordinals, row_numbers,
+    };
     use crate::run::concepts::row_groups::schema::Groups;
     use ryo_table::ColumnRead as _;
     let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
@@ -215,7 +217,7 @@ pub(crate) fn run(
         }
         Ordering::Equal
     };
-    for groups::Group {
+    for crate::run::concepts::row_groups::schema::Group {
         value: mut partition,
         ..
     } in groups::ordered(partitions)

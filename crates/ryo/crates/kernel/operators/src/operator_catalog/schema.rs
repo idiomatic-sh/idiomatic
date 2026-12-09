@@ -1,4 +1,9 @@
 //! The closed operator vocabulary shared by names, calls, dispatch and instrumentation.
+
+/// Static ordered slice of query-language operator identities.
+pub(crate) type OperatorList =
+    &'static [crate::operator_catalog::concepts::name::types::OperatorName];
+
 /// Apply one consumer to the complete typed collection in its declared order.
 macro_rules! collection {
     ($apply:ident) => {

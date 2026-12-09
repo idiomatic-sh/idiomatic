@@ -1,6 +1,6 @@
 //! Group aggregation in the operator worker.
 #![cfg(test)]
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
@@ -35,7 +35,13 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
     let mut collided = Groups::<()>::default();
     for row in [0_u32, 1, 7, 8] {
         assert_eq!(
-            groups::position_hashed(&mut collided, &keys, row.into(), groups::GroupHash(99)).0,
+            groups::position_hashed(
+                &mut collided,
+                &keys,
+                row.into(),
+                crate::run::concepts::row_groups::schema::GroupHash(99),
+            )
+            .0,
             usize::try_from(row % 7).unwrap()
         );
     }

@@ -8,13 +8,8 @@ use instrumentation::Off;
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
     let mut work = workload(OperatorName::Project, 3, Off).expect("project workload");
-    let stops = crate::StopsService::new(Off);
-    let kernels = crate::test_worker::kernels(Off);
     evaluate_node(
         &work.driver,
-        &kernels,
-        &stops,
-        &Off,
         &work.plan,
         work.node,
         &mut work.worker,

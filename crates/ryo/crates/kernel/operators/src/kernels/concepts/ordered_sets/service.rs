@@ -1,5 +1,5 @@
 //! Execute ordered-pair and set-algebra kernels on worker buffers.
-use crate::kernels::interface::Kernels;
+use crate::kernels::concepts::binding::interface::KernelOps;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
@@ -8,25 +8,16 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::inputs::service::read_input;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
-use crate::run::interface::PlanInputs;
-use crate::run::schema::publish;
-use crate::run::service::RunService;
-use crate::stops::interface::Stops;
+use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::service::publish;
 
-use instrumentation::Instruments;
 use ryo_table::StoredRead as _;
 use ryo_table::TableWrite as _;
 use ryo_table::Tables;
 
 /// Pair rows at their nearest eligible positions.
 pub(crate) fn as_of<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &AsOfArguments,
 ) -> Result<(), OperatorFault>
@@ -65,13 +56,7 @@ where
 
 /// Publish consumed pairs of ordered input rows.
 pub(crate) fn ordered_match<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &OrderedMatchArguments,
 ) -> Result<(), OperatorFault>
@@ -108,7 +93,6 @@ where
     Ok(())
 }
 
-use crate::compare::interface::Compare;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::difference::item::SetArguments;
@@ -117,13 +101,7 @@ use crate::run::types::NodeTable;
 
 /// Write the rows encoded in the shared literal recipe.
 pub(crate) fn rows<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     step: &StepRecipe,
 ) -> Result<(), OperatorFault>
 where
@@ -136,7 +114,7 @@ where
         };
         let mut out = writer(run.buffers, run.node, rows.len().into())?;
         for row in rows {
-            crate::kernels::concepts::columns::schema::append(
+            crate::operator_catalog::concepts::columns::service::append_row(
                 &mut out,
                 row.len().into(),
                 |_| ryo_table::CellKind::Symbol,
@@ -159,13 +137,7 @@ where
 
 /// Combine the two inputs with aligned column names.
 pub(crate) fn union<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     step: &StepRecipe,
 ) -> Result<(), OperatorFault>
 where
@@ -185,7 +157,7 @@ where
             &mut state.store,
             state
                 .prepared
-                .get(crate::prepare::schema::plan_index(run.node).0)
+                .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
                 .and_then(Option::as_ref)
                 .ok_or(OperatorFault::NotRun)?,
             &left,
@@ -200,13 +172,7 @@ where
 
 /// Test left rows for whole-row membership on the right.
 pub(crate) fn membership<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     step: &StepRecipe,
     arguments: &SetArguments,
     expected: ryo_table::RowHit,
@@ -234,15 +200,8 @@ where
 
 /// Pull the right side only if a left row needs a membership test.
 pub(crate) fn antijoin<S, P>(
-    compare: &impl Compare,
-    instruments: &impl Instruments,
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    ops: &impl KernelOps,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &AntijoinArguments,
 ) -> Result<(), OperatorFault>
@@ -257,17 +216,17 @@ where
             run.output = NodeTable::Empty;
             return Ok(());
         }
-        let start = instruments.enter(crate::kernels::constants::ANTI_PROBE);
+        let start = ops.enter_point(crate::kernels::constants::ANTI_PROBE);
         let right_slot = std::cell::OnceCell::new();
         let right = crate::run::concepts::keyed::service::anti_right(
             run,
             run.node,
             arguments,
             run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?,
-            compare,
+            ops.scalar_compare(),
             &right_slot,
         );
-        instruments.leave(start, &[]);
+        ops.leave_point(start);
         let right = right?;
         let mut out = writer(run.buffers, run.node, left.rows())?;
         let answer = operators::antijoin::item::run(

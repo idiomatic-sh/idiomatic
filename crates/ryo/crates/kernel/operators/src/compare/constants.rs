@@ -1,36 +1,38 @@
 //! Published scalar binding points and the syntax used by the compiled text-glob matcher.
-use instrumentation::{PointName, point_literal};
+use crate::compare::types::Function;
+use crate::run::types::OperatorsPoint;
 
 /// Binding a camel function.
-pub(super) const CAMEL: PointName = point_literal(b"operators.compare.bind.camel");
+pub(super) const CAMEL: OperatorsPoint = OperatorsPoint::Bind(Function::Camel);
 /// Binding a concat function.
-pub(super) const CONCAT: PointName = point_literal(b"operators.compare.bind.concat");
+pub(super) const CONCAT: OperatorsPoint = OperatorsPoint::Bind(Function::Concat);
 /// Binding a ends with function.
-pub(super) const ENDS_WITH: PointName = point_literal(b"operators.compare.bind.ends_with");
+pub(super) const ENDS_WITH: OperatorsPoint = OperatorsPoint::Bind(Function::EndsWith);
 /// Binding a float text gte function.
-pub(super) const FLOAT_TEXT_GTE: PointName =
-    point_literal(b"operators.compare.bind.float_text_gte");
+pub(super) const FLOAT_TEXT_GTE: OperatorsPoint =
+    OperatorsPoint::Bind(Function::FloatTextGreaterOrEqual);
 /// Binding a glob any function.
-pub(super) const GLOB_ANY: PointName = point_literal(b"operators.compare.bind.glob_any");
+pub(super) const GLOB_ANY: OperatorsPoint = OperatorsPoint::Bind(Function::GlobAny);
 /// Binding a integer successor function.
-pub(super) const INTEGER_SUCCESSOR: PointName =
-    point_literal(b"operators.compare.bind.integer_successor");
+pub(super) const INTEGER_SUCCESSOR: OperatorsPoint =
+    OperatorsPoint::Bind(Function::IntegerSuccessor);
 /// Binding a kebab function.
-pub(super) const KEBAB: PointName = point_literal(b"operators.compare.bind.kebab");
+pub(super) const KEBAB: OperatorsPoint = OperatorsPoint::Bind(Function::Kebab);
 /// Binding a lower function.
-pub(super) const LOWER: PointName = point_literal(b"operators.compare.bind.lower");
+pub(super) const LOWER: OperatorsPoint = OperatorsPoint::Bind(Function::Lower);
 /// Binding a matches function.
-pub(super) const MATCHES: PointName = point_literal(b"operators.compare.bind.matches");
+pub(super) const MATCHES: OperatorsPoint = OperatorsPoint::Bind(Function::Matches);
 /// Binding a natural lt function.
-pub(super) const NATURAL_LT: PointName = point_literal(b"operators.compare.bind.natural_lt");
+pub(super) const NATURAL_LT: OperatorsPoint = OperatorsPoint::Bind(Function::NaturalLess);
 /// Binding a numeric gte function.
-pub(super) const NUMERIC_GTE: PointName = point_literal(b"operators.compare.bind.numeric_gte");
+pub(super) const NUMERIC_GTE: OperatorsPoint =
+    OperatorsPoint::Bind(Function::NumericGreaterOrEqual);
 /// Binding a pascal function.
-pub(super) const PASCAL: PointName = point_literal(b"operators.compare.bind.pascal");
+pub(super) const PASCAL: OperatorsPoint = OperatorsPoint::Bind(Function::Pascal);
 /// Binding a snake function.
-pub(super) const SNAKE: PointName = point_literal(b"operators.compare.bind.snake");
+pub(super) const SNAKE: OperatorsPoint = OperatorsPoint::Bind(Function::Snake);
 /// Binding a starts with function.
-pub(super) const STARTS_WITH: PointName = point_literal(b"operators.compare.bind.starts_with");
+pub(super) const STARTS_WITH: OperatorsPoint = OperatorsPoint::Bind(Function::StartsWith);
 
 /// Native spelling of a raised flag when compared as text.
 pub(super) const TRUE: super::types::ScalarText<'static> = super::types::ScalarText("true");

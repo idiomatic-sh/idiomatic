@@ -5,27 +5,33 @@ use crate::program::service::spelling;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::{ArgumentValue, Expression, Joining, SourceReference};
 use crate::query_tokens::types::{ArgumentName, OperationName};
-use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorName};
-use ryo_relations::{Catalog, RelationLookup, RelationName};
+use ryo_operators::{OperatorLookup, OperatorName, OperatorWord};
+use ryo_relations::RelationName;
+
 /// Keep the first occurrence of each resolved spelling in source order.
 fn record_relation(
     relations: &mut Vec<RelationName>,
-    catalog: &impl Catalog,
+    resolve_relation: &impl Fn(crate::query_tokens::types::QueryView<'_>) -> Option<RelationName>,
     named: &[crate::check::types::NamedRelationSchema],
     written: crate::query_tokens::types::QueryView<'_>,
 ) {
-    let written = <&str>::from(written);
-    let name = match catalog.relation_named(written.into()) {
-        RelationLookup::Found(relation) => <&str>::from(catalog.name(relation)),
-        RelationLookup::NotARelation => {
-            let Some(schema) = named.iter().find(|entry| entry.name.as_ref() == written) else {
-                return;
-            };
-            schema.name.as_ref()
-        }
+    let resolved = if let Some(name) = resolve_relation(written) {
+        name
+    } else {
+        let written_str = <&str>::from(written);
+        let Some(schema) = named
+            .iter()
+            .find(|entry| entry.name.as_ref() == written_str)
+        else {
+            return;
+        };
+        schema.name.clone()
     };
-    if !relations.iter().any(|seen| seen.as_ref() == name) {
-        relations.push(name.to_owned().into());
+    if !relations
+        .iter()
+        .any(|seen| seen.as_ref() == resolved.as_ref())
+    {
+        relations.push(resolved);
     }
 }
 /// The operations a query can call, besides `select`.
@@ -306,10 +312,10 @@ const SHAPES: [OperationShape; 33] = [
 /// The shape of the operation a query calls `name`, when there is one. `select` is not a call.
 #[must_use = "use the returned source information in the calling operation"]
 pub(crate) fn shape_named(
-    operators: &impl OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     name: &OperationName,
 ) -> Option<&'static OperationShape> {
-    let OperatorLookup::Named(operator) = operators.find((spelling(name)).into()) else {
+    let OperatorLookup::Named(operator) = find_operator((spelling(name)).into()) else {
         return None;
     };
     SHAPES.iter().find(|shape| shape.operator == operator)
@@ -318,8 +324,8 @@ pub(crate) fn shape_named(
 /// The relations a program reads from, each once, in the order it first reads them.
 #[must_use = "use the returned source information in the calling operation"]
 pub(crate) fn relations_read(
-    catalog: &impl Catalog,
-    operators: &impl OperatorCatalog,
+    resolve_relation: &impl Fn(crate::query_tokens::types::QueryView<'_>) -> Option<RelationName>,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     named: &[crate::check::types::NamedRelationSchema],
     program: &WrittenProgram,
 ) -> Vec<RelationName> {
@@ -328,22 +334,37 @@ pub(crate) fn relations_read(
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(text) = &select.from.reference {
-                    record_relation(&mut relations, catalog, named, spelling(text).into());
+                    record_relation(
+                        &mut relations,
+                        resolve_relation,
+                        named,
+                        spelling(text).into(),
+                    );
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(text) = &join.source.reference
                 {
-                    record_relation(&mut relations, catalog, named, spelling(text).into());
+                    record_relation(
+                        &mut relations,
+                        resolve_relation,
+                        named,
+                        spelling(text).into(),
+                    );
                 }
             }
             Expression::Call(call) => {
                 let inputs =
-                    shape_named(operators, &call.name).map_or(&[][..], |shape| shape.inputs);
+                    shape_named(find_operator, &call.name).map_or(&[][..], |shape| shape.inputs);
                 for argument in &call.arguments {
                     if let (ArgumentRole::Input, ArgumentValue::Text(text)) =
                         (is_input(inputs, &argument.name), &argument.value)
                     {
-                        record_relation(&mut relations, catalog, named, spelling(text).into());
+                        record_relation(
+                            &mut relations,
+                            resolve_relation,
+                            named,
+                            spelling(text).into(),
+                        );
                     }
                 }
             }
@@ -368,7 +389,7 @@ pub(crate) fn is_input(inputs: &[ArgumentSlot], name: &ArgumentName) -> Argument
 /// The operators a program uses, each once, in the order it first uses them.
 #[must_use = "use the returned source information in the calling operation"]
 pub(crate) fn operators_used(
-    operators: &impl OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     program: &WrittenProgram,
 ) -> Vec<OperatorName> {
     let mut used: Vec<OperatorName> = Vec::new();
@@ -378,7 +399,7 @@ pub(crate) fn operators_used(
                 Some(OperatorName::Join)
             }
             Expression::Select(_) => Some(OperatorName::Select),
-            Expression::Call(call) => match operators.find((spelling(&call.name)).into()) {
+            Expression::Call(call) => match find_operator((spelling(&call.name)).into()) {
                 OperatorLookup::Named(name) => Some(name),
                 OperatorLookup::Unknown => None,
             },

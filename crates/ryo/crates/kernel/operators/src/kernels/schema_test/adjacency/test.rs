@@ -1,8 +1,9 @@
 //! Compare the archived adjacency obligations with the graph that the live worker actually indexes.
 #![cfg(test)]
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
-use crate::kernels::schema::{
-    Destinations, Endpoints, GraphScratch, index, scratch_edges, scratch_walk,
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::collections::operators::closure::item::{
+    index, scratch_edges, scratch_walk,
 };
 use crate::{cases::check, test_tables::TestTable};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
@@ -53,7 +54,7 @@ fn domain_closure_adjacency_service_test_succeeds() {
         Destinations::Reachable,
     )
     .expect("two partitions");
-    let isolated = crate::kernels::concepts::partitions::schema::lookup_partition(
+    let isolated = crate::operator_catalog::concepts::columns::service::lookup_partition(
         &scratch_edges(&graph).groups,
         bound.keys.as_ref(),
         &[1.into()],
@@ -155,7 +156,7 @@ fn domain_membership_service_test_succeeds() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0], &[0, 3, 0], &[0, 7, 0]]);
     let source = rows.reader();
     let mut graph = GraphScratch::default();
-    let column = super::super::super::schema::index_reachable(
+    let column = crate::operator_catalog::collections::operators::closure::item::index_reachable(
         &mut graph,
         Endpoints {
             start: &start,
@@ -167,9 +168,15 @@ fn domain_membership_service_test_succeeds() {
     )
     .expect("original word column");
     let mut reached = Vec::new();
-    super::super::super::schema::reachable_from(&mut graph, &column, &[], 0.into(), |word| {
-        reached.push(u64::from(word));
-    })
+    crate::operator_catalog::collections::operators::closure::item::reachable_from(
+        &mut graph,
+        &column,
+        &[],
+        0.into(),
+        |word| {
+            reached.push(u64::from(word));
+        },
+    )
     .expect("original origin");
     reached.sort_unstable();
     check(
@@ -194,7 +201,7 @@ fn domain_membership_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 0]]);
     let missing = ColumnName::from("missing-word".to_owned());
     let reader = rows.reader();
-    let fault = super::super::super::schema::index_reachable(
+    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
         &mut GraphScratch::default(),
         Endpoints {
             start: &start,
@@ -253,7 +260,7 @@ fn domain_partition_service_test_succeeds() {
         // outcome and observe the original physical row positions returned from each bucket.
         let mut physical = Vec::new();
         for key in queried {
-            let group = crate::kernels::concepts::partitions::schema::lookup_partition(
+            let group = crate::operator_catalog::concepts::columns::service::lookup_partition(
                 &scratch_edges(&adjacency).groups,
                 bound.keys.as_ref(),
                 &[ryo_table::CellWord::from(key)],
@@ -283,7 +290,7 @@ fn domain_partition_service_test_refuses() {
     let rows = TestTable::from_rows(&shape, &[&[0, 3, 1]]);
     let missing = ColumnName::from("missing-partition".to_owned());
     let reader = rows.reader();
-    let fault = super::super::super::schema::index_reachable(
+    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
         &mut GraphScratch::default(),
         Endpoints {
             start: &start,
@@ -328,7 +335,8 @@ fn domain_physical_plan_types_walk_scratch_value_test_succeeds() {
 /// Charge exactly the original 1,000 three-entity resets after retaining room for 100,000.
 #[test]
 fn domain_physical_plan_types_visited_set_value_test_succeeds() {
-    use crate::kernels::schema::{Search, meet, reset_search};
+    use crate::kernels::schema::Search;
+    use crate::operator_catalog::collections::operators::closure::item::{meet, reset_search};
     use ryo_table::RowHit;
     const ORIGINAL_SET: &str =
         "crates/ryo/crates/operators/src/domain/physical_plan/types/visited_set/value_test.rs";

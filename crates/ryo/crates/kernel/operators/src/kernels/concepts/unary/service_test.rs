@@ -19,8 +19,14 @@ fn runs_unary_kernels_end_to_end() {
         crate::test_worker::Context,
     >;
     assert_ne!(
-        std::any::type_name_of_val(&|instruments: &Off, eval: &mut Eval<'_>, node, recipe| {
-            run(instruments, eval, node, recipe)
+        std::any::type_name_of_val(&|ops: &crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+        >,
+                                     eval: &mut Eval<'_>,
+                                     node,
+                                     recipe| {
+            run(ops, eval, node, recipe)
         }),
         ""
     );

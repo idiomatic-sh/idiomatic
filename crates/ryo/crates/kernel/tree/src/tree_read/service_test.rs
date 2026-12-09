@@ -157,7 +157,7 @@ fn unused_probes_stay_empty() {
     let mut tree = FileTree::default();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
-    let columns = &read.columns;
+    let columns = &read.as_ref().columns;
     assert!(
         columns.topology.by_start.get().is_none()
             && columns.topology.by_end.get().is_none()
@@ -180,8 +180,14 @@ fn classifier_reads_do_not_publish_indexes() {
     });
     let classified = finished(&mut writer_state);
     assert!(
-        classified.columns.topology.by_start.get().is_none()
-            && classified.columns.roots.get().is_none()
+        classified
+            .as_ref()
+            .columns
+            .topology
+            .by_start
+            .get()
+            .is_none()
+            && classified.as_ref().columns.roots.get().is_none()
     );
     assert_eq!(classified.ids_of_field(7.into()).len(), 5);
 }

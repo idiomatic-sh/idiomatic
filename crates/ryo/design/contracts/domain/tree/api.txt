@@ -102,16 +102,16 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut se
 pub struct ryo_tree::tree_read::types::FileTree<I = instrumentation::Off>
 impl<I> core::fmt::Debug for ryo_tree::FileTree<I>  [hand-written]
 impl<I> core::fmt::Debug for ryo_tree::FileTreeWriter<'_, I>  [hand-written]
-impl core::default::Default for ryo_tree::FileTree<instrumentation::Off>  [hand-written]
+impl core::default::Default for ryo_tree::FileTree  [hand-written]
 pub fn ryo_tree::tree_read::service::with_indexes<I>(ryo_table::IndexBuilder<I>) -> ryo_tree::FileTree<I>
-pub fn ryo_tree::tree_write::service::structured_writer<'t, I>(&'t mut ryo_tree::FileTree<I>, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'t, I> where I: instrumentation::Instruments
-pub fn ryo_tree::tree_write::service::writer<I>(&mut ryo_tree::FileTree<I>, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_, I> where I: instrumentation::Instruments
+pub fn ryo_tree::tree_write::service::structured_writer<'t, I>(&'t mut ryo_tree::FileTree<I>, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'t, I>
+pub fn ryo_tree::tree_write::service::writer<I>(&mut ryo_tree::FileTree<I>, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_, I>
 pub fn ryo_tree::tree_read::service::kind_codes<I>(&ryo_tree::FileTree<I>) -> &[ryo_tree::KindBits]
 impl<I: instrumentation::Instruments> ryo_tree::TreeRead for ryo_tree::FileTree<I>
 impl<I> ryo_tree::TreeText for ryo_tree::FileTree<I>
 pub struct ryo_tree::tree_write::types::FileTreeWriter<'t, I = instrumentation::Off>
-pub fn ryo_tree::tree_write::service::finished<'w, I>(&'w mut ryo_tree::FileTreeWriter<'_, I>) -> &'w ryo_tree::FileTree<I> where I: instrumentation::Instruments
-pub fn ryo_tree::tree_write::service::classify_written_fields<I>(&mut ryo_tree::FileTreeWriter<'_, I>, impl Fn(&ryo_tree::FileTree<I>, ryo_table::Position) -> ryo_tree::FieldCode) where I: instrumentation::Instruments
+pub fn ryo_tree::tree_write::service::finished<'w, I>(&'w mut ryo_tree::FileTreeWriter<'_, I>) -> &'w ryo_tree::FileTree<I>
+pub fn ryo_tree::tree_write::service::classify_written_fields<I>(&mut ryo_tree::FileTreeWriter<'_, I>, impl Fn(&ryo_tree::FileTree<I>, ryo_table::Position) -> ryo_tree::FieldCode)
 impl<I: instrumentation::Instruments> ryo_tree::TreeWrite for ryo_tree::FileTreeWriter<'_, I>
 pub struct ryo_tree::tree_read::types::AttachedRoot { pub field: ryo_tree::FieldCode, pub root: ryo_table::Position }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_tree::tree_read::types::ElementSets { pub child_kinds: ryo_tree::KindSet, pub child_fields: ryo_tree::FieldSet, pub parent_kind: ryo_tree::KindBits, pub root: ryo_tree::Rootedness }  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]

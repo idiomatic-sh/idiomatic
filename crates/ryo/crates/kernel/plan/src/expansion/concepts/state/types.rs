@@ -135,7 +135,7 @@ pub(crate) struct GivenArgs<'a> {
 }
 
 /// Mutable state threaded across one pack expansion.
-pub(crate) struct PackExpander<'a, C, O> {
+pub(crate) struct PackExpander<'a, E> {
     /// Accumulated steps and metadata.
     pub steps: Steps,
     /// Hash-consing index over `steps.calls`.
@@ -154,10 +154,8 @@ pub(crate) struct PackExpander<'a, C, O> {
     pub observed: hashbrown::HashMap<ObservedOutputKey, StepNumber>,
     /// Whether deferred observer pass has opened recorded observations.
     pub observations_open: ObservationVisibility,
-    /// Built-in relation catalog.
-    pub catalog: &'a C,
-    /// Operator catalog for inputs and schema admission.
-    pub operators: &'a O,
+    /// Built-in relation catalog and operator metadata context.
+    pub context: &'a E,
     /// Hosted relations for the load.
     pub hosted: &'a [HostedRelation],
     /// Declared non-catalog relations.

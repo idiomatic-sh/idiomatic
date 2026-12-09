@@ -18,13 +18,13 @@ use crate::expansion::concepts::state::types::{
     ModuleRef, PackExpander, ProgramScope,
 };
 use crate::expansion::constants::{ARG_FROM, RELATION_ARGUMENTS};
+use crate::expansion::interface::ExpansionContext;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, RuleContext, WrittenText};
 use ryo_operators::{
-    CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
-    PlanConstant, ProbeMark, SelectArguments, SelectSource, StepNumber,
+    CountMark, OperatorCall, OperatorLookup, OperatorName, OperatorWord, PlanConstant, ProbeMark,
+    SelectArguments, SelectSource, StepNumber,
 };
-use ryo_relations::Catalog;
 use ryo_ryoql::syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, written_name_text,
     written_parameter_text, written_relation_text,
@@ -50,16 +50,15 @@ struct FragmentCall<'p> {
 }
 
 /// Lower every `let` statement in order, recording each bound step name.
-pub(crate) fn lower_lets<'p, C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+pub(crate) fn lower_lets<'p, E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &mut ProgramScope<'p>,
     context: &RuleContext,
     lets: &'p [LetStep],
     origin: &Attribution,
 ) -> Result<(), ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     for step in lets {
         let step_num = lower_expression(
@@ -77,8 +76,8 @@ where
 }
 
 /// Lower one `let` expression (`Select` or `Call`).
-fn lower_expression<'p, C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_expression<'p, E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'p>,
     context: &RuleContext,
     written: &'p Expression,
@@ -86,8 +85,7 @@ fn lower_expression<'p, C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     match written {
         Expression::Select(select) => lower_select(expander, scope, context, select, origin, span),
@@ -96,8 +94,8 @@ where
 }
 
 /// Lower a `select` expression into an [`OperatorCall::Select`] step.
-fn lower_select<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_select<E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'_>,
     context: &RuleContext,
     select: &Select,
@@ -105,8 +103,7 @@ fn lower_select<C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let columns = lower_selected_columns(&select.columns, &scope.parameters)
         .map_err(ExpandedFailure::Lowering)?;
@@ -139,16 +136,15 @@ where
 }
 
 /// Lower one source reference of a `select` (`"relation"` or earlier step).
-fn lower_source<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_source<E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'_>,
     context: &RuleContext,
     source: &QuerySource,
     origin: &Attribution,
 ) -> Result<SelectSource, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let step = match &source.reference {
         SourceReference::Relation(relation) => lower_base(
@@ -174,16 +170,15 @@ where
 }
 
 /// Lower a `Call` expression: imported fragment, `join(...)`, or one of the catalog operators.
-fn lower_call<'p, C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_call<'p, E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'p>,
     context: &RuleContext,
     call: &'p Call,
     origin: &Attribution,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let operator = operator_spelling(operation_name_text(&call.name));
     if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
@@ -197,7 +192,9 @@ where
         };
         return inline_fragment(expander, scope, context, &invocation);
     }
-    let op_lookup = expander.operators.find(OperatorWord::from(operator.0));
+    let op_lookup = expander
+        .context
+        .find_operator(OperatorWord::from(operator.0));
     if matches!(op_lookup, OperatorLookup::Named(OperatorName::Join)) {
         return lower_join_call(expander, scope, context, &call.arguments, origin, call.span);
     }
@@ -264,15 +261,14 @@ fn lookup_fragment<'f>(
 }
 
 /// Inline an imported fragment with memoization on `(fragment, inputs, values)`.
-fn inline_fragment<'p, C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn inline_fragment<'p, E>(
+    expander: &mut PackExpander<'_, E>,
     caller: &ProgramScope<'p>,
     context: &RuleContext,
     invocation: &FragmentCall<'p>,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let fragment = invocation.fragment;
     let find_arg = |arg_name: ArgKeyRef<'_>| {

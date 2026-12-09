@@ -96,3 +96,170 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
         expected_module
     );
 }
+
+#[test]
+fn syntax_path_single_step_desugars_into_syntax_child_and_syntax_tree_steps() {
+    use crate::{
+        Columns, Condition, Expression, Joining, Renaming, SourceReference, WrittenOperand,
+        WrittenTest,
+    };
+
+    let source = "let roots = select id from \"syntax-tree\" where kind = \"mod\";\nlet out = syntax_path(from=roots, kinds=[\"fn\"]);\nemit out subject file key(span);";
+    let parsed = parser()
+        .read(source.into())
+        .expect("single-step syntax_path desugars cleanly");
+    let step_names: Vec<&str> = parsed
+        .steps
+        .iter()
+        .map(|step| crate::program::service::spelling(&step.name.0))
+        .collect();
+    assert_eq!(
+        step_names,
+        [
+            "roots",
+            "__syntax_path_out_0_edge",
+            "__syntax_path_out_0_kind",
+            "out",
+        ]
+    );
+
+    let Expression::Select(edge) = &parsed.steps[1].expression else {
+        panic!("edge step must be a select");
+    };
+    assert!(matches!(
+        &edge.join,
+        Joining::Joined(join)
+            if matches!(&join.source.reference, SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-child")
+    ));
+
+    let Expression::Select(kind_step) = &parsed.steps[2].expression else {
+        panic!("kind step must be a select");
+    };
+    assert!(matches!(
+        &kind_step.from.reference,
+        SourceReference::Relation(rel) if crate::program::service::spelling(rel) == "syntax-tree"
+    ));
+    assert!(matches!(
+        kind_step.filters.as_slice(),
+        [Condition::Test(filter)]
+            if filter.test == WrittenTest::Equal
+                && matches!(&filter.left, WrittenOperand::Column(col) if col.column.as_ref() == "kind")
+                && matches!(&filter.right, WrittenOperand::Text(lit) if crate::program::service::spelling(lit) == "fn")
+    ));
+
+    let Expression::Select(final_step) = &parsed.steps[3].expression else {
+        panic!("final step must be a select");
+    };
+    let Columns::Listed(cols) = &final_step.columns else {
+        panic!("final step must project explicit columns");
+    };
+    let projected: Vec<&str> = cols
+        .iter()
+        .map(|col| match &col.rename {
+            Renaming::Renamed(name) => name.as_ref(),
+            Renaming::Unchanged => panic!("expected renamed projection"),
+        })
+        .collect();
+    assert_eq!(projected, ["from", "id", "file", "span", "text"]);
+}
+
+#[test]
+fn syntax_path_multi_step_and_custom_id_desugar_deterministically_without_name_collisions() {
+    let source = concat!(
+        "let traits = select id as root_id from \"syntax-tree\" where kind = \"trait\";\n",
+        "let __syntax_path_bounds_0_edge = select id from \"syntax-tree\";\n",
+        "let bounds = syntax_path(from=traits, id=\"root_id\", kinds=[\"assoc-item-list\", \"type-alias\", \"type-bound-list\", \"type-bound\"]);\n",
+        "emit bounds subject file key(span);",
+    );
+    let first = parser()
+        .read(source.into())
+        .expect("multi-step syntax_path desugars cleanly");
+    let second = parser()
+        .read(source.into())
+        .expect("desugaring is deterministic across parses");
+    assert_eq!(first, second);
+
+    let step_names: Vec<&str> = first
+        .steps
+        .iter()
+        .map(|step| crate::program::service::spelling(&step.name.0))
+        .collect();
+    assert_eq!(
+        step_names,
+        [
+            "traits",
+            "__syntax_path_bounds_0_edge",
+            "__syntax_path_bounds_0_edge_1",
+            "__syntax_path_bounds_0_kind",
+            "__syntax_path_bounds_0_node",
+            "__syntax_path_bounds_1_edge",
+            "__syntax_path_bounds_1_kind",
+            "__syntax_path_bounds_1_node",
+            "__syntax_path_bounds_2_edge",
+            "__syntax_path_bounds_2_kind",
+            "__syntax_path_bounds_2_node",
+            "__syntax_path_bounds_3_edge",
+            "__syntax_path_bounds_3_kind",
+            "bounds",
+        ]
+    );
+}
+
+#[test]
+fn syntax_path_refuses_empty_kinds_and_invalid_arguments() {
+    let invalid_cases = [
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[]); emit o subject file key(span);",
+            "must not be empty",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=\"fn\"); emit o subject file key(span);",
+            "must be a list",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[1]); emit o subject file key(span);",
+            "must be string literals",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[\"\"]); emit o subject file key(span);",
+            "must not be empty",
+        ),
+        (
+            "let o = syntax_path(kinds=[\"fn\"]); emit o subject file key(span);",
+            "requires a `from` argument",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r); emit o subject file key(span);",
+            "requires a `kinds` argument",
+        ),
+        (
+            "let o = syntax_path(from=123, kinds=[\"fn\"]); emit o subject file key(span);",
+            "must name a step or relation",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, id=123, kinds=[\"fn\"]); emit o subject file key(span);",
+            "must name a column",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, id=\"\", kinds=[\"fn\"]); emit o subject file key(span);",
+            "must not be empty",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[\"fn\"], extra=\"x\"); emit o subject file key(span);",
+            "unknown argument `extra`",
+        ),
+        (
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, from=r, kinds=[\"fn\"]); emit o subject file key(span);",
+            "duplicate argument `from`",
+        ),
+    ];
+    for (source, expected_substring) in invalid_cases {
+        let error = parser()
+            .read(source.into())
+            .expect_err("invalid syntax_path must be refused");
+        assert!(
+            matches!(&error, SyntaxError::Unreadable { message, .. } if message.to_string().contains(expected_substring)),
+            "expected `{expected_substring}` in `{error}` for `{source}`"
+        );
+    }
+}

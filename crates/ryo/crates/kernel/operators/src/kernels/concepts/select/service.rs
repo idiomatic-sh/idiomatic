@@ -1,8 +1,7 @@
 //! Pull and project the driving relation and the rows matching its predicate.
 
-use crate::compare::interface::Compare;
+use crate::kernels::concepts::binding::interface::KernelOps;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::interface::Kernels;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
 use crate::operator_catalog::errors::OperatorFault;
@@ -12,27 +11,17 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::inputs::service::read_input;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
-use crate::run::interface::PlanInputs;
-use crate::run::schema::publish;
-use crate::run::service::RunService;
+use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::service::publish;
 use crate::run::types::{NodeRows, NodeTable};
-use crate::stops::interface::Stops;
 
-use instrumentation::Instruments;
 use ryo_table::StoredRead as _;
 use ryo_table::Tables;
 
 /// Read selected rows using native or stored keys when applicable.
 pub(crate) fn run<S, P>(
-    compare: &impl Compare,
-    instruments: &impl Instruments,
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    ops: &impl KernelOps,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     step: &StepRecipe,
     arguments: &SelectArguments,
@@ -46,7 +35,7 @@ where
         let BoundOperation::Select(select) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        if seeded(instruments, run, node, select, arguments)? == SeedResult::Published {
+        if seeded(ops, run, node, select, arguments)? == SeedResult::Published {
             return Ok(());
         }
         let handles = std::iter::repeat_with(std::cell::OnceCell::new)
@@ -97,19 +86,19 @@ where
                 .map_or(0.into(), ryo_table::StoredRead::rows),
         )?;
         let band = matches!(arguments.probe, ProbeMark::Probed(_))
-            .then(|| instruments.enter(crate::kernels::constants::SELECT_BAND));
+            .then(|| ops.enter_point(crate::kernels::constants::SELECT_BAND));
         let state = run.buffers.as_mut();
         let answer = operators::select::item::run(
             select,
             arguments,
             &sources,
             run.resources,
-            compare,
+            ops.scalar_compare(),
             &mut out,
             &mut state.projected,
         );
         if let Some(start) = band {
-            instruments.leave(start, &[]);
+            ops.leave_point(start);
         }
         crate::run::concepts::writers::service::finish(
             &mut run.buffers.as_mut().store,
@@ -132,14 +121,8 @@ enum SeedResult {
 
 /// Execute a closure only for its selected origins when it has no other live consumer.
 fn seeded<S, P>(
-    instruments: &impl Instruments,
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    ops: &impl KernelOps,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     select: &operators::select::types::Selection,
     arguments: &SelectArguments,
@@ -157,13 +140,13 @@ where
             .program
             .as_ref()
             .nodes
-            .get(crate::prepare::schema::plan_index(*closure_id).0)
+            .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)
         && closure_node.consumers == crate::prepare::types::Consumers::Single
         && run
             .buffers
             .as_ref()
             .protected
-            .get(crate::prepare::schema::plan_index(*closure_id).0)
+            .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)
             != Some(&crate::run::types::Retention::Complete)
         && matches!(
             crate::run::service::rows(run.buffers, *closure_id),
@@ -190,8 +173,8 @@ where
             0.into(),
             &edge_slot,
         )?;
-        let start = instruments.enter(crate::kernels::constants::ADJACENCY);
-        let destination = crate::kernels::schema::index_reachable(
+        let start = ops.enter_point(crate::kernels::constants::ADJACENCY);
+        let destination = operators::closure::item::index_reachable(
             &mut run.buffers.as_mut().graph,
             crate::kernels::schema::Endpoints {
                 start: &closure.source,
@@ -201,8 +184,8 @@ where
             &edges,
             edge_shape,
         );
-        instruments.leave(start, &[]);
-        let destination = destination.map_err(crate::kernels::schema::graph_fault)?;
+        ops.leave_point(start);
+        let destination = destination.map_err(operators::closure::item::graph_fault)?;
         let writer = writer(run.buffers, run.node, driving.rows())?;
         let state = run.buffers.as_mut();
         let table = crate::operator_catalog::concepts::select_execution::service::seeded(

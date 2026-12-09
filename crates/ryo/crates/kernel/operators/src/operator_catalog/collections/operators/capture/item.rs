@@ -45,14 +45,16 @@ pub(crate) fn shape(
 }
 
 /// Enumerate all valid nonempty UTF-8 slot splits in source order.
-pub(super) fn walk(
+pub(super) fn walk<F>(
     pattern: PatternFragment<'_>,
     separators: PathFragment<'_>,
     path: PathFragment<'_>,
     remainder: PathFragment<'_>,
     slots: &mut Vec<SlotRange>,
-    each: &mut dyn FnMut(&[SlotRange]),
-) {
+    each: &mut F,
+) where
+    F: FnMut(&[SlotRange]),
+{
     let (pattern, sep, whole, tail) = (pattern.0, separators.0, path.0, remainder.0);
     let Some(open) = pattern.find('{') else {
         if pattern == tail {
@@ -192,7 +194,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_symbols::Lookup as _;
     use ryo_table::{CellWord, ColumnRead as _};
     let captures = columns(arguments);
@@ -260,7 +262,7 @@ pub(crate) fn run(
         if let Some(captured) = cache.get(&key) {
             if captures.is_empty() {
                 for _ in 0..usize::from(captured.matches) {
-                    crate::kernels::concepts::columns::schema::selected(
+                    crate::operator_catalog::concepts::columns::service::selected(
                         writer,
                         source,
                         &output_columns,
@@ -269,7 +271,7 @@ pub(crate) fn run(
                 }
             } else {
                 for capture in captured.ids.chunks_exact(captures.len()) {
-                    crate::kernels::concepts::columns::schema::with_fields(
+                    crate::operator_catalog::concepts::columns::service::with_fields(
                         writer,
                         source,
                         &output_columns,

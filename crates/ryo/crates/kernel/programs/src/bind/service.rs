@@ -1,6 +1,6 @@
 //! Owner-side binding service, `BoundPrograms` constructor, and read-only selectors.
 
-use super::constants::{ROWS_IN, ROWS_OUT};
+use super::constants::{ACCEPTED, REFUSED, ROWS_IN, ROWS_OUT};
 use super::interface::Bind;
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundPrograms, BoundRule,
@@ -9,7 +9,7 @@ use super::types::{
 use crate::bind::concepts::classification::service::{
     classify_binding, fill_remaining_ordinary_inputs,
 };
-use crate::bind::concepts::classification::types::{BindAccum, PreparedAttempt};
+use crate::bind::concepts::classification::types::{BindAccum, CatalogFacts, PreparedAttempt};
 use crate::bind::concepts::merge::service::{publish_entries, relation_index};
 use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild};
 use crate::load::types::{Programs, ProgramsPoint, RuleRefusal};
@@ -96,15 +96,20 @@ impl<E: BindEnv> Bind for BindService<E> {
         let mut attempts: Vec<PreparedAttempt> = Vec::new();
         let mut merge_rules: Vec<WorkerRule> = Vec::new();
 
+        let catalog_facts = |relation| CatalogFacts {
+            scope: self.catalog.scope_of(relation),
+            reading: self.catalog.tree_reading(relation),
+            form: self.catalog.fact_form(relation),
+        };
         for worker in request.bindings {
             let rule_start = self.instruments.enter(ProgramsPoint::BindRule.into());
             match classify_binding(
-                &self.catalog,
                 programs,
                 worker,
                 request.language,
                 words,
                 &mut accum,
+                &catalog_facts,
             ) {
                 Ok(attempt) => {
                     let dense = Count::from(attempts.len());
@@ -129,10 +134,10 @@ impl<E: BindEnv> Bind for BindService<E> {
 
         if let Some(plan) = accum.merge_plan {
             fill_remaining_ordinary_inputs(
-                &self.catalog,
                 plan,
                 request.language,
                 &mut accum.inputs,
+                &|relation| self.catalog.scope_of(relation),
             );
         }
 
@@ -157,13 +162,16 @@ impl<E: BindEnv> Bind for BindService<E> {
             },
         };
 
-        let entries = publish_entries(
-            &self.instruments,
-            slots,
-            attempts,
-            &build.prepared,
-            &build.nodes,
-        );
+        let entries = publish_entries(slots, attempts, &build.prepared, &build.nodes);
+        for entry in &entries {
+            let outcome = if entry.result.is_ok() {
+                ACCEPTED
+            } else {
+                REFUSED
+            };
+            self.instruments
+                .outcome(ProgramsPoint::BindRule.into(), outcome);
+        }
         let accepted_count =
             Count::from(entries.iter().filter(|entry| entry.result.is_ok()).count());
         let final_plan = build.prepared.unwrap_or_default();

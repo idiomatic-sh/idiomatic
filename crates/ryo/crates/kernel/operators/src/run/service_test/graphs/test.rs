@@ -245,7 +245,9 @@ fn succeeds() -> Result<(), OperatorFault> {
             ORIGINAL,
             label,
             &[bound.len().into(), (10 * bound.len()).into()],
-            &crate::kernels::schema::cached_reach(&work.worker.as_ref().graph),
+            &crate::operator_catalog::collections::operators::closure::item::cached_reach(
+                &work.worker.as_ref().graph,
+            ),
         );
     }
     Ok(())

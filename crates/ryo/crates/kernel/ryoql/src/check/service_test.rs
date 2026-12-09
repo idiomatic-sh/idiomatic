@@ -271,3 +271,74 @@ fn front_refusal_rows() {
         }
     }
 }
+
+#[test]
+fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
+    let subject = checker(Off);
+    let single = "let roots = select id from \"syntax-tree\" where kind = \"mod\";\nlet out = syntax_path(from=roots, kinds=[\"fn\"]);\nemit out subject file key(span);";
+    let checked = subject
+        .check(request(single, &catalog(&[])))
+        .expect("single-step syntax_path passes front check");
+    let summary = subject.summary(&checked);
+    assert_eq!(
+        summary
+            .relations
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["syntax-tree", "syntax-child"]
+    );
+    assert_eq!(
+        summary.operators,
+        [
+            ryo_operators::OperatorName::Select,
+            ryo_operators::OperatorName::Join,
+        ]
+    );
+    assert!(matches!(
+        subject.locate(&checked, "fn".into()),
+        Attribution::Located(_)
+    ));
+
+    let multi = concat!(
+        "let traits = select id from \"syntax-tree\" where kind = \"trait\";\n",
+        "let bounds = syntax_path(from=traits, kinds=[\"assoc-item-list\", \"type-alias\", \"type-bound-list\", \"type-bound\"]);\n",
+        "emit bounds subject file key(span);",
+    );
+    let checked_multi = subject
+        .check(request(multi, &catalog(&[])))
+        .expect("multi-step syntax_path passes front check");
+    assert_eq!(checked_multi.linked.steps.len(), 13);
+    assert!(matches!(
+        subject.locate(&checked_multi, "type-bound".into()),
+        Attribution::Located(_)
+    ));
+
+    let fragment = concat!(
+        "input roots: relation<id: node>;\n",
+        "output relation<from: node, id: node, file: file, span: span, text: symbol>;\n",
+        "let found = syntax_path(from=roots, kinds=[\"block\", \"fn\"]);\n",
+        "return found;",
+    );
+    let root = concat!(
+        "import walk from \"walk_path\";\n",
+        "let roots = select id from \"syntax-tree\" where kind = \"mod\";\n",
+        "let hits = walk(roots=roots);\n",
+        "emit hits subject file key(span);",
+    );
+    let checked_fragment = subject
+        .check(request(root, &catalog(&[("walk_path", fragment)])))
+        .expect("syntax_path inside an imported fragment passes front check");
+    assert_eq!(checked_fragment.linked.steps.len(), 7);
+
+    let refused = subject
+        .check(request(
+            "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[]); emit o subject file key(span);",
+            &catalog(&[]),
+        ))
+        .expect_err("empty kinds list is refused through Check::check");
+    assert!(matches!(
+        refused,
+        CheckError::Located { error, .. } if matches!(*error, CheckError::Syntax { .. })
+    ));
+}

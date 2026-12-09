@@ -1,7 +1,8 @@
 //! Direct proof of worker graph reuse on disjoint tables.
 #[cfg(test)]
 mod adjacency;
-use super::schema::{Endpoints, GraphScratch, cycles};
+use super::schema::{Endpoints, GraphScratch};
+use crate::operator_catalog::collections::operators::closure::item::cycles;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -44,7 +45,9 @@ fn repeated_worker_discards_prior_memberships() {
 
 #[test]
 fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
-    use super::schema::{index_reachable, reachable_from};
+    use crate::operator_catalog::collections::operators::closure::item::{
+        index_reachable, reachable_from,
+    };
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{CellWord, ColumnName, Tables as _};
 
@@ -125,7 +128,9 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
 
 #[test]
 fn reindexing_the_same_origin_discards_prior_destination_positions() {
-    use super::schema::{index_reachable, reachable_from};
+    use crate::operator_catalog::collections::operators::closure::item::{
+        index_reachable, reachable_from,
+    };
     let names = ["source", "destination"].map(|text| ryo_table::ColumnName::from(text.to_owned()));
     let shape: Shape = names
         .clone()
@@ -170,7 +175,7 @@ fn zero_width_projected_results_retain_their_row_count() {
     let shape = Shape::from(Vec::new());
     let mut writer = TestWriter::new(&shape);
     for _ in 0_i32..3_i32 {
-        crate::kernels::concepts::columns::schema::append(
+        crate::operator_catalog::concepts::columns::service::append_row(
             &mut writer,
             0.into(),
             |_| panic!("zero-width row has no kinds"),
@@ -185,7 +190,9 @@ fn zero_width_projected_results_retain_their_row_count() {
 
 #[test]
 fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
-    use super::schema::{index_reachable, reachable_from};
+    use crate::operator_catalog::collections::operators::closure::item::{
+        index_reachable, reachable_from,
+    };
     use ryo_table::ColumnName;
     use std::hash::Hasher as _;
 
@@ -247,7 +254,10 @@ fn distinct_middle_keys_survive_a_full_partition_hash_collision() {
 
 #[test]
 fn empty_edge_table_traverses_and_indexes_once_per_column() {
-    use super::schema::{Destinations, index_reachable, reachable_from, traverse};
+    use super::schema::Destinations;
+    use crate::operator_catalog::collections::operators::closure::item::{
+        index_reachable, reachable_from, traverse,
+    };
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::{ColumnName, Tables as _};
 
@@ -292,23 +302,26 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
         Destinations::Reachable,
     )
     .expect("empty traverse succeeds");
+    let opened_columns = |calls: &[PortCall]| {
+        let mut columns = calls
+            .iter()
+            .filter_map(|call| {
+                if let PortCall::Column(id, column) = call
+                    && *id == address
+                {
+                    Some(u32::from(*column))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        columns.sort_unstable();
+        columns
+    };
     let calls = PORTS.take().expect("trace started");
     assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert!(!calls.contains(&PortCall::Cell(address)));
-    let mut opened = calls
-        .iter()
-        .filter_map(|call| {
-            if let PortCall::Column(id, column) = call
-                && *id == address
-            {
-                Some(u32::from(*column))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    opened.sort_unstable();
-    assert_eq!(opened, [0, 1, 2]);
+    assert_eq!(opened_columns(&calls), [0, 1, 2]);
 
     let _prior = PORTS.replace(Some(Vec::new()));
     let reader = store.read(&empty);
@@ -335,18 +348,5 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
     let index_calls = PORTS.take().expect("trace started");
     assert_eq!(reached, Vec::<u64>::new());
     assert!(!index_calls.contains(&PortCall::Cell(address)));
-    let mut indexed = index_calls
-        .iter()
-        .filter_map(|call| {
-            if let PortCall::Column(id, column) = call
-                && *id == address
-            {
-                Some(u32::from(*column))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    indexed.sort_unstable();
-    assert_eq!(indexed, [0, 1, 2]);
+    assert_eq!(opened_columns(&index_calls), [0, 1, 2]);
 }

@@ -1,5 +1,5 @@
 //! The evaluator must see a row-dependent expression and preserve all bound literal identities.
-use super::schema::{fork, matcher};
+use super::service::{fork, matcher};
 use super::types::{AnswerScope, BoundComparison, BoundPredicate, Scalar};
 use ryo_table::CellKind;
 #[test]

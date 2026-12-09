@@ -46,8 +46,10 @@ pub(crate) fn run(
         start: &arguments.source,
         end: &arguments.destination,
     };
-    crate::kernels::schema::cycles(scratch, endpoints, source, shape, writer)
-        .map_err(crate::kernels::schema::graph_fault)
+    crate::operator_catalog::collections::operators::closure::item::cycles(
+        scratch, endpoints, source, shape, writer,
+    )
+    .map_err(crate::operator_catalog::collections::operators::closure::item::graph_fault)
 }
 
 item!(Cycles, CyclesArguments);

@@ -23,5 +23,5 @@ impl FunctionsItem for MatchesItem {
         .map(BoundPredicate::Regex)
         .map(BoundComparison::from)
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::MATCHES;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::MATCHES;
 }

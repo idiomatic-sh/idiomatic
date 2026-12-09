@@ -3,6 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::subtree::service::{is_local_class, subtree_class_has_node_keys};
 use crate::partition::concepts::subtree::types::{ClassCheck, NodeKeys};
@@ -20,8 +21,10 @@ fn subtree_class_checks_node_keys_and_locality() {
     let pack = single_pack("r0", query);
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

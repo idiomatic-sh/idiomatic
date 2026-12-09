@@ -1,5 +1,4 @@
 //! Pull the live rows required by each hierarchy or graph traversal.
-use crate::kernels::interface::Kernels;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedDfsArguments;
@@ -13,26 +12,17 @@ use crate::prepare::types::{BoundSource, TreeForm};
 use crate::run::concepts::inputs::service::read_input;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
-use crate::run::interface::PlanInputs;
-use crate::run::schema::publish;
-use crate::run::service::RunService;
+use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::service::publish;
 use crate::run::types::{NativeExtent, RunPhase};
-use crate::stops::interface::Stops;
 
-use instrumentation::Instruments;
 use ryo_table::StoredRead as _;
 use ryo_table::TableWrite as _;
 use ryo_table::Tables;
 
 /// Walk the requested direction over the native tree or supplied edges.
 pub(crate) fn axis<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &AxisArguments,
 ) -> Result<(), OperatorFault>
@@ -60,7 +50,7 @@ where
                             .program
                             .as_ref()
                             .nodes
-                            .get(crate::prepare::schema::plan_index(*id).0)
+                            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
                             .ok_or(OperatorFault::NotRun)?;
                         if matches!(
                             (&parent.call, parent.sources.first()),
@@ -123,13 +113,7 @@ where
 
 /// Enumerate the live subtrees and their equivalence classes.
 pub(crate) fn subtree_class<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &SubtreeClassArguments,
 ) -> Result<(), OperatorFault>
@@ -160,13 +144,7 @@ where
 
 /// Visit the ordered depth-first frontier.
 pub(crate) fn ordered_dfs<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &OrderedDfsArguments,
 ) -> Result<(), OperatorFault>
@@ -197,13 +175,7 @@ where
 
 /// Propagate changes through the lattice until its work queue is empty.
 pub(crate) fn worklist<S, P>(
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     arguments: &WorklistArguments,
 ) -> Result<(), OperatorFault>

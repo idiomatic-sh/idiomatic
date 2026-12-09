@@ -79,7 +79,7 @@ fn retained_old_page_releases_future_spelling_storage() {
         drop(share(&worker));
     }
     let final_view = share(&worker);
-    let SymbolSnapshot::Persistent { tail, .. } = final_view.0.as_ref() else {
+    let SymbolSnapshot::Persistent { tail, .. } = final_view.as_ref().0.as_ref() else {
         panic!("expected fragments");
     };
     let released = std::sync::Arc::downgrade(tail);
@@ -231,23 +231,26 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
     let later = body.intern(b"last".as_slice().into());
     let _second = body.intern(b"second ordinary".as_slice().into());
     let parent = freeze(body);
-    assert!(matches!(parent.0.as_ref(), SymbolSnapshot::Paired { .. }));
+    assert!(matches!(
+        parent.as_ref().0.as_ref(),
+        SymbolSnapshot::Paired { .. }
+    ));
     for name in [b"left".as_slice(), b"right"] {
         let mut child = layer(&parent);
         let new_id = child.intern(name.into());
         let frozen = freeze(child);
-        let SymbolSnapshot::Persistent { seed, history, .. } = frozen.0.as_ref() else {
+        let SymbolSnapshot::Persistent { seed, history, .. } = frozen.as_ref().0.as_ref() else {
             panic!("an edited child retains the paired seed");
         };
-        assert!(Arc::ptr_eq(&parent.0, &seed.0));
+        assert!(Arc::ptr_eq(&parent.as_ref().0, &seed.as_ref().0));
         assert!(history.members.node.is_none());
         let mut next = layer(&frozen);
         let _new = next.intern(b"next".as_slice().into());
         let next = freeze(next);
-        let SymbolSnapshot::Persistent { seed: retained, .. } = next.0.as_ref() else {
+        let SymbolSnapshot::Persistent { seed: retained, .. } = next.as_ref().0.as_ref() else {
             panic!("a later generation retains its fixed seed");
         };
-        assert!(Arc::ptr_eq(&parent.0, &retained.0));
+        assert!(Arc::ptr_eq(&parent.as_ref().0, &retained.as_ref().0));
         assert_eq!(
             next.find(b"first".as_slice().into()),
             TextLookup::Found(first)
@@ -260,7 +263,10 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
             next.find(b"reserved".as_slice().into()),
             TextLookup::Missing
         );
-        assert_eq!(next.text(hidden).0.as_ptr(), parent.text(hidden).0.as_ptr());
+        assert_eq!(
+            <&[u8]>::from(next.text(hidden)).as_ptr(),
+            <&[u8]>::from(parent.text(hidden)).as_ptr()
+        );
         assert_eq!(next.find(name.into()), TextLookup::Found(new_id));
         assert_eq!(parent.find(name.into()), TextLookup::Missing);
     }
@@ -295,11 +301,11 @@ fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
         view.find(b"never ordinary".as_slice().into()),
         TextLookup::Missing
     );
-    assert_eq!(view.text(reserved).0, b"reserved");
-    assert_eq!(view.text(hidden).0, b"never ordinary");
+    assert_eq!(<&[u8]>::from(view.text(reserved)), b"reserved");
+    assert_eq!(<&[u8]>::from(view.text(hidden)), b"never ordinary");
     for (word, id) in values.iter().zip(&ids) {
         assert_eq!(view.find(word.as_slice().into()), TextLookup::Found(*id));
-        assert_eq!(view.text(*id).0, word);
+        assert_eq!(<&[u8]>::from(view.text(*id)), word.as_slice());
     }
 
     let mut huge = layer(&FrozenDictionary::default());
@@ -308,7 +314,7 @@ fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
     let empty = huge.intern(b"".as_slice().into());
     let last = huge.intern(b"tail".as_slice().into());
     let sealed = freeze(huge);
-    assert_eq!(sealed.text(first).0, bytes);
+    assert_eq!(<&[u8]>::from(sealed.text(first)), bytes.as_slice());
     assert_eq!(sealed.find(bytes.as_slice().into()), TextLookup::Missing);
     assert_eq!(sealed.find(b"".as_slice().into()), TextLookup::Found(empty));
     assert_eq!(
@@ -389,12 +395,12 @@ fn compact_growth_widens_once_before_relocating_unaddressable_slots() {
         let id = words.intern([n, 0xff].as_slice().into());
         assert_eq!(id, TextId::from(u32::from(n)));
     }
-    let membership = words.own.as_ref().map(|slots| &slots.ordinary);
+    let membership = words.as_ref().own.as_ref().map(|slots| &slots.ordinary);
     assert!(matches!(membership, Some(OrdinaryIndex::Wide(_))));
     for n in 0..=u8::MAX {
         let id = TextId::from(u32::from(n));
         let key = [n, 0xff];
         assert_eq!(words.find(key.as_slice().into()), TextLookup::Found(id));
-        assert_eq!(words.text(id).0, key);
+        assert_eq!(<&[u8]>::from(words.text(id)), key);
     }
 }

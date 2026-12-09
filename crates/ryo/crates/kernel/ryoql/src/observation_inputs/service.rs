@@ -1,12 +1,13 @@
 //! Bound input names inhabit the same explicit source namespace as catalog and hosted inputs.
 use super::errors::ObservationInputsError;
 use crate::check::types::{BoundObservationInput, NamedRelationSchema};
-use ryo_relations::{Catalog, HostedRelation, RelationLookup};
+use crate::query_tokens::types::QueryView;
+use ryo_relations::{HostedRelation, RelationLookup};
 use std::collections::BTreeSet;
 
 /// No external declaration can silently replace a catalog/host source during resolution.
 pub(crate) fn validate_inputs(
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
     named: &[NamedRelationSchema],
     hosted: &[HostedRelation],
     inputs: &[BoundObservationInput],
@@ -18,10 +19,7 @@ pub(crate) fn validate_inputs(
             return Err(ObservationInputsError::BlankName);
         }
         if !seen_bindings.insert(name)
-            || matches!(
-                catalog.relation_named(name.into()),
-                RelationLookup::Found(_)
-            )
+            || matches!(lookup_relation(name.into()), RelationLookup::Found(_))
             || named.iter().any(|schema| schema.name.as_ref() == name)
             || hosted.iter().any(|host| host.name.as_ref() == name)
         {

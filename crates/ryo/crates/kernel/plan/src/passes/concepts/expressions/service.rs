@@ -4,18 +4,25 @@ use crate::expansion::constants::{
     DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT, DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING,
     DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
+use crate::expansion::types::Steps;
 use crate::passes::concepts::expressions::types::{ColumnTarget, Mention, ReadAlias};
 use crate::passes::constants::LEGACY_COL_TAG;
 use hashbrown::HashSet;
-use instrumentation::Off;
 use ryo_operators::{
-    AliasName, CountedRows, Direction, OperatorCall, OperatorCatalog as _, OperatorCatalogService,
-    OptionalColumn, PlanConstant, PlanExpression, SourceAlias, StepInputs,
+    AliasName, CountedRows, Direction, OperatorCall, OptionalColumn, PlanConstant, PlanExpression,
+    SourceAlias, StepInputs, StepNumber,
 };
 
-/// Return the input step ordinals referenced by an operator call.
-pub(crate) fn step_inputs(call: &OperatorCall) -> StepInputs {
-    OperatorCatalogService::new(Off).inputs(call)
+/// Return the recorded input step ordinals referenced by `step` inside `steps`.
+pub(crate) fn step_inputs(steps: &Steps, step: StepNumber) -> StepInputs {
+    StepInputs(
+        steps
+            .as_ref()
+            .inputs
+            .get(usize::from(step))
+            .cloned()
+            .unwrap_or_default(),
+    )
 }
 
 /// Convert a plan source alias to a comparable [`ReadAlias`].
@@ -38,10 +45,10 @@ pub(crate) fn constant_alias(constant: &PlanConstant) -> ReadAlias {
 }
 
 /// Report whether any column read by `expr` satisfies `reads`.
-pub(crate) fn any_column(
-    expr: &PlanExpression,
-    reads: &dyn Fn(&ReadAlias, &PlanConstant) -> Mention,
-) -> Mention {
+pub(crate) fn any_column<F>(expr: &PlanExpression, reads: &F) -> Mention
+where
+    F: Fn(&ReadAlias, &PlanConstant) -> Mention,
+{
     let mut found = Mention::Absent;
     columns_read(expr, &mut |alias, name| {
         if reads(alias, name) == Mention::Found {
@@ -52,7 +59,10 @@ pub(crate) fn any_column(
 }
 
 /// Walk every column read by `expr` using build 139's exact prototype walk.
-pub(crate) fn columns_read(expr: &PlanExpression, seen: &mut dyn FnMut(&ReadAlias, &PlanConstant)) {
+pub(crate) fn columns_read<F>(expr: &PlanExpression, seen: &mut F)
+where
+    F: FnMut(&ReadAlias, &PlanConstant),
+{
     match expr {
         PlanExpression::Column(read) => seen(
             &read_alias(&read.alias),
@@ -86,7 +96,10 @@ pub(crate) fn columns_read(expr: &PlanExpression, seen: &mut dyn FnMut(&ReadAlia
 }
 
 /// Walk legacy `["col", name, alias]` constant lists.
-fn constant_columns(constant: &PlanConstant, seen: &mut dyn FnMut(&ReadAlias, &PlanConstant)) {
+fn constant_columns<F>(constant: &PlanConstant, seen: &mut F)
+where
+    F: FnMut(&ReadAlias, &PlanConstant),
+{
     let PlanConstant::List(items) = constant else {
         return;
     };

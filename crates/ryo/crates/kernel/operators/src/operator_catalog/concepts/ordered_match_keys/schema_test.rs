@@ -31,7 +31,9 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
         assert_eq!(
             hasher.hash_one(&historical),
             hasher.hash_one(Key {
-                columns: &crate::kernels::concepts::columns::schema::cursors(&reader, &columns),
+                columns: &crate::operator_catalog::concepts::columns::service::cursors(
+                    &reader, &columns
+                ),
                 row: 0.into()
             })
         );

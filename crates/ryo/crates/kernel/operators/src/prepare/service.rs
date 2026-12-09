@@ -11,6 +11,9 @@ use crate::prepare::types::{
 };
 
 use ryo_table::{ColumnNumber, Shape};
+
+use super::concepts::demands::service::plan_index;
+
 /// Open a fresh graph for the rules being planned.
 #[must_use = "the new graph is empty until the caller adds nodes"]
 pub fn logical_program<'p>() -> LogicalProgram<'p> {
@@ -71,7 +74,6 @@ pub fn rule_demands(program: &PreparedProgram, rule: RuleOrdinal) -> &[InputDema
 pub fn refused(program: &PreparedProgram) -> &[RuleFault] {
     &program.as_ref().refused
 }
-use super::schema::plan_index;
 
 /// The signed read-only selectors require an ID returned by this program's node registration.
 ///
@@ -165,12 +167,14 @@ impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
         kind_words: &[CellWord],
         symbols: &mut impl Intern,
     ) -> Result<PreparedProgram, OperatorFault> {
-        let start = self.instruments.enter(crate::prepare::constants::PREPARE);
+        let start = self
+            .instruments
+            .enter(crate::prepare::constants::PREPARE.into());
         let answer = crate::prepare::concepts::binding::service::program(
-            &self.kernels,
             program,
             kind_words,
             symbols,
+            &|graph, id, shapes, words, syms| self.kernels.prepare(graph, id, shapes, words, syms),
         );
         let count = answer
             .as_ref()

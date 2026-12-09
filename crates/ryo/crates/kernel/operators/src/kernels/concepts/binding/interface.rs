@@ -17,3 +17,17 @@ pub trait KernelPrepare: Clone + Send + Sync {
         crate::operator_catalog::errors::OperatorFault,
     >;
 }
+
+/// Crate-internal kernel collaborator access implemented by `KernelsService`.
+pub(crate) trait KernelOps: KernelPrepare {
+    /// Scalar comparison binder used by select and antijoin kernels.
+    type Compare: crate::compare::concepts::binding::interface::ScalarCompare;
+    /// Measurement handle returned when entering a kernel point.
+    type Span;
+    /// Borrow the injected scalar comparison service.
+    fn scalar_compare(&self) -> &Self::Compare;
+    /// Enter a kernel-internal measurement point.
+    fn enter_point(&self, point: crate::run::types::OperatorsPoint) -> Self::Span;
+    /// Leave a kernel-internal measurement point.
+    fn leave_point(&self, start: Self::Span);
+}

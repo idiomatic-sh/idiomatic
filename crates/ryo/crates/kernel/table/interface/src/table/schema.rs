@@ -65,12 +65,8 @@ impl From<Vec<ShapeColumn>> for Shape {
     }
 }
 
-/// Borrows the stored columns without cloning their backing allocation.
-pub(super) fn stored_columns(shape: &Shape) -> &[ShapeColumn] {
-    storage(shape).as_ref()
-}
-
-/// The shared declaration representation; an ordinal index can be built only for a wide schema.
-pub(super) fn storage(shape: &Shape) -> &ShapeStorage {
-    &shape.0
+impl AsRef<ShapeStorage> for Shape {
+    fn as_ref(&self) -> &ShapeStorage {
+        &self.0
+    }
 }

@@ -42,5 +42,5 @@ impl FunctionsItem for IntegerSuccessorItem {
             right,
         ))))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::INTEGER_SUCCESSOR;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::INTEGER_SUCCESSOR;
 }

@@ -13,25 +13,23 @@ use crate::typing::concepts::checks::service::{
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::constants::{COL_CHILD, COL_ID, COL_PARENT, COL_RELATED};
 use crate::typing::errors::TypingError;
+use crate::typing::interface::TypingContext;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ArgPresence, ArgWord, ColumnKey, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
 use ryo_operators::StepScope;
-use ryo_relations::{Catalog, Description, Terms};
 use ryo_ryoql::{Call, StepName};
 use ryo_table::CellKind;
 
 /// Type `axis`.
-pub(crate) fn type_axis<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_axis<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let relation = call_input(state, call, SlotName(ARG_RELATION))?;
@@ -87,16 +85,14 @@ where
 }
 
 /// Type `closure`, `follow`, and `cycles`.
-pub(crate) fn type_edge_walk<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_edge_walk<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     op: OpName<'_>,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let edges = call_input(state, call, SlotName(ARG_EDGES))?;
     let src_name = arg_word(call, SlotName(ARG_SOURCE))?;
@@ -126,15 +122,13 @@ where
 }
 
 /// Type `ordered-dfs`.
-pub(crate) fn type_ordered_dfs<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_ordered_dfs<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let from = call_input(state, call, SlotName(ARG_FROM))?;
     let edges = call_input(state, call, SlotName(ARG_EDGES))?;
@@ -195,15 +189,13 @@ where
 }
 
 /// Type `worklist`.
-pub(crate) fn type_worklist<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_worklist<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let from = call_input(state, call, SlotName(ARG_FROM))?;
     let edges = call_input(state, call, SlotName(ARG_EDGES))?;

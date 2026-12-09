@@ -1,12 +1,23 @@
 //! Cache line starts while a caller visits offsets in a single file.
 
-use super::constants::{LINE_STARTS, NEXT_FILE};
+use super::constants::{LINE_STARTS_NAME, NEXT_FILE_NAME};
 use super::interface::Locate;
 use super::types::EncodedColumn;
 use super::types::EncodedLine;
-use super::types::{Line, LineColumn, LineIndex, Place, PlaceBytes, wrap_column, wrap_line};
-use instrumentation::Instruments;
+use super::types::{
+    Line, LineColumn, LineIndex, Place, PlaceBytes, TreePoint, wrap_column, wrap_line,
+};
+use instrumentation::{Instruments, PointName, point_literal};
 use ryo_table::Offset;
+
+impl From<TreePoint> for PointName {
+    fn from(point: TreePoint) -> Self {
+        match point {
+            TreePoint::NextFile => point_literal(NEXT_FILE_NAME),
+            TreePoint::LineStarts => point_literal(LINE_STARTS_NAME),
+        }
+    }
+}
 
 /// Turn a little-endian coordinate into a line.
 #[must_use = "the decoded line identifies a source location"]
@@ -50,7 +61,9 @@ impl<I: Instruments> Locate for LocateService<I> {
             return Place::Missing;
         }
         if self.starts.offsets.is_empty() {
-            let span = self.instruments.enter(LINE_STARTS);
+            let span = self
+                .instruments
+                .enter(PointName::from(TreePoint::LineStarts));
             self.starts.offsets.push(Offset::from(0));
             self.starts
                 .offsets
@@ -108,7 +121,7 @@ impl<I: Instruments> Locate for LocateService<I> {
     }
 
     fn next_file(&mut self) {
-        let span = self.instruments.enter(NEXT_FILE);
+        let span = self.instruments.enter(PointName::from(TreePoint::NextFile));
         self.starts.offsets.clear();
         self.starts.last = 0;
         self.instruments.leave(span, &[]);

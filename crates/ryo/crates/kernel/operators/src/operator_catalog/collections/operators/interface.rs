@@ -1,5 +1,5 @@
 //! Static calls on each catalog item and its own typed arguments.
-use crate::compare::interface::Compare;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::name::types::OperatorName;
@@ -87,7 +87,7 @@ pub(crate) trait OperatorsItem {
         symbols: &mut impl Intern,
     ) -> Result<BoundOperation, OperatorFault>
     where
-        C: Compare;
+        C: ScalarCompare;
 }
 
 /// Connect a typed operation to its local implementations. A row-only operation has no recipe.
@@ -102,7 +102,7 @@ macro_rules! item {
             const NAME:crate::operator_catalog::concepts::name::types::OperatorName=crate::operator_catalog::concepts::name::types::OperatorName::$name;
             fn inputs(arguments:&Self::Arguments)->crate::operator_catalog::concepts::arguments::types::StepInputs { inputs(arguments) }
             fn shape(arguments:&Self::Arguments,inputs:&[&ryo_table::Shape])->Result<ryo_table::Shape,crate::operator_catalog::errors::OperatorFault>{shape(arguments,inputs)}
-            fn prepare<C>(arguments:&Self::Arguments,inputs:&[&ryo_table::Shape],compare:&C,symbols:&mut impl ryo_symbols::Intern)->Result<crate::kernels::concepts::recipe::types::BoundOperation,crate::operator_catalog::errors::OperatorFault> where C: crate::compare::interface::Compare{($bind)(arguments,inputs,compare,symbols)}
+            fn prepare<C>(arguments:&Self::Arguments,inputs:&[&ryo_table::Shape],compare:&C,symbols:&mut impl ryo_symbols::Intern)->Result<crate::kernels::concepts::recipe::types::BoundOperation,crate::operator_catalog::errors::OperatorFault> where C: crate::compare::concepts::binding::interface::ScalarCompare{($bind)(arguments,inputs,compare,symbols)}
         }
     };
 }

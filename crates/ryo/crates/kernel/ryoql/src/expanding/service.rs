@@ -27,26 +27,31 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
-use crate::remapping::service::remap_call;
-use crate::remapping::service::remap_step;
+use crate::remapping::service::{remap_call, remap_step};
 use crate::remapping::types::ParameterCheck;
-use crate::rooting::service::assign_root_identities;
-use crate::rooting::service::attribute_root;
-use crate::rooting::service::bind_declared_sources;
+use crate::rooting::service::{assign_root_identities, attribute_root, bind_declared_sources};
 use crate::syntax::types::RyoQlQuery;
+use ryo_operators::{OperatorLookup, OperatorWord};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Bind declared external input names before expanding calls; no local definition is synthesized.
 pub(crate) fn link_with_observations(
-    operators: &impl ryo_operators::OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     bundle: &RyoQlQuery,
     root: WrittenProgram,
     fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
     observations: &[crate::check::types::BoundObservationInput],
 ) -> Result<WrittenProgram, LinkingError> {
     let checks = fragments_checked(bundle, fragments);
-    link_checked(operators, bundle, root, fragments, observations, &checks)
+    link_checked(
+        find_operator,
+        bundle,
+        root,
+        fragments,
+        observations,
+        &checks,
+    )
 }
 
 /// The link of a root over fragments whose checks were made already (`checking::service::fragments_checked`): what
@@ -54,7 +59,7 @@ pub(crate) fn link_with_observations(
 /// root's step names and aliases, a fragment's, an import whose module the bundle lacks (the root's or a fragment's,
 /// whichever source stands first), a cycle the root reaches, a cycle among the fragments.
 pub(crate) fn link_checked(
-    operators: &impl ryo_operators::OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     bundle: &RyoQlQuery,
     mut root: WrittenProgram,
     fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
@@ -94,7 +99,7 @@ pub(crate) fn link_checked(
     let mut root_visible = Vec::new();
     let mut contracts = Vec::new();
     bind_declared_sources(
-        operators,
+        find_operator,
         &mut root,
         observations,
         &root_imports,
@@ -102,7 +107,7 @@ pub(crate) fn link_checked(
         &root_id,
     )?;
     let mut expansion = Expansion {
-        operators,
+        find_operator,
         fragments,
         imports,
         root_parameters: &root.parameters,
@@ -138,7 +143,7 @@ pub(crate) fn link_checked(
             let mut remapped_step = original.clone();
             if let Expression::Call(call) = &mut remapped_step.expression {
                 remap_call(
-                    operators,
+                    find_operator,
                     call,
                     &unbound,
                     &root_visible,
@@ -159,9 +164,9 @@ pub(crate) fn link_checked(
 }
 
 /// Mutable work and immutable source lookup shared by all expansions of one root.
-struct Expansion<'a, O> {
-    /// Catalog selected by the checker.
-    operators: &'a O,
+struct Expansion<'a, F> {
+    /// Operator lookup predicate provided by the checker.
+    find_operator: &'a F,
     /// Parsed declarations indexed by source.
     fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
     /// Import bindings in each document.
@@ -177,9 +182,10 @@ struct Expansion<'a, O> {
     /// Collected typed fragment boundaries.
     contracts: &'a mut Vec<FragmentContract>,
 }
+
 /// Expand one call with its source-local bindings and trace.
-fn expand<O>(
-    state: &mut Expansion<'_, O>,
+fn expand<F>(
+    state: &mut Expansion<'_, F>,
     source: &QuerySourceId,
     call: &Call,
     result_name: &StepName,
@@ -188,7 +194,7 @@ fn expand<O>(
     trace: &Arc<[QueryTraceSite]>,
 ) -> Result<Vec<LetStep>, LinkingError>
 where
-    O: ryo_operators::OperatorCatalog,
+    F: Fn(OperatorWord<'_>) -> OperatorLookup,
 {
     let fragment = state.fragments.get(source).ok_or_else(|| {
         located(
@@ -218,7 +224,7 @@ where
     for original in &fragment.steps {
         let mut step = original.clone();
         remap_step(
-            state.operators,
+            state.find_operator,
             &mut step,
             &identities,
             &bound,

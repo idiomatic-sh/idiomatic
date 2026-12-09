@@ -4,7 +4,7 @@ use crate::cases::check_query;
 use crate::typing::concepts::checks::service::open_col;
 use crate::typing::concepts::conditions::service::check_conditions;
 use crate::typing::concepts::resolve::service::new_typing_state;
-use crate::typing::types::ArgWord;
+use crate::typing::types::{ArgWord, TypingAccess};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::Expression;
 use ryo_table::CellKind;
@@ -16,7 +16,14 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
          emit n subject \"file\" key(\"span\");",
     );
-    let ok_state = new_typing_state(&ok, &CatalogService, &DescriptionService, &TermsService);
+    let ok_state = new_typing_state(
+        &ok,
+        &TypingAccess {
+            catalog: &CatalogService,
+            description: &DescriptionService,
+            terms: &TermsService,
+        },
+    );
     let Expression::Select(ok_select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
@@ -26,7 +33,14 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
         "let n = select id, file, span from \"syntax-tree\" where kind = 42;\n\
          emit n subject \"file\" key(\"span\");",
     );
-    let bad_state = new_typing_state(&bad, &CatalogService, &DescriptionService, &TermsService);
+    let bad_state = new_typing_state(
+        &bad,
+        &TypingAccess {
+            catalog: &CatalogService,
+            description: &DescriptionService,
+            terms: &TermsService,
+        },
+    );
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };

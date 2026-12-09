@@ -40,7 +40,7 @@ mod exported_macros {
 
 /// The external callback enumerates the full catalog and provides the concrete row encoder (fillers/types.rs:163).
 fn expanded_row(row: SyntaxChildRow) {
-    const _: [(); 78] = [(); exported_macros::CATALOG_WIDTH];
+    const _: [(); 82] = [(); exported_macros::CATALOG_WIDTH];
     (exported_macros::ENCODE)(row);
 }
 

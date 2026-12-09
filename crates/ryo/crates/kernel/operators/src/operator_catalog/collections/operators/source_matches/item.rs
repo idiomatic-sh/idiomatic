@@ -89,7 +89,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_table::ColumnRead as _;
     if usize::from(source.rows()) > 0 {
         validate_outputs(arguments)?;
@@ -151,7 +151,7 @@ pub(crate) fn run(
             },
             resources.symbols(),
             |matched| {
-                crate::kernels::concepts::columns::schema::with_fields(
+                crate::operator_catalog::concepts::columns::service::with_fields(
                     writer,
                     source,
                     &output_columns,

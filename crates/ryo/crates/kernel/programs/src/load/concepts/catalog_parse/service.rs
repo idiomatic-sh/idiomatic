@@ -9,7 +9,7 @@ use ryo_plan::{
 };
 use ryo_relations::RelationName;
 use ryo_ryoql::{
-    Parse, ParsedModules, QueryModuleCatalog, QuerySourceId, QueryView, RuleProgram, RuleText,
+    ParsedModules, QueryModuleCatalog, QuerySourceId, QueryView, RuleProgram, RuleText,
     UnreadFragment, UnreadQuery,
 };
 use ryo_table::Count;
@@ -92,16 +92,13 @@ fn observed_producers(request: &LoadRequest<'_>) -> HashSet<RuleOrdinal> {
 }
 
 /// Parse one pack's rules, bypassing parser calls for blank texts.
-fn parse_pack_rules<P>(
-    parse: &P,
+fn parse_pack_rules(
     rules: &[RuleSource<'_>],
     producers: &HashSet<RuleOrdinal>,
     target: &mut PackPrograms,
     pre_refused: &mut HashMap<RuleOrdinal, RuleRefusal>,
-) -> Count
-where
-    P: Parse,
-{
+    parse_rules: &impl Fn(&[&RuleText]) -> Vec<RuleProgram>,
+) -> Count {
     let mut parsed_count = 0_usize;
     let mut to_parse_rules: Vec<&RuleSource<'_>> = Vec::new();
     let mut to_parse_texts: Vec<&RuleText> = Vec::new();
@@ -124,7 +121,7 @@ where
         }
     }
     if !to_parse_texts.is_empty() {
-        let mut programs = parse.rules(&to_parse_texts).into_iter();
+        let mut programs = parse_rules(&to_parse_texts).into_iter();
         for rule in to_parse_rules {
             let program = programs.next().unwrap_or_else(|| {
                 RuleProgram::Unread(UnreadQuery::from(MISSING_QUERY_MESSAGE.to_owned()))
@@ -152,10 +149,11 @@ where
 }
 
 /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
-pub(crate) fn parse_packs<P>(parse: &P, request: &LoadRequest<'_>) -> ParsedLoad
-where
-    P: Parse,
-{
+pub(crate) fn parse_packs(
+    request: &LoadRequest<'_>,
+    read_modules: &impl Fn(&QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>,
+    parse_rules: &impl Fn(&[&RuleText]) -> Vec<RuleProgram>,
+) -> ParsedLoad {
     let producers = observed_producers(request);
     let mut order = Vec::new();
     let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
@@ -178,7 +176,7 @@ where
         let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
             cached.clone()
         } else {
-            let parsed = parse.modules(pack.modules);
+            let parsed = read_modules(pack.modules);
             let _prev = catalog_cache.insert(pack.modules, parsed.clone());
             parsed
         };
@@ -204,7 +202,13 @@ where
             index
         };
         if let Some(target) = packs.get_mut(usize::from(pack_index)) {
-            let added = parse_pack_rules(parse, pack.rules, &producers, target, &mut pre_refused);
+            let added = parse_pack_rules(
+                pack.rules,
+                &producers,
+                target,
+                &mut pre_refused,
+                parse_rules,
+            );
             parsed_count += usize::from(added);
         }
     }

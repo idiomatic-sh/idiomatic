@@ -1,7 +1,7 @@
 //! Unit tests for file-step input classification, tree needs, and unclaimed/refusal semantics.
 
 use super::service::{classify_binding, fill_remaining_ordinary_inputs};
-use super::types::BindAccum;
+use super::types::{BindAccum, CatalogFacts};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService, bindings, emit, input, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
@@ -348,27 +348,31 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
         inputs: Vec::new(),
     };
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let catalog_facts = |relation| CatalogFacts {
+        scope: CatalogService.scope_of(relation),
+        reading: CatalogService.tree_reading(relation),
+        form: CatalogService.fact_form(relation),
+    };
     let proj = classify_binding(
-        &CatalogService,
         &loaded,
         &ordinary_worker(ord_proj, BindingNumber(Count::from(0_usize))),
         BindLanguage::Unclaimed,
         &mut words,
         &mut accum,
+        &catalog_facts,
     )
     .unwrap_or_else(|err| panic!("{err}"));
     let tree = classify_binding(
-        &CatalogService,
         &loaded,
         &ordinary_worker(ord_tree, BindingNumber(Count::from(1_usize))),
         BindLanguage::Unclaimed,
         &mut words,
         &mut accum,
+        &catalog_facts,
     )
     .unwrap_or_else(|err| panic!("{err}"));
     assert!(proj.filled.is_empty() && tree.filled.is_empty());
     let bad = classify_binding(
-        &CatalogService,
         &loaded,
         &WorkerRule {
             rule: ord_tree,
@@ -379,6 +383,7 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
         BindLanguage::Unclaimed,
         &mut words,
         &mut accum,
+        &catalog_facts,
     );
     assert_eq!(
         bad.err().map(|err| err.to_string()).as_deref(),
@@ -386,10 +391,10 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
     );
     if let Some(plan_data) = accum.merge_plan {
         fill_remaining_ordinary_inputs(
-            &CatalogService,
             plan_data,
             BindLanguage::Unclaimed,
             &mut accum.inputs,
+            &|relation| CatalogService.scope_of(relation),
         );
     }
     assert_eq!(

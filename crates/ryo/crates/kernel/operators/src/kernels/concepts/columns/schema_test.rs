@@ -1,5 +1,7 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
-use super::schema::{bind_columns, open_column, opened_columns, ordinal, row_numbers, selected};
+use crate::operator_catalog::concepts::columns::service::{
+    bind_columns, open_column, opened_columns, ordinal, row_numbers, selected,
+};
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, ColumnRead as _, Shape, ShapeColumn, StoredRead as _, Tables as _};
 

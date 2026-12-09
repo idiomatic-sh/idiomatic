@@ -1,5 +1,5 @@
 //! Bind source-column references and scalar calls once before scanning rows.
-use crate::compare::interface::Compare;
+use super::interface::ScalarCompare;
 use crate::compare::types::{AnswerScope, Scalar};
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, Membership, PlanConstant, PlanExpression, PlanNumber,
@@ -51,7 +51,7 @@ fn column<'a>(
 /// Precompile fixed patterns and retain recursive evaluation for dynamic operands.
 fn call(
     call: &FunctionCall,
-    cmp: &impl Compare,
+    cmp: &impl ScalarCompare,
     mut recurse: impl FnMut(&PlanExpression) -> Result<Scalar, OperatorFault>,
 ) -> Result<Scalar, OperatorFault> {
     Ok(
@@ -76,7 +76,7 @@ fn call(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Scalar::Test(
-                cmp.bind_globs(&patterns)?,
+                cmp.bind_glob_list(&patterns)?,
                 Box::new(recurse(left)?),
                 AnswerScope::Shared,
             )
@@ -87,7 +87,7 @@ fn call(
             &*call.arguments
         {
             Scalar::Test(
-                cmp.bind(call.function, right.as_ref().as_bytes().into())?,
+                cmp.bind_comparison(call.function, right.as_ref().as_bytes().into())?,
                 Box::new(recurse(left)?),
                 AnswerScope::Shared,
             )
@@ -115,7 +115,7 @@ pub(crate) fn bind<'a>(
     expr: &PlanExpression,
     shapes: &[&Shape],
     aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-    cmp: &impl Compare,
+    cmp: &impl ScalarCompare,
     symbols: &mut impl Intern,
     admission: &mut Option<Box<OperatorFault>>,
 ) -> Result<Scalar, OperatorFault> {

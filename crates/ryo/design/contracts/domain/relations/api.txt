@@ -149,22 +149,22 @@ impl<'a> core::convert::From<&'a str> for ryo_relations::catalog::types::NameRef
 impl<'a> core::convert::From<ryo_relations::catalog::types::NameRef<'a>> for &'a str
 pub const fn ryo_relations::catalog::service::name_ref_literal<const N: usize>(&[u8; N]) -> ryo_relations::NameRef<'_>
 impl core::fmt::Display for ryo_relations::catalog::types::NameRef<'_>
-# `relation_row!` and the item macros generate, for each of the 78 relations (`indent_region` and `mention` are declared by their languages), a unit type, a row struct
+# `relation_row!` and the item macros generate, for each of the 82 relations (`indent_region` and `mention` are declared by their languages), a unit type, a row struct
 # with one pub field
 # per column, a column enum, and one `#[macro_export]` `#[doc(hidden)]` declaration macro (listed below the family) that
 # the item's own `relation_row!` call and the language contract's generated code expand by path
 # (`ryo_relations::<relation>!`, build 139's language fillers/types.rs:197, :235, :324, fillers/fixtures.rs:268).
-# 77 relations on main; the tip added annotation_evaluation, binding_resolution, lookup_scope. The modules, sorted:
+# 82 relations total (including document_link, filesystem_line, impl_block, type_bound). The modules, sorted:
 # analyzed_source, annotates, annotation_evaluation, assigns, attribute_path, binding_event, binding_read, binding_resolution
 # binding_shadow, binding_use, brace_format_field, brace_format_parse, bytes_literal, call_argument, comment, compiler_feature
-# constant_key, decorates, defines, directive, embedded_expression, entry, expression_shape, expression_type
-# file_package, filesystem_executable, filesystem_file, filesystem_line_count, filesystem_read_failure, flow_block, flow_edge, flow_member
-# flow_step, format_field, format_parse, format_specification, function, function_terminal, identifier, implicit_symbol
+# constant_key, decorates, defines, directive, document_link, embedded_expression, entry, expression_shape, expression_type
+# file_package, filesystem_executable, filesystem_file, filesystem_line, filesystem_line_count, filesystem_read_failure, flow_block, flow_edge, flow_member
+# flow_step, format_field, format_parse, format_specification, function, function_terminal, identifier, impl_block, implicit_symbol
 # inherits, interpolated_string_literal, language_target, literal_expression_parse, literal_properties, lookup_scope, manifest_diagnostic
 # mapping, module_identity, numeric_literal, package_dependency, parameter, pattern_child, pattern_parse
 # pattern_syntax, project_namespace_membership, prose, qualified_name, raw_format_field, raw_format_segment, reference, resolves
 # scope, semantic_child, semantic_syntax, sequence_element, source_dependency, source_location, standard_library_import, static_call
-# static_import, string_literal, syntax_child, syntax_error, syntax_tree, token_link, visibility, workspace_member
+# static_import, string_literal, syntax_child, syntax_error, syntax_tree, token_link, type_bound, visibility, workspace_member
 pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>  [derives: Clone, Copy, Debug]
 impl core::convert::From<[ryo_relations::catalog::collections::relations::<module>::item::<Relation>; 0]> for ryo_relations::CatalogMembership
 pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>Row { one pub field per column }  [derives: Clone, Copy, Debug, PartialEq, Eq]
@@ -539,7 +539,7 @@ pub use ryo_relations::terms::types::Wordness
 
 # PORTS
 # Only the catalog can implement the foreign conversion for an array of an admitted item.
-# A generic item caller repeats the membership bound. Each of the 78 admitted items supplies one conversion.
+# A generic item caller repeats the membership bound. Each of the 82 admitted items supplies one conversion.
 
 pub struct ryo_relations::catalog::collections::relations::interface::CatalogMembership
 pub use ryo_relations::catalog::collections::relations::interface::CatalogMembership
@@ -617,7 +617,7 @@ pub use ryo_relations::terms::service::TermsService
 
 # This crate IMPLEMENTS: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
 #   relations domain/relations/types.rs:266, listed under PORTS), `ryo_relations::Term` (the six closed sets, listed under PORTS),
-#   `ryo_relations::RelationsItem` (the 78 catalog item types; relation_row! generates one impl in each item module).
+#   `ryo_relations::RelationsItem` (the 82 catalog item types; relation_row! generates one impl in each item module).
 
 
 # NO LONGER PUBLIC

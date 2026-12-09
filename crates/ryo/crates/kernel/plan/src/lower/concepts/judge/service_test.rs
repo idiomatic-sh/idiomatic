@@ -1,31 +1,20 @@
 //! Unit tests for standalone checked-query judgment and plan identifier conversions.
 
-use crate::cases::{ALPHA_ROOT_QUERY, check_query, sample_kinds};
-use crate::lower::concepts::judge::service::judge_query;
-use crate::lower::concepts::judge::types::JudgeDeps;
+use crate::cases::{ALPHA_ROOT_QUERY, check_query, lower_service, sample_kinds};
+use crate::lower::concepts::judge::service::build_judge_pack;
 use crate::lower::constants::PlanPoint;
+use crate::lower::interface::Lower as _;
 use crate::lower::types::{RuleId, WrittenText};
-use crate::passes::service::PassesService;
-use instrumentation::{Off, PointName};
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use instrumentation::PointName;
 
 #[test]
 fn judge_query_accepts_valid_query_and_validates_rule_ids() {
-    let compare = CompareService::new(Off);
-    let operators = OperatorCatalogService::new(Off);
-    let passes = PassesService::new(Off);
-    let deps = JudgeDeps {
-        compare: &compare,
-        catalog: &CatalogService,
-        description: &DescriptionService,
-        terms: &TermsService,
-        operators: &operators,
-        passes: &passes,
-        instruments: &Off,
-    };
     let checked = check_query(ALPHA_ROOT_QUERY);
-    let judged = judge_query(&deps, &checked, &sample_kinds()).expect("valid query judged");
+    let judge_pack = build_judge_pack(&checked);
+    assert_eq!(judge_pack.pack.rules.len(), 1);
+    let judged = lower_service()
+        .judge(&checked, &sample_kinds())
+        .expect("valid query judged");
     assert_eq!(judged.headings.len(), 3);
     assert!(u64::from(judged.steps) >= 2);
 

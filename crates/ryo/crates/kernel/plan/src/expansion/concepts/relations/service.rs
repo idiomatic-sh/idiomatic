@@ -8,6 +8,7 @@ use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RelationKeyRef,
     ShapeSlot, StepBinding,
 };
+use crate::expansion::interface::ExpansionContext;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{
     ContextTable, PlanLoweringError, PlanRelation, RelationSource, RuleContext, WrittenText,
@@ -15,11 +16,11 @@ use crate::lower::types::{
 use crate::partition::types::BaseUse;
 use ryo_operators::{
     ConstantRow, CountMark, ExpressionColumn, HostedNumber, LiteralText, ObservationBindingId,
-    OperatorCall, OperatorCatalog, PlanExpression, ProbeMark, RelationInput, RowCondition,
-    RowsArguments, SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows,
-    SourceAlias, StepNumber, UnionArguments,
+    OperatorCall, PlanExpression, ProbeMark, RelationInput, RowCondition, RowsArguments,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias,
+    StepNumber, UnionArguments,
 };
-use ryo_relations::{Catalog, NameRef, RelationLookup, RelationName};
+use ryo_relations::{NameRef, RelationLookup, RelationName};
 use ryo_ryoql::check::service::{observation_binding_name_text, observation_name_text};
 use ryo_ryoql::syntax::service::{step_spelling_text, word_text_text, written_literal_text};
 use ryo_ryoql::{ArgumentValue, Attribution, QuerySpan};
@@ -46,16 +47,15 @@ struct ResolvedRelation {
 }
 
 /// Resolve a relation base name to either a context table `rows` step or a `Base(RelationInput)`.
-pub(crate) fn lower_base<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+pub(crate) fn lower_base<E>(
+    expander: &mut PackExpander<'_, E>,
     context: &RuleContext,
     relation_name: RelationKeyRef<'_>,
     origin: &Attribution,
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     if let Some(table) = context
         .tables
@@ -76,15 +76,14 @@ where
 }
 
 /// Lower a [`ContextTable`] into a constant [`OperatorCall::Rows`] step.
-fn lower_context_table<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn lower_context_table<E>(
+    expander: &mut PackExpander<'_, E>,
     table: &ContextTable,
     origin: &Attribution,
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let rows = table
         .entries
@@ -105,13 +104,12 @@ where
 }
 
 /// Resolve a relation name against catalog, declared, hosted, or bound observations.
-fn resolve_relation<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+fn resolve_relation<E>(
+    expander: &mut PackExpander<'_, E>,
     name: RelationKeyRef<'_>,
 ) -> Result<ResolvedRelation, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let descriptor = describe_relation(expander, name)?;
     let relation_key = RelationName::from(name.0.to_owned());
@@ -135,35 +133,22 @@ where
 }
 
 /// Look up relation provenance and column shape across catalog, declared, hosted, and bound sources.
-fn describe_relation<C, O>(
-    expander: &PackExpander<'_, C, O>,
+fn describe_relation<E>(
+    expander: &PackExpander<'_, E>,
     name: RelationKeyRef<'_>,
 ) -> Result<RelationDescriptor, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
-    if let RelationLookup::Found(rel) = expander.catalog.relation_named(NameRef::from(name.0)) {
-        let columns: Vec<ShapeColumn> = expander
-            .catalog
-            .columns(rel)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = expander.catalog.column_name(col).into();
-                ShapeColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: expander.catalog.kind(col),
-                }
-            })
-            .collect();
+    if let RelationLookup::Found(rel) = expander.context.relation_named(NameRef::from(name.0)) {
         return Ok(RelationDescriptor {
             source: RelationSource::Catalog(rel),
             base_use: BaseUse::Catalog {
                 relation: rel,
-                scope: expander.catalog.scope_of(rel),
-                form: expander.catalog.fact_form(rel),
+                scope: expander.context.relation_scope(rel),
+                form: expander.context.relation_fact_form(rel),
             },
-            shape: Shape::from(columns),
+            shape: expander.context.catalog_relation_shape(rel),
         });
     }
     if let Some(decl) = expander
@@ -183,7 +168,7 @@ where
         .enumerate()
         .find(|(_, item)| item.name.as_ref() == name.0)
     {
-        return Ok(describe_hosted(expander.catalog, ShapeSlot(idx), host));
+        return Ok(describe_hosted(expander.context, ShapeSlot(idx), host));
     }
     if let Some((idx, obs)) = expander
         .bound_observations
@@ -215,19 +200,19 @@ where
 }
 
 /// Describe one hosted relation's provenance, file columns, and admitted shape.
-fn describe_hosted<C>(
-    catalog: &C,
+fn describe_hosted<E>(
+    context: &E,
     index: ShapeSlot,
     host: &ryo_relations::HostedRelation,
 ) -> RelationDescriptor
 where
-    C: Catalog,
+    E: ExpansionContext,
 {
     let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
     let mut file_cols = Vec::new();
     let mut columns = Vec::with_capacity(host.columns.len());
     for (col_idx, col) in host.columns.iter().enumerate() {
-        let kind = catalog.host_cell_kind(col.kind);
+        let kind = context.host_cell_kind(col.kind);
         if kind == CellKind::File {
             file_cols.push(col_num(ShapeSlot(col_idx)));
         }
@@ -247,8 +232,8 @@ where
 }
 
 /// Resolve a step name or a rule observation (union of surviving producer outputs).
-pub(crate) fn lower_step_named<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+pub(crate) fn lower_step_named<E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'_>,
     context: &RuleContext,
     name: StepBinding<'_>,
@@ -256,8 +241,7 @@ pub(crate) fn lower_step_named<C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     if let Ok(step) = lookup_step(scope, name) {
         return Ok(step);
@@ -328,8 +312,8 @@ fn producer_select(output: StepNumber, columns: &[ColumnName]) -> OperatorCall {
 }
 
 /// Lower a relation-valued call argument (`"relation"`, bare word, or step name).
-pub(crate) fn lower_relation_arg<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+pub(crate) fn lower_relation_arg<E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'_>,
     context: &RuleContext,
     value: &ArgumentValue,
@@ -337,8 +321,7 @@ pub(crate) fn lower_relation_arg<C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     match value {
         ArgumentValue::Text(relation) => lower_base(

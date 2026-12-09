@@ -4,8 +4,8 @@
 use crate::program::service::identity_of;
 use crate::program::service::spelling;
 
-use ryo_operators::OperatorCatalog;
-use ryo_relations::{Catalog, HostedRelation, RelationLookup};
+use ryo_operators::{OperatorLookup, OperatorWord};
+use ryo_relations::{HostedRelation, RelationLookup};
 
 use super::errors::{ValidationError, attributed};
 use super::types::Known;
@@ -24,11 +24,11 @@ use std::collections::BTreeSet;
 /// Checks that every name a program writes exists and every call has its required arguments; the first fault is answered.
 pub(crate) fn validate_with_observations(
     program: &WrittenProgram,
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
     hosted: &[HostedRelation],
     named: &[crate::check::types::NamedRelationSchema],
     root_span: QuerySpan,
-    operators: &impl OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     observations: &[crate::check::types::BoundObservationInput],
 ) -> Result<(), ValidationError> {
     crate::checking::service::validate_identities(program)?;
@@ -51,11 +51,15 @@ pub(crate) fn validate_with_observations(
         }
         let checked = match &step.expression {
             Expression::Select(select) => {
-                check_select(select, &known, catalog, &program.parameters)
+                check_select(select, &known, lookup_relation, &program.parameters)
             }
-            Expression::Call(call) => {
-                check_call(operators, call, &known, catalog, &program.parameters)
-            }
+            Expression::Call(call) => check_call(
+                find_operator,
+                call,
+                &known,
+                lookup_relation,
+                &program.parameters,
+            ),
         };
         checked.map_err(|error| {
             if matches!(error, ValidationError::IncompatibleNamed { .. }) {
@@ -115,12 +119,12 @@ pub(crate) fn validate_with_observations(
 fn check_select(
     select: &Select,
     known: &Known<'_>,
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
     parameters: &[ParameterDeclaration],
 ) -> Result<(), ValidationError> {
-    check_source(&select.from, known, catalog)?;
+    check_source(&select.from, known, lookup_relation)?;
     if let Joining::Joined(join) = &select.join {
-        check_source(&join.source, known, catalog)?;
+        check_source(&join.source, known, lookup_relation)?;
         if select.columns == Columns::Every {
             return Err(ValidationError::JoinNeedsColumns {
                 span: select.from.span,
@@ -130,35 +134,19 @@ fn check_select(
     check_conditions(&select.filters, parameters)
 }
 
-/// That each parameter the tests of `conditions` read, however deep in an `or`, is declared.
-fn check_conditions(
-    conditions: &[Condition],
-    parameters: &[ParameterDeclaration],
-) -> Result<(), ValidationError> {
-    for condition in conditions {
-        match condition {
-            Condition::Test(filter) => check_filter(filter, parameters)?,
-            Condition::Any(alternatives) => {
-                for alternative in alternatives {
-                    check_conditions(alternative, parameters)?;
-                }
-            }
-            Condition::Not(negated) => check_conditions(negated, parameters)?,
-        }
-    }
-    Ok(())
-}
-
 /// That the source a statement reads, a relation or an earlier step, is one the program can read.
 fn check_source(
     source: &QuerySource,
     known: &Known<'_>,
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
 ) -> Result<(), ValidationError> {
     match &source.reference {
-        SourceReference::Relation(text) => {
-            check_relation(QueryView::from(spelling(text)), source.span, catalog, known)
-        }
+        SourceReference::Relation(text) => check_relation(
+            QueryView::from(spelling(text)),
+            source.span,
+            lookup_relation,
+            known,
+        ),
         SourceReference::Step(text) => {
             let exists = match identity_of(text.1) {
                 Some(identity) => known
@@ -191,7 +179,7 @@ fn check_source(
 fn check_relation(
     text: QueryView<'_>,
     span: QuerySpan,
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
     known: &Known<'_>,
 ) -> Result<(), ValidationError> {
     let mut declarations = known
@@ -218,7 +206,7 @@ fn check_relation(
     {
         return Ok(());
     }
-    match catalog.relation_named(<&str>::from(text).into()) {
+    match lookup_relation(text) {
         RelationLookup::Found(_) => Ok(()),
         RelationLookup::NotARelation => Err(ValidationError::UnknownRelation {
             name: <&str>::from(text).to_owned().into(),
@@ -227,38 +215,15 @@ fn check_relation(
     }
 }
 
-/// That the step `text` reads is one the program has declared before it.
-fn check_step(
-    text: QueryView<'_>,
-    span: QuerySpan,
-    known: &Known<'_>,
-) -> Result<(), ValidationError> {
-    if known
-        .steps
-        .iter()
-        .any(|step| spelling(&step.0) == <&str>::from(text))
-        || known
-            .observations
-            .iter()
-            .any(|bound| spelling(&bound.name) == <&str>::from(text))
-    {
-        return Ok(());
-    }
-    Err(ValidationError::UnknownStep {
-        name: <&str>::from(text).to_owned().into(),
-        span,
-    })
-}
-
 /// That `call` names an operation the language has and gives it the arguments its shape asks for, each of the right kind.
 fn check_call(
-    operators: &impl OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     call: &Call,
     known: &Known<'_>,
-    catalog: &impl Catalog,
+    lookup_relation: &impl Fn(QueryView<'_>) -> RelationLookup,
     parameters: &[ParameterDeclaration],
 ) -> Result<(), ValidationError> {
-    let Some(shape) = shape_named(operators, &call.name) else {
+    let Some(shape) = shape_named(find_operator, &call.name) else {
         return Err(ValidationError::UnknownOperation {
             name: call.name.clone(),
             span: call.span,
@@ -282,7 +247,12 @@ fn check_call(
         if is_input(shape.inputs, &argument.name) == ArgumentRole::Input {
             match &argument.value {
                 ArgumentValue::Text(text) => {
-                    check_relation(QueryView::from(spelling(text)), call.span, catalog, known)?;
+                    check_relation(
+                        QueryView::from(spelling(text)),
+                        call.span,
+                        lookup_relation,
+                        known,
+                    )?;
                 }
                 ArgumentValue::Word(text)
                     if known
@@ -324,6 +294,48 @@ fn check_call(
         }
     }
     Ok(())
+}
+
+/// That each parameter the tests of `conditions` read, however deep in an `or`, is declared.
+fn check_conditions(
+    conditions: &[Condition],
+    parameters: &[ParameterDeclaration],
+) -> Result<(), ValidationError> {
+    for condition in conditions {
+        match condition {
+            Condition::Test(filter) => check_filter(filter, parameters)?,
+            Condition::Any(alternatives) => {
+                for alternative in alternatives {
+                    check_conditions(alternative, parameters)?;
+                }
+            }
+            Condition::Not(negated) => check_conditions(negated, parameters)?,
+        }
+    }
+    Ok(())
+}
+
+/// That the step `text` reads is one the program has declared before it.
+fn check_step(
+    text: QueryView<'_>,
+    span: QuerySpan,
+    known: &Known<'_>,
+) -> Result<(), ValidationError> {
+    if known
+        .steps
+        .iter()
+        .any(|step| spelling(&step.0) == <&str>::from(text))
+        || known
+            .observations
+            .iter()
+            .any(|bound| spelling(&bound.name) == <&str>::from(text))
+    {
+        return Ok(());
+    }
+    Err(ValidationError::UnknownStep {
+        name: <&str>::from(text).to_owned().into(),
+        span,
+    })
 }
 
 /// Every parameter an argument reads, however deep in a list or a map, was declared.

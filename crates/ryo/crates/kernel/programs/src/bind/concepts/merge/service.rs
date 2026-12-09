@@ -2,12 +2,10 @@
 
 use super::types::{BindingSlot, EngineSupply, StepPhase};
 use crate::bind::concepts::classification::types::{FilledCandidate, PreparedAttempt};
-use crate::bind::constants::{ACCEPTED, REFUSED};
 use crate::bind::types::{
     BindEntry, BoundCrossing, BoundEmit, BoundKey, BoundRule, FilledRead, RuleReads,
 };
-use crate::load::types::{ProgramsPoint, RuleRefusal};
-use instrumentation::Instruments;
+use crate::load::types::RuleRefusal;
 use ryo_operators::{
     ColumnSet, Demand, OperatorFault, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
     StepScope,
@@ -31,6 +29,7 @@ pub(crate) const fn engine_supply(relation: Relation) -> EngineSupply {
             | Relation::FilesystemExecutable
             | Relation::FilesystemReadFailure
             | Relation::FilesystemLineCount
+            | Relation::FilesystemLine
     ) {
         EngineSupply::Filesystem
     } else {
@@ -158,16 +157,12 @@ fn resolve_filled_reads(
 }
 
 /// Build the final ordered [`BindEntry`] list after merging and preparing attempted bindings.
-pub(crate) fn publish_entries<I>(
-    instruments: &I,
+pub(crate) fn publish_entries(
     slots: Vec<BindingSlot>,
     attempts: Vec<PreparedAttempt>,
     merged: &Result<PreparedProgram, OperatorFault>,
     nodes: &StepNodes,
-) -> Vec<BindEntry>
-where
-    I: Instruments,
-{
+) -> Vec<BindEntry> {
     let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
     if let Ok(program) = merged {
         for fault in ryo_operators::prepare::service::refused(program) {
@@ -241,12 +236,6 @@ where
                     result: Err(RuleRefusal::NoEngineSchema),
                 }),
         };
-        let outcome = if entry.result.is_ok() {
-            ACCEPTED
-        } else {
-            REFUSED
-        };
-        instruments.outcome(ProgramsPoint::BindRule.into(), outcome);
         published.push(entry);
     }
     published

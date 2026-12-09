@@ -3,14 +3,13 @@
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::{bad_arg, find_arg};
 use crate::typing::errors::TypingError;
+use crate::typing::interface::TypingContext;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     NativeEdges, RelationLookupKey, SlotName, TypedColumn, TypedStep, TypedStepCount, TypingState,
 };
 use ryo_operators::StepScope;
-use ryo_relations::{
-    Catalog, Description, NameRef, RelationLookup, RowScope, Terms, TreeReading, Vocabulary,
-};
+use ryo_relations::{NameRef, Vocabulary};
 use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{
     step_spelling_text, word_text_text, written_literal_text, written_relation_text,
@@ -22,8 +21,8 @@ use ryo_ryoql::{
 use ryo_table::ColumnName;
 
 /// Look up a previously defined step by [`StepName`].
-pub(crate) fn find_step<'s, C, D, T>(
-    state: &'s TypingState<'_, C, D, T>,
+pub(crate) fn find_step<'s, E>(
+    state: &'s TypingState<'_, E>,
     name: &StepName,
 ) -> Result<&'s TypedStep, TypingError> {
     if let Some(id) = step_identity(name)
@@ -53,45 +52,16 @@ pub(crate) fn find_step<'s, C, D, T>(
 }
 
 /// Resolve a relation name against catalog, named declarations, hosted tables, or observations.
-pub(crate) fn resolve_relation_step<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn resolve_relation_step<E>(
+    state: &TypingState<'_, E>,
     name: RelationLookupKey<'_>,
     span: QuerySpan,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
-    if let RelationLookup::Found(rel) = state.catalog.relation_named(NameRef::from(name.0)) {
-        let fields = state
-            .catalog
-            .columns(rel)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = state.catalog.column_name(col).into();
-                TypedColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: state.catalog.kind(col),
-                    words: state.description.vocabulary_of(col),
-                }
-            })
-            .collect();
-        let scope = match state.catalog.scope_of(rel) {
-            RowScope::File => StepScope::PerFile,
-            RowScope::Project => StepScope::CrossFile,
-        };
-        let native_edges = if state.catalog.tree_reading(rel) == TreeReading::Edges {
-            NativeEdges::Native
-        } else {
-            NativeEdges::Other
-        };
-        return Ok(TypedStep {
-            name: None,
-            fields,
-            scope,
-            native_edges,
-        });
+    if let Some(step) = state.context.catalog_step(NameRef::from(name.0)) {
+        return Ok(step);
     }
     if let Some(named) = state
         .query
@@ -126,7 +96,7 @@ where
             .iter()
             .map(|col| TypedColumn {
                 name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind: state.catalog.host_cell_kind(col.kind),
+                kind: state.context.host_cell_kind(col.kind),
                 words: Vocabulary::Open,
             })
             .collect();
@@ -164,14 +134,12 @@ where
 }
 
 /// Resolve a [`QuerySource`] into a [`TypedStep`].
-pub(crate) fn resolve_source<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn resolve_source<E>(
+    state: &TypingState<'_, E>,
     source: &QuerySource,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     match &source.reference {
         SourceReference::Relation(rel) => {
@@ -198,15 +166,13 @@ where
 }
 
 /// Resolve a relation-valued call argument into its [`TypedStep`].
-pub(crate) fn call_input<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn call_input<E>(
+    state: &TypingState<'_, E>,
     call: &Call,
     slot: SlotName,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let arg = find_arg(call, slot)?;
     match &arg.value {
@@ -259,16 +225,9 @@ where
 }
 
 /// Construct a fresh typing state seeded with hosted declarations.
-pub(crate) fn new_typing_state<'a, C, D, T>(
-    query: &'a CheckedQuery,
-    catalog: &'a C,
-    description: &'a D,
-    terms: &'a T,
-) -> TypingState<'a, C, D, T>
+pub(crate) fn new_typing_state<'a, E>(query: &'a CheckedQuery, context: &'a E) -> TypingState<'a, E>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
     for host in &query.hosted {
@@ -277,7 +236,7 @@ where
             .iter()
             .map(|col| TypedColumn {
                 name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind: catalog.host_cell_kind(col.kind),
+                kind: context.host_cell_kind(col.kind),
                 words: Vocabulary::Open,
             })
             .collect();
@@ -291,9 +250,7 @@ where
     let step_count = TypedStepCount(steps.len());
     TypingState {
         query,
-        catalog,
-        description,
-        terms,
+        context,
         steps,
         step_count,
         span: query.linked.emit.span,

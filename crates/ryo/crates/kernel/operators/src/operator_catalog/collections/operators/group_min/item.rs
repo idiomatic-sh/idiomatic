@@ -1,7 +1,7 @@
 //! Arguments of the group-min operator.
 use crate::operator_catalog::concepts::arguments::types::{SortDirection, StepInputs};
 use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 
 /// `group-min` and `group-max`: one row per key, the one with the least (or the greatest) order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -36,7 +36,9 @@ pub(crate) fn run(
     order_by: SortDirection,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{
+        cursors, ordinal, ordinals, row_numbers,
+    };
     use ryo_table::ColumnRead as _;
     let keys = cursors(source, &ordinals(shape, &arguments.keys)?);
     let columns = (0..usize::from(source.width()))

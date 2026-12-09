@@ -4,7 +4,7 @@ use crate::cases::check_query;
 use crate::typing::concepts::reshape::service::type_reshape;
 use crate::typing::concepts::resolve::service::new_typing_state;
 use crate::typing::concepts::select::service::type_select;
-use crate::typing::types::OpName;
+use crate::typing::types::{OpName, TypingAccess};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::Expression;
 
@@ -18,9 +18,11 @@ fn type_reshape_validates_extend_and_project_columns() {
     );
     let mut state = new_typing_state(
         &checked,
-        &CatalogService,
-        &DescriptionService,
-        &TermsService,
+        &TypingAccess {
+            catalog: &CatalogService,
+            description: &DescriptionService,
+            terms: &TermsService,
+        },
     );
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");

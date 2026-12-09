@@ -1,10 +1,10 @@
 //! The query-only join alias and the observed catalog lookup boundary.
-use instrumentation::{PointName, point_literal};
+use crate::run::types::OperatorsPoint;
 
 /// The query alias that lowers to an executable select.
 pub(super) const JOIN_SPELLING: &str = "join";
 /// Measure the complete public schema calculation.
-pub(super) const SHAPE_POINT: PointName = point_literal(b"operators.catalog.shape");
+pub(super) const SHAPE_POINT: OperatorsPoint = OperatorsPoint::Shape;
 
 /// Node identity used by the start and domain of an axis.
 pub(super) const AXIS_ID: ryo_table::NameText<'static> =

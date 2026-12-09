@@ -3,6 +3,7 @@
 use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::StepReach;
 use crate::partition::concepts::demand::service::{
@@ -19,8 +20,10 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

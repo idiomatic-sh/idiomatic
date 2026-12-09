@@ -27,6 +27,151 @@ impl<I: Instruments> StopsService<I> {
     pub fn new(instruments: I) -> Self {
         Self { instruments }
     }
+
+    /// Preceding producers form a DAG. Cache only file facts; live made/seeded tables are checked separately.
+    fn known<S>(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        file: ryo_table::CellWord,
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> StopAnswer
+    where
+        S: Tables,
+    {
+        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let bound = crate::prepare::service::bound_node(program, node);
+        match buffers.as_ref().constants.get(index) {
+            Some(NodeTable::Empty) => return StopAnswer::Empty,
+            Some(NodeTable::Materialized(table)) => {
+                return if usize::from(ryo_table::StoredRead::rows(
+                    &buffers.as_ref().store.read(table.as_ref()),
+                )) == 0
+                {
+                    StopAnswer::Empty
+                } else {
+                    StopAnswer::Proceed
+                };
+            }
+            _ => {}
+        }
+        if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
+            return StopAnswer::Proceed;
+        }
+        if let Some(answer) = buffers.as_ref().known.get(index).copied().flatten() {
+            return answer;
+        }
+        let select = condition(bound);
+        let known_empty = select.is_some_and(|test| {
+            excludes(test, &mut |source, column, word| {
+                absent_kind(bound, inputs, source, column, word)
+            }) == StopAnswer::Empty
+        }) || select.is_some_and(|test| {
+            crate::compare::service::file_rejection(test, file, resources).is_some()
+        }) || needs(program, bound, |producer| {
+            self.known(program, producer, file, buffers, inputs, resources)
+        }) == StopAnswer::Empty
+            || self.empty_from_facts(program, bound, select, buffers, inputs, resources)
+                == StopAnswer::Empty;
+        let decision = if known_empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        };
+        let known = &mut buffers.as_mut().known;
+        if let Some(slot) = known.get_mut(index) {
+            *slot = Some(decision);
+        } else {
+            known.resize(index, None);
+            known.push(Some(decision));
+        }
+        decision
+    }
+
+    /// Check whether filling a base relation or probing its indexed literal leaves proves emptiness.
+    fn empty_from_facts<S>(
+        &self,
+        program: &PreparedProgram,
+        bound: &crate::prepare::types::BoundNode,
+        select: Option<&crate::compare::types::Scalar>,
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> StopAnswer
+    where
+        S: Tables,
+    {
+        let empty = match (&bound.call, bound.producers.as_slice()) {
+            (OperatorCall::Base(_), [Producer::Relation(id)])
+                if !matches!(bound.sources.as_slice(), [BoundSource::Tree { .. }])
+                    && let [shape] = bound.source_shapes.as_slice() =>
+            {
+                crate::run::service::fact(
+                    buffers,
+                    inputs,
+                    resources,
+                    crate::run::schema::FactSource {
+                        program,
+                        relation: *id,
+                        shape,
+                    },
+                    |point| self.instruments.enter(point.into()),
+                    |start, counts| self.instruments.leave(start, counts),
+                    &std::cell::OnceCell::new(),
+                )
+                .is_ok_and(|reader| usize::from(ryo_table::StoredRead::rows(&reader)) == 0)
+            }
+            _ => select.is_some_and(|test| {
+                let mut check_fact = |source, column, word| {
+                    use ryo_table::TableRead as _;
+                    if let Some(BoundSource::Tree { form, columns, .. }) =
+                        bound.sources.get(usize::from(source))
+                        && matches!(bound.producers.get(usize::from(source)), Some(Producer::Relation(id)) if !matches!(inputs.native_extent(*id), NativeExtent::Filled))
+                    {
+                        let physical = physical_column(columns, column);
+                        if *form != TreeForm::Edges || physical != Some(3.into()) {
+                            return StopAnswer::Proceed;
+                        }
+                        return absent_field(inputs, word);
+                    }
+                    let Some(Producer::Relation(id)) = bound.producers.get(usize::from(source))
+                    else {
+                        return StopAnswer::Proceed;
+                    };
+                    let Some(shape) = bound.source_shapes.get(usize::from(source)) else {
+                        return StopAnswer::Proceed;
+                    };
+                    if crate::run::service::fact(
+                        buffers,
+                        inputs,
+                        resources,
+                        crate::run::schema::FactSource {
+                            program,
+                            relation: *id,
+                            shape,
+                        },
+                        |point| self.instruments.enter(point.into()),
+                        |start, counts| self.instruments.leave(start, counts),
+                        &std::cell::OnceCell::new(),
+                    )
+                    .is_ok_and(|reader| reader.rows_of(column, word).0.is_empty())
+                    {
+                        StopAnswer::Empty
+                    } else {
+                        StopAnswer::Proceed
+                    }
+                };
+                excludes(test, &mut check_fact) == StopAnswer::Empty
+            }),
+        };
+        if empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        }
+    }
 }
 impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
     fn stopped<P, R>(
@@ -41,28 +186,22 @@ impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
         P: PlanInputs<S>,
         R: Resources,
     {
-        let start = self.instruments.enter(crate::stops::constants::STOP);
+        let start = self.instruments.enter(crate::stops::constants::STOP.into());
         let decision = match inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
-            RunPhase::File(file) => match known(
-                program,
-                node,
-                file,
-                buffers,
-                inputs,
-                resources,
-                &self.instruments,
-            ) {
-                StopAnswer::Empty => StopAnswer::Empty,
-                StopAnswer::Proceed => needs(
-                    program,
-                    crate::prepare::service::bound_node(program, node),
-                    |producer| crate::run::schema::stored_stop(buffers, producer),
-                ),
-            },
+            RunPhase::File(file) => {
+                match self.known(program, node, file, buffers, inputs, resources) {
+                    StopAnswer::Empty => StopAnswer::Empty,
+                    StopAnswer::Proceed => needs(
+                        program,
+                        crate::prepare::service::bound_node(program, node),
+                        |producer| crate::run::service::stored_stop(buffers, producer),
+                    ),
+                }
+            }
         };
         self.instruments.outcome(
-            crate::stops::constants::STOP,
+            crate::stops::constants::STOP.into(),
             match decision {
                 StopAnswer::Empty => crate::stops::constants::EMPTY,
                 StopAnswer::Proceed => crate::stops::constants::PROCEED,
@@ -138,109 +277,6 @@ fn needs(
     } else {
         StopAnswer::Proceed
     }
-}
-
-/// Preceding producers form a DAG. Cache only file facts; live made/seeded tables are checked separately.
-fn known<S, I>(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    file: ryo_table::CellWord,
-    buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>,
-    resources: &mut impl Resources,
-    instruments: &I,
-) -> StopAnswer
-where
-    S: Tables,
-    I: Instruments,
-{
-    let index = crate::prepare::schema::plan_index(node).0;
-    let bound = crate::prepare::service::bound_node(program, node);
-    match buffers.as_ref().constants.get(index) {
-        Some(NodeTable::Empty) => return StopAnswer::Empty,
-        Some(NodeTable::Materialized(table)) => {
-            return if usize::from(ryo_table::StoredRead::rows(
-                &buffers.as_ref().store.read(table.as_ref()),
-            )) == 0
-            {
-                StopAnswer::Empty
-            } else {
-                StopAnswer::Proceed
-            };
-        }
-        _ => {}
-    }
-    if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
-        return StopAnswer::Proceed;
-    }
-    if let Some(answer) = buffers.as_ref().known.get(index).copied().flatten() {
-        return answer;
-    }
-    let select = condition(bound);
-    let known_empty = select.is_some_and(|test| {
-        excludes(test, &mut |source, column, word| absent_kind(bound, inputs, source, column, word)) == StopAnswer::Empty
-    }) || select
-        .is_some_and(|test| crate::compare::schema::file_rejection(test, file, resources).is_some())
-        || needs(program, bound, |producer| {
-            known(
-                program,
-                producer,
-                file,
-                buffers,
-                inputs,
-                resources,
-                instruments,
-            )
-        }) == StopAnswer::Empty
-        || match (&bound.call, bound.producers.as_slice()) {
-            (OperatorCall::Base(_), [Producer::Relation(id)])
-                if !matches!(bound.sources.as_slice(), [BoundSource::Tree { .. }])
-                    && let [shape] = bound.source_shapes.as_slice() =>
-            {
-                crate::run::schema::fact(buffers, inputs, resources, program, crate::run::schema::FactSource {relation:*id,shape}, instruments, &std::cell::OnceCell::new())
-                    .is_ok_and(|reader| {
-                        usize::from(ryo_table::StoredRead::rows(&reader)) == 0
-                    })
-            }
-            _ => select.is_some_and(|test| {
-                excludes(test, &mut |source, column, word| {
-                    use ryo_table::TableRead as _;
-                    if let Some(BoundSource::Tree { form, columns, .. }) =
-                        bound.sources.get(usize::from(source))
-                        && matches!(bound.producers.get(usize::from(source)), Some(Producer::Relation(id)) if !matches!(inputs.native_extent(*id),NativeExtent::Filled))
-                    {
-                        let physical = physical_column(columns, column);
-                        if *form != TreeForm::Edges || physical != Some(3.into()) {
-                            return StopAnswer::Proceed;
-                        }
-                        return absent_field(inputs, word);
-                    }
-                    let Some(Producer::Relation(id)) = bound.producers.get(usize::from(source)) else {
-                        return StopAnswer::Proceed;
-                    };
-                    let Some(shape) = bound.source_shapes.get(usize::from(source)) else { return StopAnswer::Proceed; };
-                    if crate::run::schema::fact(buffers, inputs, resources, program, crate::run::schema::FactSource {relation:*id,shape}, instruments, &std::cell::OnceCell::new())
-                        .is_ok_and(|reader| {
-                            reader.rows_of(column, word)
-                                .0
-                                .is_empty()
-                        }) { StopAnswer::Empty } else { StopAnswer::Proceed }
-                }) == StopAnswer::Empty
-            }),
-        };
-    let decision = if known_empty {
-        StopAnswer::Empty
-    } else {
-        StopAnswer::Proceed
-    };
-    let known = &mut buffers.as_mut().known;
-    if let Some(slot) = known.get_mut(index) {
-        *slot = Some(decision);
-    } else {
-        known.resize(index, None);
-        known.push(Some(decision));
-    }
-    decision
 }
 
 /// Inspect only a Select's prepared predicate when proving a node empty.

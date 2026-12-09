@@ -1,5 +1,13 @@
 //! Source coordinates, file bytes and their domain representations.
 
+/// Measurement points recorded by the coordinate service.
+pub(super) enum TreePoint {
+    /// File-local work is complete and the same allocation can serve the next file.
+    NextFile,
+    /// First valid offset requires indexing the file's line breaks.
+    LineStarts,
+}
+
 /// One-based line number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Line(LineStorage);

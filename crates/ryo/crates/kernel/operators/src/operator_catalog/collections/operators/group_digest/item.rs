@@ -2,7 +2,7 @@
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 
 /// Partition keys and result names for distinct-value digests.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -56,7 +56,9 @@ pub(crate) fn run(
     file: ryo_table::CellWord,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{
+        cursors, ordinal, ordinals, row_numbers,
+    };
     use ryo_symbols::Lookup as _;
     use ryo_table::ColumnRead as _;
     use std::hash::Hasher as _;
@@ -91,7 +93,7 @@ pub(crate) fn run(
         let _inserted = groups::data(&mut groups, group)?.insert(ValueDigest(hash.finish()));
     }
     let mut hashes = Vec::new();
-    for groups::Group {
+    for crate::run::concepts::row_groups::schema::Group {
         first,
         value: values,
     } in groups::ordered(groups)

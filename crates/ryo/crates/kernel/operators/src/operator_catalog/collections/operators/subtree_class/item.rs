@@ -55,7 +55,9 @@ pub(crate) fn shape(
     ))
 }
 
-use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+use crate::operator_catalog::concepts::columns::service::{
+    cursors, ordinal, ordinals, row_numbers,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::NodeId;
 use ryo_table::{CellWord, ColumnName, ColumnRead, RowNumber, TableRead, TableWrite};
@@ -310,10 +312,10 @@ where
         child,
     };
     let classes = classify(&order, &members, &fields)?;
-    let output_columns = crate::kernels::concepts::columns::schema::all_columns(input)?;
+    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
     for at in row_numbers(input.rows())? {
         if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
-            crate::kernels::concepts::columns::schema::with_field(
+            crate::operator_catalog::concepts::columns::service::with_field(
                 out,
                 input,
                 &output_columns,

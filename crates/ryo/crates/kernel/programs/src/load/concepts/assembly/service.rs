@@ -1,23 +1,20 @@
 //! Dictionary seeding, single-rule own-plan preparation, and `Programs` assembly.
 
-use super::types::AssembledLoad;
+use super::types::{AssembledLoad, OwnPlanBuild};
 use crate::load::concepts::admission::service::{
     compute_admission, compute_coverage, relation_index,
 };
 use crate::load::concepts::catalog_parse::types::ParsedLoad;
-use crate::load::constants::{ACCEPTED, EMPTY_BYTES, LINK_WORDS, REFUSED};
+use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
 use crate::load::types::{
-    AdmittedRule, LayoutUse, LoadEntry, ProgramBase, ProgramsPoint, RefusedRule, RuleRefusal,
+    AdmittedRule, LayoutUse, LoadEntry, ProgramBase, RefusedRule, RuleRefusal,
 };
-use instrumentation::Instruments;
-use ryo_operators::{
-    OperatorCall, OperatorFault, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
-};
+use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber};
 use ryo_plan::{
-    BindingNumber, BindingSlice, Lower, Plan, PlanEmit, PlanError, PlannedRule, RelationSource,
-    RuleEmit, RuleRole, RuleSlice, StepNodes, WorkerRule,
+    BindingNumber, BindingSlice, Plan, PlanEmit, PlanError, PlannedRule, RelationSource, RuleEmit,
+    RuleRole, RuleSlice, WorkerRule,
 };
-use ryo_relations::{HostedRelation, Terms};
+use ryo_relations::{DeclaredTerm, HostedRelation};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes, TextId};
 use ryo_table::Count;
 use std::collections::HashMap;
@@ -30,25 +27,14 @@ struct SeededWords {
     absent: TextId,
 }
 
-/// Output of preparing a single rule's own plan inside `Lower::logical`.
-struct OwnPlanBuild {
-    /// Result of preparing the rule's logical graph.
-    prepared: Result<PreparedProgram, OperatorFault>,
-    /// Step-to-node mapping for the own-plan binding.
-    nodes: StepNodes,
-}
-
 /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-fn seed_dictionary<T>(terms: &T) -> SeededWords
-where
-    T: Terms,
-{
+fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>) -> SeededWords {
     let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let _empty = dictionary.intern(TextBytes::from(EMPTY_BYTES));
     for word in LINK_WORDS {
         let _link = dictionary.intern(TextBytes::from(word));
     }
-    for term in terms.declared_terms() {
+    for term in declared_terms {
         let spelling: &str = term.text.into();
         let _word = dictionary.intern(TextBytes::from(spelling.as_bytes()));
     }
@@ -56,34 +42,25 @@ where
     SeededWords { dictionary, absent }
 }
 
-/// Prepare one rule's own plan and derive its bases, hosted list, admission, and coverage.
-fn admit_single_rule<L, P>(
-    lower: &L,
-    prepare: &P,
+/// Build the single-rule worker descriptor used to prepare a rule's own plan.
+fn own_plan_worker(rule: RuleOrdinal) -> WorkerRule {
+    WorkerRule {
+        rule,
+        given: Vec::new(),
+        binding: BindingNumber(Count::from(0_usize)),
+        slice: BindingSlice::Ordinary,
+    }
+}
+
+/// Derive bases, hosted declarations, admission, and coverage for a prepared own-plan rule.
+fn admit_single_rule(
     plan: &Plan,
     planned: &PlannedRule,
     emit_info: &PlanEmit,
     hosted_declarations: &[HostedRelation],
-    dictionary: &mut Dictionary,
-) -> Result<AdmittedRule, RuleRefusal>
-where
-    L: Lower,
-    P: Prepare,
-{
+    build: OwnPlanBuild,
+) -> Result<AdmittedRule, RuleRefusal> {
     let own_binding = BindingNumber(Count::from(0_usize));
-    let worker = WorkerRule {
-        rule: planned.rule,
-        given: Vec::new(),
-        binding: own_binding,
-        slice: BindingSlice::Ordinary,
-    };
-    let build = lower.logical(plan, &[worker], |logical, step_nodes| {
-        let prepared = prepare.prepare(logical, &[], dictionary);
-        OwnPlanBuild {
-            prepared,
-            nodes: step_nodes,
-        }
-    });
     let prepared_program = build.prepared.map_err(RuleRefusal::Operator)?;
     let refused_nodes = ryo_operators::prepare::service::refused(&prepared_program);
     if !refused_nodes.is_empty() {
@@ -144,22 +121,14 @@ where
 }
 
 /// Assemble the frozen dictionary, catalogs, entries, and refusals from a lowered plan.
-pub(crate) fn assemble_load<L, P, T, I>(
-    lower: &L,
-    prepare: &P,
-    terms: &T,
-    instruments: &I,
+pub(crate) fn assemble_load(
     plan: Plan,
     parsed: &ParsedLoad,
     hosted_declarations: &[HostedRelation],
-) -> AssembledLoad
-where
-    L: Lower,
-    P: Prepare,
-    T: Terms,
-    I: Instruments,
-{
-    let mut seeded = seed_dictionary(terms);
+    declared_terms: impl Iterator<Item = DeclaredTerm>,
+    build_own_plan: &impl Fn(&Plan, &WorkerRule, &mut Dictionary) -> OwnPlanBuild,
+) -> AssembledLoad {
+    let mut seeded = seed_dictionary(declared_terms);
     let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
     for unplanned in &plan.unplanned {
         let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
@@ -181,31 +150,22 @@ where
         {
             match &planned.emit {
                 RuleEmit::Unwritten => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
-                RuleEmit::Written(emit_info) => admit_single_rule(
-                    lower,
-                    prepare,
-                    &plan,
-                    planned,
-                    emit_info,
-                    hosted_declarations,
-                    &mut seeded.dictionary,
-                ),
+                RuleEmit::Written(emit_info) => {
+                    let worker = own_plan_worker(planned.rule);
+                    let build = build_own_plan(&plan, &worker, &mut seeded.dictionary);
+                    admit_single_rule(&plan, planned, emit_info, hosted_declarations, build)
+                }
             }
         } else {
             Err(RuleRefusal::Plan(PlanError::MissingEmit))
         };
 
-        let label = match &outcome {
-            Ok(_) => ACCEPTED,
-            Err(refusal) => {
-                refused.push(RefusedRule {
-                    rule: item.ordinal,
-                    refusal: refusal.clone(),
-                });
-                REFUSED
-            }
-        };
-        instruments.outcome(ProgramsPoint::LoadAssemble.into(), label);
+        if let Err(refusal) = &outcome {
+            refused.push(RefusedRule {
+                rule: item.ordinal,
+                refusal: refusal.clone(),
+            });
+        }
         entries.push(LoadEntry {
             rule: item.ordinal,
             result: outcome,

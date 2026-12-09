@@ -42,7 +42,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_symbols::Lookup as _;
     use ryo_table::ColumnRead as _;
     let output_columns = all_columns(input)?;
@@ -65,7 +65,7 @@ pub(crate) fn run(
             CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => continue,
         };
         if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-            crate::kernels::concepts::columns::schema::with_field(
+            crate::operator_catalog::concepts::columns::service::with_field(
                 writer,
                 input,
                 &output_columns,

@@ -65,6 +65,9 @@ flow_block	FlowBlock	optional	block:Block:Integer reachable:Reachable:Flag live:
 flow_member	FlowMember	optional	node:Node:NodeId block:Block:Integer file:File:FileId
 flow_step	FlowStep	optional	block:Block:Integer ordinal:Ordinal:Integer step_kind:StepKind:Symbol node:Node:NodeId file:File:FileId
 attribute_path	AttributePath	optional	id:Id:NodeId name:Name:Symbol file:File:FileId span:Span:Span
+document_link	DocumentLink	optional	id:Id:NodeId owner:Owner:NodeId target:Target:Symbol file:File:FileId span:Span:Span
+impl_block	ImplBlock	optional	id:Id:NodeId self_type:SelfType:Symbol trait_target:TraitTarget:Symbol file:File:FileId span:Span:Span
+type_bound	TypeBound	optional	occurrence:Occurrence:NodeId owner:Owner:NodeId param:Param:Symbol bound:Bound:Symbol file:File:FileId span:Span:Span
 package_dependency	PackageDependency	required	source:Source:FileId target:Target:FileId binding:Binding:Symbol package:Package:Symbol kind:Kind:DependencyKind condition:Condition:Symbol optional:Optional:Optionality origin:Origin:DependencyOrigin requirement:Requirement:Symbol exact:Exact:Flag branch:Branch:Symbol tag:Tag:Symbol revision:Revision:Symbol interpreter:Interpreter:Symbol catalog:Catalog:Symbol replacement:Replacement:Symbol
 workspace_member	WorkspaceMember	required	workspace:Workspace:FileId package:Package:FileId
 source_dependency	SourceDependency	required	source:Source:FileId target:Target:FileId span:Span:Span written:Written:Symbol
@@ -77,3 +80,4 @@ filesystem_file	FilesystemFile	required	path:Path:FileId
 filesystem_line_count	FilesystemLineCount	required	path:Path:FileId lines:Lines:Integer
 filesystem_executable	FilesystemExecutable	required	path:Path:FileId executable:Executable:Flag
 filesystem_read_failure	FilesystemReadFailure	required	path:Path:FileId detail:Detail:Symbol span:Span:Span
+filesystem_line	FilesystemLine	required	file:File:FileId line:Line:Integer span:Span:Span text:Text:Symbol

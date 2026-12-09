@@ -1,8 +1,8 @@
 //! Rule-group loading service, `Programs` constructor, and read-only selectors.
 
 use super::constants::{
-    BIND_POINT, BIND_RULE_POINT, LOAD_ASSEMBLE_POINT, LOAD_LOWER_POINT, LOAD_PARSE_POINT,
-    LOAD_POINT, ROWS_IN, ROWS_OUT,
+    ACCEPTED, BIND_POINT_NAME, BIND_RULE_POINT_NAME, LOAD_ASSEMBLE_POINT_NAME,
+    LOAD_LOWER_POINT_NAME, LOAD_PARSE_POINT_NAME, LOAD_POINT_NAME, REFUSED, ROWS_IN, ROWS_OUT,
 };
 use super::interface::Load;
 use super::types::{
@@ -10,8 +10,9 @@ use super::types::{
     Programs, ProgramsPoint, ProgramsState, RuleCoverage, RuleRefusal, SharedPrograms,
 };
 use crate::load::concepts::assembly::service::assemble_load;
+use crate::load::concepts::assembly::types::OwnPlanBuild;
 use crate::load::concepts::catalog_parse::service::{merge_declared_shapes, parse_packs};
-use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName};
+use instrumentation::{CountAmount, Instruments, MeasurementCount, PointName, point_literal};
 use ryo_operators::{HostedNumber, Prepare, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingSlice, Lower, LowerRequest, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit};
 use ryo_relations::{KindVocabularies, Terms};
@@ -95,12 +96,12 @@ fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
 impl From<ProgramsPoint> for PointName {
     fn from(point: ProgramsPoint) -> Self {
         match point {
-            ProgramsPoint::Load => LOAD_POINT,
-            ProgramsPoint::LoadParse => LOAD_PARSE_POINT,
-            ProgramsPoint::LoadLower => LOAD_LOWER_POINT,
-            ProgramsPoint::LoadAssemble => LOAD_ASSEMBLE_POINT,
-            ProgramsPoint::Bind => BIND_POINT,
-            ProgramsPoint::BindRule => BIND_RULE_POINT,
+            ProgramsPoint::Load => point_literal(LOAD_POINT_NAME),
+            ProgramsPoint::LoadParse => point_literal(LOAD_PARSE_POINT_NAME),
+            ProgramsPoint::LoadLower => point_literal(LOAD_LOWER_POINT_NAME),
+            ProgramsPoint::LoadAssemble => point_literal(LOAD_ASSEMBLE_POINT_NAME),
+            ProgramsPoint::Bind => point_literal(BIND_POINT_NAME),
+            ProgramsPoint::BindRule => point_literal(BIND_RULE_POINT_NAME),
         }
     }
 }
@@ -111,7 +112,9 @@ impl<E: LoadEnv> Load for LoadService<E> {
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
 
         let parse_start = self.instruments.enter(ProgramsPoint::LoadParse.into());
-        let parsed = parse_packs(&self.parse, &request);
+        let parsed = parse_packs(&request, &|modules| self.parse.modules(modules), &|texts| {
+            self.parse.rules(texts)
+        });
         self.instruments.leave(
             parse_start,
             &row_counts(Count::from(total_rules), parsed.parsed_count),
@@ -149,14 +152,27 @@ impl<E: LoadEnv> Load for LoadService<E> {
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
         let assembled = assemble_load(
-            &self.lower,
-            &self.prepare,
-            &self.terms,
-            &self.instruments,
             plan,
             &parsed,
             request.hosted,
+            self.terms.declared_terms(),
+            &|plan_data, worker, dictionary| {
+                self.lower
+                    .logical(plan_data, std::slice::from_ref(worker), |logical, nodes| {
+                        let prepared = self.prepare.prepare(logical, &[], dictionary);
+                        OwnPlanBuild { prepared, nodes }
+                    })
+            },
         );
+        for entry in &assembled.entries {
+            let label = if entry.result.is_ok() {
+                ACCEPTED
+            } else {
+                REFUSED
+            };
+            self.instruments
+                .outcome(ProgramsPoint::LoadAssemble.into(), label);
+        }
         let built = programs(
             assembled.symbols,
             assembled.absent,

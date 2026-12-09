@@ -1,6 +1,7 @@
 //! Gather physical demand from each rule's reachable inputs.
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::schema::plan_index;
+use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
+use crate::prepare::schema::PatternBinding;
 use crate::prepare::types::{
     BoundSource, ColumnSet, Demand, InputDemand, LogicalProgram, PlanNodeId, PreparedProgram,
     Producer, RuleFault,
@@ -108,4 +109,527 @@ pub(crate) fn collect_demands(
         }
     }
     Ok(())
+}
+
+/// Convert a prepared node identifier to its offset in worker and plan storage.
+pub(crate) fn plan_index(node: PlanNodeId) -> crate::prepare::concepts::steps::types::NodeAddress {
+    crate::prepare::concepts::steps::types::NodeAddress(
+        usize::try_from(u32::from(node)).unwrap_or(usize::MAX),
+    )
+}
+
+/// Resolve a named input column when its schema is available.
+pub(crate) fn read_column(
+    shapes: &[&ryo_table::Shape],
+    input: crate::prepare::types::InputNumber,
+    name: &ryo_table::ColumnName,
+) -> Option<ColumnNumber> {
+    let Ok(column) = ryo_table::table::service::column_number(
+        shapes.get(usize::from(input))?,
+        name.as_ref().into(),
+    ) else {
+        return None;
+    };
+    Some(column)
+}
+
+/// Trace one output column to the input that supplies its values.
+pub(crate) fn source(
+    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    shapes: &[&ryo_table::Shape],
+    column: &crate::compare::types::ExpressionColumn,
+) -> Option<SourceColumn> {
+    select
+        .sources
+        .iter()
+        .enumerate()
+        .filter(|(_, source)| {
+            column.alias == crate::compare::types::SourceAlias::Unwritten
+                || source.alias == column.alias
+                || (shapes.len() == 1
+                    && source.alias == crate::compare::types::SourceAlias::Unwritten)
+        })
+        .find_map(|(input, _)| {
+            read_column(shapes, input.into(), &column.column).map(|column| SourceColumn {
+                input: input.into(),
+                column,
+            })
+        })
+}
+
+/// The recorded file predicate is usable only when every branch describes the same source
+/// column. Build 139 bounds both the disjunction (32 calls) and the literal bytes (16 KiB).
+fn literals<'a>(
+    expr: &'a crate::compare::types::PlanExpression,
+    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    budget: &mut GlobBudget,
+) -> Option<&'a crate::compare::types::ExpressionColumn> {
+    use crate::compare::types::{Function, PlanConstant, PlanExpression};
+    match expr {
+        PlanExpression::Or(pair) => {
+            let left = literals(&pair.left, result, budget)?;
+            let right = literals(&pair.right, result, budget)?;
+            (left == right).then_some(left)
+        }
+        PlanExpression::Call(call) if call.function == Function::GlobAny => {
+            let [PlanExpression::Column(column), pattern] = call.arguments.as_slice() else {
+                return None;
+            };
+            budget.calls = usize::from(budget.calls).checked_sub(1)?.into();
+            let mut add = |candidate: &'a PlanExpression| {
+                let PlanExpression::Literal(PlanConstant::Text(text)) = candidate else {
+                    return None;
+                };
+                budget.bytes = usize::from(budget.bytes)
+                    .checked_sub(text.as_ref().len().checked_add(1)?)?
+                    .into();
+                result.push(text);
+                Some(())
+            };
+            if let PlanExpression::List(list) = pattern {
+                for term in list {
+                    add(term)?;
+                }
+            } else {
+                add(pattern)?;
+            }
+            Some(column)
+        }
+        PlanExpression::And(_)
+        | PlanExpression::Call(_)
+        | PlanExpression::Column(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::In(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Literal(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::Number(_) => None,
+    }
+}
+
+/// Retain conservative literal tests for screening an input before execution.
+pub(crate) fn tests(
+    select: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
+    shapes: &[&ryo_table::Shape],
+    expr: &crate::compare::types::PlanExpression,
+    symbols: &mut impl ryo_symbols::Intern,
+    output: &mut Vec<crate::prepare::types::StepTest>,
+) {
+    use crate::compare::types::{Function, PlanConstant, PlanExpression};
+    if let PlanExpression::And(pair) = expr {
+        tests(select, shapes, &pair.left, symbols, output);
+        tests(select, shapes, &pair.right, symbols, output);
+        return;
+    }
+    let mut words = Vec::new();
+    let (function, column) = if let Some(column) = literals(
+        expr,
+        &mut words,
+        &mut GlobBudget {
+            calls: 32.into(),
+            bytes: (16 * 1024).into(),
+        },
+    ) {
+        (Function::GlobAny, column)
+    } else if let PlanExpression::Call(call) = expr
+        && matches!(
+            call.function,
+            Function::StartsWith
+                | Function::EndsWith
+                | Function::Matches
+                | Function::NaturalLess
+                | Function::NumericGreaterOrEqual
+                | Function::FloatTextGreaterOrEqual
+                | Function::IntegerSuccessor
+        )
+        && let [
+            PlanExpression::Column(column),
+            PlanExpression::Literal(PlanConstant::Text(literal)),
+        ] = call.arguments.as_slice()
+    {
+        words.clear();
+        words.push(literal);
+        (call.function, column)
+    } else {
+        return;
+    };
+    if !words.is_empty()
+        && let Some(source) = source(select, shapes, column)
+    {
+        output.push(crate::prepare::types::StepTest {
+            input: source.input,
+            column: source.column,
+            function,
+            literals: words
+                .into_iter()
+                .map(|text| symbols.intern(text.as_ref().as_bytes().into()))
+                .collect(),
+        });
+    }
+}
+
+/// Require the sole producer at the supplied logical position.
+fn only(input: crate::prepare::types::InputNumber) -> crate::prepare::types::InputSet {
+    crate::prepare::types::InputSet(vec![input].into())
+}
+
+/// Return all input positions, in plan order.
+fn all(inputs: &[&ryo_table::Shape]) -> crate::prepare::types::InputSet {
+    crate::prepare::types::InputSet(
+        (0..inputs.len())
+            .map(crate::prepare::types::InputNumber::from)
+            .collect(),
+    )
+}
+
+/// Determine which empty inputs prove the output is empty.
+fn step_gate(
+    call: &crate::operator_catalog::types::OperatorCall,
+    inputs: &[&ryo_table::Shape],
+) -> crate::prepare::types::Gate {
+    use crate::operator_catalog::types::OperatorCall as Call;
+    use crate::prepare::types::{Gate, InputNumber, InputSet};
+    match call {
+        Call::Rows(_) => Gate::Always,
+        Call::Union(_) => Gate::AnyOf(all(inputs)),
+        Call::Difference(args) => Gate::AllOf(InputSet(
+            args.written_inputs
+                .0
+                .iter()
+                .position(|step| *step == args.left)
+                .into_iter()
+                .map(InputNumber::from)
+                .collect(),
+        )),
+        Call::Worklist(args) => Gate::AllOf(InputSet(
+            args.written_inputs
+                .0
+                .iter()
+                .position(|step| *step == args.from)
+                .into_iter()
+                .map(InputNumber::from)
+                .collect(),
+        )),
+        Call::Select(_) | Call::OrderedMatch(_) | Call::Intersection(_) | Call::AsOf(_) => {
+            Gate::AllOf(all(inputs))
+        }
+        Call::Antijoin(_)
+        | Call::Axis(_)
+        | Call::Base(_)
+        | Call::Capture(_)
+        | Call::Closure(_)
+        | Call::Cycles(_)
+        | Call::Extend(_)
+        | Call::FitsRendered(_)
+        | Call::Follow(_)
+        | Call::GroupCount(_)
+        | Call::GroupDigest(_)
+        | Call::GroupMax(_)
+        | Call::GroupMin(_)
+        | Call::GroupOrdinal(_)
+        | Call::Order(_)
+        | Call::OrderedDfs(_)
+        | Call::Prefixes(_)
+        | Call::Project(_)
+        | Call::Rank(_)
+        | Call::RenderSyntax(_)
+        | Call::Replace(_)
+        | Call::SourceMatches(_)
+        | Call::SpanBetween(_)
+        | Call::SpanBounds(_)
+        | Call::SubtreeClass(_)
+        | Call::Words(_) => Gate::AllOf(only(0.into())),
+    }
+}
+
+/// Resolve a named result column of a two-sided ordered operation.
+fn side_origin(
+    inputs: &[&ryo_table::Shape],
+    field: &crate::operator_catalog::concepts::arguments::types::OutputColumn,
+) -> Option<SourceColumn> {
+    use crate::operator_catalog::concepts::arguments::types::Side;
+    use crate::prepare::types::InputNumber;
+    let input = match field.side {
+        Side::Left => InputNumber::from(0),
+        Side::Right => InputNumber::from(1),
+    };
+    read_column(inputs, input, &field.column).map(|column| SourceColumn { input, column })
+}
+
+/// Copied values have one physical source. Generated values and a union with two possible
+/// origins cannot be narrowed to a single source by the screen.
+fn origin(
+    call: &crate::operator_catalog::types::OperatorCall,
+    inputs: &[&ryo_table::Shape],
+    position: ryo_table::Count,
+    name: &ryo_table::ColumnName,
+) -> Option<SourceColumn> {
+    use crate::compare::types::PlanExpression;
+    use crate::operator_catalog::concepts::arguments::types::{EdgeKeys, SelectedColumns};
+    use crate::operator_catalog::types::OperatorCall as Call;
+    use crate::prepare::types::InputNumber;
+    let pos = usize::from(position);
+    let named = |input: InputNumber, spelling: &ryo_table::ColumnName| {
+        read_column(inputs, input, spelling).map(|column| SourceColumn { input, column })
+    };
+    match call {
+        Call::Select(args) => match &args.columns {
+            SelectedColumns::All => inputs
+                .iter()
+                .enumerate()
+                .find_map(|(index, _)| named(index.into(), name)),
+            SelectedColumns::Items(items) => match &crate::operator_catalog::service::items(items)
+                .get(pos)?
+                .value
+            {
+                PlanExpression::Column(reference) => source(args, inputs, reference),
+                PlanExpression::And(_)
+                | PlanExpression::Call(_)
+                | PlanExpression::Compare(_)
+                | PlanExpression::In(_)
+                | PlanExpression::List(_)
+                | PlanExpression::Literal(_)
+                | PlanExpression::Not(_)
+                | PlanExpression::NotIn(_)
+                | PlanExpression::Number(_)
+                | PlanExpression::Or(_) => None,
+            },
+        },
+        Call::AsOf(args) => side_origin(inputs, args.output.get(pos)?),
+        Call::OrderedMatch(args) => side_origin(inputs, args.output.get(pos)?),
+        Call::Difference(args) | Call::Intersection(args) => named(
+            args.written_inputs
+                .0
+                .iter()
+                .position(|step| *step == args.left)?
+                .into(),
+            name,
+        ),
+        Call::Project(args) => named(0.into(), args.columns.get(pos)?),
+        Call::GroupCount(args) => named(0.into(), args.keys.get(pos)?),
+        Call::GroupDigest(args) => named(0.into(), args.keys.get(pos)?),
+        Call::Closure(args) | Call::Follow(args) => {
+            if let EdgeKeys::Written(keys) = &args.keys
+                && pos < keys.len()
+            {
+                named(0.into(), name)
+            } else {
+                None
+            }
+        }
+        Call::Rows(_) | Call::Union(_) | Call::Cycles(_) => None,
+        Call::OrderedDfs(args) => {
+            if pos < args.keys.len() + 1 {
+                named(0.into(), name)
+            } else if pos < args.keys.len() + 4 {
+                named(1.into(), name)
+            } else {
+                None
+            }
+        }
+        Call::Worklist(args) => {
+            if pos <= args.root_keys.len() {
+                named(
+                    args.written_inputs
+                        .0
+                        .iter()
+                        .position(|step| *step == args.from)?
+                        .into(),
+                    name,
+                )
+            } else {
+                None
+            }
+        }
+        Call::Antijoin(_)
+        | Call::Axis(_)
+        | Call::Base(_)
+        | Call::Capture(_)
+        | Call::Extend(_)
+        | Call::FitsRendered(_)
+        | Call::GroupMax(_)
+        | Call::GroupMin(_)
+        | Call::GroupOrdinal(_)
+        | Call::Order(_)
+        | Call::Prefixes(_)
+        | Call::Rank(_)
+        | Call::RenderSyntax(_)
+        | Call::Replace(_)
+        | Call::SourceMatches(_)
+        | Call::SpanBetween(_)
+        | Call::SpanBounds(_)
+        | Call::SubtreeClass(_)
+        | Call::Words(_) => prefix(inputs.first()?, position, name),
+    }
+}
+
+/// Appended fields can reuse an existing spelling; only original positions retain their source.
+fn prefix(
+    shape: &ryo_table::Shape,
+    position: ryo_table::Count,
+    name: &ryo_table::ColumnName,
+) -> Option<SourceColumn> {
+    if columns(shape).get(usize::from(position))?.name != *name {
+        return None;
+    }
+    let Ok(ordinal) = u32::try_from(usize::from(position)) else {
+        return None;
+    };
+    Some(SourceColumn {
+        input: 0.into(),
+        column: ordinal.into(),
+    })
+}
+
+/// Recognize a row-dependent pattern that can fail during evaluation.
+fn pattern_binding(expr: &crate::compare::types::PlanExpression) -> PatternBinding {
+    use crate::compare::types::{Function, PlanConstant, PlanExpression as Expr};
+    let dynamic = |inner: &Expr| pattern_binding(inner) == PatternBinding::PerRow;
+    let depends = match expr {
+        Expr::Call(call) => {
+            (call.function == Function::Matches
+                && !matches!(
+                    call.arguments.get(1),
+                    Some(Expr::Literal(PlanConstant::Text(_)))
+                ))
+                || call.arguments.iter().any(dynamic)
+        }
+        Expr::And(pair) | Expr::Or(pair) | Expr::In(pair) | Expr::NotIn(pair) => {
+            dynamic(&pair.left) || dynamic(&pair.right)
+        }
+        Expr::Compare(pair) => dynamic(&pair.left) || dynamic(&pair.right),
+        Expr::Not(value) => dynamic(value),
+        Expr::List(values) => values.iter().any(dynamic),
+        Expr::Column(_) | Expr::Literal(_) | Expr::Number(_) => false,
+    };
+    if depends {
+        PatternBinding::PerRow
+    } else {
+        PatternBinding::Literal
+    }
+}
+
+/// Classify which inputs or rows can expose a refusal.
+fn failure(
+    call: &crate::operator_catalog::types::OperatorCall,
+    inputs: &[&ryo_table::Shape],
+    scope: crate::prepare::types::StepScope,
+) -> crate::prepare::types::RowFailure {
+    use crate::operator_catalog::concepts::arguments::types::{
+        OptionalColumn, RowCondition, SelectedColumns,
+    };
+    use crate::operator_catalog::types::OperatorCall as Call;
+    use crate::prepare::types::{RowFailure, StepScope};
+    use ryo_table::{CellKind, ColumnName};
+    let kind = |name: &ColumnName| {
+        let ordinal = read_column(inputs, 0.into(), name)?;
+        let Ok(index) = usize::try_from(u32::from(ordinal)) else {
+            return None;
+        };
+        let field = columns(inputs.first()?).get(index)?;
+        Some((ordinal, field.kind))
+    };
+    match call {
+        Call::Replace(args)
+            if scope == StepScope::PerFile
+                && matches!(
+                    kind(&args.text),
+                    Some((_, CellKind::Symbol | CellKind::File))
+                ) =>
+        {
+            RowFailure::Never
+        }
+        Call::SourceMatches(args)
+            if scope == StepScope::PerFile
+                && matches!(args.base_line, OptionalColumn::Unwritten) =>
+        {
+            match kind(&args.span) {
+                Some((ordinal, CellKind::Span)) => RowFailure::UnlessLocated(ordinal),
+                _ => RowFailure::OnRows(only(0.into())),
+            }
+        }
+        Call::Replace(_)
+        | Call::RenderSyntax(_)
+        | Call::FitsRendered(_)
+        | Call::SourceMatches(_)
+        | Call::SpanBetween(_)
+        | Call::SpanBounds(_) => RowFailure::OnRows(only(0.into())),
+        Call::OrderedMatch(_) | Call::OrderedDfs(_) | Call::Worklist(_) => {
+            RowFailure::OnRows(all(inputs))
+        }
+        Call::Select(args)
+            if matches!(&args.condition, RowCondition::Tested(test) if pattern_binding(crate::compare::service::expression(test)) == PatternBinding::PerRow)
+                || matches!(&args.columns, SelectedColumns::Items(items) if crate::operator_catalog::service::items(items).iter().any(|item| pattern_binding(&item.value) == PatternBinding::PerRow)) =>
+        {
+            RowFailure::OnRows(all(inputs))
+        }
+        Call::Antijoin(_)
+        | Call::AsOf(_)
+        | Call::Axis(_)
+        | Call::Base(_)
+        | Call::Capture(_)
+        | Call::Closure(_)
+        | Call::Cycles(_)
+        | Call::Difference(_)
+        | Call::Extend(_)
+        | Call::Follow(_)
+        | Call::GroupCount(_)
+        | Call::GroupDigest(_)
+        | Call::GroupMax(_)
+        | Call::GroupMin(_)
+        | Call::GroupOrdinal(_)
+        | Call::Intersection(_)
+        | Call::Order(_)
+        | Call::Prefixes(_)
+        | Call::Project(_)
+        | Call::Rank(_)
+        | Call::Rows(_)
+        | Call::Select(_)
+        | Call::SubtreeClass(_)
+        | Call::Union(_)
+        | Call::Words(_) => RowFailure::Never,
+    }
+}
+
+/// Summarize only facts representable by the public screen contract; the screen owns witness algebra.
+pub(crate) fn describe(
+    call: &crate::operator_catalog::types::OperatorCall,
+    inputs: &[&ryo_table::Shape],
+    output: &ryo_table::Shape,
+    scope: crate::prepare::types::StepScope,
+    symbols: &mut impl ryo_symbols::Intern,
+) -> crate::prepare::types::StepSummary {
+    use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    use crate::prepare::types::{ColumnOrigin, StepSummary};
+    let mut predicates = Vec::new();
+    if let crate::operator_catalog::types::OperatorCall::Select(select) = call
+        && let RowCondition::Tested(expression) = &select.condition
+    {
+        tests(
+            select,
+            inputs,
+            crate::compare::service::expression(expression),
+            symbols,
+            &mut predicates,
+        );
+    }
+    StepSummary {
+        gate: step_gate(call, inputs),
+        fails: failure(call, inputs, scope),
+        columns: columns(output)
+            .iter()
+            .enumerate()
+            .map(|(position, field)| {
+                origin(call, inputs, position.into(), &field.name).map_or(
+                    ColumnOrigin::Made,
+                    |source| ColumnOrigin::Input {
+                        input: source.input,
+                        column: source.column,
+                    },
+                )
+            })
+            .collect(),
+        tests: predicates.into(),
+    }
 }

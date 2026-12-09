@@ -1,8 +1,8 @@
 //! Base resolution, native column projection, and logical program assembly helpers.
 
 use crate::lower::concepts::bases::types::{
-    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration, OwnedInput,
-    ResolvedWorkerBase,
+    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
+    OwnedInput, ResolvedWorkerBase,
 };
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
 use crate::lower::types::{Plan, RelationSource, WorkerRule};
@@ -10,19 +10,16 @@ use ryo_operators::{
     BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, PlanInput,
     PlanInputList, RelationInput, TreeForm, TreeInput,
 };
-use ryo_relations::{Catalog, Relation, TreeReading};
+use ryo_relations::{NameRef, Relation, TreeReading};
 use ryo_table::{ColumnNumber, NameText, Shape};
 
 /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
-pub(crate) fn resolve_worker_base<C>(
-    catalog: &C,
+pub(crate) fn resolve_worker_base(
     plan: &Plan,
     worker_rule: &WorkerRule,
     rel_input: RelationInput,
-) -> ResolvedWorkerBase
-where
-    C: Catalog,
-{
+    lookup_catalog: &impl Fn(Relation) -> CatalogBaseInfo,
+) -> ResolvedWorkerBase {
     let rel_idx = usize::try_from(u32::from(rel_input)).unwrap_or(0);
     let Some(relation) = plan.relations.get(rel_idx) else {
         return ResolvedWorkerBase {
@@ -43,40 +40,40 @@ where
     }
     let owned = match relation.source {
         RelationSource::Catalog(rel) => {
-            let slot = catalog.number_of(rel);
-            match catalog.tree_reading(rel) {
+            let info = lookup_catalog(rel);
+            match info.reading {
                 TreeReading::Nodes => OwnedInput::Tree {
                     relation: rel_input,
                     catalog: rel,
-                    slot,
+                    slot: info.slot,
                     form: TreeForm::Elements,
-                    columns: project_catalog_columns(catalog, rel, &relation.shape),
+                    columns: project_node_columns(&info.node_columns, &relation.shape),
                 },
                 TreeReading::Edges => OwnedInput::Tree {
                     relation: rel_input,
                     catalog: rel,
-                    slot,
+                    slot: info.slot,
                     form: TreeForm::Edges,
                     columns: project_named_columns(EDGES_COLUMNS, &relation.shape),
                 },
                 TreeReading::Places => OwnedInput::Tree {
                     relation: rel_input,
                     catalog: rel,
-                    slot,
+                    slot: info.slot,
                     form: TreeForm::Places,
                     columns: project_named_columns(PLACES_COLUMNS, &relation.shape),
                 },
                 TreeReading::TokenLinks => OwnedInput::Tree {
                     relation: rel_input,
                     catalog: rel,
-                    slot,
+                    slot: info.slot,
                     form: TreeForm::TokenLinks,
                     columns: project_named_columns(TOKEN_LINKS_COLUMNS, &relation.shape),
                 },
                 TreeReading::Filled => OwnedInput::Catalog {
                     input: rel_input,
                     relation: rel,
-                    slot,
+                    slot: info.slot,
                 },
             }
         }
@@ -93,21 +90,15 @@ where
     }
 }
 
-/// Project a relation's columns onto its native catalog column ordinals.
-fn project_catalog_columns<C>(catalog: &C, relation: Relation, target: &Shape) -> Vec<ColumnNumber>
-where
-    C: Catalog,
-{
-    let native = catalog.columns(relation);
+/// Project a node relation's columns onto its native catalog column order.
+fn project_node_columns(native: &[NameRef<'_>], target: &Shape) -> Vec<ColumnNumber> {
     ryo_table::table::service::columns(target)
         .iter()
         .enumerate()
         .map(|(fallback, col)| {
             let idx = native
                 .iter()
-                .position(|&native_col| {
-                    <&str>::from(catalog.column_name(native_col)) == col.name.as_ref()
-                })
+                .position(|&name| <&str>::from(name) == col.name.as_ref())
                 .unwrap_or(fallback);
             ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))
         })

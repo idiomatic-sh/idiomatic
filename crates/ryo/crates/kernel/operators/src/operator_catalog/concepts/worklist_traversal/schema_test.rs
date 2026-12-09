@@ -1,6 +1,9 @@
 //! Verify worklist frontier updates and transition emission.
-use super::schema::{Output, Scheduled, Traversal, emit, next, reach, start, state};
-use crate::operator_catalog::concepts::worklist_lattice::schema::{Lattice, bottom, read_lattice};
+use super::schema::{Output, Scheduled, Traversal};
+use crate::operator_catalog::collections::operators::worklist::item::{
+    bottom, emit, next, reach, read_lattice, start, state,
+};
+use crate::operator_catalog::concepts::worklist_lattice::schema::Lattice;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableColumns as _, Tables as _};
 

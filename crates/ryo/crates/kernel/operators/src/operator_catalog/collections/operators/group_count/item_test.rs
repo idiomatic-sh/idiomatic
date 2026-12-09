@@ -45,7 +45,7 @@ fn domain_aggregate_service_test_succeeds() {
         SOURCE,
         "count_saturates_at_signed_maximum",
         &u64::try_from(expected).unwrap(),
-        &u64::from(crate::run::concepts::row_groups::schema::count_word(
+        &u64::from(crate::run::concepts::resources::service::count_word(
             usize::MAX.into(),
         )),
     );

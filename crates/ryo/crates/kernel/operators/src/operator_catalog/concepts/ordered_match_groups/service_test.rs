@@ -63,7 +63,7 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
         keys: &[],
         order: &order,
     };
-    let mut opened = crate::kernels::concepts::columns::schema::opened_columns();
+    let mut opened = crate::operator_catalog::concepts::columns::service::opened_columns();
     let sorted = super::service::numeric_pair(&input, [0.into(), 1.into()], &mut opened).unwrap();
     assert_eq!(
         sorted

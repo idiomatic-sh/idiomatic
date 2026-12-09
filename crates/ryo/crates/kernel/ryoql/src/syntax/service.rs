@@ -11,8 +11,9 @@ use super::{
         WrittenProgram, WrittenRelation,
     },
 };
+use crate::parse::types::RyoqlPoint;
 use crate::syntax::errors::QueryBundleError;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 use std::collections::BTreeMap;
 use winnow::{Parser as _, stream::LocatingSlice};
 /// Instrumentation selected when wiring a syntax service.
@@ -58,7 +59,7 @@ pub fn root(query: &RyoQlQuery) -> QueryView<'_> {
 pub fn modules(query: &RyoQlQuery) -> &QueryModuleCatalog {
     crate::program::service::bundle_modules(query)
 }
-/// Identify the shared catalog by its allocation.
+/// Identify the shared catalog deterministically by its ordered module contents.
 #[must_use = "use the resolved catalog identity when grouping documents"]
 pub fn identity(catalog: &QueryModuleCatalog) -> CatalogIdentity {
     crate::program::service::catalog_identity(catalog.clone())
@@ -204,10 +205,13 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ///
     /// Returns a syntax refusal with the byte range that failed to parse.
     fn read(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
-        let start = self.instruments.enter(super::constants::SYNTAX_READ_POINT);
+        let start = self
+            .instruments
+            .enter(PointName::from(RyoqlPoint::SyntaxRead));
         let result = crate::program_text::service::program
             .parse(LocatingSlice::new(<&str>::from(text)))
-            .map_err(|error| crate::program_text::service::unreadable(&error));
+            .map_err(|error| crate::program_text::service::unreadable(&error))
+            .and_then(crate::program_text::service::desugar_program);
         self.instruments.leave(start, &[]);
         result
     }
@@ -219,7 +223,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     fn read_bundle(&self, bundle: &RyoQlQuery) -> Result<ParsedQueryBundle, SyntaxError> {
         let start = self
             .instruments
-            .enter(super::constants::SYNTAX_BUNDLE_POINT);
+            .enter(PointName::from(RyoqlPoint::SyntaxBundle));
         let result = (|| {
             let root = self.read_root(bundle)?;
             let mut fragments = BTreeMap::new();
@@ -244,7 +248,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ) -> Result<FragmentProgram, SyntaxError> {
         let start = self
             .instruments
-            .enter(super::constants::SYNTAX_FRAGMENT_POINT);
+            .enter(PointName::from(RyoqlPoint::SyntaxFragment));
         let result = crate::program_text::service::fragment_program
             .parse(LocatingSlice::new(<&str>::from(text)))
             .map_err(|error| {
@@ -264,6 +268,9 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
                         said.into()
                     },
                 }
+            })
+            .and_then(|fragment| {
+                crate::program_text::service::desugar_fragment(source_id, fragment)
             });
         self.instruments.leave(start, &[]);
         result
@@ -274,7 +281,9 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ///
     /// Returns a located syntax refusal in the named root.
     fn read_root(&self, bundle: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError> {
-        let start = self.instruments.enter(super::constants::SYNTAX_ROOT_POINT);
+        let start = self
+            .instruments
+            .enter(PointName::from(RyoqlPoint::SyntaxRoot));
         let result = self.read(root(bundle)).map_err(|error| match error {
             SyntaxError::Unreadable { span, message } => SyntaxError::Located {
                 origin: QueryOrigin {

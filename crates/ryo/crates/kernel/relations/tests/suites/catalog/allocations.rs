@@ -10,8 +10,8 @@ fn columns_answer_a_static_slice() {
         total += std::hint::black_box(CatalogService.columns(relation)).len();
     }
     let after = dhat::HeapStats::get().total_blocks;
-    assert_eq!(CatalogService.all().len(), 78);
-    assert!(total > 78);
+    assert_eq!(CatalogService.all().len(), 82);
+    assert!(total > 82);
     assert_eq!(before, after);
     let before_lookup = dhat::HeapStats::get().total_blocks;
     for &relation in CatalogService.all() {

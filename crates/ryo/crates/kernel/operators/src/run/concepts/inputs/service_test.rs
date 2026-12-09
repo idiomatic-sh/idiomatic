@@ -9,8 +9,9 @@ use instrumentation::Off;
 fn reads_lent_relation_inputs_for_union() {
     let mut work = workload(OperatorName::Union, 3, Off).expect("union workload");
     let kernels = crate::test_worker::kernels(Off);
+    let driver = crate::RunService::new(kernels, crate::StopsService::new(Off), Off);
     let step = worker_step(
-        &kernels,
+        &driver,
         &work.plan,
         work.node,
         &mut work.worker,

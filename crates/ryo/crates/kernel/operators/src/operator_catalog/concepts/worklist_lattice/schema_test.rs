@@ -1,5 +1,8 @@
 //! Verify finite worklist lattice validation and least-upper-bound queries.
-use super::schema::{Lattice, bottom, join_states, read_lattice, state_id, state_word};
+use super::schema::Lattice;
+use crate::operator_catalog::collections::operators::worklist::item::{
+    bottom, join_states, read_lattice, state_id, state_word,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::TestTable;
 use ryo_table::{CellKind, Shape, ShapeColumn};

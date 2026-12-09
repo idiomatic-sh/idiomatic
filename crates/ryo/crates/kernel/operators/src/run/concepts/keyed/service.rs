@@ -1,6 +1,5 @@
 //! A single consumer can ask a producer for a set of keys without populating its full-result slot.
-use crate::compare::interface::Compare;
-use crate::kernels::interface::Kernels;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
 use crate::operator_catalog::collections::operators::{antijoin, select, union};
@@ -14,29 +13,24 @@ use crate::prepare::types::{BoundNode, Producer};
 use crate::run::concepts::inputs::service::read_source;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::{finish, gather_keys, output_shape, temporary_writer};
-use crate::run::interface::PlanInputs;
-use crate::run::service::RunService;
+use crate::run::interface::{PlanInputs, RunDriver};
 use crate::run::types::{NodeRows, RunPhase, SourceSlot, WriterSlot};
-use crate::stops::interface::Stops;
 
-use instrumentation::Instruments;
 use ryo_table::{ColumnNumber, StoredRead as _, Tables};
 
 /// Build the right of an antijoin only for sorted distinct left keys when the producing operation
 /// admits it. The iterator belongs to the store and outlives the borrow of the left reader.
-pub(crate) fn anti_right<'t, S, K, T, I, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, RunService<K, T, I>, S, P, R>,
+pub(crate) fn anti_right<'t, S, D, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     owner: PlanNodeId,
     arguments: &AntijoinArguments,
     left: &S::Table,
-    compare: &impl Compare,
+    compare: &impl ScalarCompare,
     slot: &'t std::cell::OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
-    K: Kernels<S>,
-    T: Stops<S>,
-    I: Instruments,
+    D: RunDriver<S>,
     P: PlanInputs<S>,
     R: Resources,
 {
@@ -44,7 +38,7 @@ where
         .program
         .as_ref()
         .nodes
-        .get(crate::prepare::schema::plan_index(owner).0)
+        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
         .ok_or(OperatorFault::MissingInput)?;
     if let (Some(left_name), Some(right_name), Some(Producer::Node(id)), RunPhase::File(_)) = (
         arguments.left_on.first(),
@@ -56,7 +50,7 @@ where
             .program
             .as_ref()
             .nodes
-            .get(crate::prepare::schema::plan_index(*id).0)
+            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
             .ok_or(OperatorFault::MissingInput)?;
         if producer.consumers == crate::prepare::types::Consumers::Single
             && producer.lifetime == StepScope::PerFile
@@ -65,17 +59,19 @@ where
                 .buffers
                 .as_ref()
                 .protected
-                .get(crate::prepare::schema::plan_index(*id).0)
+                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
                 != Some(&crate::run::types::Retention::Complete)
             && matches!(
                 crate::run::service::rows(run.buffers, *id),
                 NodeRows::Absent
             )
         {
-            let column =
-                crate::kernels::concepts::columns::schema::ordinal(&producer.shape, right_name)?;
+            let column = crate::operator_catalog::concepts::columns::service::ordinal(
+                &producer.shape,
+                right_name,
+            )?;
             if let Some(form) = form(run.program, producer, column) {
-                let key = crate::kernels::concepts::columns::schema::ordinal(
+                let key = crate::operator_catalog::concepts::columns::service::ordinal(
                     parent
                         .source_shapes
                         .first()
@@ -86,7 +82,7 @@ where
                 let answer = restricted(run, *id, form, column, keys, compare)?;
                 if let Some(answer) = answer {
                     run.buffers.as_mut().temporaries.push(answer.clone());
-                    return crate::run::schema::read_held(
+                    return crate::run::service::read_held(
                         &run.buffers.as_ref().store,
                         slot,
                         answer,
@@ -138,19 +134,17 @@ fn form<'a>(
 }
 
 /// Evaluate one producer for sorted distinct keys when that saves a whole-table read.
-fn restricted<S, K, T, I, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, RunService<K, T, I>, S, P, R>,
+fn restricted<S, D, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     id: PlanNodeId,
     form: Form<'_>,
     column: ColumnNumber,
     keys: S::DistinctKeys,
-    compare: &impl Compare,
+    compare: &impl ScalarCompare,
 ) -> Result<Option<S::Table>, OperatorFault>
 where
     S: Tables,
-    K: Kernels<S>,
-    T: Stops<S>,
-    I: Instruments,
+    D: RunDriver<S>,
     P: PlanInputs<S>,
     R: Resources,
 {
@@ -158,7 +152,7 @@ where
         .program
         .as_ref()
         .nodes
-        .get(crate::prepare::schema::plan_index(id).0)
+        .get(crate::prepare::concepts::demands::service::plan_index(id).0)
         .ok_or(OperatorFault::MissingInput)?;
     let answer = match form {
         Form::Union(mapping) => restricted_union(run, id, node, mapping, column, keys)?,
@@ -213,14 +207,14 @@ where
         Form::Select(selection) => restricted_select(run, id, node, selection, keys, compare)?,
     };
     if answer.is_some() {
-        crate::run::schema::counted(run.buffers, id);
+        crate::run::service::counted(run.buffers, id);
     }
     Ok(answer)
 }
 
 /// Restrict both aligned union inputs before combining their retained rows.
-fn restricted_union<S, K, T, I, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, RunService<K, T, I>, S, P, R>,
+fn restricted_union<S, D, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     id: PlanNodeId,
     node: &BoundNode,
     mapping: &[ColumnNumber],
@@ -229,9 +223,7 @@ fn restricted_union<S, K, T, I, P, R>(
 ) -> Result<Option<S::Table>, OperatorFault>
 where
     S: Tables,
-    K: Kernels<S>,
-    T: Stops<S>,
-    I: Instruments,
+    D: RunDriver<S>,
     P: PlanInputs<S>,
     R: Resources,
 {
@@ -295,19 +287,17 @@ where
 }
 
 /// Read the eligible select through only the source rows whose indexed key was requested.
-fn restricted_select<S, K, T, I, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, RunService<K, T, I>, S, P, R>,
+fn restricted_select<S, D, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     id: PlanNodeId,
     node: &BoundNode,
     selection_key: SelectedKey<'_>,
     keys: S::DistinctKeys,
-    compare: &impl Compare,
+    compare: &impl ScalarCompare,
 ) -> Result<Option<S::Table>, OperatorFault>
 where
     S: Tables,
-    K: Kernels<S>,
-    T: Stops<S>,
-    I: Instruments,
+    D: RunDriver<S>,
     P: PlanInputs<S>,
     R: Resources,
 {
@@ -333,14 +323,9 @@ where
     if source_rows != 0 && keys.len() >= source_rows {
         return Ok(None);
     }
-    let step = crate::run::concepts::inputs::service::worker_step(
-        crate::run::service::kernels_of(run.driver),
-        run.program,
-        id,
-        run.buffers,
-        run.inputs,
-        run.resources,
-    )?;
+    let step = run
+        .driver
+        .worker_step(run.program, id, run.buffers, run.inputs, run.resources)?;
     let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
         &step.as_ref().as_ref().data
     else {

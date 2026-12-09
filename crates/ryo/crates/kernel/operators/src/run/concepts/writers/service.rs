@@ -16,7 +16,7 @@ where
     let state = buffers.as_mut();
     let shape = state
         .prepared
-        .get(crate::prepare::schema::plan_index(node).0)
+        .get(crate::prepare::concepts::demands::service::plan_index(node).0)
         .and_then(Option::as_ref)
         .ok_or(OperatorFault::NotRun)?;
     Ok(state.store.write(shape, room))
@@ -70,7 +70,7 @@ pub(crate) fn output_shape<'cache, S>(
 where
     S: Tables,
 {
-    let index = crate::prepare::schema::plan_index(node).0;
+    let index = crate::prepare::concepts::demands::service::plan_index(node).0;
     if prepared.len() <= index {
         prepared.resize_with(index + 1, || None);
     }

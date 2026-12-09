@@ -281,7 +281,7 @@ pub(crate) fn catalog_host_cell_kind(bencher: divan::Bencher<'_, '_>, size: u32)
 }
 
 /// Smallest complete input block, containing all columns and one miss per relation.
-pub(crate) const BASE_INPUTS: u16 = 554;
+pub(crate) const BASE_INPUTS: u16 = 578;
 
 /// One immutable block traversed once at N and four times at 4N.
 pub(crate) struct Scheduled<T> {

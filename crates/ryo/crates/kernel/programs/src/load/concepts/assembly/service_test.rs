@@ -1,7 +1,7 @@
 //! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation.
 
 use super::service::assemble_load;
-use super::types::AssembledLoad;
+use super::types::{AssembledLoad, OwnPlanBuild};
 use crate::cases::{
     MockLower, MockPrepare, assert_refused_ordinals, base, catalog_rel, local_rule, lock,
     make_plan, plan_rel, prepared_with_refused_rule, simple_rule,
@@ -9,13 +9,12 @@ use crate::cases::{
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::service::{absent_word, bases, emit, hosted, plan, programs, symbols};
 use crate::load::types::RuleRefusal;
-use instrumentation::Off;
 use ryo_operators::{
-    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RowsArguments,
-    RuleOrdinal, SharedRows, StepNumber,
+    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, Prepare as _, PreparedProgram,
+    RowsArguments, RuleOrdinal, SharedRows, StepNumber,
 };
 use ryo_plan::{
-    PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
+    Lower as _, PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
     UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
 };
 use ryo_relations::{
@@ -87,14 +86,18 @@ fn assemble(
         order,
         parsed_count: Count::from(ordinals.len()),
     };
+    let lower = MockLower::empty();
     assemble_load(
-        &MockLower::empty(),
-        prepare,
-        &SampleTerms,
-        &Off,
         plan_data,
         &parsed,
         hosted_decls,
+        SampleTerms.declared_terms(),
+        &|plan, worker, dictionary| {
+            lower.logical(plan, std::slice::from_ref(worker), |logical, nodes| {
+                let prepared = prepare.prepare(logical, &[], dictionary);
+                OwnPlanBuild { prepared, nodes }
+            })
+        },
     )
 }
 
@@ -329,14 +332,19 @@ fn observing_rule_reuses_producers() {
             reason: PlanError::UnplannedPack(UnplannedPack { lines: vec![line] }),
         }],
     );
+    let lower = MockLower::empty();
+    let prepare = MockPrepare::default();
     let asm = assemble_load(
-        &MockLower::empty(),
-        &MockPrepare::default(),
-        &SampleTerms,
-        &Off,
         plan_data,
         &parsed,
         &[],
+        SampleTerms.declared_terms(),
+        &|plan, worker, dictionary| {
+            lower.logical(plan, std::slice::from_ref(worker), |logical, nodes| {
+                let prepared = prepare.prepare(logical, &[], dictionary);
+                OwnPlanBuild { prepared, nodes }
+            })
+        },
     );
     assert_eq!((asm.refused.len(), asm.refused[0].rule), (1, o_obs));
     assert_eq!(

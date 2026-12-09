@@ -11,21 +11,21 @@ use crate::expansion::concepts::state::types::{
 use crate::expansion::constants::{
     ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
 };
+use crate::expansion::interface::ExpansionContext;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, RuleContext, WrittenText};
 use ryo_operators::{
-    AliasName, Comparator, CountMark, OperatorCall, OperatorCatalog, OperatorName, PlanConstant,
-    PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber,
+    AliasName, Comparator, CountMark, OperatorCall, OperatorName, PlanConstant, PlanExpression,
+    ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource,
+    SelectedColumns, SourceAlias, StepNumber,
 };
-use ryo_relations::Catalog;
 use ryo_ryoql::syntax::service::argument_name_text;
 use ryo_ryoql::{Argument, Attribution, QuerySpan};
 use ryo_table::ColumnName;
 
 /// Lower a `join(left=..., right=..., left-on=..., right-on=..., output=...)` call into a `Select`.
-pub(crate) fn lower_join_call<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+pub(crate) fn lower_join_call<E>(
+    expander: &mut PackExpander<'_, E>,
     scope: &ProgramScope<'_>,
     context: &RuleContext,
     arguments: &[Argument],
@@ -33,8 +33,7 @@ pub(crate) fn lower_join_call<C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let find_arg = |arg_name: ArgKeyRef<'_>| {
         arguments
@@ -70,7 +69,7 @@ where
         .map_err(ExpandedFailure::Lowering)?;
     let output = lower_constant(find_arg(ArgKeyRef(ARG_OUTPUT))?, &scope.parameters)
         .map_err(ExpandedFailure::Lowering)?;
-    let join_word = OperatorSpelling(expander.operators.word(OperatorName::Join).into());
+    let join_word = OperatorSpelling(expander.context.operator_word(OperatorName::Join).into());
     let call = build_join_select(join_word, left, right, &left_on, &right_on, &output)
         .map_err(ExpandedFailure::Lowering)?;
     push_step(expander, call, None, None, origin, span)

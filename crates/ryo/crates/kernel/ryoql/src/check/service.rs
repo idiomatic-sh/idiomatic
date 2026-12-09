@@ -7,19 +7,22 @@ use super::{
         QuerySummary,
     },
 };
+use crate::expanding::service::link_with_observations;
+use crate::observation_inputs::service::validate_inputs;
 use crate::operation_shapes::constants::parameter_kind_named;
 use crate::operation_shapes::service::{operators_used, relations_read};
 
-use crate::parse::types::ParsedModules;
+use crate::parse::types::{ParsedModules, RyoqlPoint};
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::{QuerySpan, QueryView};
 use crate::syntax::errors::SyntaxError;
 use crate::syntax::interface::Syntax;
 use crate::validation::errors::ValidationError;
-use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
-use ryo_relations::Catalog;
+use crate::validation::service::validate_with_observations;
+use instrumentation::{Instruments, PointName};
+use ryo_operators::{OperatorCatalog, OperatorWord};
+use ryo_relations::{Catalog, RelationLookup, RelationName};
 
 /// The concrete services supplied by the construction edge.
 pub trait CheckEnv: Send + Sync {
@@ -68,9 +71,14 @@ impl<E: CheckEnv> CheckService<E> {
         root: WrittenProgram,
         modules: ParsedModules,
     ) -> Result<CheckedQuery, CheckError> {
-        let linking = self.instruments.enter(super::constants::CHECK_LINK_POINT);
-        let linked = crate::expanding::service::link_with_observations(
-            &self.operators,
+        let find_operator = |word: OperatorWord<'_>| self.operators.find(word);
+        let lookup_relation =
+            |name: QueryView<'_>| self.catalog.relation_named(<&str>::from(name).into());
+        let linking = self
+            .instruments
+            .enter(PointName::from(RyoqlPoint::CheckLink));
+        let linked = link_with_observations(
+            &find_operator,
             &request.text,
             root.clone(),
             crate::parse::service::fragments(&modules),
@@ -88,9 +96,11 @@ impl<E: CheckEnv> CheckService<E> {
                 }
             },
         )?;
-        let checking_inputs = self.instruments.enter(super::constants::CHECK_INPUTS_POINT);
-        let inputs = crate::observation_inputs::service::validate_inputs(
-            &self.catalog,
+        let checking_inputs = self
+            .instruments
+            .enter(PointName::from(RyoqlPoint::CheckInputs));
+        let inputs = validate_inputs(
+            &lookup_relation,
             &request.named,
             &request.hosted,
             &request.observations,
@@ -101,10 +111,10 @@ impl<E: CheckEnv> CheckService<E> {
         })?;
         let start = self
             .instruments
-            .enter(super::constants::CHECK_VALIDATE_POINT);
-        let result = crate::validation::service::validate_with_observations(
+            .enter(PointName::from(RyoqlPoint::CheckValidate));
+        let result = validate_with_observations(
             &linked,
-            &self.catalog,
+            &lookup_relation,
             &request.hosted,
             &request.named,
             QuerySpan {
@@ -113,7 +123,7 @@ impl<E: CheckEnv> CheckService<E> {
                     .len()
                     .into(),
             },
-            &self.operators,
+            &find_operator,
             &request.observations,
         )
         .map_err(validation_error)
@@ -192,7 +202,7 @@ fn validation_error(error: ValidationError) -> CheckError {
 }
 impl<E: CheckEnv> Check for CheckService<E> {
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
-        let point = super::constants::CHECK_POINT;
+        let point = PointName::from(RyoqlPoint::Check);
         let start = self.instruments.enter(point);
         let result = self
             .syntax
@@ -215,7 +225,7 @@ impl<E: CheckEnv> Check for CheckService<E> {
         request: QueryRequest,
         modules: &ParsedModules,
     ) -> Result<CheckedQuery, CheckError> {
-        let point = super::constants::CHECK_PARSED_POINT;
+        let point = PointName::from(RyoqlPoint::CheckParsed);
         let start = self.instruments.enter(point);
         let result = self
             .syntax
@@ -234,7 +244,7 @@ impl<E: CheckEnv> Check for CheckService<E> {
         result
     }
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution {
-        let start = self.instruments.enter(super::constants::CHECK_LOCATE_POINT);
+        let start = self.instruments.enter(PointName::from(RyoqlPoint::Locate));
         let attribution = crate::conditions::service::located(&query.linked, word);
         self.instruments.leave(start, &[]);
         attribution
@@ -242,10 +252,25 @@ impl<E: CheckEnv> Check for CheckService<E> {
     fn summary(&self, query: &CheckedQuery) -> QuerySummary {
         let start = self
             .instruments
-            .enter(super::constants::CHECK_SUMMARY_POINT);
+            .enter(PointName::from(RyoqlPoint::CheckSummary));
+        let find_operator = |word: OperatorWord<'_>| self.operators.find(word);
+        let resolve_relation = |written: QueryView<'_>| match self
+            .catalog
+            .relation_named(<&str>::from(written).into())
+        {
+            RelationLookup::Found(relation) => Some(RelationName::from(
+                <&str>::from(self.catalog.name(relation)).to_owned(),
+            )),
+            RelationLookup::NotARelation => None,
+        };
         let result = QuerySummary {
-            relations: relations_read(&self.catalog, &self.operators, &query.named, &query.linked),
-            operators: operators_used(&self.operators, &query.linked),
+            relations: relations_read(
+                &resolve_relation,
+                &find_operator,
+                &query.named,
+                &query.linked,
+            ),
+            operators: operators_used(&find_operator, &query.linked),
         };
         self.instruments.leave(start, &[]);
         result

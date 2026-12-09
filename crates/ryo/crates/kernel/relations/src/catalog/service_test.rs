@@ -31,7 +31,7 @@ fn the_list_names_as_many_relations_as_the_catalog_has() {
 
 #[test]
 fn every_relation_is_found_by_its_name() {
-    assert_eq!(CatalogService.all().len(), 78);
+    assert_eq!(CatalogService.all().len(), 82);
     for (index, &relation) in CatalogService.all().iter().enumerate() {
         assert_eq!(usize::from(CatalogService.number_of(relation)), index);
         assert_eq!(
@@ -211,7 +211,7 @@ fn every_relation_declares_what_its_form_requires() {
 fn relations_that_promise_a_fill_by_key() {
     assert_eq!(
         count(|relation| !CatalogService.key_columns(relation).is_empty()),
-        13
+        16
     );
 }
 
@@ -223,7 +223,7 @@ fn declared_key_columns() {
             .iter()
             .map(|relation| CatalogService.key_columns(*relation).len())
             .sum::<usize>(),
-        14
+        17
     );
 }
 
@@ -258,7 +258,7 @@ fn every_form_names_its_one_extra_fact() {
     );
     assert_eq!(
         count(|relation| matches!(CatalogService.fact_form(relation), FactForm::Filled { .. })),
-        74
+        78
     );
 }
 
@@ -305,7 +305,7 @@ fn relations_of_rows_for_each_element() {
                 ..
             }
         )),
-        66
+        70
     );
 }
 
@@ -355,6 +355,8 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
         ("resolves", "occurrence"),
         ("string-literal", "occurrence"),
         ("bytes-literal", "occurrence"),
+        ("document-link", "id"),
+        ("impl-block", "id"),
     ];
     let mut found = 0;
     for &relation in CatalogService.all() {
@@ -382,4 +384,99 @@ fn catalog_protocol_spellings_match_exported_values() {
     assert_eq!(NUMBER_LITERAL, NUMBER);
     assert_eq!(<&str>::from(SYNTAX_ERRORS), "the file has syntax errors");
     assert_eq!(<&str>::from(UNPARSED), "the file could not be parsed");
+}
+
+#[test]
+fn new_catalog_relations_expose_expected_metadata_and_columns() {
+    use crate::{
+        Class, Column, OptionalCapability, RelationPromise, document_link::DocumentLinkColumn,
+        impl_block::ImplBlockColumn, type_bound::TypeBoundColumn,
+    };
+
+    struct ExpectedRelation {
+        name: &'static str,
+        relation: Relation,
+        class: Class,
+        provenance: Provenance,
+        promise: RelationPromise,
+        form: FactForm,
+        keys: &'static [Column],
+        columns: &'static [&'static str],
+    }
+
+    let cases = [
+        ExpectedRelation {
+            name: "filesystem.line",
+            relation: Relation::FilesystemLine,
+            class: Class::Engine,
+            provenance: Provenance::Engine,
+            promise: RelationPromise::Baseline,
+            form: FactForm::Filled {
+                key: FilledKey::Whole,
+                size: RelationSize::PerElement,
+            },
+            keys: &[],
+            columns: &["file", "line", "span", "text"],
+        },
+        ExpectedRelation {
+            name: "document-link",
+            relation: Relation::DocumentLink,
+            class: Class::Document,
+            provenance: Provenance::Trees,
+            promise: RelationPromise::Optional(OptionalCapability::DocumentLink),
+            form: FactForm::Filled {
+                key: FilledKey::Unique(Column::DocumentLink(DocumentLinkColumn::Id)),
+                size: RelationSize::PerElement,
+            },
+            keys: &[Column::DocumentLink(DocumentLinkColumn::Id)],
+            columns: &["id", "owner", "target", "file", "span"],
+        },
+        ExpectedRelation {
+            name: "impl-block",
+            relation: Relation::ImplBlock,
+            class: Class::Code,
+            provenance: Provenance::Trees,
+            promise: RelationPromise::Optional(OptionalCapability::ImplBlock),
+            form: FactForm::Filled {
+                key: FilledKey::Unique(Column::ImplBlock(ImplBlockColumn::Id)),
+                size: RelationSize::PerElement,
+            },
+            keys: &[Column::ImplBlock(ImplBlockColumn::Id)],
+            columns: &["id", "self-type", "trait-target", "file", "span"],
+        },
+        ExpectedRelation {
+            name: "type-bound",
+            relation: Relation::TypeBound,
+            class: Class::Code,
+            provenance: Provenance::Trees,
+            promise: RelationPromise::Optional(OptionalCapability::TypeBound),
+            form: FactForm::Filled {
+                key: FilledKey::Many(Column::TypeBound(TypeBoundColumn::Occurrence)),
+                size: RelationSize::PerElement,
+            },
+            keys: &[Column::TypeBound(TypeBoundColumn::Occurrence)],
+            columns: &["occurrence", "owner", "param", "bound", "file", "span"],
+        },
+    ];
+
+    for case in cases {
+        assert_eq!(
+            CatalogService.relation_named(case.name.into()),
+            RelationLookup::Found(case.relation)
+        );
+        assert_eq!(DescriptionService.class_of(case.relation), case.class);
+        assert_eq!(
+            DescriptionService.provenance_of(case.relation),
+            case.provenance
+        );
+        assert_eq!(DescriptionService.promise_of(case.relation), case.promise);
+        assert_eq!(CatalogService.fact_form(case.relation), case.form);
+        assert_eq!(CatalogService.key_columns(case.relation), case.keys);
+        let actual_columns: Vec<&str> = CatalogService
+            .columns(case.relation)
+            .iter()
+            .map(|&col| <&str>::from(CatalogService.column_name(col)))
+            .collect();
+        assert_eq!(actual_columns, case.columns);
+    }
 }

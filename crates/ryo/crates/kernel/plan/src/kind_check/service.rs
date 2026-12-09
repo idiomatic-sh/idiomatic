@@ -1,17 +1,17 @@
 //! Syntax kind vocabulary checking over lowered steps.
 
 use crate::kind_check::constants::KIND_COLUMN;
-use crate::kind_check::interface::KindCheck;
+use crate::kind_check::interface::{KindCheck, KindCheckContext};
 use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
 use instrumentation::Instruments;
 use ryo_operators::compare::service::{expression, holds};
 use ryo_operators::{
-    Comparator, Compare, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
+    Comparator, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
     RowCondition, SelectArguments, SourceAlias,
 };
-use ryo_relations::{Catalog, KindVocabularies, KindWord, TreeReading};
+use ryo_relations::{KindVocabularies, KindWord, TreeReading};
 
 /// Whether an expression reads the `kind` column of a node relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,17 +45,19 @@ impl<I> KindCheckService<I> {
     }
 }
 
-impl<I: Instruments> KindCheck for KindCheckService<I> {
+impl<I> KindCheck for KindCheckService<I>
+where
+    I: Instruments,
+{
     fn check(
         &self,
         steps: &[OperatorCall],
         relations: &[PlanRelation],
         vocabularies: &KindVocabularies,
-        catalog: &impl Catalog,
-        compare: &impl Compare,
+        context: &impl KindCheckContext,
     ) -> KindVerdict {
         let start = self.instruments.enter(PlanPoint::KindCheck.into());
-        let verdict = check_steps(steps, relations, vocabularies, catalog, compare);
+        let verdict = check_steps(steps, relations, vocabularies, context);
         self.instruments.leave(start, &[]);
         verdict
     }
@@ -66,11 +68,10 @@ pub(crate) fn check_steps(
     steps: &[OperatorCall],
     relations: &[PlanRelation],
     vocabularies: &KindVocabularies,
-    catalog: &impl Catalog,
-    compare: &impl Compare,
+    context: &impl KindCheckContext,
 ) -> KindVerdict {
-    for ask in asked_kinds(steps, relations, catalog) {
-        if matches_any_kind(&ask, vocabularies, compare) == VocabularyMatch::Unmatched {
+    for ask in asked_kinds(steps, relations, context) {
+        if matches_any_kind(&ask, vocabularies, context) == VocabularyMatch::Unmatched {
             let languages = vocabularies
                 .0
                 .iter()
@@ -89,7 +90,7 @@ pub(crate) fn check_steps(
 pub(crate) fn asked_kinds(
     steps: &[OperatorCall],
     relations: &[PlanRelation],
-    catalog: &impl Catalog,
+    context: &impl KindCheckContext,
 ) -> Vec<AskedKind> {
     let mut found = Vec::new();
     for step in steps {
@@ -109,7 +110,7 @@ pub(crate) fn asked_kinds(
                     Some(PlanRelation {
                         source: RelationSource::Catalog(relation),
                         ..
-                    }) if catalog.tree_reading(*relation) == TreeReading::Nodes
+                    }) if context.tree_reading(*relation) == TreeReading::Nodes
                 )
             })
             .map(|source| &source.alias)
@@ -248,7 +249,7 @@ fn walk_expression(
 fn matches_any_kind(
     ask: &AskedKind,
     vocabularies: &KindVocabularies,
-    compare: &impl Compare,
+    context: &impl KindCheckContext,
 ) -> VocabularyMatch {
     let matched = match ask.test {
         KindTest::Exact => vocabularies.0.iter().any(|vocabulary| {
@@ -258,7 +259,8 @@ fn matches_any_kind(
                 .any(|kind| kind.as_ref() == ask.word.as_ref())
         }),
         KindTest::Pattern(function) => {
-            let Ok(bound) = compare.bind(function, ask.word.as_ref().as_bytes().into()) else {
+            let Ok(bound) = context.bind_comparison(function, ask.word.as_ref().as_bytes().into())
+            else {
                 return VocabularyMatch::Unmatched;
             };
             vocabularies.0.iter().any(|vocabulary| {

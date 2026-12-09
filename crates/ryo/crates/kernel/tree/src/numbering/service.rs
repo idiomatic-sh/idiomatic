@@ -1,11 +1,10 @@
 //! Build ordered postings, parent-relative ordinals and structured summaries.
 use super::interface::{ChildPlace, Numbering};
-use crate::tree_read::interface::TreeRead as _;
 /// Slot of a grammar field or kind in its posting lists.
 type Bucket = usize;
 /// A bit index in the grammar’s structural summary.
 type GrammarBit = u16;
-use crate::tree_read::schema::slot;
+use crate::tree_read::service::{children_of_columns, slot, span_of_columns};
 use crate::tree_read::types::{
     ChildOrdinal, ElementSets, EmbeddedMapping, FieldCode, KindBits, MaskWord, Rootedness,
 };
@@ -29,9 +28,10 @@ fn mark(words: &mut [MaskWord], code: GrammarBit) {
     }
 }
 
-impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
+impl<I> Numbering for FileTreeWriter<'_, I> {
     fn assign_child(&mut self, id: Position) -> ChildPlace {
-        if let Some(node) = self.open.last_mut() {
+        let state = self.as_mut();
+        if let Some(node) = state.open.last_mut() {
             let ordinal = node.next;
             node.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1));
             return ChildPlace {
@@ -39,15 +39,14 @@ impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
                 ordinal,
             };
         }
-        match self.segment {
+        match state.segment {
             Segment::File => ChildPlace {
                 parent: id,
                 ordinal: ChildOrdinal::from(0),
             },
             Segment::Embedded(host, _) => {
-                let previous = self
-                    .tree
-                    .columns
+                let columns = &state.tree.as_ref().columns;
+                let previous = columns
                     .segments
                     .iter()
                     .filter(|segment| segment.host == host)
@@ -55,7 +54,7 @@ impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
                 ChildPlace {
                     parent: host,
                     ordinal: ChildOrdinal::from(
-                        u32::try_from(self.tree.children_of(host).len() + previous)
+                        u32::try_from(children_of_columns(columns, host).len() + previous)
                             .unwrap_or(u32::MAX),
                     ),
                 }
@@ -63,7 +62,8 @@ impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
         }
     }
     fn map_span(&self, start: Offset, end: Offset) -> ByteSpan {
-        match self.segment {
+        let state = self.as_ref();
+        match state.segment {
             Segment::File => ByteSpan { start, end },
             Segment::Embedded(_, EmbeddedMapping::Exact(base)) => {
                 let translate =
@@ -73,11 +73,14 @@ impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
                     end: translate(end),
                 }
             }
-            Segment::Embedded(host, EmbeddedMapping::WholeHost) => self.tree.span_of(host),
+            Segment::Embedded(host, EmbeddedMapping::WholeHost) => {
+                span_of_columns(&state.tree.as_ref().columns, host)
+            }
         }
     }
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode) {
-        let columns = &mut self.tree.columns;
+        let state = self.as_mut();
+        let columns = &mut state.tree.as_mut().columns;
         list(
             &mut columns.topology.by_kind,
             usize::from(u16::from(kind)),
@@ -88,7 +91,7 @@ impl<I: instrumentation::Instruments> Numbering for FileTreeWriter<'_, I> {
             usize::from(u16::from(field)),
             id,
         );
-        if self.mode == Structure::Plain {
+        if state.mode == Structure::Plain {
             return;
         }
         let root = if id == parent {

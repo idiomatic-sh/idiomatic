@@ -37,7 +37,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_symbols::{Intern as _, Lookup as _};
     use ryo_table::ColumnRead as _;
     let output_columns = all_columns(input)?;
@@ -55,7 +55,7 @@ pub(crate) fn run(
             CellKind::File => resources.path(cell),
             CellKind::Symbol => resources
                 .symbols()
-                .text(crate::kernels::concepts::columns::schema::low_ordinal(cell)),
+                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(cell)),
             CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => continue,
         };
         text.clear();
@@ -76,7 +76,7 @@ pub(crate) fn run(
             });
             if next_word {
                 let word_id = u64::from(u32::from(symbols.intern(word.as_bytes().into()))).into();
-                crate::kernels::concepts::columns::schema::with_field(
+                crate::operator_catalog::concepts::columns::service::with_field(
                     writer,
                     input,
                     &output_columns,

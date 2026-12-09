@@ -5,33 +5,50 @@ use crate::tree_read::types::{ChildOrdinal, EmbeddedMapping, FieldCode, FileTree
 use ryo_table::{ByteSpan, Count, Offset, Position};
 
 /// One parse pass over a worker's reusable tree.
-#[expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "the numbering and writer roles share private per-file parser state"
-)]
-pub struct FileTreeWriter<'t, I = instrumentation::Off> {
+pub struct FileTreeWriter<'t, I = instrumentation::Off>(WriterState<'t, I>);
+
+/// Internal mutable parser state for one file pass.
+pub(crate) struct WriterState<'t, I> {
     /// File whose columns this parser exclusively owns.
-    pub(crate) tree: &'t mut FileTree<I>,
+    pub tree: &'t mut FileTree<I>,
     /// Size of the grammar vocabulary.
-    pub(crate) kinds: Count,
+    pub kinds: Count,
     /// Currently open nodes in parser nesting order.
-    pub(crate) open: Vec<OpenNode>,
+    pub open: Vec<OpenNode>,
     /// Child nodes whose parent has not yet reserved its child range.
-    pub(crate) written: Vec<Position>,
+    pub written: Vec<Position>,
     /// Tokens waiting for final segment positions.
-    pub(crate) pending: Vec<PendingToken>,
+    pub pending: Vec<PendingToken>,
     /// Current file or embedded coordinate mapping.
-    pub(crate) segment: Segment,
+    pub segment: Segment,
     /// Initial position of the current segment.
-    pub(crate) segment_start: Position,
+    pub segment_start: Position,
     /// Largest logical offset visited in this segment.
-    pub(crate) cursor: Offset,
+    pub cursor: Offset,
     /// Whether the columns have been lent to a reader.
-    pub(crate) state: Completion,
+    pub state: Completion,
     /// Logical text of the current embedded source.
-    pub(crate) logical: LogicalSource,
+    pub logical: LogicalSource,
     /// Structural summaries requested for this walk.
-    pub(crate) mode: Structure,
+    pub mode: Structure,
+}
+
+impl<'t, I> From<WriterState<'t, I>> for FileTreeWriter<'t, I> {
+    fn from(state: WriterState<'t, I>) -> Self {
+        Self(state)
+    }
+}
+
+impl<'t, I> AsRef<WriterState<'t, I>> for FileTreeWriter<'t, I> {
+    fn as_ref(&self) -> &WriterState<'t, I> {
+        &self.0
+    }
+}
+
+impl<'t, I> AsMut<WriterState<'t, I>> for FileTreeWriter<'t, I> {
+    fn as_mut(&mut self) -> &mut WriterState<'t, I> {
+        &mut self.0
+    }
 }
 
 /// An open node and the beginning of its children in the staging buffer.

@@ -3,6 +3,7 @@
 use crate::cases::{pack_rule, parse_modules};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::types::ExpansionAccess;
 use crate::lower::types::PackPrograms;
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;
@@ -26,8 +27,10 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
     };
     let expanded = ExpansionService::new(Off).expand(ExpandRequest {
         pack: &pack,
-        catalog: &CatalogService,
-        operators: &OperatorCatalogService::new(Off),
+        context: &ExpansionAccess {
+            catalog: &CatalogService,
+            operators: &OperatorCatalogService::new(Off),
+        },
         hosted: &[],
         declared: &[],
         bound_observations: &[],

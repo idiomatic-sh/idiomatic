@@ -6,7 +6,7 @@ use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _, TableWrite as _};
 
 #[test]
 fn allocates_temporary_and_empty_tables() {
-    let mut buffers = crate::run::schema::worker(Store::<false>::default());
+    let mut buffers = crate::run::service::worker(Store::<false>::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,

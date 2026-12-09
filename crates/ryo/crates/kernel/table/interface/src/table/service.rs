@@ -2,16 +2,16 @@
 
 use super::constants::EMPTY_NAME;
 use super::errors::TableError;
-use super::schema::{Shape, ShapeStorage, storage, stored_columns};
+use super::schema::{Shape, ShapeStorage};
 use super::types::{
     CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Position, ReservedWords,
     ShapeColumn, WordMap, WordRenumbering,
 };
-use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
 use super::types::{
-    FileDictionary, ReservedDictionary, into_spelling, wrap_cell_word, wrap_column_name,
-    wrap_count, wrap_name, wrap_position,
+    ColumnSpelling, FileDictionary, ReservedDictionary, wrap_cell_word, wrap_count, wrap_name,
+    wrap_position,
 };
+use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
 use std::rc::Rc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -137,13 +137,13 @@ pub const fn name_literal<const N: usize>(bytes: &EncodedColumnName<N>) -> NameT
 
 impl From<String> for ColumnName {
     fn from(value: String) -> Self {
-        wrap_column_name(value.into_boxed_str())
+        Self::from(ColumnSpelling(value.into_boxed_str()))
     }
 }
 
 impl From<ColumnName> for String {
     fn from(value: ColumnName) -> Self {
-        into_spelling(value).into_string()
+        ColumnSpelling::from(value).0.into_string()
     }
 }
 
@@ -168,7 +168,7 @@ pub const fn position_from_le_bytes(bytes: EncodedPosition) -> Position {
 /// The columns in declaration order.
 #[must_use = "read the returned slice to inspect the columns in declaration order"]
 pub fn columns(shape: &Shape) -> &[ShapeColumn] {
-    stored_columns(shape)
+    shape.as_ref().as_ref()
 }
 
 /// Finds the ordinal of the first column of this name.
@@ -186,7 +186,7 @@ pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, 
 
 /// For repeated expensive queries, search an ordinal-only shared index.
 fn stored_ordinal(shape: &Shape, name: NameText<'_>) -> Option<ColumnNumber> {
-    let backing = match storage(shape) {
+    let backing = match shape.as_ref() {
         ShapeStorage::Linear(columns) => return scan(columns, name),
         ShapeStorage::Indexed(backing) => backing,
     };

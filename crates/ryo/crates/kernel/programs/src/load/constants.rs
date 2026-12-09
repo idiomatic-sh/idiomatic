@@ -1,26 +1,24 @@
 //! Wire names, seed spellings, and refusal constants for rule loading.
 
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, OutcomeName, count_literal, outcome_literal};
 
-/// Measuring point for one `Load::load` call.
-pub(crate) const LOAD_POINT: PointName = point_literal(b"programs.load");
+/// Wire spelling for `ProgramsPoint::Load`.
+pub(crate) const LOAD_POINT_NAME: &[u8] = b"programs.load";
 
-/// Measuring point around the injected parser.
-pub(crate) const LOAD_PARSE_POINT: PointName = point_literal(b"programs.load.parse");
+/// Wire spelling for `ProgramsPoint::LoadParse`.
+pub(crate) const LOAD_PARSE_POINT_NAME: &[u8] = b"programs.load.parse";
 
-/// Measuring point around the injected lowering.
-pub(crate) const LOAD_LOWER_POINT: PointName = point_literal(b"programs.load.lower");
+/// Wire spelling for `ProgramsPoint::LoadLower`.
+pub(crate) const LOAD_LOWER_POINT_NAME: &[u8] = b"programs.load.lower";
 
-/// Measuring point around assembling `Programs`.
-pub(crate) const LOAD_ASSEMBLE_POINT: PointName = point_literal(b"programs.load.assemble");
+/// Wire spelling for `ProgramsPoint::LoadAssemble`.
+pub(crate) const LOAD_ASSEMBLE_POINT_NAME: &[u8] = b"programs.load.assemble";
 
-/// Measuring point for one `Bind::bind` call.
-pub(crate) const BIND_POINT: PointName = point_literal(b"programs.bind");
+/// Wire spelling for `ProgramsPoint::Bind`.
+pub(crate) const BIND_POINT_NAME: &[u8] = b"programs.bind";
 
-/// Measuring point around binding one rule.
-pub(crate) const BIND_RULE_POINT: PointName = point_literal(b"programs.bind.rule");
+/// Wire spelling for `ProgramsPoint::BindRule`.
+pub(crate) const BIND_RULE_POINT_NAME: &[u8] = b"programs.bind.rule";
 
 /// Measurement count name for input items.
 pub(crate) const ROWS_IN: CountName = count_literal(b"rows_in");

@@ -65,9 +65,7 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
         table::column_number(&shape, "not present".into()),
         Err(error.clone())
     );
-    let crate::table::schema::ShapeStorage::Indexed(backing) =
-        crate::table::schema::storage(&shape)
-    else {
+    let crate::table::schema::ShapeStorage::Indexed(backing) = shape.as_ref() else {
         panic!("wide shape must admit indexing")
     };
     assert!(

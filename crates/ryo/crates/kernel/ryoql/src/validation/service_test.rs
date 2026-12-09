@@ -2,6 +2,8 @@
 
 use super::errors::ValidationError;
 use super::service::validate_with_observations;
+use ryo_operators::{OperatorCatalog as _, OperatorWord};
+use ryo_relations::Catalog as _;
 
 use crate::ObservationName;
 use crate::{
@@ -179,15 +181,18 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             program.observations = vec![observation("exported"), observation("exported")];
         }
     }
+    let operators =
+        ryo_operators::operator_catalog::service::OperatorCatalogService::new(instrumentation::Off);
+    let lookup_relation = |name: crate::QueryView<'_>| {
+        ryo_relations::CatalogService.relation_named(<&str>::from(name).into())
+    };
     validate_with_observations(
         &program,
-        &ryo_relations::CatalogService,
+        &lookup_relation,
         &[],
         &declarations,
         fixture_span(),
-        &ryo_operators::operator_catalog::service::OperatorCatalogService::new(
-            instrumentation::Off,
-        ),
+        &|word: OperatorWord<'_>| operators.find(word),
         &[],
     )
 }

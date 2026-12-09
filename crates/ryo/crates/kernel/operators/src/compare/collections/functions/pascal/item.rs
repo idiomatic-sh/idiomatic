@@ -23,5 +23,5 @@ impl FunctionsItem for PascalItem {
         .into_bytes();
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::PASCAL;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::PASCAL;
 }

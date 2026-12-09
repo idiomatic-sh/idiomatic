@@ -1,4 +1,4 @@
-//! Shared identities distinguish separate catalogs containing equal documents.
+//! Shared identities identify catalogs deterministically by their ordered module contents.
 use super::service::{
     content, identity, query_module_catalog_try_new, query_module_source_try_new,
     query_source_id_text, root, root_id, sites, sources, with_modules,
@@ -7,16 +7,17 @@ use crate::{CatalogContent, QueryBundleError, QuerySourceId, QueryTrace, QueryVi
 use std::collections::HashMap;
 #[test]
 fn source_and_module_catalog_preserve_bytes_order_and_identity() {
-    let make = || {
+    let make = |text: &str| {
         query_module_catalog_try_new(["beta", "alpha"].map(|name| {
-            query_module_source_try_new(name.into(), " some text ".into())
-                .expect("nonblank identity")
+            query_module_source_try_new(name.into(), text.into()).expect("nonblank identity")
         }))
         .expect("different names")
     };
-    let catalog = make();
-    let other = make();
-    assert_eq!(catalog, other);
+    let catalog = make(" some text ");
+    let equal = make(" some text ");
+    let different = make(" other text ");
+    assert_eq!(catalog, equal);
+    assert_ne!(catalog, different);
     assert_eq!(content(&catalog), CatalogContent::Modules);
     assert_eq!(
         content(&query_module_catalog_try_new([]).expect("empty")),
@@ -24,7 +25,8 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     );
     let keys = HashMap::from([(identity(&catalog), 1_u8)]);
     assert_eq!(keys.get(&identity(&catalog.clone())), Some(&1_u8));
-    assert_eq!(keys.get(&identity(&other)), None);
+    assert_eq!(keys.get(&identity(&equal)), Some(&1_u8));
+    assert_eq!(keys.get(&identity(&different)), None);
     let docs = sources(&catalog)
         .map(|source| {
             (

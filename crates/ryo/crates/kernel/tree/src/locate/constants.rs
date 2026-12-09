@@ -1,6 +1,6 @@
 //! Instrumentation names owned by the coordinate service.
-use instrumentation::{PointName, point_literal};
-/// File-local work is complete and the same allocation can serve the next file.
-pub(super) const NEXT_FILE: PointName = point_literal(b"tree.locate.next_file");
-/// First valid offset requires indexing the file's line breaks.
-pub(super) const LINE_STARTS: PointName = point_literal(b"tree.locate.line_starts");
+
+/// UTF-8 bytes naming the file-reset point.
+pub(super) const NEXT_FILE_NAME: &[u8; 21] = b"tree.locate.next_file";
+/// UTF-8 bytes naming the line-starts indexing point.
+pub(super) const LINE_STARTS_NAME: &[u8; 23] = b"tree.locate.line_starts";

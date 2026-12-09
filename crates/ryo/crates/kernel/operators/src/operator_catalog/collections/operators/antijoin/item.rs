@@ -37,7 +37,9 @@ pub(crate) fn run(
     right_shape: &Shape,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, cursors, ordinals, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{
+        all_columns, cursors, ordinals, row_numbers,
+    };
     use ryo_table::{ColumnRead as _, RowHit};
     if arguments.left_on.len() != arguments.right_on.len() {
         return Err(OperatorFault::ShapeMismatch);
@@ -66,7 +68,7 @@ pub(crate) fn run(
             _ => usize::from(right.rows()) != 0,
         };
         if !hit {
-            crate::kernels::concepts::columns::schema::selected(
+            crate::operator_catalog::concepts::columns::service::selected(
                 writer,
                 left,
                 &output_columns,

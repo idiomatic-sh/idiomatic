@@ -1,7 +1,10 @@
 //! Original comparison operands use the typed expression evaluator with build-139 verdicts.
 #![cfg(test)]
 use super::fixtures::{Unread, Worker};
-use crate::compare::{schema::selected, service::CompareService, types::Scalar};
+use crate::compare::{
+    service::{CompareService, selected},
+    types::Scalar,
+};
 use crate::{Comparator, Function, Resources as _};
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
@@ -312,7 +315,7 @@ fn a_number_the_query_wrote_is_that_number() {
     )
     .expect("literal number binds");
     let value =
-        crate::compare::schema::projected::<Unread>(&bound, &[], &[], &mut worker, &compare)
+        crate::compare::service::projected::<Unread>(&bound, &[], &[], &mut worker, &compare)
             .expect("literal number projects");
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/operands/service_test.rs",

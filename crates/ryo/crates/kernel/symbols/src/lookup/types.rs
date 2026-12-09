@@ -1,15 +1,14 @@
 //! Dictionary identifiers, byte views and shared storage.
-#![expect(
-    clippy::field_scoped_visibility_modifiers,
-    reason = "services within the crate share storage whose layout stays private to external callers"
-)]
 
 use hashbrown::HashTable;
 use std::sync::Arc;
 
+/// Native storage of an exclusive symbol count.
+type TextCountStorage = u64;
+
 /// Dense slot in one dictionary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TextId(pub(crate) u32);
+pub struct TextId(u32);
 
 impl From<u32> for TextId {
     fn from(id: u32) -> Self {
@@ -28,7 +27,12 @@ pub(super) type EncodedTextCount = [u8; 8];
 
 /// Exclusive end of the addressable slots, including reserved entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TextCount(pub(crate) u64);
+pub struct TextCount(TextCountStorage);
+
+/// Wrap the storage used by the exclusive symbol count.
+pub(super) const fn wrap_text_count(value: TextCountStorage) -> TextCount {
+    TextCount(value)
+}
 
 impl From<u64> for TextCount {
     fn from(count: u64) -> Self {
@@ -44,7 +48,7 @@ impl From<TextCount> for u64 {
 
 /// Borrowed spelling, which may contain arbitrary bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TextBytes<'a>(pub(crate) &'a [u8]);
+pub struct TextBytes<'a>(&'a [u8]);
 
 impl<'a> From<&'a [u8]> for TextBytes<'a> {
     fn from(text: &'a [u8]) -> Self {
@@ -85,7 +89,23 @@ pub enum BodyMatch {
 /// let _ = FrozenDictionary::default().0;
 /// ```
 #[derive(Debug, Default, Clone)]
-pub struct FrozenDictionary(pub(crate) Arc<SymbolSnapshot>);
+pub struct FrozenDictionary(FrozenSnapshot);
+
+/// Shared backing handle for an immutable dictionary.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FrozenSnapshot(pub Arc<SymbolSnapshot>);
+
+impl From<FrozenSnapshot> for FrozenDictionary {
+    fn from(snapshot: FrozenSnapshot) -> Self {
+        Self(snapshot)
+    }
+}
+
+impl AsRef<FrozenSnapshot> for FrozenDictionary {
+    fn as_ref(&self) -> &FrozenSnapshot {
+        &self.0
+    }
+}
 
 /// A single immutable packed dictionary or a lookup index over shared packed segments.
 #[derive(Debug, Default)]
@@ -130,60 +150,60 @@ pub(crate) enum TailPublication {
 
 /// Byte position in packed spelling storage.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SpellingOffset(pub(crate) usize);
+pub(crate) struct SpellingOffset(pub usize);
 
 /// Contiguous bytes in one mutable or frozen spelling buffer.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PackedSpellings(pub(crate) Vec<u8>);
+pub(crate) struct PackedSpellings(pub Vec<u8>);
 
 /// Hash a spelling once and reuse the result for probing and insertion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SpellingHash(pub(crate) u64);
+pub(crate) struct SpellingHash(pub u64);
 
 /// Number of ordinary spellings in one local membership index, excluding reservations.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct OrdinaryCount(pub(crate) usize);
+pub(crate) struct OrdinaryCount(pub usize);
 
 /// Exact spelling length in a wide bucket, saturated for exceptionally long spellings.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WideLength(pub(crate) u32);
+pub(crate) struct WideLength(pub u32);
 
 /// Complete short spelling bits or its long spelling's packed byte address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SpellingBits(pub(crate) u64);
+pub(crate) struct SpellingBits(pub u64);
 
 /// Local ID in a compact membership table.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CompactSlot(pub(crate) u8);
+pub(crate) struct CompactSlot(pub u8);
 
 /// Spelling byte count in a compact membership table.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CompactLength(pub(crate) u8);
+pub(crate) struct CompactLength(pub u8);
 
 /// Byte address in a packed segment or membership entry that fits sixteen bits.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CompactOffset(pub(crate) u16);
+pub(crate) struct CompactOffset(pub u16);
 
 /// An ordinary membership bucket supporting the entire dictionary.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OrdinaryEntry {
     /// Local ID of this ordinary spelling.
-    pub(crate) slot: TextId,
+    pub slot: TextId,
     /// Distinguishes key encodings of different lengths.
-    pub(crate) length: WideLength,
+    pub length: WideLength,
     /// Exact key up to eight bytes, otherwise the start of the original spelling.
-    pub(crate) key_or_offset: SpellingBits,
+    pub key_or_offset: SpellingBits,
 }
 
 /// An ordinary local ID and direct byte range in a four-byte membership bucket.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompactEntry {
     /// First byte of the stored spelling.
-    pub(crate) offset: CompactOffset,
+    pub offset: CompactOffset,
     /// Number of bytes to compare.
-    pub(crate) length: CompactLength,
+    pub length: CompactLength,
     /// Local ID returned on a match.
-    pub(crate) slot: CompactSlot,
+    pub slot: CompactSlot,
 }
 
 /// Membership promotes on the first out-of-range entry and reuses its allocation across clear.
@@ -197,7 +217,7 @@ pub(crate) enum OrdinaryIndex {
 
 /// Number of stored byte boundaries including the leading zero in a nonempty segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BoundaryCount(pub(crate) usize);
+pub(crate) struct BoundaryCount(pub usize);
 
 /// Width of the original byte-address boundaries, selected by the actual segment extent.
 #[derive(Debug, Clone)]
@@ -212,104 +232,104 @@ pub(crate) enum SlotBounds {
 #[derive(Debug, Clone)]
 pub(crate) struct SymbolSlots {
     /// The writer releases this strong view on resume, clear, freeze or drop.
-    pub(crate) view: PublishedView,
+    pub view: PublishedView,
     /// Global ID of the first local spelling, ordinary or reserved.
-    pub(crate) first: TextId,
+    pub first: TextId,
     /// All spellings appended in local ID order.
-    pub(crate) bytes: PackedSpellings,
+    pub bytes: PackedSpellings,
     /// One start per slot plus its terminal byte offset, initially zero.
-    pub(crate) boundaries: SlotBounds,
+    pub boundaries: SlotBounds,
     /// IDs visible to find by spelling.
-    pub(crate) ordinary: OrdinaryIndex,
+    pub ordinary: OrdinaryIndex,
     /// Fingerprint of local ordinary slot zero when that slot is indexed.
-    pub(crate) first_hash: SpellingHash,
+    pub first_hash: SpellingHash,
 }
 
 /// A snapshot's bounded membership roots and addressable spelling segments.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FragmentHistory {
     /// Local index; descendants share fully written nodes.
-    pub(crate) members: MembershipEdge,
+    pub members: MembershipEdge,
     /// Protected membership index inherited from another writer family.
-    pub(crate) common: Option<MembershipEdge>,
+    pub common: Option<MembershipEdge>,
     /// Identity shared only by the unique continuing writer.
-    pub(crate) family: Option<Arc<()>>,
+    pub family: Option<Arc<()>>,
     /// Up to seven most recent parts waiting to form an ID tree.
-    pub(crate) pending: Option<Arc<PendingSegment>>,
+    pub pending: Option<Arc<PendingSegment>>,
     /// Completed ID trees in descending order of their first slot.
-    pub(crate) segments: Option<Arc<SegmentList>>,
+    pub segments: Option<Arc<SegmentList>>,
 }
 
 /// A tree and the preceding disjoint trees in the retained ID forest.
 #[derive(Debug)]
 pub(crate) struct SegmentList {
     /// Newest combined ID range in the list.
-    pub(crate) tree: Arc<SegmentTree>,
+    pub tree: Arc<SegmentTree>,
     /// Older disjoint ranges.
-    pub(crate) next: Option<Arc<SegmentList>>,
+    pub next: Option<Arc<SegmentList>>,
 }
 
 /// Number of levels in a complete tree of packed segment groups.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SegmentRank(pub(crate) u32);
+pub(crate) struct SegmentRank(pub u32);
 
 /// The older and newer subranges of a joined tree.
 #[derive(Debug)]
 pub(crate) struct SegmentChildren {
     /// Subtree with the smaller IDs.
-    pub(crate) left: Arc<SegmentTree>,
+    pub left: Arc<SegmentTree>,
     /// Subtree immediately following the left range.
-    pub(crate) right: Arc<SegmentTree>,
+    pub right: Arc<SegmentTree>,
 }
 
 /// Leaf segment group and any older, equally ranked inputs.
 #[derive(Debug)]
 pub(crate) struct SegmentTree {
     /// First global ID reachable by this tree.
-    pub(crate) first: TextId,
+    pub first: TextId,
     /// Youngest group of parts, sorted by ID.
-    pub(crate) newest: Box<[Arc<SymbolSlots>]>,
+    pub newest: Box<[Arc<SymbolSlots>]>,
     /// Number of joined levels below the group.
-    pub(crate) rank: SegmentRank,
+    pub rank: SegmentRank,
     /// Paired subtrees when a leaf group completed a merge.
-    pub(crate) children: Option<SegmentChildren>,
+    pub children: Option<SegmentChildren>,
 }
 
 /// Number of buffered spelling segments behind the current tail.
 #[derive(Copy, Clone, Debug)]
-pub(crate) struct PendingCount(pub(crate) usize);
+pub(crate) struct PendingCount(pub usize);
 
 /// One of the bounded ungrouped parts at the front of a snapshot.
 #[derive(Debug)]
 pub(crate) struct PendingSegment {
     /// Original spelling bytes and starting slot.
-    pub(crate) part: Arc<SymbolSlots>,
+    pub part: Arc<SymbolSlots>,
     /// Number of parts reachable from here.
-    pub(crate) count: PendingCount,
+    pub count: PendingCount,
     /// Next older ungrouped part.
-    pub(crate) older: Option<Arc<PendingSegment>>,
+    pub older: Option<Arc<PendingSegment>>,
 }
 
 /// Exclusive visibility limit for IDs in a shared page. Empty edges contain no IDs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct VisibleSlots(pub(crate) u64);
+pub(crate) struct VisibleSlots(pub u64);
 
 /// A page and the exclusive membership bound visible through this snapshot.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MembershipEdge {
     /// Restrict descendants to IDs below this exclusive bound.
-    pub(crate) ceiling: VisibleSlots,
+    pub ceiling: VisibleSlots,
     /// A missing node is an empty subtree.
-    pub(crate) node: Option<Arc<PageNode>>,
+    pub node: Option<Arc<PageNode>>,
 }
 
 /// Ordinary dictionary membership, including the cached complete hash.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HashedSlot {
     /// Hash used to locate an entry; collisions still compare spelling bytes.
-    pub(crate) hash: SpellingHash,
+    pub hash: SpellingHash,
     /// Global ID whose spelling storage remains in the separate ID index.
-    pub(crate) id: TextId,
+    pub id: TextId,
 }
 
 /// A bounded-write leaf, a radix branch, or an exact-hash collision set.
@@ -332,44 +352,44 @@ pub(crate) enum PageNode {
 #[derive(Debug)]
 pub(crate) struct HashPage {
     /// Only snapshots on this writer continuation may fill unused slots.
-    pub(crate) writer: Arc<()>,
+    pub writer: Arc<()>,
     /// Publishing a cell never changes a previously initialized entry.
-    pub(crate) words: [std::sync::OnceLock<WordMeta>; 8],
+    pub words: [std::sync::OnceLock<WordMeta>; 8],
     /// The last eight cells are shared by all views and acquired on the ninth insertion.
-    pub(crate) overflow: std::sync::OnceLock<Box<[std::sync::OnceLock<WordMeta>; 8]>>,
+    pub overflow: std::sync::OnceLock<Box<[std::sync::OnceLock<WordMeta>; 8]>>,
     /// One-based head of each high-nibble collision chain, zero when empty.
-    pub(crate) buckets: [std::sync::atomic::AtomicU8; 16],
+    pub buckets: [std::sync::atomic::AtomicU8; 16],
     /// Number of cells already published.
-    pub(crate) used: std::sync::atomic::AtomicU8,
+    pub used: std::sync::atomic::AtomicU8,
 }
 
 /// One-based link in a page's collision chain; zero terminates it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BucketLink(pub(crate) u8);
+pub(crate) struct BucketLink(pub u8);
 
 /// An immutable page cell does not retain the spelling bytes of future views.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WordMeta {
     /// Full spelling fingerprint used before the byte comparison.
-    pub(crate) hash: SpellingHash,
+    pub hash: SpellingHash,
     /// Original ordinary ID in the frozen view.
-    pub(crate) id: TextId,
+    pub id: TextId,
     /// Previous cell in the same collision chain.
-    pub(crate) older: BucketLink,
+    pub older: BucketLink,
 }
 
 /// One ordinary ID in a persistent chain of spellings with exactly the same full hash.
 pub(crate) struct CollisionId {
     /// Newest inserted ID. Packed segments can contribute IDs in any order.
-    pub(crate) id: TextId,
+    pub id: TextId,
     /// Older IDs shared with views that preceded this insertion.
-    pub(crate) older: Option<Arc<CollisionId>>,
+    pub older: Option<Arc<CollisionId>>,
     /// Only IDs below this exclusive end may be read through the older link.
-    pub(crate) older_limit: VisibleSlots,
+    pub older_limit: VisibleSlots,
 }
 
 /// A copied buffer starts unpublished. Debug reports initialization without traversing the retained view.
 #[derive(Default)]
 pub(crate) struct PublishedView(
-    pub(crate) std::sync::OnceLock<std::sync::Mutex<Option<FrozenDictionary>>>,
+    pub std::sync::OnceLock<std::sync::Mutex<Option<FrozenDictionary>>>,
 );

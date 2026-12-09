@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::service::link_with_observations;
 use crate::linking::errors::LinkingError;
+use ryo_operators::{OperatorCatalog as _, OperatorWord};
 use ryo_table::ColumnName;
 
 use crate::{ImportDeclaration, WrittenEmit, WrittenProgram};
@@ -68,8 +69,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     let request = crate::cases::request(crate::cases::ROOT, &crate::cases::catalog(&[]));
     let operators =
         ryo_operators::operator_catalog::service::OperatorCatalogService::new(instrumentation::Off);
-    link_with_observations(&operators, &request.text, program, &BTreeMap::new(), &[])
-        .map(|linked| linked.linked == crate::Linking::Linked)
+    link_with_observations(
+        &|word: OperatorWord<'_>| operators.find(word),
+        &request.text,
+        program,
+        &BTreeMap::new(),
+        &[],
+    )
+    .map(|linked| linked.linked == crate::Linking::Linked)
 }
 
 #[test]

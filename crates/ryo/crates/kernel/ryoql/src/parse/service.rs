@@ -1,7 +1,10 @@
 //! Batch reader bound to a syntax implementation and a recorder.
 use super::{
     interface::Parse,
-    types::{ParsedModules, RuleProgram, RuleText, SharedProgram, UnreadFragment, UnreadQuery},
+    types::{
+        ParsedModules, RuleProgram, RuleText, RyoqlPoint, SharedProgram, UnreadFragment,
+        UnreadQuery,
+    },
 };
 use crate::program::service::indexed;
 use crate::program::types::{FragmentProgram, WrittenProgram};
@@ -9,8 +12,28 @@ use crate::query_tokens::types::{QuerySourceId, QueryView};
 use crate::syntax::interface::Syntax;
 use crate::syntax::service::{query_text_text, sources};
 use crate::syntax::types::QueryModuleCatalog;
-use instrumentation::{Instruments, MeasurementCount};
+use instrumentation::{Instruments, MeasurementCount, PointName, point_literal};
 use std::collections::BTreeMap;
+
+impl From<RyoqlPoint> for PointName {
+    fn from(point: RyoqlPoint) -> Self {
+        match point {
+            RyoqlPoint::ParseModules => point_literal(super::constants::PARSE_MODULES_NAME),
+            RyoqlPoint::ParseRules => point_literal(super::constants::PARSE_RULES_NAME),
+            RyoqlPoint::SyntaxRead => point_literal(super::constants::SYNTAX_READ_NAME),
+            RyoqlPoint::SyntaxFragment => point_literal(super::constants::SYNTAX_FRAGMENT_NAME),
+            RyoqlPoint::SyntaxBundle => point_literal(super::constants::SYNTAX_BUNDLE_NAME),
+            RyoqlPoint::SyntaxRoot => point_literal(super::constants::SYNTAX_ROOT_NAME),
+            RyoqlPoint::Check => point_literal(super::constants::CHECK_NAME),
+            RyoqlPoint::CheckParsed => point_literal(super::constants::CHECK_PARSED_NAME),
+            RyoqlPoint::CheckLink => point_literal(super::constants::CHECK_LINK_NAME),
+            RyoqlPoint::CheckInputs => point_literal(super::constants::CHECK_INPUTS_NAME),
+            RyoqlPoint::CheckValidate => point_literal(super::constants::CHECK_VALIDATE_NAME),
+            RyoqlPoint::Locate => point_literal(super::constants::CHECK_LOCATE_NAME),
+            RyoqlPoint::CheckSummary => point_literal(super::constants::CHECK_SUMMARY_NAME),
+        }
+    }
+}
 /// Parser and recorder selected by the edge.
 #[derive(Debug)]
 pub struct ParseService<S, I> {
@@ -62,7 +85,7 @@ fn counts(
 }
 impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
-        let point = super::constants::PARSE_MODULES_POINT;
+        let point = PointName::from(RyoqlPoint::ParseModules);
         let start = self.instruments.enter(point);
         let result = sources(catalog)
             .map(|source| {
@@ -97,7 +120,7 @@ impl<S: Syntax, I: Instruments> Parse for ParseService<S, I> {
         result.map(Into::into)
     }
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
-        let point = super::constants::PARSE_RULES_POINT;
+        let point = PointName::from(RyoqlPoint::ParseRules);
         let start = self.instruments.enter(point);
         let mut parsed = 0_u64;
         let mut results = Vec::with_capacity(rules.len());

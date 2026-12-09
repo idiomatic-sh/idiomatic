@@ -4,11 +4,11 @@ use crate::expansion::concepts::state::types::{
     ArgKeyRef, FragmentAlias, ModuleRef, OperatorSpelling, PackExpander, ProgramScope,
     RelationKeyRef, ShapeSlot, StepBinding,
 };
+use crate::expansion::interface::ExpansionContext;
 use crate::expansion::types::{ExpandedFailure, InternedStep, StepHash};
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use crate::partition::types::BaseUse;
-use ryo_operators::{OperatorCall, OperatorCatalog, ParameterName, StepNumber};
-use ryo_relations::Catalog;
+use ryo_operators::{OperatorCall, ParameterName, StepNumber};
 use ryo_ryoql::syntax::service::{written_literal_text, written_name_text};
 use ryo_ryoql::{Attribution, ImportDeclaration, QuerySpan, QueryView};
 use ryo_table::{ColumnNumber, Shape};
@@ -80,9 +80,9 @@ pub(crate) fn relation_key_ref(view: QueryView<'_>) -> RelationKeyRef<'_> {
     RelationKeyRef(view.into())
 }
 
-/// Append (or hash-cons) a step, admitting its output shape via `OperatorCatalog::shape`.
-pub(crate) fn push_step<C, O>(
-    expander: &mut PackExpander<'_, C, O>,
+/// Append (or hash-cons) a step, admitting its output shape via `ExpansionContext::operator_shape`.
+pub(crate) fn push_step<E>(
+    expander: &mut PackExpander<'_, E>,
     call: OperatorCall,
     base_use: Option<BaseUse>,
     base_shape: Option<Shape>,
@@ -90,8 +90,7 @@ pub(crate) fn push_step<C, O>(
     span: QuerySpan,
 ) -> Result<StepNumber, ExpandedFailure>
 where
-    C: Catalog,
-    O: OperatorCatalog,
+    E: ExpansionContext,
 {
     let hash = hash_call(&expander.hasher, &call);
     if let Some(entry) = expander.numbers.find(hash.0, |candidate| {
@@ -104,7 +103,7 @@ where
     }) {
         return Ok(entry.step);
     }
-    let step_inputs = expander.operators.inputs(&call);
+    let step_inputs = expander.context.operator_inputs(&call);
     let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
     let admitted_shape = if let Some(explicit) = base_shape {
         explicit
@@ -121,8 +120,8 @@ where
             })
             .collect();
         expander
-            .operators
-            .shape(&call, &input_shapes)
+            .context
+            .operator_shape(&call, &input_shapes)
             .map_err(|fault| ExpandedFailure::Admission {
                 step: step_num,
                 origin: origin.clone(),

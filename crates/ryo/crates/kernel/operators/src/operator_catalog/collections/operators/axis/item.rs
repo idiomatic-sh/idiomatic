@@ -43,7 +43,7 @@ pub(crate) fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, Opera
     ))
 }
 
-use crate::kernels::concepts::columns::schema::{borrowed_ordinal, row_numbers};
+use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use rustc_hash::FxHashSet;
 use ryo_relations::NodeId;
 use ryo_table::{CellWord, ColumnNumber, ColumnRead as _, TableColumns, TableRead, TableWrite};
@@ -242,14 +242,14 @@ where
     if usize::from(domain.rows()) == 0 {
         return Ok(());
     }
-    let output_columns = crate::kernels::concepts::columns::schema::all_columns(input)?;
+    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
     let allowed = |node: NodeId| admitted(domain, domain_id, node);
     let mut seen = FxHashSet::default();
     let mut stack = Vec::new();
     for row_number in row_numbers(input.rows())? {
         let start = NodeId::from(u64::from(src.at(row_number)));
         let mut emit = |candidate: NodeId| {
-            crate::kernels::concepts::columns::schema::with_field(
+            crate::operator_catalog::concepts::columns::service::with_field(
                 writer,
                 input,
                 &output_columns,

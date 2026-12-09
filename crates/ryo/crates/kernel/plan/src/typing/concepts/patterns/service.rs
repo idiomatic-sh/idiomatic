@@ -11,13 +11,13 @@ use crate::typing::concepts::checks::service::{
 };
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::errors::TypingError;
+use crate::typing::interface::TypingContext;
 use crate::typing::types::{
     ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
     TypedColumn, TypedStep, TypingState, UniqueArgError,
 };
 use regex_syntax::hir::{Hir, HirKind};
 use ryo_operators::StepScope;
-use ryo_relations::{Catalog, Description, Terms};
 use ryo_ryoql::syntax::service::written_literal_text;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::CellKind;
@@ -37,15 +37,13 @@ struct SourceMatchesOutputs {
 }
 
 /// Type `source-matches`, validating literal regex syntax and named captures via HIR.
-pub(crate) fn type_source_matches<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_source_matches<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     check_unique_args(
         call,
@@ -148,15 +146,13 @@ where
 }
 
 /// Type `replace`, validating literal regex syntax.
-pub(crate) fn type_replace<C, D, T>(
-    state: &TypingState<'_, C, D, T>,
+pub(crate) fn type_replace<E>(
+    state: &TypingState<'_, E>,
     name: &StepName,
     call: &Call,
 ) -> Result<TypedStep, TypingError>
 where
-    C: Catalog,
-    D: Description,
-    T: Terms,
+    E: TypingContext,
 {
     let mut from = call_input(state, call, SlotName(ARG_FROM))?;
     let text_name = arg_word(call, SlotName(ARG_TEXT))?;

@@ -23,5 +23,5 @@ impl FunctionsItem for StartsWithItem {
             crate::compare::types::BoundBytes(<&[u8]>::from(right).into()),
         )))
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::STARTS_WITH;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::STARTS_WITH;
 }

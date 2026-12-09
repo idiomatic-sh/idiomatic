@@ -1,5 +1,5 @@
 //! Arguments of the difference operator.
-use crate::compare::interface::Compare;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -35,8 +35,9 @@ pub(crate) fn run(
     expected: ryo_table::RowHit,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, cursors, row_numbers};
-    use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence, first, membership};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, cursors, row_numbers};
+    use crate::run::concepts::resources::service::{first, membership};
+    use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
     let right_columns = cursors(right, order);
     let left_columns = all_columns(left)?;
     let mut members = DistinctRows::default();
@@ -48,7 +49,12 @@ pub(crate) fn run(
         if membership(&members, &right_columns, &left_columns, row) == expected
             && first(&mut emitted, &left_columns, row) == Occurrence::First
         {
-            crate::kernels::concepts::columns::schema::selected(writer, left, &left_columns, row);
+            crate::operator_catalog::concepts::columns::service::selected(
+                writer,
+                left,
+                &left_columns,
+                row,
+            );
         }
     }
     Ok(())
@@ -63,7 +69,7 @@ pub(in crate::operator_catalog::collections::operators) fn bind_recipe<C>(
     _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
 where
-    C: Compare,
+    C: ScalarCompare,
 {
     use ryo_table::table::service::columns;
     let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
@@ -72,7 +78,9 @@ where
     let right_fields = columns(right);
     let order = left_fields
         .iter()
-        .map(|field| crate::kernels::concepts::columns::schema::ordinal(right, &field.name))
+        .map(|field| {
+            crate::operator_catalog::concepts::columns::service::ordinal(right, &field.name)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if order.len() != right_fields.len()
         || left_fields.iter().zip(&order).any(|(field, &index)| {

@@ -145,21 +145,120 @@ pub(crate) fn expectation() -> &'static str {
     "expected an `import`, `param`, `let`, `observe` or `emit` line"
 }
 
-/// Instrumentation point for `ryoql.syntax.read`.
-pub(super) const SYNTAX_READ_POINT: instrumentation::PointName =
-    instrumentation::point_literal(b"ryoql.syntax.read");
-/// Instrumentation point for `ryoql.syntax.bundle`.
-pub(super) const SYNTAX_BUNDLE_POINT: instrumentation::PointName =
-    instrumentation::point_literal(b"ryoql.syntax.bundle");
-/// Instrumentation point for `ryoql.syntax.fragment`.
-pub(super) const SYNTAX_FRAGMENT_POINT: instrumentation::PointName =
-    instrumentation::point_literal(b"ryoql.syntax.fragment");
-/// Instrumentation point for `ryoql.syntax.root`.
-pub(super) const SYNTAX_ROOT_POINT: instrumentation::PointName =
-    instrumentation::point_literal(b"ryoql.syntax.root");
-
 /// Written column selected by kind-location diagnostics.
 pub(crate) const KIND_COLUMN: &str = "kind";
 
 /// Attribution assigned to source supplied without an external filename.
 pub(super) const STANDALONE_SOURCE: &str = "<query>";
+
+/// Built-in AST-step path sugar name.
+pub(crate) const SYNTAX_PATH_OP: &str = "syntax_path";
+/// Relation providing syntax tree parent-to-child edges.
+pub(crate) const SYNTAX_CHILD_RELATION: &str = "syntax-child";
+/// Relation providing syntax tree nodes.
+pub(crate) const SYNTAX_TREE_RELATION: &str = "syntax-tree";
+/// Prefix used when generating deterministic synthetic `syntax_path` steps.
+pub(crate) const SYNTAX_PATH_STEP_PREFIX: &str = "__syntax_path_";
+/// Separator between segments of a synthetic `syntax_path` step name.
+pub(crate) const SYNTAX_PATH_STEP_SEP: &str = "_";
+
+/// Recognized argument names of `syntax_path(...)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxPathArg {
+    /// Starting step or relation (`from`).
+    From,
+    /// Optional starting node-id column name (`id`).
+    Id,
+    /// Ordered list of `syntax-tree` node kind literals (`kinds`).
+    Kinds,
+}
+
+/// Maps a written argument spelling to its `syntax_path` slot.
+pub(crate) fn syntax_path_arg(
+    name: crate::query_tokens::types::QueryView<'_>,
+) -> Option<SyntaxPathArg> {
+    match <&str>::from(name) {
+        "from" => Some(SyntaxPathArg::From),
+        "id" => Some(SyntaxPathArg::Id),
+        "kinds" => Some(SyntaxPathArg::Kinds),
+        _ => None,
+    }
+}
+
+/// Role suffix of a synthetic `syntax_path` step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxPathRole {
+    /// Edge join with `"syntax-child"`.
+    Edge,
+    /// Kind-filtered `"syntax-tree"` scan.
+    Kind,
+    /// Intermediate node join.
+    Node,
+}
+
+/// Spelling of a synthetic `syntax_path` step role.
+pub(crate) fn syntax_path_role_text(role: SyntaxPathRole) -> &'static str {
+    match role {
+        SyntaxPathRole::Edge => "edge",
+        SyntaxPathRole::Kind => "kind",
+        SyntaxPathRole::Node => "node",
+    }
+}
+
+/// Table alias used inside desugared `syntax_path` joins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxPathAlias {
+    /// Left source side of an edge join.
+    Source,
+    /// Right `"syntax-child"` side of an edge join.
+    Edge,
+    /// Left edge side of a node join.
+    Path,
+    /// Right `"syntax-tree"` side of a node join.
+    Node,
+}
+
+/// Spelling of a desugared `syntax_path` join alias.
+pub(crate) fn syntax_path_alias_text(alias: SyntaxPathAlias) -> &'static str {
+    match alias {
+        SyntaxPathAlias::Source => "s",
+        SyntaxPathAlias::Edge => "e",
+        SyntaxPathAlias::Path => "p",
+        SyntaxPathAlias::Node => "n",
+    }
+}
+
+/// Column names read and projected by desugared `syntax_path` steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SyntaxPathColumn {
+    /// Starting node id column in output (`from`).
+    From,
+    /// Node identifier (`id`).
+    Id,
+    /// Edge parent node (`parent`).
+    Parent,
+    /// Edge child node (`child`).
+    Child,
+    /// Syntax node kind (`kind`).
+    Kind,
+    /// Source file (`file`).
+    File,
+    /// Source span (`span`).
+    Span,
+    /// Token text (`text`).
+    Text,
+}
+
+/// Spelling of a desugared `syntax_path` column.
+pub(crate) fn syntax_path_column_text(column: SyntaxPathColumn) -> &'static str {
+    match column {
+        SyntaxPathColumn::From => "from",
+        SyntaxPathColumn::Id => "id",
+        SyntaxPathColumn::Parent => "parent",
+        SyntaxPathColumn::Child => "child",
+        SyntaxPathColumn::Kind => "kind",
+        SyntaxPathColumn::File => "file",
+        SyntaxPathColumn::Span => "span",
+        SyntaxPathColumn::Text => "text",
+    }
+}

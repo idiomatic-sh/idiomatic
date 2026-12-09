@@ -44,7 +44,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use crate::operator_catalog::errors::RenderContext;
     use crate::run::concepts::resources::interface::RenderRows as _;
     use crate::run::types::{RenderOutcome, RenderRequest};
@@ -57,7 +57,9 @@ pub(crate) fn run(
     let context = RenderContext::from(arguments.context.as_ref().to_owned());
     let mut results = row_numbers(input.rows())?;
     let requests = row_numbers(input.rows())?.map(|row_number| RenderRequest {
-        node: crate::kernels::concepts::columns::schema::low_ordinal(nodes.at(row_number)),
+        node: crate::operator_catalog::concepts::columns::service::low_ordinal(
+            nodes.at(row_number),
+        ),
         context: &context,
     });
     resources.renderer().render(requests, |result| {
@@ -65,7 +67,7 @@ pub(crate) fn run(
         match result {
             RenderOutcome::NotApplicable => (),
             RenderOutcome::Rendered(id) => {
-                crate::kernels::concepts::columns::schema::with_field(
+                crate::operator_catalog::concepts::columns::service::with_field(
                     writer,
                     input,
                     &output_columns,

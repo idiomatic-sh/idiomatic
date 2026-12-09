@@ -1,7 +1,8 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
 use crate::cases::check;
-use crate::run::concepts::row_groups::schema::{DistinctRows, first_rows, membership};
+use crate::run::concepts::resources::service::{first_rows, membership};
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::test_dispatch::{hosted_rowset, numeric_shape};
 use crate::test_streams::{all_selected, column, number, project, select};
 use crate::test_tables::TestTable;

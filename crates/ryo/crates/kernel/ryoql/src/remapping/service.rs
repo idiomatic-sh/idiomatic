@@ -22,12 +22,13 @@ use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
+use ryo_operators::{OperatorLookup, OperatorWord};
 
 use std::collections::BTreeMap;
 
 /// Rewrites one fragment step's local identities, inputs, parameters, and nested calls.
 pub(crate) fn remap_step(
-    operators: &impl ryo_operators::OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     step: &mut LetStep,
     identities: &BTreeMap<StepIdentity, StepIdentity>,
     bindings: &crate::binding::types::BoundArguments,
@@ -45,7 +46,7 @@ pub(crate) fn remap_step(
         }
         Expression::Call(call) => {
             remap_call(
-                operators,
+                find_operator,
                 call,
                 bindings,
                 preceding,
@@ -53,6 +54,80 @@ pub(crate) fn remap_step(
                 trace,
                 ParameterCheck::Strict,
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// Substitutes fragment arguments and resolves relation inputs at a call site.
+pub(crate) fn remap_call(
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
+    call: &mut Call,
+    bindings: &crate::binding::types::BoundArguments,
+    preceding: &[StepName],
+    source: &QuerySourceId,
+    trace: &[QueryTraceSite],
+    strictness: ParameterCheck,
+) -> Result<(), LinkingError> {
+    let crate::binding::types::BoundArguments { inputs, parameters } = bindings;
+    if strictness == ParameterCheck::Strict
+        && let Some(parameter) = call
+            .arguments
+            .iter()
+            .find_map(|argument| unbound_parameter(&argument.value, parameters))
+    {
+        return Err(located(
+            source,
+            call.span,
+            trace,
+            format!(
+                "fragment parameter `${}` is not declared",
+                crate::program::service::spelling(parameter)
+            ),
+        ));
+    }
+    for argument in &mut call.arguments {
+        substitute_argument_value(&mut argument.value, parameters);
+    }
+    let input_slots = shape_named(find_operator, &call.name).map_or(&[][..], |shape| shape.inputs);
+    for argument in &mut call.arguments {
+        let is_input = crate::operation_shapes::service::is_input(input_slots, &argument.name)
+            == crate::operation_shapes::types::ArgumentRole::Input;
+        if !is_input {
+            continue;
+        }
+        if let ArgumentValue::Word(word) = &argument.value {
+            argument.value = inputs
+                .0
+                .get(crate::program::service::spelling(word))
+                .cloned()
+                .unwrap_or_else(|| {
+                    preceding
+                        .iter()
+                        .rev()
+                        .find(|name| {
+                            crate::program::service::spelling(&name.0)
+                                == crate::program::service::spelling(word)
+                        })
+                        .map_or_else(
+                            || argument.value.clone(),
+                            |name| ArgumentValue::Step(name.clone()),
+                        )
+                });
+        }
+        if !matches!(
+            argument.value,
+            ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
+        ) {
+            return Err(located(
+                source,
+                call.span,
+                trace,
+                format!(
+                    "relation input `{}` must name a relation or step",
+                    crate::program::service::spelling(&argument.name)
+                ),
+            ));
         }
     }
     Ok(())
@@ -203,80 +278,6 @@ pub(crate) fn remap_operand(
             }
         }
         WrittenOperand::Column(_) | WrittenOperand::Text(_) | WrittenOperand::Number(_) => {}
-    }
-    Ok(())
-}
-
-/// Substitutes fragment arguments and resolves relation inputs at a call site.
-pub(crate) fn remap_call(
-    operators: &impl ryo_operators::OperatorCatalog,
-    call: &mut Call,
-    bindings: &crate::binding::types::BoundArguments,
-    preceding: &[StepName],
-    source: &QuerySourceId,
-    trace: &[QueryTraceSite],
-    strictness: ParameterCheck,
-) -> Result<(), LinkingError> {
-    let crate::binding::types::BoundArguments { inputs, parameters } = bindings;
-    if strictness == ParameterCheck::Strict
-        && let Some(parameter) = call
-            .arguments
-            .iter()
-            .find_map(|argument| unbound_parameter(&argument.value, parameters))
-    {
-        return Err(located(
-            source,
-            call.span,
-            trace,
-            format!(
-                "fragment parameter `${}` is not declared",
-                crate::program::service::spelling(parameter)
-            ),
-        ));
-    }
-    for argument in &mut call.arguments {
-        substitute_argument_value(&mut argument.value, parameters);
-    }
-    let input_slots = shape_named(operators, &call.name).map_or(&[][..], |shape| shape.inputs);
-    for argument in &mut call.arguments {
-        let is_input = crate::operation_shapes::service::is_input(input_slots, &argument.name)
-            == crate::operation_shapes::types::ArgumentRole::Input;
-        if !is_input {
-            continue;
-        }
-        if let ArgumentValue::Word(word) = &argument.value {
-            argument.value = inputs
-                .0
-                .get(crate::program::service::spelling(word))
-                .cloned()
-                .unwrap_or_else(|| {
-                    preceding
-                        .iter()
-                        .rev()
-                        .find(|name| {
-                            crate::program::service::spelling(&name.0)
-                                == crate::program::service::spelling(word)
-                        })
-                        .map_or_else(
-                            || argument.value.clone(),
-                            |name| ArgumentValue::Step(name.clone()),
-                        )
-                });
-        }
-        if !matches!(
-            argument.value,
-            ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
-        ) {
-            return Err(located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "relation input `{}` must name a relation or step",
-                    crate::program::service::spelling(&argument.name)
-                ),
-            ));
-        }
     }
     Ok(())
 }

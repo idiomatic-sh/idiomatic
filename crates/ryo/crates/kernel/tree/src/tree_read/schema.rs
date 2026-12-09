@@ -1,5 +1,5 @@
 //! Schema for position-indexed storage shared by the reader and writer.
-use ryo_table::{ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, Offset, Position};
+use ryo_table::{ByteSpan, ColumnIndex, Count, IndexSpare, Position};
 use std::sync::{Mutex, OnceLock};
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
@@ -105,43 +105,3 @@ pub(crate) struct DecodedTokens {
 
 /// Checked UTF-8 bytes of one static parser diagnostic identifier.
 pub(crate) type EncodedCode<const N: usize> = [u8; N];
-
-/// Lazily build and then borrow one selected file-offset index.
-pub(super) fn offsets<'t, I>(
-    topology: &'t Topology,
-    indexes: &ryo_table::IndexBuilder<I>,
-    cache: &'t OnceLock<ColumnIndex>,
-    at: Offset,
-    choose: fn(ByteSpan) -> Offset,
-) -> impl Iterator<Item = Position> + 't
-where
-    I: instrumentation::Instruments,
-{
-    let index = cache.get_or_init(|| {
-        let mut spare = topology
-            .spare
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        indexes.build(
-            topology
-                .span
-                .iter()
-                .map(|span| IndexKey::from(u64::from(u32::from(choose(*span))))),
-            &mut spare,
-        )
-    });
-    ryo_table::row_lookup::service::get(index, IndexKey::from(u64::from(u32::from(at))))
-        .0
-        .iter()
-        .map(|row| Position::from(u32::from(*row)))
-}
-
-/// Convert a stored element position to its column index.
-pub(crate) fn slot(id: Position) -> StorageIndex {
-    usize::try_from(u32::from(id)).unwrap_or(usize::MAX)
-}
-
-/// Saturating grammar position assigned to an element slot.
-pub(crate) fn position(index: StorageIndex) -> Position {
-    Position::from(u32::try_from(index).unwrap_or(u32::MAX))
-}

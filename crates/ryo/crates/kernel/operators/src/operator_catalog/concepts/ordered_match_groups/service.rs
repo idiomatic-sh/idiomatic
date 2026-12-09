@@ -1,9 +1,10 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
-use crate::kernels::concepts::columns::schema::{OpenedColumns, open_column, ordinal, row_numbers};
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow,
 };
 use crate::operator_catalog::concepts::arguments::types::Side;
+use crate::operator_catalog::concepts::columns::service::{open_column, ordinal, row_numbers};
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
 use ryo_symbols::{Dictionary, Lookup as _};
@@ -70,7 +71,7 @@ where
         .into_iter()
         .map(|(word, group)| {
             let bytes: &[u8] = dictionary
-                .text(crate::kernels::concepts::columns::schema::low_ordinal(word))
+                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
                 .into();
             (bytes, group)
         })

@@ -19,18 +19,15 @@ fn runs_select_kernel_end_to_end() {
         crate::test_worker::Context,
     >;
     assert_ne!(
-        std::any::type_name_of_val(&|compare: &crate::CompareService<Off>,
-                                     instruments: &Off,
+        std::any::type_name_of_val(&|ops: &crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+        >,
                                      eval: &mut Eval<'_>,
                                      node,
-                                     args,
-                                     recipe| run(
-            compare,
-            instruments,
-            eval,
-            node,
-            args,
-            recipe
+                                     step,
+                                     args| run(
+            ops, eval, node, step, args
         )),
         ""
     );

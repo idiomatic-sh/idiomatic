@@ -138,7 +138,7 @@ fn positions(
     };
     let keys = driver.column(key);
     let files = file_column.map(|column| driver.column(column));
-    for row in crate::kernels::concepts::columns::schema::row_numbers(driver.rows())? {
+    for row in crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())? {
         match *probe {
             Probe::Element(_) | Probe::Parent(_) => {
                 let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {
@@ -258,7 +258,7 @@ where
         file,
         matched.into_iter().map(Ok),
     )?;
-    let reader = crate::run::schema::read_held(&run.buffers.as_ref().store, slot, result)?;
-    crate::run::schema::count_input(&mut run.rows_in, reader.rows());
+    let reader = crate::run::service::read_held(&run.buffers.as_ref().store, slot, result)?;
+    crate::run::service::count_input(&mut run.rows_in, reader.rows());
     Ok(Some(reader))
 }

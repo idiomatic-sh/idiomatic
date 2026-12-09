@@ -1,5 +1,5 @@
 //! Arguments of the project operator.
-use crate::compare::interface::Compare;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -39,8 +39,8 @@ pub(crate) fn project<W>(
 where
     W: ryo_table::TableWrite,
 {
-    use crate::kernels::concepts::columns::schema::{cursors, row_numbers};
-    crate::run::concepts::row_groups::schema::first_rows(
+    use crate::operator_catalog::concepts::columns::service::{cursors, row_numbers};
+    crate::run::concepts::resources::service::first_rows(
         seen,
         &cursors(source, selected),
         row_numbers(source.rows())?,
@@ -60,7 +60,7 @@ fn bind_recipe<C>(
     _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
 where
-    C: Compare,
+    C: ScalarCompare,
 {
     Ok({
         let [input] = inputs else {
@@ -70,7 +70,9 @@ where
             arguments
                 .columns
                 .iter()
-                .map(|name| crate::kernels::concepts::columns::schema::ordinal(input, name))
+                .map(|name| {
+                    crate::operator_catalog::concepts::columns::service::ordinal(input, name)
+                })
                 .collect::<Result<_, _>>()?,
         )
     })

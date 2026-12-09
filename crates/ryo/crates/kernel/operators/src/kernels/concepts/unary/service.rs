@@ -1,7 +1,7 @@
 //! Run a single-input operation against its prepared schema.
 
+use crate::kernels::concepts::binding::interface::KernelOps;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::interface::Kernels;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -9,26 +9,17 @@ use crate::operator_catalog::types::SortDirection;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
-use crate::run::interface::PlanInputs;
-use crate::run::schema::publish;
-use crate::run::service::RunService;
+use crate::run::interface::{PlanInputs, RunDriver};
+use crate::run::service::publish;
 use crate::run::types::RunPhase;
-use crate::stops::interface::Stops;
 
-use instrumentation::Instruments;
 use ryo_table::TableWrite as _;
 use ryo_table::Tables;
 
 /// Open a single input reader and publish the result of the prepared operation.
 pub(crate) fn run<S, P>(
-    instruments: &impl Instruments,
-    run: &mut crate::kernels::types::Evaluation<
-        '_,
-        RunService<impl Kernels<S>, impl Stops<S>, impl Instruments>,
-        S,
-        P,
-        impl Resources,
-    >,
+    ops: &impl KernelOps,
+    run: &mut crate::kernels::types::Evaluation<'_, impl RunDriver<S>, S, P, impl Resources>,
     node: &BoundNode,
     step: &StepRecipe,
 ) -> Result<(), OperatorFault>
@@ -110,7 +101,7 @@ where
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
             | Call::Replace(_) => {
-                transform(instruments, run, operation, step, &source, shape, &mut out)?;
+                transform(ops, run, operation, step, &source, shape, &mut out)?;
             }
             Call::Antijoin(_)
             | Call::AsOf(_)
@@ -180,7 +171,7 @@ where
     ) {
         let prepared = state
             .prepared
-            .get(crate::prepare::schema::plan_index(node).0)
+            .get(crate::prepare::concepts::demands::service::plan_index(node).0)
             .and_then(Option::as_ref)
             .ok_or(OperatorFault::NotRun)?;
         let mut out = state.store.write_prefix(prepared, source);
@@ -207,7 +198,7 @@ fn pattern(
 
 /// Evaluate unary field and spelling transforms against their borrowed input.
 fn transform<D, S>(
-    instruments: &impl Instruments,
+    ops: &impl KernelOps,
     run: &mut crate::kernels::types::Evaluation<'_, D, S, impl PlanInputs<S>, impl Resources>,
     operation: &Call,
     step: &StepRecipe,
@@ -252,10 +243,10 @@ where
             operators::fits_rendered::item::run(arguments, source, shape, resources, out)?;
         }
         Call::RenderSyntax(arguments) => {
-            let start = instruments.enter(crate::kernels::constants::RENDER);
+            let start = ops.enter_point(crate::kernels::constants::RENDER);
             let rendered =
                 operators::render_syntax::item::run(arguments, source, shape, resources, out);
-            instruments.leave(start, &[]);
+            ops.leave_point(start);
             rendered?;
         }
         Call::SpanBetween(arguments) => operators::span_between::item::run(

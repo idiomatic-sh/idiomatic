@@ -72,7 +72,7 @@ impl std::fmt::Display for QuerySourceId {
 }
 impl PartialEq for CatalogIdentity {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.as_ref().0.as_ref().0, &other.as_ref().0.as_ref().0)
+        self.as_ref().0 == other.as_ref().0
     }
 }
 impl Eq for CatalogIdentity {}
@@ -81,7 +81,7 @@ impl std::hash::Hash for CatalogIdentity {
     where
         H: std::hash::Hasher,
     {
-        Arc::as_ptr(&self.as_ref().0.as_ref().0).hash(state);
+        self.as_ref().0.hash(state);
     }
 }
 impl std::fmt::Display for RyoQlQuery {

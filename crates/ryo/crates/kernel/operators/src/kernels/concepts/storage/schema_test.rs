@@ -1,6 +1,7 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
-use super::schema::{Components, emit};
+use super::schema::Components;
 use crate::cases::check;
+use crate::operator_catalog::collections::operators::closure::item::emit_components as emit;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::TableColumns as _;
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber, Shape, ShapeColumn, TableWrite as _};
@@ -178,9 +179,13 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
-    let mut opened = crate::kernels::concepts::columns::schema::opened_columns();
-    let keys = crate::kernels::concepts::columns::schema::bind_columns(&mut opened, &reader, &[]);
-    let partition = crate::kernels::concepts::partitions::schema::lookup_partition(
+    let mut opened = crate::operator_catalog::concepts::columns::service::opened_columns();
+    let keys = crate::operator_catalog::concepts::columns::service::bind_columns(
+        &mut opened,
+        &reader,
+        &[],
+    );
+    let partition = crate::operator_catalog::concepts::columns::service::lookup_partition(
         &crate::kernels::concepts::partitions::schema::Partitions::default(),
         keys.as_ref(),
         &[],
@@ -286,7 +291,7 @@ fn domain_adjacency_service_test_refuses() {
     let start = ryo_table::ColumnName::from("from".to_owned());
     let missing = ryo_table::ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = crate::kernels::schema::index_reachable(
+    let fault = crate::operator_catalog::collections::operators::closure::item::index_reachable(
         &mut crate::kernels::schema::GraphScratch::default(),
         crate::kernels::schema::Endpoints {
             start: &start,

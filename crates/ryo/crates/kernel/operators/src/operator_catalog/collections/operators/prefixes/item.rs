@@ -45,7 +45,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{all_columns, ordinal, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_symbols::{Intern as _, Lookup as _};
     use ryo_table::ColumnRead as _;
     let output_columns = all_columns(input)?;
@@ -64,9 +64,7 @@ pub(crate) fn run(
         text.clear();
         text.extend_from_slice(
             symbols
-                .text(crate::kernels::concepts::columns::schema::low_ordinal(
-                    value,
-                ))
+                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(value))
                 .into(),
         );
         for prefix in text
@@ -77,7 +75,7 @@ pub(crate) fn run(
             .chain(std::iter::once(text.as_slice()))
         {
             let word_id = u64::from(u32::from(symbols.intern(prefix.into()))).into();
-            crate::kernels::concepts::columns::schema::with_field(
+            crate::operator_catalog::concepts::columns::service::with_field(
                 writer,
                 input,
                 &output_columns,

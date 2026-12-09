@@ -1,6 +1,7 @@
 //! Bind immutable operator ordinals and invoke the selected implementation.
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::compare::interface::Compare;
-use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::concepts::binding::interface::{KernelOps, KernelPrepare};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::{PreparedStep, RecipeScope};
 use crate::kernels::types::{Replacements, Swapped};
@@ -12,9 +13,9 @@ use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::service::call;
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::inputs::service::read_input;
-use crate::run::schema::publish;
+use crate::run::service::publish;
 
-use super::constants::prepare_point;
+use crate::run::types::OperatorsPoint;
 use instrumentation::Instruments;
 use ryo_symbols::Intern;
 use ryo_table::{CellWord, Shape};
@@ -70,7 +71,7 @@ macro_rules! identity {
         fn identity(call: &OperatorCall) -> OperatorName {
             match call { $(OperatorCall::$variant(_) => operators::$module::item::$variant::NAME,)+ }
         }
-        fn bind_item(call: &OperatorCall, inputs: &[&Shape], compare: &impl Compare, symbols: &mut impl Intern)
+        fn bind_item(call: &OperatorCall, inputs: &[&Shape], compare: &impl ScalarCompare, symbols: &mut impl Intern)
             -> Result<BoundOperation, OperatorFault> {
             match call {
                 $(OperatorCall::$variant(arguments) => operators::$module::item::$variant::prepare(arguments, inputs, compare, symbols),)+
@@ -90,12 +91,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelPrepare for Kernels
     ) -> Result<PreparedStep, OperatorFault> {
         let call = call(program, node);
         let name = identity(call);
-        let start = self.instruments.enter(prepare_point(name));
+        let start = self
+            .instruments
+            .enter(OperatorsPoint::PrepareStep(name).into());
         let bind = || {
             let data = match program
                 .as_ref()
                 .nodes
-                .get(crate::prepare::schema::plan_index(node).0)
+                .get(crate::prepare::concepts::demands::service::plan_index(node).0)
                 .ok_or(OperatorFault::NotRun)?
                 .binding
                 .as_ref()
@@ -157,19 +160,33 @@ use crate::run::service::RunService;
 use crate::stops::interface::Stops;
 use ryo_table::Tables;
 
-impl<S: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<S>
+impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelOps for KernelsService<C, I> {
+    type Compare = C;
+    type Span = I::Start;
+    fn scalar_compare(&self) -> &Self::Compare {
+        &self.compare
+    }
+    fn enter_point(&self, point: OperatorsPoint) -> Self::Span {
+        self.instruments.enter(point.into())
+    }
+    fn leave_point(&self, start: Self::Span) {
+        self.instruments.leave(start, &[]);
+    }
+}
+
+impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<Store>
     for KernelsService<C, I>
 {
     fn kernel<N, T, M, P, R>(
         &self,
         step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, M>, S, P, R>,
+        run: &mut KernelRun<'_, RunService<N, T, M>, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<S>,
-        T: Stops<S>,
+        N: Kernels<Store>,
+        T: Stops<Store>,
         M: Instruments,
-        P: PlanInputs<S>,
+        P: PlanInputs<Store>,
         R: Resources,
     {
         use crate::kernels::concepts::{
@@ -179,7 +196,7 @@ impl<S: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<S>
         use crate::operator_catalog::types::OperatorCall as Call;
         let run = run.as_mut();
         let step = step.as_ref();
-        let index = crate::prepare::schema::plan_index(run.node).0;
+        let index = crate::prepare::concepts::demands::service::plan_index(run.node).0;
         let node = run
             .program
             .as_ref()
@@ -217,16 +234,12 @@ impl<S: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<S>
                 }
                 Ok(())
             }
-            Call::Select(args) => {
-                select_kernel::run(&self.compare, &self.instruments, run, node, step, args)
-            }
+            Call::Select(args) => select_kernel::run(self, run, node, step, args),
             Call::Rows(_) => sets::rows(run, step),
             Call::Union(_) => sets::union(run, step),
             Call::Intersection(args) => sets::membership(run, step, args, ryo_table::RowHit::Hit),
             Call::Difference(args) => sets::membership(run, step, args, ryo_table::RowHit::Miss),
-            Call::Antijoin(args) => {
-                sets::antijoin(&self.compare, &self.instruments, run, node, args)
-            }
+            Call::Antijoin(args) => sets::antijoin(self, run, node, args),
             Call::Axis(args) => traversal::axis(run, node, args),
             Call::SubtreeClass(args) => traversal::subtree_class(run, node, args),
             Call::OrderedDfs(args) => traversal::ordered_dfs(run, node, args),
@@ -253,21 +266,21 @@ impl<S: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<S>
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => unary::run(&self.instruments, run, node, step),
+            | Call::Words(_) => unary::run(self, run, node, step),
         }
     }
 }
-impl<S: Tables, K: Kernels<S>, X: Kernels<S>> Kernels<S> for Swapped<K, X> {
+impl<Store: Tables, K: Kernels<Store>, X: Kernels<Store>> Kernels<Store> for Swapped<K, X> {
     fn kernel<N, T, I, P, R>(
         &self,
         step: &PreparedStep,
-        run: &mut KernelRun<'_, RunService<N, T, I>, S, P, R>,
+        run: &mut KernelRun<'_, RunService<N, T, I>, Store, P, R>,
     ) -> Result<(), OperatorFault>
     where
-        N: Kernels<S>,
-        T: Stops<S>,
+        N: Kernels<Store>,
+        T: Stops<Store>,
         I: Instruments,
-        P: PlanInputs<S>,
+        P: PlanInputs<Store>,
         R: Resources,
     {
         if step.as_ref().name == self.as_ref().name {

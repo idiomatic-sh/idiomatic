@@ -75,6 +75,9 @@ macro_rules! each_relation {
                 FlowMember flow_member FlowMemberRow FlowMemberColumn optional;
                 FlowStep flow_step FlowStepRow FlowStepColumn optional;
                 AttributePath attribute_path AttributePathRow AttributePathColumn optional;
+                DocumentLink document_link DocumentLinkRow DocumentLinkColumn optional;
+                ImplBlock impl_block ImplBlockRow ImplBlockColumn optional;
+                TypeBound type_bound TypeBoundRow TypeBoundColumn optional;
             }
             manifest {
                 PackageDependency package_dependency PackageDependencyRow PackageDependencyColumn baseline;
@@ -91,6 +94,7 @@ macro_rules! each_relation {
                 FilesystemLineCount filesystem_line_count FilesystemLineCountRow FilesystemLineCountColumn baseline;
                 FilesystemExecutable filesystem_executable FilesystemExecutableRow FilesystemExecutableColumn baseline;
                 FilesystemReadFailure filesystem_read_failure FilesystemReadFailureRow FilesystemReadFailureColumn baseline;
+                FilesystemLine filesystem_line FilesystemLineRow FilesystemLineColumn baseline;
             }
         }
     };
@@ -115,6 +119,9 @@ macro_rules! relation_names {
 
 /// Declare the row record and its column identities in their public item module.
 macro_rules! row_types {
+    (@for $declared:ident ; $($rest:tt)*) => {
+        row_types!($($rest)*);
+    };
     (item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column { $( #[$column_doc:meta] )* $column:ident },
      expected $expected:tt, class $class:ident, scope $scope:ident, notes $notes:ident, form $($tail:tt)*) => {
         row_types!(@form [$(#[$row_doc])*] $row [$(#[$column_doc])*] $column; $($tail)*);

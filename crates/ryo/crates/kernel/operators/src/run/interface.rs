@@ -85,3 +85,48 @@ pub trait PlanInputs<S: ryo_table::Tables> {
     fn text_kinds(&self) -> &[TextCarriage];
 }
 pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
+
+/// Crate-internal driver operations implemented by `RunService` so kernel and run helpers
+/// invoke injected collaborators through `&self` rather than free-function parameters.
+pub(crate) trait RunDriver<S: ryo_table::Tables>: Run<S> {
+    /// Fill on first demand in this file and read the handle once per kernel input.
+    fn read_fact<'t>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+        source: crate::run::schema::FactSource<'_>,
+        slot: &'t std::cell::OnceCell<S::Table>,
+    ) -> Result<S::Reader<'t>, OperatorFault>
+    where
+        S: 't;
+    /// Evaluate a demanded node, optionally excluding files for an as-of query.
+    fn evaluate_node(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+        excluded: Option<&[ryo_table::CellWord]>,
+    ) -> Result<(), OperatorFault>;
+    /// Resolve early exits, request the worker recipe, and install the node result.
+    fn evaluate_body(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+        excluded: Option<&[ryo_table::CellWord]>,
+    ) -> Result<(), OperatorFault>;
+    /// Borrow the prepared graph data or fork its matcher for this worker on its first read.
+    fn worker_step(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>, OperatorFault>;
+}

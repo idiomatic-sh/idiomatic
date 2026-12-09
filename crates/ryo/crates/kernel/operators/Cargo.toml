@@ -52,3 +52,7 @@ harness = false
 [[test]]
 name = "allocations"
 path = "tests/allocations.rs"
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"

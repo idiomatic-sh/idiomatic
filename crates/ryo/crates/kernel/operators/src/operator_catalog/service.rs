@@ -41,7 +41,7 @@ impl<I: Instruments> OperatorCatalogService<I> {
     }
 }
 /// Catalog traversal order used for authoring and validation.
-const QUERY_OPERATORS: &[OperatorName] = &[
+const QUERY_OPERATORS: super::schema::OperatorList = &[
     OperatorName::SpanBetween,
     OperatorName::SpanBounds,
     OperatorName::SourceMatches,
@@ -112,7 +112,7 @@ impl<I: Instruments> OperatorCatalog for OperatorCatalogService<I> {
         sources(call)
     }
     fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        let start = self.instruments.enter(super::constants::SHAPE_POINT);
+        let start = self.instruments.enter(super::constants::SHAPE_POINT.into());
         let result = shape_of(call, inputs);
         self.instruments.leave(start, &[]);
         result

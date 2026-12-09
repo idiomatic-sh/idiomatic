@@ -3,21 +3,20 @@
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
-    CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, PlanPoint, QUERY_PACK_ALIAS,
-    REFUSED,
+    CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
 };
 use crate::lower::errors::PlanError;
 use crate::lower::types::{
     PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, UnplannedLine,
     UnplannedPack, UnplannedRule, WrittenText,
 };
-use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
     CaptureSeparator, LiteralText, OperatorCall, PlanConstant, PlanNumber, RelationInput,
     RowCondition, RuleOrdinal, SelectedColumns, WholeNumber,
 };
 use ryo_ryoql::ParameterType;
+use ryo_table::Count;
 
 /// Intern `Capture` separators and shared literal payloads across `steps`.
 pub(crate) fn intern_steps(shared: &mut SharedPlanData, steps: &mut [OperatorCall]) {
@@ -117,14 +116,11 @@ pub(crate) fn failure_to_plan_error(failure: &ExpandedFailure) -> PlanError {
 }
 
 /// Record observing-pack refusal lines (`query` + `producer {i}` in first-seen order).
-pub(crate) fn record_observing_pack_refusal<I>(
+pub(crate) fn record_observing_pack_refusal(
     pack: &PackPrograms,
     expanded: &ExpandedPack,
     plan: &mut Plan,
-    instruments: &I,
-) where
-    I: Instruments,
-{
+) -> Count {
     let error = if let [only] = expanded.unplanned.as_slice()
         && let ExpandedFailure::Lowering(PlanLoweringError::NotGiven(name)) = &only.failure
     {
@@ -166,15 +162,17 @@ pub(crate) fn record_observing_pack_refusal<I>(
         }
         PlanError::UnplannedPack(UnplannedPack { lines })
     };
+    let mut refused_count = 0_usize;
     for rule in &pack.rules {
         if rule.role == RuleRole::Emits && !rule.context.observations.is_empty() {
-            instruments.outcome(PlanPoint::Lower.into(), REFUSED);
+            refused_count += 1;
             plan.unplanned.push(UnplannedRule {
                 rule: rule.ordinal,
                 reason: error.clone(),
             });
         }
     }
+    Count::from(refused_count)
 }
 
 /// Remap pack-local `RelationInput` indices into load-wide `plan_relations`.

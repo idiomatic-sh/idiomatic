@@ -4,7 +4,7 @@ use super::types::{
     BodyMatch, BoundaryCount, BucketLink, CompactEntry, EncodedTextCount, FragmentHistory,
     FrozenDictionary, MembershipEdge, OrdinaryCount, OrdinaryIndex, PackedSpellings, PageNode,
     PublishedView, SlotBounds, SpellingBits, SpellingHash, SymbolSlots, SymbolSnapshot, TextBytes,
-    TextCount, TextId, TextLookup, VisibleSlots,
+    TextCount, TextId, TextLookup, VisibleSlots, wrap_text_count,
 };
 use crate::history::{
     service::{branch_digit, page_bucket, segment_for, visible_ids},
@@ -17,13 +17,13 @@ use std::sync::{Arc, atomic::Ordering};
 /// Read the exclusive word count from its portable encoding.
 #[must_use = "use the decoded count as the exclusive upper bound on word IDs"]
 pub const fn count_from_le_bytes(bytes: EncodedTextCount) -> TextCount {
-    TextCount(u64::from_le_bytes(bytes))
+    wrap_text_count(u64::from_le_bytes(bytes))
 }
 
 /// Compare shared backing identity for a caller's cached translation.
 #[must_use = "check for BodyMatch::Shared before reusing a translation tied to the first snapshot"]
 pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
-    if Arc::ptr_eq(&left.0, &right.0) {
+    if Arc::ptr_eq(&left.as_ref().0, &right.as_ref().0) {
         BodyMatch::Shared
     } else {
         BodyMatch::Separate
@@ -32,13 +32,13 @@ pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
 
 /// Hash a spelling once for lookup and insertion.
 pub(crate) fn hash(text: TextBytes<'_>) -> SpellingHash {
-    SpellingHash(rustc_hash::FxBuildHasher.hash_one(text.0))
+    SpellingHash(rustc_hash::FxBuildHasher.hash_one(<&[u8]>::from(text)))
 }
 
 /// Read a sealed ordinary slot's fingerprint. Slot zero retains its intern-time hash.
 pub(crate) fn indexed_hash(words: &SymbolSlots, slot: TextId) -> SpellingHash {
     let stored = || hash(spelling(words, slot));
-    if slot.0 != 0 {
+    if u32::from(slot) != 0 {
         return stored();
     }
     debug_assert_eq!(words.first_hash, stored(), "cached slot zero hash");
@@ -62,7 +62,7 @@ impl Clone for PublishedView {
 pub(crate) fn compact_bytes(bytes: &PackedSpellings, entry: CompactEntry) -> TextBytes<'_> {
     let start = usize::from(entry.offset.0);
     let end = start + usize::from(entry.length.0);
-    TextBytes(bytes.0.split_at(end).0.split_at(start).1)
+    TextBytes::from(bytes.0.split_at(end).0.split_at(start).1)
 }
 
 /// Borrow a byte range within one packed segment.
@@ -76,31 +76,31 @@ pub(crate) fn span_bytes<'a>(
     boundaries: &SlotBounds,
     slot: TextId,
 ) -> TextBytes<'a> {
-    let index = usize::try_from(slot.0).unwrap_or(usize::MAX);
+    let index = usize::try_from(u32::from(slot)).unwrap_or(usize::MAX);
     let pair = index..index.saturating_add(2);
     let (start, end) = match boundaries {
         SlotBounds::Small(small) => {
             let Some(&[left, right]) = small.get(pair) else {
-                return TextBytes(&[]);
+                return TextBytes::from(&[][..]);
             };
             (usize::from(left.0), usize::from(right.0))
         }
         SlotBounds::Full(full) => {
             let Some([left, right]) = full.get(pair) else {
-                return TextBytes(&[]);
+                return TextBytes::from(&[][..]);
             };
             (left.0, right.0)
         }
     };
     let (through_end, _) = bytes.0.split_at(end);
     let (_, spelling) = through_end.split_at(start);
-    TextBytes(spelling)
+    TextBytes::from(spelling)
 }
 
 /// Store up to three bytes directly or cover four to eight bytes with two overlapping ends.
 #[inline]
 pub(crate) fn short_key(text: TextBytes<'_>) -> Option<SpellingBits> {
-    let bits = match text.0 {
+    let bits = match <&[u8]>::from(text) {
         [] => 0,
         [first] => u64::from(*first),
         [first, second] => u64::from(u16::from_le_bytes([*first, *second])),
@@ -118,19 +118,20 @@ pub(crate) fn short_key(text: TextBytes<'_>) -> Option<SpellingBits> {
 /// Probe immutable or writable ordinary membership without chasing an ID for a second span lookup.
 #[inline]
 fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Option<TextId> {
+    let raw_text = <&[u8]>::from(text);
     let wide = match &words.ordinary {
         OrdinaryIndex::Compact(index) => {
             return index
                 .find(hash.0, |entry| {
                     let len = usize::from(entry.length.0);
                     let start = usize::from(entry.offset.0);
-                    len == text.0.len() && words.bytes.0.get(start..start + len) == Some(text.0)
+                    len == raw_text.len() && words.bytes.0.get(start..start + len) == Some(raw_text)
                 })
-                .map(|entry| TextId(u32::from(entry.slot.0)));
+                .map(|entry| TextId::from(u32::from(entry.slot.0)));
         }
         OrdinaryIndex::Wide(index) => index,
     };
-    let size = u32::try_from(text.0.len()).unwrap_or(u32::MAX);
+    let size = u32::try_from(raw_text.len()).unwrap_or(u32::MAX);
     if let Some(key) = short_key(text) {
         return wide
             .find(hash.0, |entry| {
@@ -139,8 +140,8 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
             .map(|entry| entry.slot);
     }
     if size <= 16 {
-        let head = text.0.first_chunk::<8>()?;
-        let tail = text.0.last_chunk::<8>()?;
+        let head = raw_text.first_chunk::<8>()?;
+        let tail = raw_text.last_chunk::<8>()?;
         return wide
             .find(hash.0, |entry| {
                 if entry.length.0 != size {
@@ -150,7 +151,7 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
                 words
                     .bytes
                     .0
-                    .get(start..start.saturating_add(text.0.len()))
+                    .get(start..start.saturating_add(raw_text.len()))
                     .is_some_and(|bytes| {
                         bytes.first_chunk::<8>() == Some(head)
                             && bytes.last_chunk::<8>() == Some(tail)
@@ -159,8 +160,8 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
             .map(|entry| entry.slot);
     }
     if size <= 32 {
-        let head = text.0.first_chunk::<16>()?;
-        let tail = text.0.last_chunk::<16>()?;
+        let head = raw_text.first_chunk::<16>()?;
+        let tail = raw_text.last_chunk::<16>()?;
         return wide
             .find(hash.0, |entry| {
                 if entry.length.0 != size {
@@ -170,7 +171,7 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
                 words
                     .bytes
                     .0
-                    .get(start..start.saturating_add(text.0.len()))
+                    .get(start..start.saturating_add(raw_text.len()))
                     .is_some_and(|bytes| {
                         bytes.first_chunk::<16>() == Some(head)
                             && bytes.last_chunk::<16>() == Some(tail)
@@ -186,7 +187,11 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
             return spelling(words, entry.slot) == text;
         }
         let start = usize::try_from(entry.key_or_offset.0).unwrap_or(usize::MAX);
-        words.bytes.0.get(start..start.saturating_add(text.0.len())) == Some(text.0)
+        words
+            .bytes
+            .0
+            .get(start..start.saturating_add(raw_text.len()))
+            == Some(raw_text)
     })
     .map(|entry| entry.slot)
 }
@@ -208,19 +213,33 @@ fn find_frozen(
     text: TextBytes<'_>,
     hash: SpellingHash,
 ) -> Option<TextId> {
-    match words.0.as_ref() {
+    match words.as_ref().0.as_ref() {
         SymbolSnapshot::Empty => None,
         SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
-        SymbolSnapshot::Paired { first, second, .. } => find_slot(first, text, hash)
-            .or_else(|| find_slot(second, text, hash).map(|id| TextId(second.first.0 + id.0))),
+        SymbolSnapshot::Paired { first, second, .. } => {
+            find_slot(first, text, hash).or_else(|| {
+                find_slot(second, text, hash)
+                    .map(|id| TextId::from(u32::from(second.first) + u32::from(id)))
+            })
+        }
         SymbolSnapshot::Persistent {
             seed,
             history,
             tail,
             ..
         } => find_frozen(seed, text, hash)
-            .or_else(|| historical_find(history, text, hash, VisibleSlots(u64::from(tail.first.0))))
-            .or_else(|| find_slot(tail, text, hash).map(|id| TextId(tail.first.0 + id.0))),
+            .or_else(|| {
+                historical_find(
+                    history,
+                    text,
+                    hash,
+                    VisibleSlots(u64::from(u32::from(tail.first))),
+                )
+            })
+            .or_else(|| {
+                find_slot(tail, text, hash)
+                    .map(|id| TextId::from(u32::from(tail.first) + u32::from(id)))
+            }),
     }
 }
 
@@ -230,17 +249,20 @@ pub(crate) fn find_in_layer(
     text: TextBytes<'_>,
     hash: SpellingHash,
 ) -> TextLookup {
+    let words = words.as_ref();
     let Some(own) = words.own.as_deref() else {
         return find_frozen(read_prefix(&words.base, &words.prefix), text, hash)
             .map_or(TextLookup::Missing, TextLookup::Found);
     };
-    if own.first.0 == 0 {
+    if u32::from(own.first) == 0 {
         return find_slot(own, text, hash).map_or(TextLookup::Missing, TextLookup::Found);
     }
     let base = || find_frozen(read_prefix(&words.base, &words.prefix), text, hash);
-    let suffix = || find_slot(own, text, hash).map(|slot| TextId(own.first.0 + slot.0));
+    let suffix = || {
+        find_slot(own, text, hash).map(|slot| TextId::from(u32::from(own.first) + u32::from(slot)))
+    };
     let ordinary = ordinary_count(&own.ordinary).0;
-    let found = if u64::try_from(ordinary).unwrap_or(u64::MAX) > u64::from(own.first.0) {
+    let found = if u64::try_from(ordinary).unwrap_or(u64::MAX) > u64::from(u32::from(own.first)) {
         suffix().or_else(base)
     } else {
         base().or_else(suffix)
@@ -267,13 +289,13 @@ pub(crate) fn boundary_count(bounds: &SlotBounds) -> BoundaryCount {
 /// Count the visible prefix and all slots in the newly published segment.
 pub(crate) fn segment_end(slots: &SymbolSlots) -> TextCount {
     let length = boundary_count(&slots.boundaries).0.saturating_sub(1);
-    TextCount(u64::from(slots.first.0) + u64::try_from(length).unwrap_or(u64::MAX))
+    TextCount::from(u64::from(u32::from(slots.first)) + u64::try_from(length).unwrap_or(u64::MAX))
 }
 
 impl Lookup for FrozenDictionary {
     fn count(&self) -> TextCount {
-        match self.0.as_ref() {
-            SymbolSnapshot::Empty => TextCount(0),
+        match self.as_ref().0.as_ref() {
+            SymbolSnapshot::Empty => TextCount::from(0),
             SymbolSnapshot::Packed(slots) => segment_end(slots),
             SymbolSnapshot::Persistent { count, .. } | SymbolSnapshot::Paired { count, .. } => {
                 *count
@@ -286,14 +308,17 @@ impl Lookup for FrozenDictionary {
     }
 
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        match self.0.as_ref() {
-            SymbolSnapshot::Empty => TextBytes(&[]),
+        match self.as_ref().0.as_ref() {
+            SymbolSnapshot::Empty => TextBytes::from(&[][..]),
             SymbolSnapshot::Packed(slots) => spelling(slots, id),
             SymbolSnapshot::Paired { first, second, .. } => {
-                if id.0 < second.first.0 {
+                if u32::from(id) < u32::from(second.first) {
                     spelling(first, id)
                 } else {
-                    spelling(second, TextId(id.0 - second.first.0))
+                    spelling(
+                        second,
+                        TextId::from(u32::from(id) - u32::from(second.first)),
+                    )
                 }
             }
             SymbolSnapshot::Persistent {
@@ -302,9 +327,9 @@ impl Lookup for FrozenDictionary {
                 tail,
                 ..
             } => {
-                if id.0 >= tail.first.0 {
-                    spelling(tail, TextId(id.0 - tail.first.0))
-                } else if u64::from(id.0) < seed.count().0 {
+                if u32::from(id) >= u32::from(tail.first) {
+                    spelling(tail, TextId::from(u32::from(id) - u32::from(tail.first)))
+                } else if u64::from(u32::from(id)) < u64::from(seed.count()) {
                     seed.text(id)
                 } else {
                     historical_text(history, id)
@@ -316,25 +341,26 @@ impl Lookup for FrozenDictionary {
 
 impl Lookup for Dictionary {
     fn count(&self) -> TextCount {
-        self.next
+        self.as_ref().next
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
         find_in_layer(self, text, hash(text))
     }
     #[inline]
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        if let Some(own) = self.own.as_deref()
-            && let Some(local) = id.0.checked_sub(own.first.0)
+        let state = self.as_ref();
+        if let Some(own) = state.own.as_deref()
+            && let Some(local) = u32::from(id).checked_sub(u32::from(own.first))
         {
-            return spelling(own, TextId(local));
+            return spelling(own, TextId::from(local));
         }
-        read_prefix(&self.base, &self.prefix).text(id)
+        read_prefix(&state.base, &state.prefix).text(id)
     }
 }
 /// Read the requested slot from its historical segment.
 fn historical_text(hist: &FragmentHistory, id: TextId) -> TextBytes<'_> {
-    segment_for(hist, id).map_or(TextBytes(&[]), |part| {
-        spelling(part, TextId(id.0 - part.first.0))
+    segment_for(hist, id).map_or(TextBytes::from(&[][..]), |part| {
+        spelling(part, TextId::from(u32::from(id) - u32::from(part.first)))
     })
 }
 
@@ -372,7 +398,7 @@ fn find_page(
                         .get(index)
                         .or_else(|| page.overflow.get()?.get(index - page.words.len()))?
                         .get()?;
-                    if u64::from(word.id.0) < ceiling.0
+                    if u64::from(u32::from(word.id)) < ceiling.0
                         && word.hash == hash
                         && historical_text(hist, word.id) == text
                     {

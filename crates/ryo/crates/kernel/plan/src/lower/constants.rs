@@ -1,8 +1,6 @@
 //! Constants and instrumentation identities owned by plan lowering.
 
-use instrumentation::{
-    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
-};
+use instrumentation::{CountName, OutcomeName, count_literal, outcome_literal};
 use ryo_table::{NameText, table::service::name_literal};
 
 /// Path separator passed to `CaptureArguments` when none is written in a query.
@@ -71,30 +69,30 @@ pub(crate) const ERR_KIND_MID: &str = "` names no kind of ";
 /// Prefix for `PlanError::Unplanned`.
 pub(crate) const ERR_UNPLANNED_PREFIX: &str = "unplanned query ";
 
-/// Measuring point name for `PlanPoint::Lower`.
-pub(crate) const POINT_LOWER: PointName = point_literal(b"plan.lower");
-/// Measuring point name for `PlanPoint::LowerPack`.
-pub(crate) const POINT_LOWER_PACK: PointName = point_literal(b"plan.lower.pack");
-/// Measuring point name for `PlanPoint::Expansion`.
-pub(crate) const POINT_EXPANSION: PointName = point_literal(b"plan.expansion");
-/// Measuring point name for `PlanPoint::Typing`.
-pub(crate) const POINT_TYPING: PointName = point_literal(b"plan.typing");
-/// Measuring point name for `PlanPoint::PassUses`.
-pub(crate) const POINT_PASS_USES: PointName = point_literal(b"plan.passes.uses");
-/// Measuring point name for `PlanPoint::PassSemijoins`.
-pub(crate) const POINT_PASS_SEMIJOINS: PointName = point_literal(b"plan.passes.semijoins");
-/// Measuring point name for `PlanPoint::PassCounts`.
-pub(crate) const POINT_PASS_COUNTS: PointName = point_literal(b"plan.passes.counts");
-/// Measuring point name for `PlanPoint::PassAxes`.
-pub(crate) const POINT_PASS_AXES: PointName = point_literal(b"plan.passes.axes");
-/// Measuring point name for `PlanPoint::Partition`.
-pub(crate) const POINT_PARTITION: PointName = point_literal(b"plan.partition");
-/// Measuring point name for `PlanPoint::KindCheck`.
-pub(crate) const POINT_KIND_CHECK: PointName = point_literal(b"plan.kind_check");
-/// Measuring point name for `PlanPoint::Logical`.
-pub(crate) const POINT_LOGICAL: PointName = point_literal(b"plan.logical");
-/// Measuring point name for `PlanPoint::Judge`.
-pub(crate) const POINT_JUDGE: PointName = point_literal(b"plan.judge");
+/// Measuring point wire spelling for `PlanPoint::Lower`.
+pub(crate) const POINT_LOWER: &[u8] = b"plan.lower";
+/// Measuring point wire spelling for `PlanPoint::LowerPack`.
+pub(crate) const POINT_LOWER_PACK: &[u8] = b"plan.lower.pack";
+/// Measuring point wire spelling for `PlanPoint::Expansion`.
+pub(crate) const POINT_EXPANSION: &[u8] = b"plan.expansion";
+/// Measuring point wire spelling for `PlanPoint::Typing`.
+pub(crate) const POINT_TYPING: &[u8] = b"plan.typing";
+/// Measuring point wire spelling for `PlanPoint::PassUses`.
+pub(crate) const POINT_PASS_USES: &[u8] = b"plan.passes.uses";
+/// Measuring point wire spelling for `PlanPoint::PassSemijoins`.
+pub(crate) const POINT_PASS_SEMIJOINS: &[u8] = b"plan.passes.semijoins";
+/// Measuring point wire spelling for `PlanPoint::PassCounts`.
+pub(crate) const POINT_PASS_COUNTS: &[u8] = b"plan.passes.counts";
+/// Measuring point wire spelling for `PlanPoint::PassAxes`.
+pub(crate) const POINT_PASS_AXES: &[u8] = b"plan.passes.axes";
+/// Measuring point wire spelling for `PlanPoint::Partition`.
+pub(crate) const POINT_PARTITION: &[u8] = b"plan.partition";
+/// Measuring point wire spelling for `PlanPoint::KindCheck`.
+pub(crate) const POINT_KIND_CHECK: &[u8] = b"plan.kind_check";
+/// Measuring point wire spelling for `PlanPoint::Logical`.
+pub(crate) const POINT_LOGICAL: &[u8] = b"plan.logical";
+/// Measuring point wire spelling for `PlanPoint::Judge`.
+pub(crate) const POINT_JUDGE: &[u8] = b"plan.judge";
 
 /// Native column names of `Places` tree readings in native column order.
 pub(crate) const PLACES_COLUMNS: &[NameText<'static>] = &[

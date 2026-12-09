@@ -118,6 +118,11 @@ idiomatic-sh-ryo-relations/
 │   │   │       │   ├── constants.rs
 │   │   │       │   ├── item.rs
 │   │   │       │   └── item_test.rs
+│   │   │       ├── document_link.rs
+│   │   │       ├── document_link/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
 │   │   │       ├── embedded_expression.rs
 │   │   │       ├── embedded_expression/
 │   │   │       │   ├── constants.rs
@@ -150,6 +155,11 @@ idiomatic-sh-ryo-relations/
 │   │   │       │   └── item_test.rs
 │   │   │       ├── filesystem_file.rs
 │   │   │       ├── filesystem_file/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── filesystem_line.rs
+│   │   │       ├── filesystem_line/
 │   │   │       │   ├── constants.rs
 │   │   │       │   ├── item.rs
 │   │   │       │   └── item_test.rs
@@ -210,6 +220,11 @@ idiomatic-sh-ryo-relations/
 │   │   │       │   └── item_test.rs
 │   │   │       ├── identifier.rs
 │   │   │       ├── identifier/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── impl_block.rs
+│   │   │       ├── impl_block/
 │   │   │       │   ├── constants.rs
 │   │   │       │   ├── item.rs
 │   │   │       │   └── item_test.rs
@@ -396,6 +411,11 @@ idiomatic-sh-ryo-relations/
 │   │   │       │   └── item_test.rs
 │   │   │       ├── token_link.rs
 │   │   │       ├── token_link/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── type_bound.rs
+│   │   │       ├── type_bound/
 │   │   │       │   ├── constants.rs
 │   │   │       │   ├── item.rs
 │   │   │       │   └── item_test.rs
@@ -589,7 +609,7 @@ when an older ledger row or command names the previous target. The named predica
 | Inventory item | Target package location | Required evidence |
 |---|---|---|
 | Public catalog calls on a captured request sequence | `tests/suites/catalog/contract.rs` via `--test contracts` | Compare ordered relation descriptors and columns with the recorded results. |
-| Test body in `tests/allocations.rs` | `tests/suites/catalog/allocations.rs` via the thin `tests/allocations.rs` target | `columns_answer_a_static_slice` keeps the same DHAT block count while querying all 78 catalog entries. |
+| Test body in `tests/allocations.rs` | `tests/suites/catalog/allocations.rs` via the thin `tests/allocations.rs` target | `columns_answer_a_static_slice` keeps the same DHAT block count while querying all 82 catalog entries. |
 | `tests/compile_fail.rs` and `tests/ui/` | Same trybuild target, input and expected `.stderr` shown above | Keep the sealed relation membership refusal and its diagnostic. |
 
 The Django case records its catalog requests and expected column sequence. Keep package-local service tests,
@@ -614,7 +634,7 @@ suite placement and the replay files paired with the production services. Use
 ## 1. Purpose
 
 `domain/relations` (package `idiomatic-sh-ryo-relations`, library `ryo_relations`) owns the relation catalog: what each
-relation declares, down to the words and typed cells its rows are written in. It says which relations exist (78), their
+relation declares, down to the words and typed cells its rows are written in. It says which relations exist (82), their
 columns, what each column holds, and how each relation's rows come about (form, extent, size, keys, scope). It is pure
 data and compile-time code and runs nothing. It is its own crate because every layer reads the catalog (the languages,
 outbound/language, plan, programs, ryoql, screen, execute, project, lint, validate) and the catalog needs
@@ -626,7 +646,7 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 
 | In | Out |
 |---|---|
-| the 78 relations, each a sealed `RelationsItem` with its row struct, column enum and declaration macro | `indent-region` (python) and `mention` (rust): each is filled by one language while every other language answers a `Not*` absence, never `NotYetRead` (checks/leaks.py:150-158); that language declares it as a named relation through `WalkUseCase::named_declarations()` and the engine reads it on the named-relation path (owner, decision D2: "2. no fix it right now"; decision 8) |
+| the 82 relations, each a sealed `RelationsItem` with its row struct, column enum and declaration macro | `indent-region` (python) and `mention` (rust): each is filled by one language while every other language answers a `Not*` absence, never `NotYetRead` (checks/leaks.py:150-158); that language declares it as a named relation through `WalkUseCase::named_declarations()` and the engine reads it on the named-relation path (owner, decision D2: "2. no fix it right now"; decision 8) |
 | lookups by relation, column and name (`Catalog`), all total | cell layout words (`CellKind`, `CellWord`, `ByteSpan`, `Position`, `Offset`, `Count`, `NameText`, `Half`): domain/table |
 | form, extent, size, keys, scope, notes, tree reading of each relation | tree words (`NodeColumn`, `ChildOrdinal`, `KindBits`, `FieldCode`, `PropertyId`, `Extent`, `Flags`, `TOKEN`, `NO_FIELD`, `IMPLIED`, `KIND_LIMIT`): domain/tree |
 | what is said of a relation (`Description`): class, folder, provenance, promise, notes, vocabulary | `kinds!`, `Bytes`, `NameNote`: outbound/language |
@@ -669,7 +689,7 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 /// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
 /// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
 pub trait Catalog {
-    /// Every relation of the catalog, in declaration order (78).
+    /// Every relation of the catalog, in declaration order (82).
     fn all(&self) -> &'static [Relation];
     /// The relation's name as rule text writes it.
     fn name(&self, r: Relation) -> NameRef<'static>;
@@ -903,7 +923,7 @@ Nodes, Edges, Places and TokenLinks have distinct native schemas. At file bindin
 Places retains file, span and endpoint coordinates. TokenLinks retains source, target, link kind, file and source span.
 TokenLinks also requires available token order. Operators consumes the plan and file guards.
 
-The hidden exports are `relation_names!` and the 78 item macros. Callers of `each_relation!` and the language's
+The hidden exports are `relation_names!` and the 82 item macros. Callers of `each_relation!` and the language's
 generated code expand them by path;
 `kept_relations!`, `optional_relations!` and `relation_row!` stay private. Constants keep build
 139's values: `DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal` is 0x8000_0000 (public) and `CROSS_PLACE:
@@ -928,7 +948,7 @@ Check relation SyntaxChild, file, reason, missing kind and exact multiplicity. I
 
 ```rust
 // catalog/types.rs
-/// One relation of the catalog (78 variants, one per item). Derives Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+/// One relation of the catalog (82 variants, one per item). Derives Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
 /// Hash as build 139: a fill call takes one out of `WalkEngine::projections()` and callers key sets by it.
 pub enum Relation { /* one variant per item */ }
 /// One column of one relation: `<Relation>(<Relation>Column)` per relation; the same derives as `Relation`.
@@ -1046,7 +1066,7 @@ pub enum RelationPromise {
     /// Only a language claiming this capability fills it.
     Optional(OptionalCapability),
 }
-/// One optional capability (41 variants, one per relation declared optional).
+/// One optional capability (44 variants, one per relation declared optional).
 pub enum OptionalCapability { /* one variant per optional relation */ }
 /// A relation's class (`Code`, `Document`, `Engine`, `Keyed`, `Lexical`, `Literal`, `Manifest`, `Structure`).
 pub enum Class { /* the eight classes */ }
@@ -1210,7 +1230,7 @@ past the last variant. Term::number and Term::text preserve the declared ordinal
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-RELATIONS-1 | Every lookup MUST be total: it answers for every relation, column or symbol, and a case with nothing to give MUST be a named variant, never an `Option`. | tests `a_name_no_relation_has_finds_nothing`, `a_number_past_the_last_word_is_no_word`, `symbol_meaning_names_every_corner`; listing check |
-| REQ-RELATIONS-2 | Name resolution MUST scan borrowed names in declaration order (up to 78) or the selected relation’s columns in row order, returning NotARelation or NotAColumn on exhaustion. Both scans and static column reads allocate nothing. The two word-list calls may allocate. | Lookup hit and miss cases, static-slice test, G1 and G3 |
+| REQ-RELATIONS-2 | Name resolution MUST scan borrowed names in declaration order (up to 82) or the selected relation’s columns in row order, returning NotARelation or NotAColumn on exhaustion. Both scans and static column reads allocate nothing. The two word-list calls may allocate. | Lookup hit and miss cases, static-slice test, G1 and G3 |
 | REQ-RELATIONS-3 | Only the catalog MUST admit an item through its membership conversion. | trybuild rejects the otherwise complete external item solely on the missing From bound |
 | REQ-RELATIONS-4 | One definition per fact: `is_key` MUST be derived from each item's form, never restated by hand and never read from `KEYS`; the extent and size MUST live inside the form, once. | tests `is_key_equals_the_twelve_columns_it_replaces`, `every_form_names_its_one_extra_fact`, `a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash` |
 | REQ-RELATIONS-5 | Optional relations and optional capabilities MUST be one set, proved by a round trip both ways. | test `optional capability identities round trip without weakening baseline` |
@@ -1244,7 +1264,7 @@ Feature: keys come from the form
   Scenario: the derived keys equal build 139's list
     Given every item's FORM and NODE_COLUMNS
     When is_key is asked for every column
-    Then exactly 12 key columns answer Key: build 139's 13 less the key of a relation that left (decision 8)
+    Then exactly 14 key columns answer Key: build 139's 12 retained plus `document-link.id` and `impl-block.id`
 
   Scenario: a column only in KEYS is plain
     Given scope's Child column and token_link's Source column, each in KEYS and neither unique
@@ -1277,7 +1297,7 @@ Feature: optional capabilities
     Given every OptionalCapability
     When capability_relation is applied and then promise_of
     Then each answer is Optional with the same capability, and no Baseline relation is reached
-    And 41 distinct optional pairs round-trip and a separate baseline sentinel gives a total of 42
+    And 44 distinct optional pairs round-trip and a separate baseline sentinel gives a total of 45
 
 Feature: no allocation per lookup
 
@@ -1349,7 +1369,7 @@ No perf gain's code lives here; the catalog holds the declarations these perf-ga
 
 The edge hands each using service its Catalog, Description, Cells or Terms dependency through new.
 The production implementation may be zero-sized. Name scans allocate nothing. They stop at the first match or
-inspect all 78 relations or every column in the selected relation, returning NotARelation or NotAColumn on a miss.
+inspect all 82 relations or every column in the selected relation, returning NotARelation or NotAColumn on a miss.
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|

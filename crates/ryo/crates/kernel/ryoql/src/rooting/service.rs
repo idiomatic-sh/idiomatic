@@ -14,6 +14,7 @@ use crate::query_syntax::types::SourceReference;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::StepIdentity;
+use ryo_operators::{OperatorLookup, OperatorWord};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -140,7 +141,7 @@ pub(crate) fn attribute_root(program: &mut WrittenProgram, root: &QuerySourceId)
 
 /// Root local definitions cannot shadow external inputs; hygienic private fragment definitions remain local.
 pub(crate) fn bind_declared_sources(
-    operators: &impl ryo_operators::OperatorCatalog,
+    find_operator: &impl Fn(OperatorWord<'_>) -> OperatorLookup,
     root: &mut WrittenProgram,
     observations: &[crate::check::types::BoundObservationInput],
     imports: &ImportIndex,
@@ -189,7 +190,7 @@ pub(crate) fn bind_declared_sources(
                 }
             }
             Expression::Call(call) => {
-                let shape = shape_named(operators, &call.name);
+                let shape = shape_named(find_operator, &call.name);
                 let fragment = imports
                     .0
                     .get(crate::program::service::spelling(&call.name))

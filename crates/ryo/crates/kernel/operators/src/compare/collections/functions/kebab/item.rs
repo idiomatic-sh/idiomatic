@@ -23,5 +23,5 @@ impl FunctionsItem for KebabItem {
         .into_bytes();
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::KEBAB;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::KEBAB;
 }

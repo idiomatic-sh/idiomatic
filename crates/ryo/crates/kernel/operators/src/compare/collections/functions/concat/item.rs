@@ -20,5 +20,5 @@ impl FunctionsItem for ConcatItem {
         make(operands.iter().copied(), scratch);
         Ok(())
     });
-    const POINT: instrumentation::PointName = crate::compare::constants::CONCAT;
+    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::CONCAT;
 }

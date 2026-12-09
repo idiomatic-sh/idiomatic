@@ -4,7 +4,7 @@ use crate::cases::check_query;
 use crate::expansion::concepts::join::service::lower_join_call;
 use crate::expansion::concepts::state::types::{ObservationVisibility, PackExpander, ProgramScope};
 use crate::expansion::service::calls;
-use crate::expansion::types::{Steps, StepsInner};
+use crate::expansion::types::{ExpansionAccess, Steps, StepsInner};
 use crate::lower::types::{RuleContext, RuleEmit};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService};
@@ -24,6 +24,10 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
     };
     let fragments = BTreeMap::new();
     let ops = OperatorCatalogService::new(Off);
+    let access = ExpansionAccess {
+        catalog: &CatalogService,
+        operators: &ops,
+    };
     let mut expander = PackExpander {
         steps: Steps::from(StepsInner {
             calls: Vec::new(),
@@ -45,8 +49,7 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
         instances: hashbrown::HashMap::new(),
         observed: hashbrown::HashMap::new(),
         observations_open: ObservationVisibility::Closed,
-        catalog: &CatalogService,
-        operators: &ops,
+        context: &access,
         hosted: &[],
         declared: &[],
         bound_observations: &[],

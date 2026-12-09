@@ -1,6 +1,6 @@
 //! Arguments of the select operator.
 use super::types::{Multiplicity, SelectArguments, Selection};
-use crate::compare::interface::Compare;
+use crate::compare::concepts::binding::interface::ScalarCompare;
 use crate::compare::types::PredicateOutcome;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::arguments::types::{RowCondition, SelectedColumns};
@@ -21,10 +21,7 @@ pub(crate) fn shape(
     crate::operator_catalog::concepts::select_execution::service::projected(arguments, shapes)
 }
 
-use crate::compare::{
-    schema::{projected, selected},
-    types::Scalar,
-};
+use crate::compare::types::Scalar;
 
 use ryo_symbols::Intern;
 use ryo_table::{CellKind, ColumnNumber, TableRead, TableWrite};
@@ -37,20 +34,20 @@ pub(crate) fn condition(selection: &Selection) -> &Scalar {
 pub(crate) fn prepare(
     args: &SelectArguments,
     shapes: &[&Shape],
-    compare: &impl Compare,
+    compare: &impl ScalarCompare,
     symbols: &mut impl Intern,
 ) -> Result<Selection, OperatorFault> {
     let mut admission = None;
     let mut resolve = |expr: &crate::compare::types::PlanExpression| {
-        crate::compare::concepts::binding::service::bind(
-            expr,
-            shapes,
-            args.sources.iter().map(|source| &source.alias),
-            compare,
-            symbols,
-            &mut admission,
-        )
-        .map_err(|later| admission.take().map_or(later, |first| *first))
+        compare
+            .bind_expression(
+                expr,
+                shapes,
+                args.sources.iter().map(|source| &source.alias),
+                symbols,
+                &mut admission,
+            )
+            .map_err(|later| admission.take().map_or(later, |first| *first))
     };
     let condition = match &args.condition {
         RowCondition::Every => Scalar::Value(CellKind::Flag, 1.into()),
@@ -104,11 +101,11 @@ pub(crate) fn prepare(
 }
 /// Matcher-free recipes can be shared as read-only data by the entire compatible graph.
 pub(crate) fn matcher(selection: &Selection) -> Option<&crate::compare::types::BoundComparison> {
-    crate::compare::schema::matcher(&selection.condition).or_else(|| {
+    crate::compare::service::matcher(&selection.condition).or_else(|| {
         selection
             .values
             .iter()
-            .find_map(crate::compare::schema::matcher)
+            .find_map(crate::compare::service::matcher)
     })
 }
 
@@ -127,11 +124,11 @@ pub(crate) fn fork(selection: &Selection) -> Selection {
         admission: selection.admission.clone(),
         candidates: selection.candidates,
         multiplicity: selection.multiplicity,
-        condition: crate::compare::schema::fork(&selection.condition),
+        condition: crate::compare::service::fork(&selection.condition),
         values: selection
             .values
             .iter()
-            .map(crate::compare::schema::fork)
+            .map(crate::compare::service::fork)
             .collect(),
     }
 }
@@ -161,7 +158,7 @@ pub(crate) fn run<S>(
     args: &SelectArguments,
     inputs: &[S],
     resources: &mut impl Resources,
-    compare: &impl Compare,
+    compare: &impl ScalarCompare,
     writer: &mut (impl TableWrite + ryo_table::TableFill),
     seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
 ) -> Result<(), OperatorFault>
@@ -170,7 +167,7 @@ where
 {
     let columns = inputs
         .iter()
-        .map(crate::kernels::concepts::columns::schema::all_columns)
+        .map(crate::operator_catalog::concepts::columns::service::all_columns)
         .collect::<Result<Vec<_>, _>>()?;
     if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
         return Ok(());
@@ -200,7 +197,7 @@ where
         }
         Multiplicity::All => None,
     };
-    crate::run::concepts::row_groups::schema::clear(seen);
+    crate::run::concepts::resources::service::clear(seen);
     let mut fields = select
         .values
         .iter()
@@ -211,7 +208,7 @@ where
         &args.probe,
         inputs,
         |current| {
-            if selected(&select.condition, &columns, current, resources, compare)?
+            if compare.selected(&select.condition, &columns, current, resources)?
                 != PredicateOutcome::Holds
             {
                 return Ok(ryo_table::RowHit::Miss);
@@ -220,7 +217,7 @@ where
                 let [one] = current else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                if crate::run::concepts::row_groups::schema::first(seen, keys, *one)
+                if crate::run::concepts::resources::service::first(seen, keys, *one)
                     == crate::run::concepts::row_groups::schema::Occurrence::Repeated
                 {
                     return Ok(ryo_table::RowHit::Hit);
@@ -230,7 +227,7 @@ where
                 writer.row(&[]);
             } else {
                 for (field, expr) in fields.iter_mut().zip(&select.values) {
-                    field.push(projected(expr, &columns, current, resources, compare)?);
+                    field.push(compare.projected(expr, &columns, current, resources)?);
                 }
             }
             Ok(ryo_table::RowHit::Hit)
@@ -255,7 +252,7 @@ fn bind_recipe<C>(
     symbols: &mut impl Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault>
 where
-    C: Compare,
+    C: ScalarCompare,
 {
     Ok(
         crate::kernels::concepts::recipe::types::BoundOperation::Select(prepare(

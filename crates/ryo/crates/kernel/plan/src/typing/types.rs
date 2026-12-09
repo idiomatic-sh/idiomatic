@@ -234,16 +234,22 @@ pub(crate) struct SideColumn<'a> {
     pub index: FieldIndex,
 }
 
-/// Mutable state for typing one [`CheckedQuery`].
-pub(crate) struct TypingState<'a, C, D, T> {
-    /// Checked query being typed.
-    pub query: &'a CheckedQuery,
+/// Borrowed catalog, description, and terms triple implementing [`crate::typing::interface::TypingContext`].
+pub(crate) struct TypingAccess<'a, C, D, T> {
     /// Built-in relation catalog.
     pub catalog: &'a C,
     /// Column descriptions for vocabulary lookup.
     pub description: &'a D,
     /// Closed vocabulary terms for `UnknownWord`.
     pub terms: &'a T,
+}
+
+/// Mutable state for typing one [`CheckedQuery`].
+pub(crate) struct TypingState<'a, E> {
+    /// Checked query being typed.
+    pub query: &'a CheckedQuery,
+    /// Catalog, description, and vocabulary lookup context.
+    pub context: &'a E,
     /// Typed steps pushed so far.
     pub steps: Vec<TypedStep>,
     /// Historical typed step counter (hosted + statements).

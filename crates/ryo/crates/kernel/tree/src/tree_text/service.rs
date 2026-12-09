@@ -8,22 +8,24 @@ use ryo_table::{Count, NameText, Position};
 
 impl<I> TreeText for FileTree<I> {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
-        let records = &self.columns.decoded.ready;
+        let columns = &self.as_ref().columns;
+        let records = &columns.decoded.ready;
         let Ok(index) = records.binary_search_by_key(&at, |entry| entry.key) else {
             return TokenText::AsWritten;
         };
         records
             .get(index)
-            .and_then(|entry| self.columns.texts.get(entry.text.clone()))
+            .and_then(|entry| columns.texts.get(entry.text.clone()))
             .map_or(TokenText::AsWritten, |text| {
                 TokenText::Decoded(NameText::from(text))
             })
     }
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
-        if self.columns.properties.is_empty() {
+        let columns = &self.as_ref().columns;
+        if columns.properties.is_empty() {
             return PropertyText::Unrecorded;
         }
-        let Ok(index) = self.columns.properties.binary_search_by_key(
+        let Ok(index) = columns.properties.binary_search_by_key(
             &PropertyKey {
                 element: at,
                 property,
@@ -32,38 +34,38 @@ impl<I> TreeText for FileTree<I> {
         ) else {
             return PropertyText::Unrecorded;
         };
-        self.columns
+        columns
             .properties
             .get(index)
-            .and_then(|entry| self.columns.texts.get(entry.text.clone()))
+            .and_then(|entry| columns.texts.get(entry.text.clone()))
             .map_or(PropertyText::Unrecorded, |text| {
                 PropertyText::Recorded(NameText::from(text))
             })
     }
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
-        self.columns.diagnostics.iter().map(|entry| Diagnostic {
+        let columns = &self.as_ref().columns;
+        columns.diagnostics.iter().map(|entry| Diagnostic {
             start: entry.key.span.start,
             end: entry.key.span.end,
             metadata: entry.key.metadata,
-            message: NameText::from(
-                self.columns
-                    .texts
-                    .get(entry.text.clone())
-                    .unwrap_or_default(),
-            ),
+            message: NameText::from(columns.texts.get(entry.text.clone()).unwrap_or_default()),
         })
     }
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
-        self.columns.segments.iter().map(|segment| EmbeddedSpan {
-            host: segment.host,
-            root: segment.root,
-            end: segment.end,
-        })
+        self.as_ref()
+            .columns
+            .segments
+            .iter()
+            .map(|segment| EmbeddedSpan {
+                host: segment.host,
+                root: segment.root,
+                end: segment.end,
+            })
     }
     fn acceptance_of(&self) -> SyntaxAcceptance {
-        self.columns.acceptance
+        self.as_ref().columns.acceptance
     }
     fn syntax_error_count(&self) -> Count {
-        Count::from(self.columns.diagnostics.len())
+        Count::from(self.as_ref().columns.diagnostics.len())
     }
 }

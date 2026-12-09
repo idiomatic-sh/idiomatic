@@ -2,7 +2,7 @@
 use crate::operator_catalog::concepts::arguments::types::CountedRows;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
-use crate::run::concepts::row_groups::schema as groups;
+use crate::run::concepts::resources::service as groups;
 
 /// `group-count`: one row per key, with how many rows (or distinct values of a column) it has.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -43,7 +43,9 @@ pub(crate) fn run(
     arguments: &GroupCountArguments,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{cursors, ordinal, ordinals, row_numbers};
+    use crate::operator_catalog::concepts::columns::service::{
+        cursors, ordinal, ordinals, row_numbers,
+    };
     let columns = ordinals(shape, &arguments.keys)?;
     let keys = cursors(source, &columns);
     let distinct = match &arguments.distinct {
@@ -68,7 +70,7 @@ pub(crate) fn run(
         let group = groups::position(&mut groups, &keys, index);
         *groups::data(&mut groups, group)? += 1;
     }
-    for groups::Group {
+    for crate::run::concepts::row_groups::schema::Group {
         first,
         value: count,
     } in groups::ordered(groups)

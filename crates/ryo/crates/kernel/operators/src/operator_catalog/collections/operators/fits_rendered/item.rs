@@ -82,7 +82,7 @@ pub(crate) fn run(
     resources: &mut impl Resources,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::kernels::concepts::columns::schema::{
+    use crate::operator_catalog::concepts::columns::service::{
         all_columns, cursors, ordinal, ordinals, row_numbers,
     };
     use ryo_symbols::Lookup as _;
@@ -142,7 +142,12 @@ pub(crate) fn run(
             LineWidth(tab),
         )? == LineFit::Within
         {
-            crate::kernels::concepts::columns::schema::selected(writer, input, &output_columns, at);
+            crate::operator_catalog::concepts::columns::service::selected(
+                writer,
+                input,
+                &output_columns,
+                at,
+            );
         }
     }
     Ok(())
