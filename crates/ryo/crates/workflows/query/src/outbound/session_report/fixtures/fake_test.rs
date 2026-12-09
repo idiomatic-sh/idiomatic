@@ -1,0 +1,15 @@
+//! Runs the shared `SessionReportPort` contract and recording proofs against [`SessionReportFake`].
+
+use super::super::contract::check;
+use super::SessionReportFake;
+
+#[test]
+fn passes_contract() {
+    let fake = SessionReportFake::default();
+    check(&fake);
+    assert_eq!(
+        fake.recorded().len(),
+        2_usize,
+        "fake must capture both contract tallies"
+    );
+}

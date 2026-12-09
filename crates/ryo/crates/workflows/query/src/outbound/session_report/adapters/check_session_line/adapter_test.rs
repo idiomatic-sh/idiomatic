@@ -1,0 +1,113 @@
+//! Contract, bounded-buffer, and formatter proofs for [`SessionReportCheckSessionLineAdapter`].
+
+use super::adapter::SessionReportCheckSessionLineAdapter;
+use super::connection::CheckSessionLineConnection;
+use super::constants::TALLY_BUFFER;
+use super::types::TallyBuffer;
+use crate::outbound::corpus::types::ReadFailure;
+use crate::outbound::session_report::factory::check_session_line as check_session_line_factory;
+use crate::outbound::session_report::fixtures::contract::check;
+use crate::outbound::session_report::fixtures::fake::NoopInstruments;
+use crate::outbound::session_report::interface::SessionReportPort as _;
+use crate::outbound::session_report::types::RoundTally;
+use instrumentation::recording::Recorder;
+use ryo_table::Count;
+use std::collections::BTreeMap;
+
+#[test]
+fn passes_contract() {
+    let conn = CheckSessionLineConnection::new();
+    let adapter = SessionReportCheckSessionLineAdapter::new(conn, NoopInstruments);
+    check(&adapter);
+
+    let factory_conn = CheckSessionLineConnection::new();
+    let via_factory = check_session_line_factory(factory_conn, NoopInstruments);
+    check(&via_factory);
+}
+
+#[test]
+fn tally_buffer_enforces_bound_and_formats_expected_lines() {
+    let fresh = TallyBuffer::default();
+    assert!(
+        fresh.history.lock().expect("lock TallyBuffer").is_empty(),
+        "fresh TallyBuffer starts empty"
+    );
+
+    let recorder = Recorder::default();
+    let connection = CheckSessionLineConnection::new();
+    let adapter = SessionReportCheckSessionLineAdapter::new(connection.clone(), recorder.clone());
+
+    for round_index in 0_usize..(TALLY_BUFFER + 10_usize) {
+        let mut reasons = BTreeMap::new();
+        if round_index == TALLY_BUFFER + 9_usize {
+            let _: Option<Count> = reasons.insert(
+                ReadFailure::from(String::from("permission denied")),
+                Count::from(2_usize),
+            );
+        }
+        adapter.round(&RoundTally {
+            calls: Count::from(2_usize),
+            requests: Count::from(3_usize),
+            programs: Count::from(4_usize),
+            bindings: Count::from(5_usize),
+            sources: Count::from(6_usize),
+            reads: Count::from(7_usize),
+            files: Count::from(8_usize),
+            skipped: Count::from(1_usize),
+            evaluated: Count::from(9_usize),
+            productive: Count::from(2_usize),
+            refused_files: Count::from(1_usize),
+            refused: Count::from(2_usize),
+            literal_positions: Count::from(11_usize),
+            distinct_pairs: Count::from(12_usize),
+            certified: Count::from(3_usize),
+            empty: Count::from(4_usize),
+            requirement_programs: Count::from(13_usize),
+            requirement_bindings: Count::from(14_usize),
+            visit_projects: Count::from(15_usize),
+            reused_binding_entries: Count::from(16_usize),
+            bulk_screen_files: Count::from(17_usize),
+            reasons,
+            ..RoundTally::default()
+        });
+    }
+
+    assert_eq!(
+        connection.buffered_len(),
+        TALLY_BUFFER,
+        "TallyBuffer must never retain more than TALLY_BUFFER snapshots"
+    );
+
+    let mut out = Vec::new();
+    connection
+        .write(&mut out)
+        .expect("write via connection succeeds");
+    let text = String::from_utf8(out).expect("valid UTF-8 report");
+    assert!(text.contains("UNANSWERED\t2\tpermission denied\n"));
+    assert!(text.contains("ADMISSION_EPOCH reused_binding_entries=16\n"));
+    assert!(text.contains(&format!(
+        "TM_ROUND_COUNTS epochs={TALLY_BUFFER} bulk_screen_files=17\n"
+    )));
+    assert!(text.contains("CHECK_SESSION live calls="));
+    assert!(text.contains("prep=0.000000"));
+    assert!(text.contains("visit_projects=15"));
+
+    let mut via_adapter = Vec::new();
+    adapter
+        .write(&mut via_adapter)
+        .expect("write via adapter succeeds");
+    assert_eq!(
+        String::from_utf8(via_adapter).expect("utf8"),
+        text,
+        "connection and adapter must format identical output"
+    );
+
+    let snapshot = recorder.snapshot().expect("balanced spans");
+    assert!(
+        snapshot
+            .threads
+            .values()
+            .any(|thread_snap| thread_snap.points.contains_key("session_report.round")),
+        "recorder must capture session_report.round"
+    );
+}

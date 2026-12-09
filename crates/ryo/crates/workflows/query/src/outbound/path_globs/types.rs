@@ -1,0 +1,173 @@
+//! Plain data types and closed instrumentation vocabularies for the `path_globs` plugin port.
+
+use super::constants::{
+    COUNT_GLOBS_IN, COUNT_PATHS_IN, COUNT_SELECTED_OUT, OUTCOME_BAD_GLOB, OUTCOME_OK,
+    POINT_PATH_GLOBS_COMPILE, POINT_PATH_GLOBS_PARSE, POINT_PATH_GLOBS_SELECT,
+};
+use crate::outbound::corpus::types::ListedNumber;
+use core::fmt;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
+
+/// Unvalidated glob pattern text supplied by a caller before conversion via `TryFrom<GlobSchema>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobSchema(pub String);
+
+impl From<String> for GlobSchema {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<GlobSchema> for String {
+    #[inline]
+    fn from(value: GlobSchema) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for GlobSchema {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for GlobSchema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Validated opaque path glob pattern, constructible only through [`TryFrom<GlobSchema>`].
+///
+/// The inner text is intentionally private so unvalidated glob strings cannot bypass schema
+/// validation:
+///
+/// ```compile_fail
+/// use ryo_query::outbound::path_globs::types::Glob;
+/// let _ = Glob(String::from("[unclosed"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Glob(pub(super) String);
+
+impl AsRef<str> for Glob {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl From<Glob> for String {
+    #[inline]
+    fn from(value: Glob) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for Glob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Diagnostic text describing why a glob pattern was refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobRefusal(pub String);
+
+impl From<String> for GlobRefusal {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<GlobRefusal> for String {
+    #[inline]
+    fn from(value: GlobRefusal) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for GlobRefusal {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for GlobRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Ordered list of file ordinals selected by a glob filter evaluation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectedFiles(pub Vec<ListedNumber>);
+
+/// Reusable set of selected file ordinals retained for a rule or request selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionSet(pub Vec<ListedNumber>);
+
+/// Closed vocabulary of `path_globs` measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PathGlobsPoint {
+    /// `path_globs.compile`.
+    Compile,
+    /// `path_globs.parse`.
+    Parse,
+    /// `path_globs.select`.
+    Select,
+}
+
+impl From<PathGlobsPoint> for PointName {
+    fn from(value: PathGlobsPoint) -> Self {
+        match value {
+            PathGlobsPoint::Compile => const { point_literal(POINT_PATH_GLOBS_COMPILE) },
+            PathGlobsPoint::Parse => const { point_literal(POINT_PATH_GLOBS_PARSE) },
+            PathGlobsPoint::Select => const { point_literal(POINT_PATH_GLOBS_SELECT) },
+        }
+    }
+}
+
+/// Closed vocabulary of `path_globs` measurement count names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PathGlobsCount {
+    /// Globs supplied to `compile`.
+    GlobsIn,
+    /// Paths scanned by `select`.
+    PathsIn,
+    /// Selected ordinals emitted by `select`.
+    SelectedOut,
+}
+
+impl From<PathGlobsCount> for CountName {
+    fn from(value: PathGlobsCount) -> Self {
+        match value {
+            PathGlobsCount::GlobsIn => const { count_literal(COUNT_GLOBS_IN) },
+            PathGlobsCount::PathsIn => const { count_literal(COUNT_PATHS_IN) },
+            PathGlobsCount::SelectedOut => const { count_literal(COUNT_SELECTED_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of `path_globs` outcomes mapped to `instrumentation::OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PathGlobsOutcome {
+    /// Glob parsed or compiled cleanly.
+    Ok,
+    /// Glob pattern was malformed.
+    BadGlob,
+}
+
+impl From<PathGlobsOutcome> for OutcomeName {
+    fn from(value: PathGlobsOutcome) -> Self {
+        match value {
+            PathGlobsOutcome::Ok => const { outcome_literal(OUTCOME_OK) },
+            PathGlobsOutcome::BadGlob => const { outcome_literal(OUTCOME_BAD_GLOB) },
+        }
+    }
+}

@@ -1,0 +1,208 @@
+//! Plain data types and closed instrumentation vocabularies for the `scheduler` outbound port.
+
+use super::constants::{
+    COUNT_JOBS_IN, COUNT_WORKERS_OUT, OUTCOME_NO_WORKERS, OUTCOME_RAN, OUTCOME_UNAVAILABLE,
+    POINT_SCHEDULER_JOB, POINT_SCHEDULER_OFF_OWNER_JOB, POINT_SCHEDULER_ON_OWNER,
+    POINT_SCHEDULER_SPREAD,
+};
+use core::fmt;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
+
+/// Number of workers requested by the caller (`0` asks for the runtime's default core count).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WorkersAsked(pub u32);
+
+impl From<u32> for WorkersAsked {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<WorkersAsked> for u32 {
+    #[inline]
+    fn from(value: WorkersAsked) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for WorkersAsked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Effective worker count started by a scheduler adapter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WorkerCount(pub u32);
+
+impl From<u32> for WorkerCount {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<WorkerCount> for u32 {
+    #[inline]
+    fn from(value: WorkerCount) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for WorkerCount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Number of jobs submitted in one batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JobCount(pub u32);
+
+impl From<u32> for JobCount {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<JobCount> for u32 {
+    #[inline]
+    fn from(value: JobCount) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for JobCount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Zero-based job ordinal (`0..count`) handed to a job callback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JobNumber(pub u32);
+
+impl From<u32> for JobNumber {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<JobNumber> for u32 {
+    #[inline]
+    fn from(value: JobNumber) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for JobNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Ordered results returned by [`super::interface::SchedulerPort::spread`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spread<T> {
+    /// One answer per submitted job, in deterministic job-index order.
+    pub values: Vec<T>,
+}
+
+/// Diagnostic text explaining why a worker pool could not be created or used.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SchedulerFailure(pub String);
+
+impl From<String> for SchedulerFailure {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<SchedulerFailure> for String {
+    #[inline]
+    fn from(value: SchedulerFailure) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for SchedulerFailure {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for SchedulerFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Closed vocabulary of `scheduler` measuring points mapped to `instrumentation::PointName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SchedulerPoint {
+    /// `scheduler.spread`.
+    Spread,
+    /// `scheduler.job`.
+    Job,
+    /// `scheduler.off_owner_job`.
+    OffOwnerJob,
+    /// `scheduler.on_owner`.
+    OnOwner,
+}
+
+impl From<SchedulerPoint> for PointName {
+    fn from(value: SchedulerPoint) -> Self {
+        match value {
+            SchedulerPoint::Spread => const { point_literal(POINT_SCHEDULER_SPREAD) },
+            SchedulerPoint::Job => const { point_literal(POINT_SCHEDULER_JOB) },
+            SchedulerPoint::OffOwnerJob => const { point_literal(POINT_SCHEDULER_OFF_OWNER_JOB) },
+            SchedulerPoint::OnOwner => const { point_literal(POINT_SCHEDULER_ON_OWNER) },
+        }
+    }
+}
+
+/// Closed vocabulary of `scheduler` measurement count names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SchedulerCount {
+    /// Jobs submitted to `spread`.
+    JobsIn,
+    /// Worker slots activated for `spread`.
+    WorkersOut,
+}
+
+impl From<SchedulerCount> for CountName {
+    fn from(value: SchedulerCount) -> Self {
+        match value {
+            SchedulerCount::JobsIn => const { count_literal(COUNT_JOBS_IN) },
+            SchedulerCount::WorkersOut => const { count_literal(COUNT_WORKERS_OUT) },
+        }
+    }
+}
+
+/// Closed vocabulary of `scheduler` outcomes mapped to `instrumentation::OutcomeName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SchedulerOutcome {
+    /// Work completed cleanly.
+    Ran,
+    /// No worker was available.
+    NoWorkers,
+    /// Worker pool was unavailable.
+    Unavailable,
+}
+
+impl From<SchedulerOutcome> for OutcomeName {
+    fn from(value: SchedulerOutcome) -> Self {
+        match value {
+            SchedulerOutcome::Ran => const { outcome_literal(OUTCOME_RAN) },
+            SchedulerOutcome::NoWorkers => const { outcome_literal(OUTCOME_NO_WORKERS) },
+            SchedulerOutcome::Unavailable => const { outcome_literal(OUTCOME_UNAVAILABLE) },
+        }
+    }
+}

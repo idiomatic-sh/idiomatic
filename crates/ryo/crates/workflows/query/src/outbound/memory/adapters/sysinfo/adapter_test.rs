@@ -1,0 +1,90 @@
+//! Contract, policy-calculation, and live-host tests for [`MemorySysinfoAdapter`].
+
+use super::adapter::{MemorySysinfoAdapter, resolve_budget};
+use crate::outbound::memory::errors::MemoryError;
+use crate::outbound::memory::factory::sysinfo as sysinfo_factory;
+use crate::outbound::memory::fixtures::contract::check;
+use crate::outbound::memory::fixtures::fake::NoopInstruments;
+use crate::outbound::memory::interface::MemoryPort as _;
+use crate::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
+use instrumentation::recording::Recorder;
+
+#[test]
+fn passes_contract() {
+    let adapter = MemorySysinfoAdapter::new(MemoryBudget::Machine, NoopInstruments);
+    check(&adapter);
+
+    let via_factory = sysinfo_factory(MemoryBudget::Unbounded, NoopInstruments);
+    check(&via_factory);
+}
+
+#[test]
+fn budget_policies_and_error_cases() {
+    let recorder = Recorder::default();
+    let fraction = MemorySysinfoAdapter::new(
+        MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(2_500_u16)),
+        recorder.clone(),
+    );
+    let quarter = fraction.budget().expect("25% of total memory resolves");
+    assert!(
+        u64::from(quarter) > 0_u64,
+        "quarter of host memory is positive"
+    );
+    let _resident = fraction.resident_bytes().expect("resident bytes read");
+
+    let snapshot = recorder.snapshot().expect("balanced memory spans");
+    assert!(
+        snapshot
+            .threads
+            .values()
+            .any(|thread_snap| thread_snap.points.contains_key("memory.budget")),
+        "recorder must capture memory.budget"
+    );
+
+    let unbounded = resolve_budget(
+        MemoryBudget::Unbounded,
+        MemoryBytes::from(0_u64),
+        MemoryBytes::from(0_u64),
+    );
+    assert_eq!(unbounded, Ok(MemoryBytes::from(u64::MAX)));
+
+    let none_machine = resolve_budget(
+        MemoryBudget::Machine,
+        MemoryBytes::from(0_u64),
+        MemoryBytes::from(1024_u64),
+    );
+    assert_eq!(none_machine, Err(MemoryError::NoneAvailable));
+
+    let too_much = resolve_budget(
+        MemoryBudget::Bytes(MemoryBytes::from(2048_u64)),
+        MemoryBytes::from(1024_u64),
+        MemoryBytes::from(4096_u64),
+    );
+    assert_eq!(
+        too_much,
+        Err(MemoryError::MoreThanAvailable {
+            asked: MemoryBytes::from(2048_u64),
+            available: MemoryBytes::from(1024_u64),
+        })
+    );
+
+    let half = resolve_budget(
+        MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
+        MemoryBytes::from(1024_u64),
+        MemoryBytes::from(8_000_u64),
+    );
+    assert_eq!(half, Ok(MemoryBytes::from(4_000_u64)));
+
+    let over_fraction = resolve_budget(
+        MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(15_000_u16)),
+        MemoryBytes::from(1024_u64),
+        MemoryBytes::from(8_000_u64),
+    );
+    assert_eq!(
+        over_fraction,
+        Err(MemoryError::MoreThanAvailable {
+            asked: MemoryBytes::from(12_000_u64),
+            available: MemoryBytes::from(8_000_u64),
+        })
+    );
+}

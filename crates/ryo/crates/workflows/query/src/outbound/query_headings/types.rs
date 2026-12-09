@@ -1,0 +1,112 @@
+//! Plain data types crossing the `query_headings` port boundary.
+
+use super::constants::{
+    QUERY_HEADINGS_HEADINGS_COUNT, QUERY_HEADINGS_REFUSED_OUTCOME, QUERY_HEADINGS_RESOLVE_POINT,
+    QUERY_HEADINGS_RESOLVED_OUTCOME,
+};
+use instrumentation::{CountName, OutcomeName, PointName};
+use std::fmt::{Display, Formatter, Result as FmtResult};
+
+/// One ordered projection column heading for a `query run` table.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Heading(pub Box<str>);
+
+impl From<String> for Heading {
+    fn from(name: String) -> Self {
+        Self(name.into_boxed_str())
+    }
+}
+
+impl From<&str> for Heading {
+    fn from(name: &str) -> Self {
+        Self(Box::from(name))
+    }
+}
+
+impl AsRef<str> for Heading {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Display for Heading {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(&self.0)
+    }
+}
+
+/// Diagnostic wording preserved when a query cannot produce headings.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Message(pub Box<str>);
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self(text.into_boxed_str())
+    }
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        Self(Box::from(text))
+    }
+}
+
+impl AsRef<str> for Message {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Display for Message {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(&self.0)
+    }
+}
+
+/// Measuring points recorded by `query_headings` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueryHeadingsPoint {
+    /// Resolving projection headings for one query.
+    Resolve,
+}
+
+impl From<QueryHeadingsPoint> for PointName {
+    fn from(point: QueryHeadingsPoint) -> Self {
+        match point {
+            QueryHeadingsPoint::Resolve => QUERY_HEADINGS_RESOLVE_POINT,
+        }
+    }
+}
+
+/// Count names recorded by `query_headings` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueryHeadingsCount {
+    /// Number of headings resolved.
+    Headings,
+}
+
+impl From<QueryHeadingsCount> for CountName {
+    fn from(count: QueryHeadingsCount) -> Self {
+        match count {
+            QueryHeadingsCount::Headings => QUERY_HEADINGS_HEADINGS_COUNT,
+        }
+    }
+}
+
+/// Outcome names recorded by `query_headings` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueryHeadingsOutcome {
+    /// Projection headings resolved cleanly.
+    Resolved,
+    /// Query refused before headings could be resolved.
+    Refused,
+}
+
+impl From<QueryHeadingsOutcome> for OutcomeName {
+    fn from(outcome: QueryHeadingsOutcome) -> Self {
+        match outcome {
+            QueryHeadingsOutcome::Resolved => QUERY_HEADINGS_RESOLVED_OUTCOME,
+            QueryHeadingsOutcome::Refused => QUERY_HEADINGS_REFUSED_OUTCOME,
+        }
+    }
+}

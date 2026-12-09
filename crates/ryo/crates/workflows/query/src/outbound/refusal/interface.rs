@@ -1,0 +1,11 @@
+//! What the `refusal` port asks when attributing a source span to a refused query.
+
+use super::types::Refusal;
+use ryo_relations::HostedRelation;
+use ryo_ryoql::RyoQlQuery;
+
+/// Explains why a lowered rule query was refused, with a source span when available.
+pub trait RefusalPort: Send + Sync {
+    /// Evaluates `query` against `hosted` declarations and returns a spanned or unspanned refusal.
+    fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal;
+}

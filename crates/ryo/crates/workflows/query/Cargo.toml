@@ -1,0 +1,51 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-query"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Execute RyoQL query requests and table rows over repository corpora using the pure in-memory engine"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo_query"
+
+[dependencies]
+blake3.workspace = true
+globset.workspace = true
+ignore.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+object.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.2.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.2.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.2.0" }
+ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.2.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.2.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
+sysinfo.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+cucumber.workspace = true
+dhat.workspace = true
+divan.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+tokio.workspace = true
+
+[lints]
+workspace = true
