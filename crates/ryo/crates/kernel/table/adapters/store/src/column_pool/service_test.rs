@@ -1,7 +1,7 @@
 //! Unit tests for `ColumnPoolService` size-class pooling, caps, worker shares, and retained tables.
 
 use super::interface::ColumnPool as _;
-use super::service::{ColumnPoolService, clear_thread_pool, current_limit, current_pooled_cells};
+use super::service::ColumnPoolService;
 use super::types::{CellBudget, PoolColumns};
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::{POOL_CELLS, POOL_COLUMN_CAP};
@@ -14,7 +14,6 @@ use ryo_table::{
 
 #[test]
 fn succeeds_buffer_within_cap_keeps_room_and_oversized_drops() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
     let _guard = pool.share(WorkerShare(Count::from(1)));
 
@@ -25,7 +24,7 @@ fn succeeds_buffer_within_cap_keeps_room_and_oversized_drops() {
     let ptr = col.as_ptr();
     cols.as_mut_vec().push(col);
     pool.give(cols);
-    assert_eq!(current_pooled_cells(), CellBudget(64));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(64));
 
     let mut taken = pool.list(Count::from(1));
     pool.take(RowCount::from(64), Count::from(1), &mut taken);
@@ -39,12 +38,11 @@ fn succeeds_buffer_within_cap_keeps_room_and_oversized_drops() {
     let mut big_cols = pool.list(Count::from(1));
     big_cols.as_mut_vec().push(oversized);
     pool.give(big_cols);
-    assert_eq!(current_pooled_cells(), CellBudget(0));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(0));
 }
 
 #[test]
 fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
     let stores = Stores::new(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
@@ -56,7 +54,7 @@ fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
     first.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
     let table = first.finish();
     store.release(table);
-    assert!(current_pooled_cells().0 >= 64);
+    assert!(pool.current_pooled_cells().0 >= 64);
 
     let mut second = store.write(&prepared, RowCount::from(32));
     second.row(&[CellWord::from(9_u64), CellWord::from(10_u64)]);
@@ -70,23 +68,23 @@ fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
     store.release(table2);
 
     // a_table_of_too_many_cells_is_dropped_not_pooled
-    clear_thread_pool();
+    pool.clear_thread_pool();
     let mut huge = pool.list(Count::from(1));
     huge.as_mut_vec()
         .push(Vec::with_capacity(POOL_COLUMN_CAP + 16));
     pool.give(huge);
-    assert_eq!(current_pooled_cells(), CellBudget(0));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(0));
 
     // a_table_of_too_many_kinds_is_dropped_not_pooled (outer list cap > 64)
     let mut wide_list: Vec<Vec<CellWord>> = Vec::with_capacity(128);
     wide_list.push(Vec::with_capacity(8));
     pool.give(PoolColumns::from_vec(wide_list));
-    assert_eq!(current_pooled_cells(), CellBudget(8));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(8));
 
     // the_pool_keeps_no_more_tables_than_its_cap
-    clear_thread_pool();
+    pool.clear_thread_pool();
     let _share = pool.share(WorkerShare(Count::from(16)));
-    let limit = current_limit().0;
+    let limit = pool.current_limit().0;
     let mut batch = Vec::new();
     let mut pushed = 0_usize;
     while pushed < limit + 4096 {
@@ -94,25 +92,24 @@ fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
         pushed += 1024;
     }
     pool.give(PoolColumns::from_vec(batch));
-    assert!(current_pooled_cells().0 <= limit);
+    assert!(pool.current_pooled_cells().0 <= limit);
 }
 
 #[test]
 fn keeps_indexes_rejects_zero_room_and_excess_columns() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
     let _guard = pool.share(WorkerShare(Count::from(8)));
-    let limit = current_limit().0;
+    let limit = pool.current_limit().0;
 
     // a_buffer_of_no_room_is_not_pooled
     pool.give(PoolColumns::from_vec(vec![Vec::new()]));
-    assert_eq!(current_pooled_cells(), CellBudget(0));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(0));
 
     // a_buffer_past_its_room_is_not_pooled
     pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(
         POOL_COLUMN_CAP + 1,
     )]));
-    assert_eq!(current_pooled_cells(), CellBudget(0));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(0));
 
     // a_pool_keeps_no_more_than_its_most
     let mut cols = Vec::new();
@@ -122,13 +119,12 @@ fn keeps_indexes_rejects_zero_room_and_excess_columns() {
         cols.push(Vec::with_capacity(chunk));
     }
     pool.give(PoolColumns::from_vec(cols));
-    assert!(current_pooled_cells().0 <= limit);
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 8));
+    assert!(pool.current_pooled_cells().0 <= limit);
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 8));
 }
 
 #[test]
 fn a_retained_table_takes_no_pooled_column() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
     let stores = Stores::new(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
@@ -137,14 +133,14 @@ fn a_retained_table_takes_no_pooled_column() {
 
     // Prewarm the pool with one column of capacity 32.
     pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(32)]));
-    let before = current_pooled_cells();
+    let before = pool.current_pooled_cells();
     assert_eq!(before, CellBudget(32));
 
     // Retained write leaves the pool completely untouched.
     let mut retained = store.write_retained(&prepared, RowCount::from(32));
     retained.row(&[CellWord::from(77_u64)]);
     let retained_table = retained.finish();
-    assert_eq!(current_pooled_cells(), before);
+    assert_eq!(pool.current_pooled_cells(), before);
     assert_eq!(
         store
             .read(&retained_table)
@@ -156,14 +152,13 @@ fn a_retained_table_takes_no_pooled_column() {
     let mut pooled = store.write(&prepared, RowCount::from(32));
     pooled.row(&[CellWord::from(88_u64)]);
     let pooled_table = pooled.finish();
-    assert_eq!(current_pooled_cells(), CellBudget(0));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(0));
     store.release(pooled_table);
     store.release(retained_table);
 }
 
 #[test]
 fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
 
     // Put a capacity-32 (class 5) and a capacity-64 (class 6) column into the pool.
@@ -177,15 +172,15 @@ fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     pool.take(RowCount::from(64), Count::from(1), &mut taken);
     let col = taken.into_vec().pop().expect("one column");
     assert_eq!(col.as_ptr(), fit_ptr);
-    assert_eq!(current_pooled_cells(), CellBudget(32));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(32));
 
     // Out-of-order PoolShare drops keep the remaining active share limit and restore POOL_CELLS at end.
     let share_two = pool.share(WorkerShare(Count::from(2)));
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 2));
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 2));
     let share_four = pool.share(WorkerShare(Count::from(4)));
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 4));
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 4));
     drop(share_two);
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS / 4));
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 4));
     drop(share_four);
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS));
+    assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS));
 }

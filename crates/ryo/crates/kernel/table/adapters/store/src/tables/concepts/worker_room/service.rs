@@ -1,8 +1,8 @@
 //! Operations on `WorkerRoom` and `PieceBlock` postings via `RoomService`.
 
 use super::types::{
-    BlockAddr, BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting,
-    WorkerRoom,
+    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PieceBucket, PieceKey,
+    PiecePostingBounds, Posting, WorkerRoom,
 };
 use crate::tables::concepts::packed_table::service::{
     intern_shape, renumber as renumber_block, shape_hash,
@@ -70,13 +70,14 @@ impl<I> RoomService<I> {
 
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across populations.
     pub(crate) fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
-        let key = BlockAddr(Arc::as_ptr(packed.columns()).cast::<()>().addr());
+        let key = PieceKey {
+            schema_hash: shape_hash(packed.shape()),
+            home: packed.home(),
+            rows: packed.row_count(),
+        };
         let mut blocks = self.room.piece_blocks.borrow_mut();
-        if let Some(existing) = blocks.get(&key)
-            && Arc::ptr_eq(&existing.columns, packed.columns())
-            && existing.rows == packed.row_count()
-            && existing.home == packed.home()
-            && existing.shape == *packed.shape()
+        if let Some(bucket) = blocks.get(&key)
+            && let Some(existing) = find_matching_block(bucket, packed)
         {
             return Rc::clone(existing);
         }
@@ -89,7 +90,7 @@ impl<I> RoomService<I> {
             postings: OnceCell::new(),
             identity_rows: OnceCell::new(),
         });
-        let _previous = blocks.insert(key, Rc::clone(&block));
+        insert_piece_block(&mut blocks, key, Rc::clone(&block));
         block
     }
 
@@ -301,6 +302,46 @@ impl WorkerRoom {
         let mut cache = self.key_scratch.borrow_mut();
         if cache.len() < MAX_KEY_SCRATCH {
             cache.push(vector);
+        }
+    }
+}
+
+/// Finds an already-cached `PieceBlock` for `packed` within `bucket`.
+fn find_matching_block<'a>(
+    bucket: &'a PieceBucket,
+    packed: &PackedTable,
+) -> Option<&'a Rc<PieceBlock>> {
+    match bucket {
+        PieceBucket::One(existing) => (Arc::ptr_eq(&existing.columns, packed.columns())
+            && existing.rows == packed.row_count()
+            && existing.home == packed.home()
+            && existing.shape == *packed.shape())
+        .then_some(existing),
+        PieceBucket::Many(list) => list.iter().find(|existing| {
+            Arc::ptr_eq(&existing.columns, packed.columns())
+                && existing.rows == packed.row_count()
+                && existing.home == packed.home()
+                && existing.shape == *packed.shape()
+        }),
+    }
+}
+
+/// Inserts `block` into `blocks` under `key`, promoting `One` to `Many` only on bucket collision.
+fn insert_piece_block(
+    blocks: &mut rustc_hash::FxHashMap<PieceKey, PieceBucket>,
+    key: PieceKey,
+    block: Rc<PieceBlock>,
+) {
+    match blocks.remove(&key) {
+        None => {
+            let _previous = blocks.insert(key, PieceBucket::One(block));
+        }
+        Some(PieceBucket::One(existing)) => {
+            let _previous = blocks.insert(key, PieceBucket::Many(vec![existing, block]));
+        }
+        Some(PieceBucket::Many(mut list)) => {
+            list.push(block);
+            let _previous = blocks.insert(key, PieceBucket::Many(list));
         }
     }
 }

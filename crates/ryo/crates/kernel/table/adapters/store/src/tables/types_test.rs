@@ -1,8 +1,7 @@
 //! Unit tests for `StorePoint` conversions and shared test shape helper.
 
-use super::constants::{POINT_FACTORY_WORKER, POINT_TABLES_FILLED};
 use super::types::StorePoint;
-use instrumentation::PointName;
+use instrumentation::{PointName, point_literal};
 use ryo_table::{CellKind, CellWord, Shape, ShapeColumn};
 
 /// Constructs a `Shape` from `(name, kind)` pairs for unit tests.
@@ -27,10 +26,10 @@ pub(crate) fn test_node(file: u64, local: u64) -> CellWord {
 fn store_point_converts_to_stable_point_names() {
     assert_eq!(
         PointName::from(StorePoint::FactoryWorker),
-        POINT_FACTORY_WORKER
+        point_literal(b"store.factory.worker")
     );
     assert_eq!(
         PointName::from(StorePoint::TablesFilled),
-        POINT_TABLES_FILLED
+        point_literal(b"store.tables.filled")
     );
 }

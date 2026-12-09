@@ -1,14 +1,20 @@
 //! `PackTables` implementation and `PackService` for `Store`.
 
-use super::types::{PackService, Store};
+use super::types::{PackService, Store, StoreStorage};
 use crate::column_pool::interface::ColumnPool;
+use crate::tables::concepts::distinct::service::DistinctService;
+use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
-use crate::tables::concepts::worker_column::service::translate_node;
+use crate::tables::concepts::population::service::PopulationService;
+use crate::tables::concepts::worker_column::service::{ColumnService, translate_node};
 use crate::tables::concepts::worker_reader::service::read_table;
-use crate::tables::concepts::worker_table::service::{table_rows, table_shape};
+use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::service::{TableService, table_rows, table_shape};
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
+use crate::tables::concepts::worker_writer::service::WriterService;
 use crate::tables::constants::{NULL_WORD, OK, REFUSED};
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
@@ -17,7 +23,81 @@ use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables, PackedColumn, RowCount, Shape,
     TableColumns, TableError,
 };
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
+
+impl<P: ColumnPool, I> Store<P, I> {
+    /// Creates a worker-local `Store` constructing all sub-concept services once from its collaborators.
+    #[must_use = "discarding the store drops its pool share guard"]
+    pub(crate) fn from_parts(pool: P, instruments: I, room: Rc<WorkerRoom>, share: P::Share) -> Self
+    where
+        I: Instruments,
+    {
+        let rooms = RoomService::new(Rc::clone(&room), instruments.clone());
+        let columns = ColumnService::new(instruments.clone());
+        let indexes = IndexService::new(room, instruments.clone());
+        let population = PopulationService::new(rooms.clone(), indexes.clone());
+        let tables = TableService::new(pool.clone(), columns, population.clone());
+        let distinct = DistinctService::new(
+            pool.clone(),
+            rooms.clone(),
+            population.clone(),
+            tables.clone(),
+        );
+        let writers = WriterService::new(pool, instruments.clone(), indexes, tables.clone());
+        let packs = PackService {
+            rooms: rooms.clone(),
+            population: population.clone(),
+        };
+        Self::from(StoreStorage {
+            instruments,
+            rooms,
+            distinct,
+            writers,
+            population,
+            tables,
+            packs,
+            _share: share,
+            _not_send: PhantomData,
+        })
+    }
+
+    /// Borrows the measuring adapter.
+    pub(crate) fn instruments(&self) -> &I {
+        &self.as_ref().instruments
+    }
+
+    /// Borrows the worker room service.
+    pub(crate) fn room_service(&self) -> &RoomService<I> {
+        &self.as_ref().rooms
+    }
+
+    /// Borrows the row deduplication and distinct-key service.
+    pub(crate) fn distinct_service(&self) -> &DistinctService<P, I> {
+        &self.as_ref().distinct
+    }
+
+    /// Borrows the writer, filler, and fill-validation service.
+    pub(crate) fn writer_service(&self) -> &WriterService<P, I> {
+        &self.as_ref().writers
+    }
+
+    /// Borrows the population assembly and materialization service.
+    pub(crate) fn population_service(&self) -> &PopulationService<I> {
+        &self.as_ref().population
+    }
+
+    /// Borrows the table constructor service.
+    pub(crate) fn table_service(&self) -> &TableService<P, I> {
+        &self.as_ref().tables
+    }
+
+    /// Borrows the table packing service.
+    pub(crate) fn pack_service(&self) -> &PackService<I> {
+        &self.as_ref().packs
+    }
+}
 
 impl<I> PackService<I> {
     /// Packs one descriptor per column of `table`, checking actual consumed descriptor count and lengths.

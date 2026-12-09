@@ -1,15 +1,6 @@
 //! Store measurement point identifiers.
 
-use super::constants::{
-    POINT_FACTORY_WORKER, POINT_FILL_COLUMN, POINT_FILL_TAKE, POINT_POOL_GIVE, POINT_POOL_LIST,
-    POINT_POOL_SHARE, POINT_POOL_TAKE, POINT_POPULATION_FULL, POINT_POPULATION_POSTINGS,
-    POINT_READER_INDEX, POINT_READER_TRANSLATE, POINT_TABLES_ANSWERS, POINT_TABLES_DISTINCT,
-    POINT_TABLES_FILLED, POINT_TABLES_PACK, POINT_TABLES_POPULATION, POINT_TABLES_PREPARE,
-    POINT_TABLES_RELEASE, POINT_TABLES_RENUMBER, POINT_TABLES_WRITE, POINT_TABLES_WRITE_FILLED,
-    POINT_TABLES_WRITE_RETAINED, POINT_WRITER_APPEND, POINT_WRITER_COLUMN, POINT_WRITER_FINISH,
-    POINT_WRITER_GATHER,
-};
-use instrumentation::PointName;
+use instrumentation::{PointName, point_literal};
 
 /// The store's measuring points; each converts to its stable `store.<area>.<name>` identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,32 +62,34 @@ pub enum StorePoint {
 impl From<StorePoint> for PointName {
     fn from(point: StorePoint) -> Self {
         match point {
-            StorePoint::FactoryWorker => POINT_FACTORY_WORKER,
-            StorePoint::TablesPrepare => POINT_TABLES_PREPARE,
-            StorePoint::TablesWrite => POINT_TABLES_WRITE,
-            StorePoint::TablesWriteRetained => POINT_TABLES_WRITE_RETAINED,
-            StorePoint::TablesWriteFilled => POINT_TABLES_WRITE_FILLED,
-            StorePoint::TablesDistinct => POINT_TABLES_DISTINCT,
-            StorePoint::TablesRelease => POINT_TABLES_RELEASE,
-            StorePoint::TablesPack => POINT_TABLES_PACK,
-            StorePoint::TablesRenumber => POINT_TABLES_RENUMBER,
-            StorePoint::TablesPopulation => POINT_TABLES_POPULATION,
-            StorePoint::TablesAnswers => POINT_TABLES_ANSWERS,
-            StorePoint::ReaderTranslate => POINT_READER_TRANSLATE,
-            StorePoint::ReaderIndex => POINT_READER_INDEX,
-            StorePoint::PopulationPostings => POINT_POPULATION_POSTINGS,
-            StorePoint::PopulationFull => POINT_POPULATION_FULL,
-            StorePoint::WriterColumn => POINT_WRITER_COLUMN,
-            StorePoint::WriterGather => POINT_WRITER_GATHER,
-            StorePoint::WriterAppend => POINT_WRITER_APPEND,
-            StorePoint::WriterFinish => POINT_WRITER_FINISH,
-            StorePoint::FillTake => POINT_FILL_TAKE,
-            StorePoint::FillColumn => POINT_FILL_COLUMN,
-            StorePoint::PoolTake => POINT_POOL_TAKE,
-            StorePoint::PoolShare => POINT_POOL_SHARE,
-            StorePoint::PoolList => POINT_POOL_LIST,
-            StorePoint::PoolGive => POINT_POOL_GIVE,
-            StorePoint::TablesFilled => POINT_TABLES_FILLED,
+            StorePoint::FactoryWorker => const { point_literal(b"store.factory.worker") },
+            StorePoint::TablesPrepare => const { point_literal(b"store.tables.prepare") },
+            StorePoint::TablesWrite => const { point_literal(b"store.tables.write") },
+            StorePoint::TablesWriteRetained => {
+                const { point_literal(b"store.tables.write_retained") }
+            }
+            StorePoint::TablesWriteFilled => const { point_literal(b"store.tables.write_filled") },
+            StorePoint::TablesDistinct => const { point_literal(b"store.tables.distinct") },
+            StorePoint::TablesRelease => const { point_literal(b"store.tables.release") },
+            StorePoint::TablesPack => const { point_literal(b"store.tables.pack") },
+            StorePoint::TablesRenumber => const { point_literal(b"store.tables.renumber") },
+            StorePoint::TablesPopulation => const { point_literal(b"store.tables.population") },
+            StorePoint::TablesAnswers => const { point_literal(b"store.tables.answers") },
+            StorePoint::ReaderTranslate => const { point_literal(b"store.reader.translate") },
+            StorePoint::ReaderIndex => const { point_literal(b"store.reader.index") },
+            StorePoint::PopulationPostings => const { point_literal(b"store.population.postings") },
+            StorePoint::PopulationFull => const { point_literal(b"store.population.full") },
+            StorePoint::WriterColumn => const { point_literal(b"store.writer.column") },
+            StorePoint::WriterGather => const { point_literal(b"store.writer.gather") },
+            StorePoint::WriterAppend => const { point_literal(b"store.writer.append") },
+            StorePoint::WriterFinish => const { point_literal(b"store.writer.finish") },
+            StorePoint::FillTake => const { point_literal(b"store.fill.take") },
+            StorePoint::FillColumn => const { point_literal(b"store.fill.column") },
+            StorePoint::PoolTake => const { point_literal(b"store.pool.take") },
+            StorePoint::PoolShare => const { point_literal(b"store.pool.share") },
+            StorePoint::PoolList => const { point_literal(b"store.pool.list") },
+            StorePoint::PoolGive => const { point_literal(b"store.pool.give") },
+            StorePoint::TablesFilled => const { point_literal(b"store.tables.filled") },
         }
     }
 }

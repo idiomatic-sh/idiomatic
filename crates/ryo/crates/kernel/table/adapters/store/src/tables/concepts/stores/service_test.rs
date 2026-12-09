@@ -2,9 +2,7 @@
 
 use super::types::Stores;
 use crate::column_pool::interface::ColumnPool;
-use crate::column_pool::service::{
-    ColumnPoolService, clear_thread_pool, current_limit, current_pooled_cells,
-};
+use crate::column_pool::service::ColumnPoolService;
 use crate::column_pool::types::{CellBudget, PoolColumns};
 use crate::tables::concepts::answer_rows::types::AnswerRows;
 use crate::tables::concepts::packed_table::types::PackedTable;
@@ -58,19 +56,19 @@ impl ColumnPool for ShareRecordingPool {
 
 #[test]
 fn a_store_takes_its_share_of_the_pool() {
-    clear_thread_pool();
     let pool = ShareRecordingPool::new();
+    let inner = pool.inner.as_ref().expect("inner pool");
     let stores = Stores::new(pool.clone(), Off);
 
     // Zero share counts as one (full budget).
     {
         let _zero_store = stores.worker(WorkerShare(Count::from(0)));
-        assert_eq!(current_limit(), CellBudget(POOL_CELLS));
+        assert_eq!(inner.current_limit(), CellBudget(POOL_CELLS));
     }
 
     // Prewarm above half budget under share=1.
     let worker_one = stores.worker(WorkerShare(Count::from(1)));
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS));
+    assert_eq!(inner.current_limit(), CellBudget(POOL_CELLS));
     let half = POOL_CELLS / 2;
     let chunk = 65_536_usize;
     let mut prewarm = Vec::new();
@@ -80,26 +78,26 @@ fn a_store_takes_its_share_of_the_pool() {
         total += chunk;
     }
     pool.give(PoolColumns::from_vec(prewarm));
-    let stocked = current_pooled_cells().0;
+    let stocked = inner.current_pooled_cells().0;
     assert!(stocked > half);
 
     // Open two nested stores with share=2 on this thread: stock survives, new excess returns are discarded.
     {
         let shard_a = stores.worker(WorkerShare(Count::from(2)));
         let shard_b = stores.worker(WorkerShare(Count::from(2)));
-        assert_eq!(current_limit(), CellBudget(half));
-        assert_eq!(current_pooled_cells().0, stocked);
+        assert_eq!(inner.current_limit(), CellBudget(half));
+        assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // Returning another column while already above half must discard it.
         pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(1024)]));
-        assert_eq!(current_pooled_cells().0, stocked);
+        assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // LIFO drop restores the previous limit only when the outer nested guard drops.
         drop(shard_b);
-        assert_eq!(current_limit(), CellBudget(half));
+        assert_eq!(inner.current_limit(), CellBudget(half));
         drop(shard_a);
     }
-    assert_eq!(current_limit(), CellBudget(POOL_CELLS));
+    assert_eq!(inner.current_limit(), CellBudget(POOL_CELLS));
     drop(worker_one);
 
     let recorded = pool.recorded.lock().expect("lock recorded");

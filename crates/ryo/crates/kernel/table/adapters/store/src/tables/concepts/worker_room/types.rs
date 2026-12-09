@@ -8,9 +8,25 @@ use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Stable address key identifying one packed block's shared column slice on a worker store.
+/// Domain key bucketing cached `PieceBlock` handles by schema content hash, home file, and row count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct BlockAddr(pub usize);
+pub(crate) struct PieceKey {
+    /// Content hash of the packed block's schema.
+    pub schema_hash: SchemaHash,
+    /// Home file ordinal of the packed block.
+    pub home: HomeFile,
+    /// Number of rows stored in the packed block.
+    pub rows: RowCount,
+}
+
+/// Cached `PieceBlock` entries sharing one `PieceKey`, keeping the common single-block case inline.
+#[derive(Debug)]
+pub(crate) enum PieceBucket {
+    /// Single cached piece block for this key (zero inner `Vec` allocation).
+    One(Rc<PieceBlock>),
+    /// Multiple distinct packed blocks sharing the same `(schema_hash, home, rows)`.
+    Many(Vec<Rc<PieceBlock>>),
+}
 
 /// Half-open `[start, end)` range of matching entries inside one piece column posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +88,8 @@ pub(crate) struct DistinctScratch {
 pub(crate) struct WorkerRoom {
     /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).
     pub index_spare: RefCell<IndexSpare>,
-    /// Per-store `PieceBlock` instances keyed by `PackedTable`'s `Arc` column slice address.
-    pub piece_blocks: RefCell<FxHashMap<BlockAddr, Rc<PieceBlock>>>,
+    /// Per-store `PieceBlock` instances keyed by `(SchemaHash, HomeFile, RowCount)` and matched by `Arc::ptr_eq`.
+    pub piece_blocks: RefCell<FxHashMap<PieceKey, PieceBucket>>,
     /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
     pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.

@@ -167,17 +167,3 @@ pub(crate) fn payload_bytes(words: &Words) -> Count {
     };
     Count::from(bytes)
 }
-
-/// Returns the raw payload pointer for identity checks on retained allocations in tests.
-#[cfg(test)]
-#[must_use = "discarding the pointer drops the allocation identity check"]
-pub(crate) fn full_ptr(words: &Words) -> Option<*const CellWord> {
-    match words {
-        Words::Full(cells) => Some(cells.as_ptr()),
-        Words::Constant(_)
-        | Words::Sequence(_)
-        | Words::Byte(_, _)
-        | Words::Short(_, _)
-        | Words::Int(_, _) => None,
-    }
-}

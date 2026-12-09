@@ -1,7 +1,7 @@
 //! Unit tests for `Store` (`PackTables` + `Tables`) lifecycle, packing, release, and cross-worker reads.
 
 use super::types::Store;
-use crate::column_pool::service::{ColumnPoolService, clear_thread_pool, current_pooled_cells};
+use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -184,8 +184,9 @@ fn packed_words_come_back_as_the_words_kept() {
 
 #[test]
 fn succeeds_empty_worker_release_and_borrow_finish() {
-    clear_thread_pool();
-    let mut store = open_store();
+    let pool = ColumnPoolService::new(Off);
+    let stores = Stores::new(pool.clone(), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(&pair_shape());
 
     // a_worker_that_wrote_nothing_has_no_rows_to_read
@@ -198,7 +199,7 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
     writer.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
     let t1 = writer.finish();
     store.release(t1);
-    assert!(current_pooled_cells().0 > 0);
+    assert!(pool.current_pooled_cells().0 > 0);
 
     let mut next_writer = store.write(&prepared, RowCount::from(16));
     next_writer.row(&[CellWord::from(42_u64), CellWord::from(43_u64)]);

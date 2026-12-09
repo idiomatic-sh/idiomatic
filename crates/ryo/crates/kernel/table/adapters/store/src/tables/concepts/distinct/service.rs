@@ -1,6 +1,6 @@
 //! `DistinctService` for `Tables::distinct`, `Tables::each_key`, and `DistinctKeys` iteration.
 
-use super::types::{DistinctKeys, DistinctKeysStorage, SharedKeyVec};
+use super::types::{DistinctKeys, DistinctKeysState, DistinctKeysStorage, SharedKeyVec};
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
@@ -16,6 +16,35 @@ use ryo_table::table::service::{columns, run_word};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, Shape};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+impl DistinctKeys {
+    /// Creates a `DistinctKeys` cursor positioned at the beginning of `storage`.
+    #[must_use = "discarding the key iterator drops the computed keys"]
+    pub(crate) fn from_storage(storage: DistinctKeysStorage) -> Self {
+        Self::from(DistinctKeysState {
+            storage,
+            position: Count::from(0),
+        })
+    }
+
+    /// Borrows the backing storage of this iterator.
+    #[must_use = "discarding storage reference drops key lookup"]
+    pub(crate) fn storage(&self) -> &DistinctKeysStorage {
+        &self.as_ref().storage
+    }
+
+    /// Returns the current zero-based cursor position.
+    #[must_use = "discarding cursor drops iterator index"]
+    pub(crate) fn cursor(&self) -> Count {
+        self.as_ref().position
+    }
+
+    /// Advances the cursor by one key.
+    pub(crate) fn advance(&mut self) {
+        let next = Count::from(usize::from(self.as_ref().position).saturating_add(1));
+        self.as_mut().position = next;
+    }
+}
 
 /// Deduplicates tables and constructs sorted unique-key iterators using worker-local scratch.
 #[derive(Debug)]

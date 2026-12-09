@@ -4,10 +4,8 @@ use super::service::{pieces_for, read_table};
 use super::types::WorkerReader;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_column::service::{
-    CellAddr, access_counts, reset_access_counts,
-};
-use crate::tables::concepts::worker_column::types::WorkerColumn;
+use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
+use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::table::service::{reserved_words, word_map};
@@ -259,10 +257,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         let submitted: Vec<CellWord> = (0..count)
             .map(|row| CellWord::from(u64::try_from(row).expect("row fits u64")))
             .collect();
-        let expected_addrs: Vec<CellAddr> = submitted
-            .iter()
-            .map(|cell| CellAddr(core::ptr::from_ref(cell).addr()))
-            .collect();
+        let submitted_ptr = submitted.as_ptr();
 
         let mut filler = store.write_filled(&prepared);
         filler.column(submitted);
@@ -274,22 +269,40 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         let reader = store.read(&table);
         let col = reader.column(ColumnNumber::from(0));
 
-        reset_access_counts();
-        for (idx, &expected_addr) in expected_addrs.iter().enumerate() {
-            let row = RowNumber::from(u32::try_from(idx).expect("idx fits u32"));
-            let _word = reader.cell(row, ColumnNumber::from(0));
-            assert_eq!(access_counts().last_addr, expected_addr);
-            let _word2 = col.at(row);
-            assert_eq!(access_counts().last_addr, expected_addr);
+        match col.cursor() {
+            ColumnCursor::Numbers(slice) => {
+                assert_eq!(slice.as_ptr(), submitted_ptr);
+                assert_eq!(slice.len(), count);
+            }
+            other @ (ColumnCursor::Owned(_)
+            | ColumnCursor::Nodes(_)
+            | ColumnCursor::Words(..)
+            | ColumnCursor::Packed(_)
+            | ColumnCursor::Empty) => {
+                panic!("expected lent Numbers cursor borrowing submitted buffer, got {other:?}");
+            }
         }
-        let observed = access_counts();
-        assert_eq!(observed.fact_cell, Count::from(count));
-        assert_eq!(observed.fact_at, Count::from(count));
-        assert_eq!(observed.owned_cell, Count::from(0));
-        assert_eq!(observed.owned_at, Count::from(0));
+
+        for idx in 0..count {
+            let row = RowNumber::from(u32::try_from(idx).expect("idx fits u32"));
+            let expected = CellWord::from(u64::try_from(idx).expect("idx fits u64"));
+            assert_eq!(reader.cell(row, ColumnNumber::from(0)), expected);
+            assert_eq!(col.at(row), expected);
+        }
+
+        let inner = table.inner().expect("filled table attached");
+        match &inner.storage {
+            TableStorage::Filled(lent) => {
+                assert_eq!(lent.columns[0].as_ptr(), submitted_ptr);
+                assert!(lent.cache.cells[0].get().is_none());
+            }
+            other @ (TableStorage::Owned(_) | TableStorage::Population(_)) => {
+                panic!("expected TableStorage::Filled, got {other:?}");
+            }
+        }
     }
 
-    // Deliberately read a computed owned buffer both ways and assert both owned counters rise.
+    // Deliberately read a computed owned buffer and verify its cursor borrows the owned slice directly.
     let mut writer = store.write(&prepared, RowCount::from(3));
     writer.row(&[CellWord::from(1_u64)]);
     writer.row(&[CellWord::from(2_u64)]);
@@ -297,12 +310,29 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     let owned = writer.finish();
     let reader = store.read(&owned);
     let col = reader.column(ColumnNumber::from(0));
-    reset_access_counts();
-    let _c = reader.cell(RowNumber::from(1), ColumnNumber::from(0));
-    let _a = col.at(RowNumber::from(2));
-    let observed = access_counts();
-    assert_eq!(observed.owned_cell, Count::from(1));
-    assert_eq!(observed.owned_at, Count::from(1));
-    assert_eq!(observed.fact_cell, Count::from(0));
-    assert_eq!(observed.fact_at, Count::from(0));
+    let owned_inner = owned.inner().expect("owned table attached");
+    let owned_ptr = match &owned_inner.storage {
+        TableStorage::Owned(data) => data.columns[0].as_ptr(),
+        other @ (TableStorage::Filled(_) | TableStorage::Population(_)) => {
+            panic!("expected TableStorage::Owned, got {other:?}");
+        }
+    };
+    match col.cursor() {
+        ColumnCursor::Owned(slice) => {
+            assert_eq!(slice.as_ptr(), owned_ptr);
+            assert_eq!(slice.len(), 3);
+        }
+        other @ (ColumnCursor::Numbers(_)
+        | ColumnCursor::Nodes(_)
+        | ColumnCursor::Words(..)
+        | ColumnCursor::Packed(_)
+        | ColumnCursor::Empty) => {
+            panic!("expected Owned cursor, got {other:?}");
+        }
+    }
+    assert_eq!(
+        reader.cell(RowNumber::from(1), ColumnNumber::from(0)),
+        CellWord::from(2_u64)
+    );
+    assert_eq!(col.at(RowNumber::from(2)), CellWord::from(3_u64));
 }

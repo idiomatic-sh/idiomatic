@@ -1,6 +1,6 @@
 //! Unit tests for `packed_words` compact encodings, payload byte widths, and zero-copy transfer.
 
-use super::service::{append, at, full_ptr, pack_owned, pack_slice, payload_bytes};
+use super::service::{append, at, pack_owned, pack_slice, payload_bytes};
 use super::types::Words;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::PackedTable;
@@ -13,6 +13,18 @@ use ryo_table::{
     StoreFactory as _, StoredRead as _, TableWrite as _, Tables as _, WorkerShare,
 };
 use std::sync::Arc;
+
+/// Returns the raw payload pointer for identity checks on retained allocations.
+fn full_ptr(words: &Words) -> Option<*const CellWord> {
+    match words {
+        Words::Full(cells) => Some(cells.as_ptr()),
+        Words::Constant(_)
+        | Words::Sequence(_)
+        | Words::Byte(_, _)
+        | Words::Short(_, _)
+        | Words::Int(_, _) => None,
+    }
+}
 
 /// Checks the 6 discriminated `Words` variants and their retained payload byte widths.
 fn assert_packed_variants(packed: &PackedTable, full_origin_ptr: *const CellWord) {

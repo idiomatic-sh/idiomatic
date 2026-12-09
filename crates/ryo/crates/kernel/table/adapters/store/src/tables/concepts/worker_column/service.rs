@@ -1,6 +1,8 @@
-//! `ColumnRead` implementation, `ColumnService` lent-column translation and `#[cfg(test)]` borrow observation.
+//! `ColumnRead` implementation and `ColumnService` lent-column translation.
 
-use super::types::{ColumnCache, ColumnCursor, ReadAsks, WorkerColumn};
+use super::types::{
+    ColumnCache, ColumnCursor, ReadAsks, WorkerColumn, unwrap_worker_column, wrap_worker_column,
+};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD, ROWS_IN,
@@ -14,93 +16,20 @@ use ryo_table::{
 };
 use std::cell::{Cell, OnceCell};
 
-/// Memory address of the last borrowed cell read in `#[cfg(test)]` zero-copy probes.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CellAddr(pub usize);
-
-/// Test-only counters proving direct slice borrow access without copying cells.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AccessCounts {
-    /// Lent `cell()` hits reading directly from the provider column slice.
-    pub fact_cell: Count,
-    /// Lent `ColumnRead::at()` hits reading directly from the provider column slice.
-    pub fact_at: Count,
-    /// Owned `cell()` hits reading directly from the owned column slice.
-    pub owned_cell: Count,
-    /// Owned `ColumnRead::at()` hits reading directly from the owned column slice.
-    pub owned_at: Count,
-    /// Address of the last borrowed cell observed.
-    pub last_addr: CellAddr,
-}
-
-#[cfg(test)]
-impl Default for AccessCounts {
-    fn default() -> Self {
-        Self {
-            fact_cell: Count::from(0),
-            fact_at: Count::from(0),
-            owned_cell: Count::from(0),
-            owned_at: Count::from(0),
-            last_addr: CellAddr(0),
-        }
+impl<'c> WorkerColumn<'c> {
+    /// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
+    #[inline]
+    #[must_use = "discarding the column cursor drops the column view"]
+    pub(crate) const fn from_cursor(cursor: ColumnCursor<'c>) -> Self {
+        wrap_worker_column(cursor)
     }
-}
 
-#[cfg(test)]
-thread_local! {
-    static ACCESS_COUNTS: Cell<AccessCounts> = Cell::new(AccessCounts::default());
-}
-
-#[cfg(test)]
-pub(crate) fn reset_access_counts() {
-    ACCESS_COUNTS.with(|counts| counts.set(AccessCounts::default()));
-}
-
-#[cfg(test)]
-pub(crate) fn access_counts() -> AccessCounts {
-    ACCESS_COUNTS.with(Cell::get)
-}
-
-#[cfg(test)]
-pub(crate) fn record_owned_cell(cell_ref: &CellWord) {
-    ACCESS_COUNTS.with(|counts| {
-        let mut current = counts.get();
-        current.owned_cell = Count::from(usize::from(current.owned_cell).saturating_add(1));
-        current.last_addr = CellAddr(core::ptr::from_ref(cell_ref).addr());
-        counts.set(current);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn record_fact_cell(cell_ref: &CellWord) {
-    ACCESS_COUNTS.with(|counts| {
-        let mut current = counts.get();
-        current.fact_cell = Count::from(usize::from(current.fact_cell).saturating_add(1));
-        current.last_addr = CellAddr(core::ptr::from_ref(cell_ref).addr());
-        counts.set(current);
-    });
-}
-
-#[cfg(test)]
-fn record_owned_at(cell_ref: &CellWord) {
-    ACCESS_COUNTS.with(|counts| {
-        let mut current = counts.get();
-        current.owned_at = Count::from(usize::from(current.owned_at).saturating_add(1));
-        current.last_addr = CellAddr(core::ptr::from_ref(cell_ref).addr());
-        counts.set(current);
-    });
-}
-
-#[cfg(test)]
-fn record_fact_at(cell_ref: &CellWord) {
-    ACCESS_COUNTS.with(|counts| {
-        let mut current = counts.get();
-        current.fact_at = Count::from(usize::from(current.fact_at).saturating_add(1));
-        current.last_addr = CellAddr(core::ptr::from_ref(cell_ref).addr());
-        counts.set(current);
-    });
+    /// Returns the underlying cursor variant.
+    #[inline]
+    #[must_use = "discarding the cursor drops the column view"]
+    pub(crate) const fn cursor(self) -> ColumnCursor<'c> {
+        unwrap_worker_column(self)
+    }
 }
 
 /// Creates a fresh per-column translation cache for `width` columns.
@@ -140,16 +69,9 @@ pub(crate) const fn wrap(cursor: ColumnCursor<'_>) -> WorkerColumn<'_> {
 pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
     let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
     match cursor {
-        ColumnCursor::Owned(slice) => slice.get(row_idx).map_or(NULL_WORD, |cell| {
-            #[cfg(test)]
-            record_owned_at(cell);
-            *cell
-        }),
-        ColumnCursor::Numbers(slice) => slice.get(row_idx).map_or(NULL_WORD, |cell| {
-            #[cfg(test)]
-            record_fact_at(cell);
-            *cell
-        }),
+        ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
+            slice.get(row_idx).copied().unwrap_or(NULL_WORD)
+        }
         ColumnCursor::Nodes(slice) => slice
             .get(row_idx)
             .copied()
@@ -255,11 +177,9 @@ impl<I> ColumnService<I> {
             }
         }
         match cursor {
-            ColumnCursor::Numbers(cells) => cells.get(row_idx).map_or(NULL_WORD, |cell| {
-                #[cfg(test)]
-                record_fact_cell(cell);
-                *cell
-            }),
+            ColumnCursor::Numbers(cells) | ColumnCursor::Owned(cells) => {
+                cells.get(row_idx).copied().unwrap_or(NULL_WORD)
+            }
             ColumnCursor::Nodes(cells) => cells
                 .get(row_idx)
                 .copied()
@@ -268,7 +188,6 @@ impl<I> ColumnService<I> {
                 .get(row_idx)
                 .copied()
                 .map_or(NULL_WORD, |word| run_word(map, word)),
-            ColumnCursor::Owned(cells) => cells.get(row_idx).copied().unwrap_or(NULL_WORD),
             ColumnCursor::Packed(packed) => words_service::at(packed, row),
             ColumnCursor::Empty => NULL_WORD,
         }

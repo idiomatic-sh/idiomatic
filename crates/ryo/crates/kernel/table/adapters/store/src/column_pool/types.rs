@@ -1,12 +1,16 @@
-//! Opaque column batches transferred across the column pool boundary.
+//! Opaque column batches and per-thread pool storage types.
 
-use ryo_table::{CellWord, Count, RowCount};
+use crate::tables::constants::{CLASSES, POOL_CELLS};
+use rustc_hash::FxHashMap;
+use ryo_table::CellWord;
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 
 /// A thread's pooled cell capacity budget or count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct CellBudget(pub usize);
 
-/// Index into the thread-local power-of-two size-class buckets.
+/// Index into the per-thread power-of-two size-class buckets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SizeClass(pub usize);
 
@@ -23,44 +27,77 @@ pub(crate) struct ShareEntry {
     pub limit: CellBudget,
 }
 
-/// A table's list of columns, as the pool hands out and reclaims it.
-#[derive(Debug, Default)]
-pub struct PoolColumns(Vec<Vec<CellWord>>);
+/// Per-thread column buckets, share stack, and cached outer column lists.
+#[derive(Debug)]
+pub(crate) struct ThreadPool {
+    /// Power-of-two size-class column buckets.
+    pub buckets: [Vec<Vec<CellWord>>; CLASSES],
+    /// Total pooled cell capacity retained across `buckets`.
+    pub cells: CellBudget,
+    /// Active pooled cell capacity limit for this thread.
+    pub limit: CellBudget,
+    /// Stack of active `PoolShare` guards for this thread.
+    pub shares: Vec<ShareEntry>,
+    /// Next monotonic `ShareId` assigned on this thread.
+    pub next_share_id: ShareId,
+    /// Cached outer column-list vectors for this thread.
+    pub lists: Vec<Vec<Vec<CellWord>>>,
+}
 
-impl PoolColumns {
-    /// Reserves only outer capacity for `width` columns.
-    #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
-    pub fn with_capacity(width: Count) -> Self {
-        Self(Vec::with_capacity(usize::from(width)))
-    }
-
-    /// Takes cleared donor buffers from the end, reserving `room` and allocating missing buffers.
-    pub fn take_from(&mut self, donor: &mut Self, room: RowCount, width: Count) {
-        let wanted = usize::from(width);
-        let rows = usize::from(room);
-        self.0.reserve(wanted);
-        for _ in 0..wanted {
-            let mut buffer = donor.0.pop().unwrap_or_default();
-            buffer.clear();
-            if buffer.capacity() < rows {
-                buffer.reserve_exact(rows);
-            }
-            self.0.push(buffer);
+impl Default for ThreadPool {
+    fn default() -> Self {
+        Self {
+            buckets: [const { Vec::new() }; CLASSES],
+            cells: CellBudget(0),
+            limit: CellBudget(POOL_CELLS),
+            shares: Vec::new(),
+            next_share_id: ShareId(1),
+            lists: Vec::new(),
         }
     }
+}
 
-    /// Wraps an internal column vector list for transfer across the pool contract.
-    pub(crate) const fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
-        Self(columns)
+/// Shared map of per-thread column pools owned by one `ColumnPoolService` instance.
+#[derive(Debug, Default)]
+pub(crate) struct PoolRegistry(pub Arc<Mutex<FxHashMap<ThreadId, ThreadPool>>>);
+
+impl Clone for PoolRegistry {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
     }
+}
 
-    /// Extracts the underlying column vectors inside the store crate.
-    pub(crate) fn into_vec(self) -> Vec<Vec<CellWord>> {
-        self.0
+/// Internal column vector batch owned by `PoolColumns`.
+#[derive(Debug, Default)]
+pub(super) struct PoolColumnsStorage {
+    /// Pooled column buffers.
+    pub columns: Vec<Vec<CellWord>>,
+}
+
+/// A table's list of columns, as the pool hands out and reclaims it.
+#[derive(Debug, Default)]
+pub struct PoolColumns(PoolColumnsStorage);
+
+impl From<PoolColumnsStorage> for PoolColumns {
+    fn from(storage: PoolColumnsStorage) -> Self {
+        Self(storage)
     }
+}
 
-    /// Borrows the underlying column vectors mutably inside the store crate.
-    pub(crate) const fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>> {
+impl From<PoolColumns> for PoolColumnsStorage {
+    fn from(columns: PoolColumns) -> Self {
+        columns.0
+    }
+}
+
+impl AsRef<PoolColumnsStorage> for PoolColumns {
+    fn as_ref(&self) -> &PoolColumnsStorage {
+        &self.0
+    }
+}
+
+impl AsMut<PoolColumnsStorage> for PoolColumns {
+    fn as_mut(&mut self) -> &mut PoolColumnsStorage {
         &mut self.0
     }
 }

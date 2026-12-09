@@ -1,6 +1,6 @@
 //! Packed answer rows reported for one rule in one file.
 
-use ryo_table::{AnswerLocation, CellWord, RowCount, Shape};
+use ryo_table::{AnswerLocation, CellWord, Shape};
 
 /// One kept answer row with its typed cells and separate source location.
 #[derive(Clone, Debug)]
@@ -11,58 +11,59 @@ pub(crate) struct LocatedAnswer {
     pub location: AnswerLocation,
 }
 
+/// Internal storage of sealed answer rows.
+#[derive(Debug)]
+pub(super) struct AnswerRowsStorage {
+    /// Declared answer column shape (excluding trailing location columns).
+    pub shape: Shape,
+    /// Sealed located answer rows.
+    pub rows: Box<[LocatedAnswer]>,
+}
+
 /// The packed rows a rule reports for a file (`Send + Sync`).
 /// Read through `StoredRead`, the last two `Number` columns are the row's line and column.
 #[derive(Debug)]
-pub struct AnswerRows {
-    /// Declared answer column shape (excluding trailing location columns).
-    shape: Shape,
-    /// Sealed located answer rows.
-    rows: Box<[LocatedAnswer]>,
+pub struct AnswerRows(AnswerRowsStorage);
+
+impl From<AnswerRowsStorage> for AnswerRows {
+    fn from(storage: AnswerRowsStorage) -> Self {
+        Self(storage)
+    }
 }
 
-impl AnswerRows {
-    /// Wraps finished answer rows with their declared shape.
-    pub(crate) const fn from_parts(shape: Shape, rows: Box<[LocatedAnswer]>) -> Self {
-        Self { shape, rows }
+impl AsRef<AnswerRowsStorage> for AnswerRows {
+    fn as_ref(&self) -> &AnswerRowsStorage {
+        &self.0
     }
+}
 
-    /// Borrows the declared shape of these answer rows.
-    pub(crate) const fn shape(&self) -> &Shape {
-        &self.shape
-    }
-
-    /// Borrows the kept located answer rows.
-    pub(crate) const fn entries(&self) -> &[LocatedAnswer] {
-        &self.rows
-    }
+/// Internal builder storage for accumulating located answer rows.
+#[derive(Debug)]
+pub(super) struct AnswerRowsWriterStorage {
+    /// Declared answer column shape.
+    pub shape: Shape,
+    /// Accumulated located answer rows before sealing.
+    pub rows: Vec<LocatedAnswer>,
 }
 
 /// A writer of a rule's packed answer rows.
 #[derive(Debug)]
-pub struct AnswerRowsWriter {
-    /// Declared answer column shape.
-    shape: Shape,
-    /// Accumulated located answer rows before sealing.
-    rows: Vec<LocatedAnswer>,
+pub struct AnswerRowsWriter(AnswerRowsWriterStorage);
+
+impl From<AnswerRowsWriterStorage> for AnswerRowsWriter {
+    fn from(storage: AnswerRowsWriterStorage) -> Self {
+        Self(storage)
+    }
 }
 
-impl AnswerRowsWriter {
-    /// Opens a writer with capacity for `room` answer rows.
-    pub(crate) fn with_room(shape: Shape, room: RowCount) -> Self {
-        Self {
-            shape,
-            rows: Vec::with_capacity(usize::from(room)),
-        }
+impl From<AnswerRowsWriter> for AnswerRowsWriterStorage {
+    fn from(writer: AnswerRowsWriter) -> Self {
+        writer.0
     }
+}
 
-    /// Appends one located answer row.
-    pub(crate) fn push(&mut self, entry: LocatedAnswer) {
-        self.rows.push(entry);
-    }
-
-    /// Seals accumulated rows into sendable `AnswerRows`.
-    pub(crate) fn into_rows(self) -> AnswerRows {
-        AnswerRows::from_parts(self.shape, self.rows.into_boxed_slice())
+impl AsMut<AnswerRowsWriterStorage> for AnswerRowsWriter {
+    fn as_mut(&mut self) -> &mut AnswerRowsWriterStorage {
+        &mut self.0
     }
 }

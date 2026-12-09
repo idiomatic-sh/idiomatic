@@ -20,139 +20,63 @@ pub(crate) enum WriteState {
     Finished,
 }
 
-/// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
+/// Internal storage of a `WorkerWriter`.
 #[derive(Debug)]
-pub struct WorkerWriter<P: ColumnPool, I> {
+pub(super) struct WorkerWriterStorage<P: ColumnPool, I> {
     /// Declared shape being written.
-    shape: Shape,
+    pub shape: Shape,
     /// Acquired or retained column buffers.
-    columns: Vec<Vec<CellWord>>,
+    pub columns: Vec<Vec<CellWord>>,
     /// Number of columns pre-acquired in `columns` at open time.
-    pre_acquired: Count,
+    pub pre_acquired: Count,
     /// Next column slot eligible for `TableFill::take` without extra pool borrowing.
-    next_take: Count,
+    pub next_take: Count,
     /// Initial row-room hint supplied at open time.
-    room_hint: RowCount,
+    pub room_hint: RowCount,
     /// Count of columns populated so far.
-    filled_columns: Count,
+    pub filled_columns: Count,
     /// Number of rows written so far.
-    rows: RowCount,
+    pub rows: RowCount,
     /// Column pool receiving columns if dropped unfinished.
-    pool: P,
+    pub pool: P,
     /// Measuring adapter for write operations.
-    instruments: I,
+    pub instruments: I,
     /// Table factory constructing the finished `WorkerTable`.
-    tables: TableService<P, I>,
+    pub tables: TableService<P, I>,
     /// Open vs finished lifecycle state for `Drop`.
-    state: WriteState,
+    pub state: WriteState,
 }
 
-impl<P: ColumnPool, I> WorkerWriter<P, I> {
-    /// Constructs an open `WorkerWriter` over `columns`.
-    #[must_use = "discarding the writer drops its acquired columns"]
-    pub(crate) fn from_parts(
-        shape: Shape,
-        columns: Vec<Vec<CellWord>>,
-        room_hint: RowCount,
-        pool: P,
-        instruments: I,
-        tables: TableService<P, I>,
-    ) -> Self {
-        let pre_acquired = Count::from(columns.len());
-        Self {
-            shape,
-            columns,
-            pre_acquired,
-            next_take: Count::from(0),
-            room_hint,
-            filled_columns: Count::from(0),
-            rows: RowCount::from(0),
-            pool,
-            instruments,
-            tables,
-            state: WriteState::Open,
-        }
-    }
+/// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
+#[derive(Debug)]
+pub struct WorkerWriter<P: ColumnPool, I>(WorkerWriterStorage<P, I>);
 
-    /// Borrows the writer's shape.
-    pub(crate) const fn shape(&self) -> &Shape {
-        &self.shape
+impl<P: ColumnPool, I> From<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
+    fn from(storage: WorkerWriterStorage<P, I>) -> Self {
+        Self(storage)
     }
+}
 
-    /// Borrows the writer's mutable column buffers.
-    pub(crate) const fn columns_mut(&mut self) -> &mut Vec<Vec<CellWord>> {
-        &mut self.columns
+impl<P: ColumnPool, I> AsRef<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
+    fn as_ref(&self) -> &WorkerWriterStorage<P, I> {
+        &self.0
     }
+}
 
-    /// Returns how many columns were pre-acquired at open time.
-    pub(crate) const fn pre_acquired(&self) -> Count {
-        self.pre_acquired
-    }
-
-    /// Returns the next column index eligible for `TableFill::take`.
-    pub(crate) const fn next_take(&self) -> Count {
-        self.next_take
-    }
-
-    /// Updates the next column index eligible for `TableFill::take`.
-    pub(crate) const fn set_next_take(&mut self, index: Count) {
-        self.next_take = index;
-    }
-
-    /// Returns the row-room hint supplied when this writer was opened.
-    pub(crate) const fn room_hint(&self) -> RowCount {
-        self.room_hint
-    }
-
-    /// Returns how many columns have been populated so far.
-    pub(crate) const fn filled_columns(&self) -> Count {
-        self.filled_columns
-    }
-
-    /// Updates how many columns have been populated so far.
-    pub(crate) const fn set_filled_columns(&mut self, count: Count) {
-        self.filled_columns = count;
-    }
-
-    /// Returns how many rows have been written so far.
-    pub(crate) const fn rows(&self) -> RowCount {
-        self.rows
-    }
-
-    /// Updates how many rows have been written so far.
-    pub(crate) const fn set_rows(&mut self, rows: RowCount) {
-        self.rows = rows;
-    }
-
-    /// Borrows the column pool.
-    pub(crate) const fn pool(&self) -> &P {
-        &self.pool
-    }
-
-    /// Borrows the measuring adapter.
-    pub(crate) const fn instruments(&self) -> &I {
-        &self.instruments
-    }
-
-    /// Borrows the table factory.
-    pub(crate) const fn tables(&self) -> &TableService<P, I> {
-        &self.tables
-    }
-
-    /// Marks the writer finished so `Drop` will not return its columns to the pool.
-    pub(crate) const fn mark_finished(&mut self) {
-        self.state = WriteState::Finished;
+impl<P: ColumnPool, I> AsMut<WorkerWriterStorage<P, I>> for WorkerWriter<P, I> {
+    fn as_mut(&mut self) -> &mut WorkerWriterStorage<P, I> {
+        &mut self.0
     }
 }
 
 impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
     fn drop(&mut self) {
-        if self.state == WriteState::Finished {
+        if self.0.state == WriteState::Finished {
             return;
         }
-        let columns = core::mem::take(&mut self.columns);
+        let columns = core::mem::take(&mut self.0.columns);
         if !columns.is_empty() || columns.capacity() > 0 {
-            self.pool.give(PoolColumns::from_vec(columns));
+            self.0.pool.give(PoolColumns::from_vec(columns));
         }
     }
 }
@@ -170,13 +94,13 @@ pub(crate) struct FillerParts {
 
 /// Internal RAII guard returning unused spare columns to `PreparedShape` when a `WorkerFiller` drops.
 #[derive(Debug)]
-struct FillerBuffers {
+pub(super) struct FillerBuffers {
     /// Per-shape spare column pool.
-    spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
+    pub spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
     /// Spare columns popped and ready for `TableFill::take` (reversed for O(1) pop).
-    available: Vec<Vec<CellWord>>,
+    pub available: Vec<Vec<CellWord>>,
     /// Columns submitted via `TableFill::column`.
-    submitted: Vec<Vec<CellWord>>,
+    pub submitted: Vec<Vec<CellWord>>,
 }
 
 impl Drop for FillerBuffers {
@@ -193,105 +117,77 @@ impl Drop for FillerBuffers {
     }
 }
 
-/// A language's fill being written column by column over a `PreparedShape`'s spare.
+/// Internal storage of a `WorkerFiller`.
 #[derive(Debug)]
-pub struct WorkerFiller<P, I> {
+pub(super) struct WorkerFillerStorage<P, I> {
     /// Declared shape being filled.
-    shape: Shape,
+    pub shape: Shape,
     /// Owned spare and submitted column buffers with automatic spare return on drop.
-    buffers: FillerBuffers,
+    pub buffers: FillerBuffers,
     /// Measuring adapter for fill operations.
-    instruments: I,
+    pub instruments: I,
     /// Phantom marker tying the filler to the store's pool type.
-    _pool: PhantomData<P>,
+    pub _pool: PhantomData<P>,
 }
 
-impl<P, I> WorkerFiller<P, I> {
-    /// Creates a `WorkerFiller` backed by `spare` and its popped `available` columns.
-    #[must_use = "discarding the filler drops its reusable fill spare"]
-    pub(crate) fn from_parts(
-        shape: Shape,
-        spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
-        available: Vec<Vec<CellWord>>,
-        width: Count,
-        instruments: I,
-    ) -> Self {
-        Self {
-            shape,
-            buffers: FillerBuffers {
-                spare,
-                available,
-                submitted: Vec::with_capacity(usize::from(width)),
-            },
-            instruments,
-            _pool: PhantomData,
-        }
-    }
+/// A language's fill being written column by column over a `PreparedShape`'s spare.
+#[derive(Debug)]
+pub struct WorkerFiller<P, I>(WorkerFillerStorage<P, I>);
 
-    /// Pops one reusable cleared column vector from the fill spare.
-    pub(crate) fn pop_available(&mut self) -> Vec<CellWord> {
-        let mut buffer = self.buffers.available.pop().unwrap_or_default();
-        buffer.clear();
-        buffer
+impl<P, I> From<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
+    fn from(storage: WorkerFillerStorage<P, I>) -> Self {
+        Self(storage)
     }
+}
 
-    /// Appends a completed column vector to the submitted fill.
-    pub(crate) fn push_submitted(&mut self, cells: Vec<CellWord>) {
-        self.buffers.submitted.push(cells);
+impl<P, I> From<WorkerFiller<P, I>> for WorkerFillerStorage<P, I> {
+    fn from(filler: WorkerFiller<P, I>) -> Self {
+        filler.0
     }
+}
 
-    /// Borrows the measuring adapter.
-    pub(crate) const fn instruments(&self) -> &I {
-        &self.instruments
+impl<P, I> AsRef<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
+    fn as_ref(&self) -> &WorkerFillerStorage<P, I> {
+        &self.0
     }
+}
 
-    /// Consumes the filler into its shape, spare cell, and submitted columns, returning unused spares.
-    pub(crate) fn into_parts(mut self) -> FillerParts {
-        let mut unused = core::mem::take(&mut self.buffers.available);
-        if !unused.is_empty() {
-            unused.reverse();
-            return_spare(&self.buffers.spare, unused);
-        }
-        FillerParts {
-            shape: self.shape,
-            spare: Rc::clone(&self.buffers.spare),
-            submitted: core::mem::take(&mut self.buffers.submitted),
-        }
+impl<P, I> AsMut<WorkerFillerStorage<P, I>> for WorkerFiller<P, I> {
+    fn as_mut(&mut self) -> &mut WorkerFillerStorage<P, I> {
+        &mut self.0
     }
+}
+
+/// Internal storage of a `ValidatedFill`.
+#[derive(Debug)]
+pub(super) struct ValidatedFillStorage<P: ColumnPool, I> {
+    /// Shared validated filled table payload.
+    pub inner: Rc<FilledInner>,
+    /// Table factory constructing bound tables from this fill.
+    pub tables: TableService<P, I>,
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
 #[derive(Debug)]
-pub struct ValidatedFill<P: ColumnPool, I> {
-    /// Shared validated filled table payload.
-    inner: Rc<FilledInner>,
-    /// Table factory constructing bound tables from this fill.
-    tables: TableService<P, I>,
+pub struct ValidatedFill<P: ColumnPool, I>(ValidatedFillStorage<P, I>);
+
+impl<P: ColumnPool, I> From<ValidatedFillStorage<P, I>> for ValidatedFill<P, I> {
+    fn from(storage: ValidatedFillStorage<P, I>) -> Self {
+        Self(storage)
+    }
 }
 
-impl<P: ColumnPool, I> ValidatedFill<P, I> {
-    /// Wraps a validated `FilledInner` together with its worker table service.
-    #[must_use = "discarding the validated fill drops its filled columns"]
-    pub(crate) const fn from_parts(inner: Rc<FilledInner>, tables: TableService<P, I>) -> Self {
-        Self { inner, tables }
-    }
-
-    /// Borrows the shared `FilledInner`.
-    pub(crate) const fn inner(&self) -> &Rc<FilledInner> {
-        &self.inner
-    }
-
-    /// Borrows the worker table factory.
-    pub(crate) const fn tables(&self) -> &TableService<P, I> {
-        &self.tables
+impl<P: ColumnPool, I> AsRef<ValidatedFillStorage<P, I>> for ValidatedFill<P, I> {
+    fn as_ref(&self) -> &ValidatedFillStorage<P, I> {
+        &self.0
     }
 }
 
 impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
     fn clone(&self) -> Self {
-        Self {
-            inner: Rc::clone(&self.inner),
-            tables: self.tables.clone(),
-        }
+        Self(ValidatedFillStorage {
+            inner: Rc::clone(&self.0.inner),
+            tables: self.0.tables.clone(),
+        })
     }
 }

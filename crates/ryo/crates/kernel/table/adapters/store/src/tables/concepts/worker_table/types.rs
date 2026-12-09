@@ -78,6 +78,13 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
     pub population: PopulationService<I>,
 }
 
+/// Internal storage slot for `WorkerTable`.
+#[derive(Debug)]
+pub(super) struct WorkerTableStorage<P: ColumnPool, I> {
+    /// Shared inner table state (`None` only during `Drop`).
+    pub inner: Option<Rc<WorkerTableInner<P, I>>>,
+}
+
 /// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
 /// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
 ///
@@ -92,42 +99,31 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
 /// }
 /// ```
 #[derive(Debug)]
-pub struct WorkerTable<P: ColumnPool, I> {
-    /// Shared inner table state (`None` only during `Drop`).
-    inner: Option<Rc<WorkerTableInner<P, I>>>,
+pub struct WorkerTable<P: ColumnPool, I>(WorkerTableStorage<P, I>);
+
+impl<P: ColumnPool, I> From<WorkerTableStorage<P, I>> for WorkerTable<P, I> {
+    fn from(storage: WorkerTableStorage<P, I>) -> Self {
+        Self(storage)
+    }
 }
 
-impl<P: ColumnPool, I> WorkerTable<P, I> {
-    /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
-    #[must_use = "discarding the table handle drops its backing storage"]
-    pub(crate) const fn from_inner(inner: Rc<WorkerTableInner<P, I>>) -> Self {
-        Self { inner: Some(inner) }
-    }
-
-    /// Borrows the inner table storage if still attached.
-    #[must_use = "discarding the inner reference drops the table view"]
-    pub(crate) fn inner(&self) -> Option<&WorkerTableInner<P, I>> {
-        self.inner.as_deref()
-    }
-
-    /// Borrows the shared `Rc` inner handle for pointer-identity comparisons.
-    #[must_use = "discarding the Rc reference drops the identity check"]
-    pub(crate) const fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<P, I>>> {
-        self.inner.as_ref()
+impl<P: ColumnPool, I> AsRef<WorkerTableStorage<P, I>> for WorkerTable<P, I> {
+    fn as_ref(&self) -> &WorkerTableStorage<P, I> {
+        &self.0
     }
 }
 
 impl<P: ColumnPool, I: Instruments> Clone for WorkerTable<P, I> {
     fn clone(&self) -> WorkerTable<P, I> {
-        Self {
-            inner: self.inner.as_ref().map(Rc::clone),
-        }
+        Self(WorkerTableStorage {
+            inner: self.0.inner.as_ref().map(Rc::clone),
+        })
     }
 }
 
 impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
     fn drop(&mut self) {
-        let Some(rc) = self.inner.take() else {
+        let Some(rc) = self.0.inner.take() else {
             return;
         };
         if let Ok(inner) = Rc::try_unwrap(rc) {

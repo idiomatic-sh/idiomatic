@@ -27,25 +27,16 @@ pub(crate) enum ColumnCursor<'c> {
 
 /// A `Copy` column cursor matched once per column for repeated row reads.
 #[derive(Clone, Copy, Debug)]
-pub struct WorkerColumn<'c> {
-    /// Borrowed representation backing this column cursor.
-    cursor: ColumnCursor<'c>,
+pub struct WorkerColumn<'c>(ColumnCursor<'c>);
+
+/// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
+pub(super) const fn wrap_worker_column(cursor: ColumnCursor<'_>) -> WorkerColumn<'_> {
+    WorkerColumn(cursor)
 }
 
-impl<'c> WorkerColumn<'c> {
-    /// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
-    #[inline]
-    #[must_use = "discarding the column cursor drops the column view"]
-    pub(crate) const fn from_cursor(cursor: ColumnCursor<'c>) -> Self {
-        Self { cursor }
-    }
-
-    /// Returns the underlying cursor variant.
-    #[inline]
-    #[must_use = "discarding the cursor drops the column view"]
-    pub(crate) const fn cursor(self) -> ColumnCursor<'c> {
-        self.cursor
-    }
+/// Unwraps the internal `ColumnCursor` from a `WorkerColumn`.
+pub(super) const fn unwrap_worker_column(column: WorkerColumn<'_>) -> ColumnCursor<'_> {
+    column.0
 }
 
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.

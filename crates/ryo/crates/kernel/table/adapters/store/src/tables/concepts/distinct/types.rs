@@ -44,46 +44,40 @@ impl Drop for SharedKeyVec {
     }
 }
 
-/// Owned sorted unique-key iterator with independent cursor position and shared backing.
+/// Internal cursor state owned by `DistinctKeys`.
 #[derive(Debug)]
-pub struct DistinctKeys {
+pub(super) struct DistinctKeysState {
     /// Shared or inline key backing.
-    storage: DistinctKeysStorage,
+    pub storage: DistinctKeysStorage,
     /// Zero-based index of the next key to yield.
-    position: Count,
+    pub position: Count,
 }
 
-impl DistinctKeys {
-    /// Creates a `DistinctKeys` cursor positioned at the beginning of `storage`.
-    #[must_use = "discarding the key iterator drops the computed keys"]
-    pub(crate) fn from_storage(storage: DistinctKeysStorage) -> Self {
-        Self {
-            storage,
-            position: Count::from(0),
-        }
-    }
+/// Owned sorted unique-key iterator with independent cursor position and shared backing.
+#[derive(Debug)]
+pub struct DistinctKeys(DistinctKeysState);
 
-    /// Borrows the backing storage of this iterator.
-    #[must_use = "discarding storage reference drops key lookup"]
-    pub(crate) const fn storage(&self) -> &DistinctKeysStorage {
-        &self.storage
+impl From<DistinctKeysState> for DistinctKeys {
+    fn from(state: DistinctKeysState) -> Self {
+        Self(state)
     }
+}
 
-    /// Returns the current zero-based cursor position.
-    #[must_use = "discarding cursor drops iterator index"]
-    pub(crate) const fn cursor(&self) -> Count {
-        self.position
+impl AsRef<DistinctKeysState> for DistinctKeys {
+    fn as_ref(&self) -> &DistinctKeysState {
+        &self.0
     }
+}
 
-    /// Advances the cursor by one key.
-    pub(crate) fn advance(&mut self) {
-        self.position = Count::from(usize::from(self.position).saturating_add(1));
+impl AsMut<DistinctKeysState> for DistinctKeys {
+    fn as_mut(&mut self) -> &mut DistinctKeysState {
+        &mut self.0
     }
 }
 
 impl Clone for DistinctKeys {
     fn clone(&self) -> Self {
-        let storage = match &self.storage {
+        let storage = match &self.0.storage {
             DistinctKeysStorage::Inline { word, len } => DistinctKeysStorage::Inline {
                 word: *word,
                 len: *len,
@@ -94,9 +88,9 @@ impl Clone for DistinctKeys {
             },
             DistinctKeysStorage::Shared(shared) => DistinctKeysStorage::Shared(Rc::clone(shared)),
         };
-        Self {
+        Self(DistinctKeysState {
             storage,
-            position: self.position,
-        }
+            position: self.0.position,
+        })
     }
 }

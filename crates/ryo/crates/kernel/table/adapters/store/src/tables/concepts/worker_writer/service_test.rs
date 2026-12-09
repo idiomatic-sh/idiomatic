@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
 
 use super::service::WriterService;
-use crate::column_pool::service::{ColumnPoolService, clear_thread_pool, current_pooled_cells};
+use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
@@ -88,7 +88,6 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
 
 #[test]
 fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
-    clear_thread_pool();
     let pool = ColumnPoolService::new(Off);
     let stores = Stores::new(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
@@ -108,9 +107,9 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     TableFill::column(&mut first, c0);
     TableFill::column(&mut first, c1);
     let table1 = first.finish();
-    assert_eq!(current_pooled_cells().0, 0);
+    assert_eq!(pool.current_pooled_cells().0, 0);
     store.release(table1);
-    assert!(current_pooled_cells().0 >= 128);
+    assert!(pool.current_pooled_cells().0 >= 128);
 
     // Second write -> take -> column reuses the exact pooled buffers without allocating.
     let mut second = store.write(&prepared, RowCount::from(64));
@@ -134,8 +133,8 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
 
     // Displacing a pre-acquired slot with a fresh Vec returns the displaced buffer to the pool.
     let mut third = store.write(&prepared, RowCount::from(64));
-    let pooled_before = current_pooled_cells().0;
+    let pooled_before = pool.current_pooled_cells().0;
     TableWrite::column(&mut third, vec![CellWord::from(1_u64)]);
-    assert!(current_pooled_cells().0 >= pooled_before + 64);
+    assert!(pool.current_pooled_cells().0 >= pooled_before + 64);
     drop(third);
 }

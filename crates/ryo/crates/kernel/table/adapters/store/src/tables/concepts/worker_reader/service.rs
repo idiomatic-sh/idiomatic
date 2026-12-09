@@ -1,6 +1,9 @@
 //! `StoredRead`, `TableColumns`, `TableRead` and `Iterator` implementations for `WorkerReader` and `WorkerPieces`.
 
-use super::types::{PiecesCursor, RawFillReader, ReaderSource, WorkerPieces, WorkerReader};
+use super::types::{
+    PiecesCursor, RawFillReader, ReaderSource, WorkerPieces, WorkerReader, wrap_worker_pieces,
+    wrap_worker_reader,
+};
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::population::service::{matching_piece_indices, reach};
@@ -16,6 +19,35 @@ use ryo_table::{
     StoredRead, TableColumns, TableRead,
 };
 use std::marker::PhantomData;
+
+impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
+    /// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
+    #[inline]
+    #[must_use = "discarding the reader drops the table view"]
+    pub(crate) const fn from_source(source: ReaderSource<'t, P, I>) -> Self {
+        wrap_worker_reader(source)
+    }
+
+    /// Returns the underlying `ReaderSource`.
+    #[inline]
+    #[must_use = "discarding the source drops the reader backing"]
+    pub(crate) fn source(&self) -> ReaderSource<'t, P, I> {
+        *self.as_ref()
+    }
+}
+
+impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
+    /// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
+    #[must_use = "discarding the piece iterator skips all matching pieces"]
+    pub(crate) const fn from_cursor(cursor: PiecesCursor<'t, P, I>) -> Self {
+        wrap_worker_pieces(cursor)
+    }
+
+    /// Borrows the underlying iterator cursor mutably.
+    pub(crate) fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
+        self.as_mut()
+    }
+}
 
 /// Opens a `Copy` `WorkerReader` borrowing `table`.
 #[inline]
@@ -181,11 +213,8 @@ where
             .columns
             .get(col_idx)
             .and_then(|col| col.get(row_idx))
-            .map_or(NULL_WORD, |cell| {
-                #[cfg(test)]
-                column_service::record_owned_cell(cell);
-                *cell
-            }),
+            .copied()
+            .unwrap_or(NULL_WORD),
         TableStorage::Filled(filled) => {
             let Some(col) = filled.columns.get(col_idx) else {
                 return NULL_WORD;

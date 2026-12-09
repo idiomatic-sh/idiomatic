@@ -1,6 +1,8 @@
 //! `AnswerWrite` and `StoredRead` implementations for packed answer rows.
 
-use super::types::{AnswerRows, AnswerRowsWriter, LocatedAnswer};
+use super::types::{
+    AnswerRows, AnswerRowsStorage, AnswerRowsWriter, AnswerRowsWriterStorage, LocatedAnswer,
+};
 use crate::tables::constants::NULL_WORD;
 use ryo_table::table::service::columns;
 use ryo_table::{
@@ -10,6 +12,44 @@ use ryo_table::{
 
 /// Number of trailing location columns (`line`, `column`) appended to answer shapes.
 const LOCATION_COLUMNS: usize = 2;
+
+impl AnswerRows {
+    /// Wraps finished answer rows with their declared shape.
+    pub(crate) fn from_parts(shape: Shape, rows: Box<[LocatedAnswer]>) -> Self {
+        Self::from(AnswerRowsStorage { shape, rows })
+    }
+
+    /// Borrows the declared shape of these answer rows.
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.as_ref().shape
+    }
+
+    /// Borrows the kept located answer rows.
+    pub(crate) fn entries(&self) -> &[LocatedAnswer] {
+        &self.as_ref().rows
+    }
+}
+
+impl AnswerRowsWriter {
+    /// Opens a writer with capacity for `room` answer rows.
+    pub(crate) fn with_room(shape: Shape, room: RowCount) -> Self {
+        Self::from(AnswerRowsWriterStorage {
+            shape,
+            rows: Vec::with_capacity(usize::from(room)),
+        })
+    }
+
+    /// Appends one located answer row.
+    pub(crate) fn push(&mut self, entry: LocatedAnswer) {
+        self.as_mut().rows.push(entry);
+    }
+
+    /// Seals accumulated rows into sendable `AnswerRows`.
+    pub(crate) fn into_rows(self) -> AnswerRows {
+        let storage = AnswerRowsWriterStorage::from(self);
+        AnswerRows::from_parts(storage.shape, storage.rows.into_boxed_slice())
+    }
+}
 
 /// Opens a new answer writer for `shape` with reserved room for `room` rows.
 #[must_use = "discarding the writer drops its reserved answer buffer"]

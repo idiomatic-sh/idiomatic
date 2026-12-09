@@ -38,31 +38,26 @@ impl<P: ColumnPool, I> Copy for ReaderSource<'_, P, I> {}
 
 /// A `Copy` reader over one table or piece (pointers only, no destructor).
 #[derive(Debug)]
-pub struct WorkerReader<'t, P: ColumnPool, I> {
-    /// Borrowed backing table or piece.
-    source: ReaderSource<'t, P, I>,
+pub struct WorkerReader<'t, P: ColumnPool, I>(ReaderSource<'t, P, I>);
+
+/// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
+pub(super) const fn wrap_worker_reader<P, I>(
+    source: ReaderSource<'_, P, I>,
+) -> WorkerReader<'_, P, I>
+where
+    P: ColumnPool,
+{
+    WorkerReader(source)
 }
 
-impl<'t, P: ColumnPool, I> WorkerReader<'t, P, I> {
-    /// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
+impl<'t, P: ColumnPool, I> AsRef<ReaderSource<'t, P, I>> for WorkerReader<'t, P, I> {
     #[inline]
-    #[must_use = "discarding the reader drops the table view"]
-    pub(crate) const fn from_source(source: ReaderSource<'t, P, I>) -> Self {
-        Self { source }
-    }
-
-    /// Returns the underlying `ReaderSource`.
-    #[inline]
-    #[must_use = "discarding the source drops the reader backing"]
-    pub(crate) const fn source(&self) -> ReaderSource<'t, P, I> {
-        self.source
+    fn as_ref(&self) -> &ReaderSource<'t, P, I> {
+        &self.0
     }
 }
 
-#[expect(
-    clippy::expl_impl_clone_on_copy,
-    reason = "api.txt requires hand-written Clone bounded on I: Instruments (not deriving I: Clone)"
-)]
+#[automatically_derived]
 impl<P: ColumnPool, I: Instruments> Clone for WorkerReader<'_, P, I> {
     #[inline]
     fn clone(&self) -> Self {
@@ -94,21 +89,21 @@ pub(crate) enum PiecesCursor<'t, P: ColumnPool, I> {
 
 /// Iterator over the pieces of a table a key can inhabit, each a `WorkerReader` read in place.
 #[derive(Debug)]
-pub struct WorkerPieces<'t, P: ColumnPool, I> {
-    /// Active piece-iteration cursor state.
-    cursor: PiecesCursor<'t, P, I>,
+pub struct WorkerPieces<'t, P: ColumnPool, I>(PiecesCursor<'t, P, I>);
+
+/// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
+pub(super) const fn wrap_worker_pieces<P, I>(
+    cursor: PiecesCursor<'_, P, I>,
+) -> WorkerPieces<'_, P, I>
+where
+    P: ColumnPool,
+{
+    WorkerPieces(cursor)
 }
 
-impl<'t, P: ColumnPool, I> WorkerPieces<'t, P, I> {
-    /// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
-    #[must_use = "discarding the piece iterator skips all matching pieces"]
-    pub(crate) const fn from_cursor(cursor: PiecesCursor<'t, P, I>) -> Self {
-        Self { cursor }
-    }
-
-    /// Borrows the underlying iterator cursor mutably.
-    pub(crate) fn cursor_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
-        &mut self.cursor
+impl<'t, P: ColumnPool, I> AsMut<PiecesCursor<'t, P, I>> for WorkerPieces<'t, P, I> {
+    fn as_mut(&mut self) -> &mut PiecesCursor<'t, P, I> {
+        &mut self.0
     }
 }
 

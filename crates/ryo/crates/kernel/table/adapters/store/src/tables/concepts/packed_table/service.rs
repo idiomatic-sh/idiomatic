@@ -1,6 +1,6 @@
 //! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
 
-use super::types::{HomeFile, PackedTable, SchemaHash, SchemaInterner};
+use super::types::{HomeFile, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
@@ -12,6 +12,43 @@ use ryo_table::{
     StoredRead, WordRenumbering,
 };
 use std::sync::Arc;
+
+impl PackedTable {
+    /// Builds a `PackedTable` from canonical shape, row count, home file, and shared packed columns.
+    pub(crate) fn from_parts(
+        shape: Shape,
+        rows: RowCount,
+        home: HomeFile,
+        columns: Arc<[Arc<Words>]>,
+    ) -> Self {
+        Self::from(PackedTableStorage {
+            shape,
+            rows,
+            home,
+            columns,
+        })
+    }
+
+    /// Borrows the canonical `Shape`.
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.as_ref().shape
+    }
+
+    /// Returns the row count of this packed block.
+    pub(crate) fn row_count(&self) -> RowCount {
+        self.as_ref().rows
+    }
+
+    /// Returns the home file ordinal of this packed block.
+    pub(crate) fn home(&self) -> HomeFile {
+        self.as_ref().home
+    }
+
+    /// Borrows the shared packed column slice.
+    pub(crate) fn columns(&self) -> &Arc<[Arc<Words>]> {
+        &self.as_ref().columns
+    }
+}
 
 /// Computes a content hash of a `Shape`'s ordered column names and kinds.
 #[must_use = "discarding the schema hash loses the interning bucket key"]
