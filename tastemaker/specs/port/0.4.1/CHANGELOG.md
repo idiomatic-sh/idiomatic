@@ -1,0 +1,10 @@
+# port 0.4.1
+
+- Change `templates/fake/template.toml` from `pub struct <Port>Fake` to `pub(crate) struct <Port>Fake`, eliminating `unreachable_pub` suppressions and `contract-fixture-surface` excludes on port fakes inside `#[cfg(test)] pub(crate) mod fixtures`.
+- Remove the hardcoded bare `#[must_use]` attribute from `templates/factory/template.toml` and enforce `#[must_use]` / `#[must_use = "..."]` presence on every `pub fn` in `factory.rs` via the new `factory-must-use` rule (`decorates` `target = "must_use"`).
+
+# port 0.4.0
+
+- Plain `#[test]` functions (drops `CASES`/`Word` test-table rules).
+- Removes legacy `types/<value>/value.rs` and `tools/<tool>/service.rs` mixed-tier folders.
+- Uses `idiomatic.arch/adapter@0.5.0`.

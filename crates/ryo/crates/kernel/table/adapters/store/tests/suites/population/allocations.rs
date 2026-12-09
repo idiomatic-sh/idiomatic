@@ -2,7 +2,7 @@
 
 use crate::shape_builder::make_shape;
 use crate::subject::{ColumnPoolService, Stores};
-use crate::{blocks, bytes, isolated};
+use crate::{blocks, bytes, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, PackTables as _, PackedColumn,
@@ -190,6 +190,7 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
     // Reading the stored population through pieces lends its packed words without copying them.
     let b0 = blocks();
     let by0 = bytes();
+    let live_before = live_bytes();
     let mut checksum = 0_u64;
     for piece in store.pieces(&pop, ColumnNumber::from(0), CellWord::from(1_u64)) {
         let cursor = piece.column(ColumnNumber::from(1));
@@ -203,6 +204,7 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
     }
     let delta_blocks = blocks() - b0;
     let delta_bytes = bytes() - by0;
+    let live_after = live_bytes();
     assert!(checksum > 0);
     assert!(
         delta_blocks <= 2,
@@ -212,5 +214,26 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
         delta_bytes < word_bytes,
         "expected fewer bytes ({delta_bytes}) than word payload ({word_bytes})"
     );
+    assert!(
+        live_after.saturating_sub(live_before) < row_count * size_of::<CellWord>(),
+        "retained bytes ({}) must stay below word payload ({word_bytes})",
+        live_after.saturating_sub(live_before),
+    );
+    for piece in store.pieces(&pop, ColumnNumber::from(0), CellWord::from(1_u64)) {
+        let hit = piece.find(ColumnNumber::from(0), CellWord::from(1_u64), |_| {
+            RowHit::Hit
+        });
+        assert_eq!(hit, RowHit::Hit);
+    }
+    let live_after_repeat = live_bytes();
+    assert_eq!(
+        live_after_repeat, live_after,
+        "repeat population piece reads must retain zero additional heap bytes: first={live_after} repeat={live_after_repeat}"
+    );
     store.release(pop);
+    let live_after_release = live_bytes();
+    assert!(
+        live_after_release < live_after_repeat,
+        "releasing population must free retained heap bytes: before_release={live_after_repeat} after_release={live_after_release}"
+    );
 }

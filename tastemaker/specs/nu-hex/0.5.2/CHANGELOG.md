@@ -1,3 +1,7 @@
+# 0.5.2
+
+- Upgrade `src/outbound/{port}` from `idiomatic.arch/port@0.4.0` to `idiomatic.arch/port@0.4.1` (`pub(crate) struct <Port>Fake` and factory functions supporting `#[must_use = "..."]` reason strings).
+
 # 0.5.1
 
 - Wire `idiomatic.arch/no-process-globals@0.1.0` on `src/**/*.rs` (excluding tests, fixtures, and acceptance suites).

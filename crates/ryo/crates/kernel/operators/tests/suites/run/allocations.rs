@@ -197,7 +197,8 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     let _session = dhat::Profiler::builder().testing().build();
     let before = dhat::HeapStats::get();
     let result = builder::execute(&mut work).unwrap();
-    let allocated = dhat::HeapStats::get().total_bytes - before.total_bytes;
+    let after = dhat::HeapStats::get();
+    let allocated = after.total_bytes - before.total_bytes;
     let ops::NodeTable::Materialized(table) = result else {
         panic!("expected capture rows")
     };
@@ -209,6 +210,12 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     assert!(
         allocated < u64::try_from(resident.len()).unwrap(),
         "a {}-byte resident spelling cannot have been copied within {allocated} allocated bytes",
+        resident.len()
+    );
+    let retained = after.curr_bytes.saturating_sub(before.curr_bytes);
+    assert!(
+        retained < resident.len(),
+        "a {}-byte resident spelling cannot be retained within {retained} live bytes",
         resident.len()
     );
     writeln!(

@@ -296,11 +296,6 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         paths: &paths,
         hosted: &hosts,
     });
-    let mut scratch = service.open(
-        &shared,
-        WorkerShare(Count::from(1_usize)),
-        JobRules(&places),
-    );
     let (observe, root, projects) = (
         DemoFileProject(ProjectSearchScope::Undeclared),
         RootPath::from("/repo".to_owned()),
@@ -312,6 +307,12 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         rows: RowKeeping::EveryRow,
         request: RequestPlace::from(0_u32),
     }];
+    let before_open_live = crate::live_bytes();
+    let mut scratch = service.open(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+    );
     let scan_one = |idx: usize, worker_scratch: &mut _| {
         let source = build_unique_lines_source(idx, 64_usize);
         let (mut sink, mut answers) = (RecordingSink::default(), FileAnswers::default());
@@ -339,7 +340,9 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         assert!(scan_outcome.status.is_ok(), "filesystem.line scan ok");
         assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
     };
-    for idx in 0_usize..=base_files {
+    scan_one(0_usize, &mut scratch);
+    let before_base = dhat::HeapStats::get();
+    for idx in 1_usize..=base_files {
         scan_one(idx, &mut scratch);
     }
     let base_stats = dhat::HeapStats::get();
@@ -348,11 +351,48 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
     }
     let quad_stats = dhat::HeapStats::get();
     scratch.close();
+    assert_bounded_retained_growth(
+        base_files,
+        quad_files,
+        before_open_live,
+        &before_base,
+        &base_stats,
+        &quad_stats,
+    );
+}
+
+/// Verifies retained heap does not accumulate across N vs 4N files, total blocks scale linearly, and `scratch.close()` releases retained state.
+fn assert_bounded_retained_growth(
+    base_files: usize,
+    quad_files: usize,
+    before_open_live: usize,
+    before_base: &dhat::HeapStats,
+    base_stats: &dhat::HeapStats,
+    quad_stats: &dhat::HeapStats,
+) {
+    let base_blocks = base_stats
+        .total_blocks
+        .saturating_sub(before_base.total_blocks);
+    let total_delta = quad_stats
+        .total_blocks
+        .saturating_sub(base_stats.total_blocks);
+    let extra_files = u64::try_from(quad_files - base_files).expect("extra files fit u64");
+    let base_count = u64::try_from(base_files).expect("base files fit u64");
+    assert!(
+        base_blocks > 0_u64 && total_delta * base_count <= base_blocks * extra_files + base_count,
+        "total blocks across N={base_files} vs 4N={quad_files} must scale at most linearly: base_blocks={base_blocks} extra_blocks={total_delta}",
+    );
+    let after_close_live = crate::live_bytes();
     let growth = quad_stats.curr_bytes.saturating_sub(base_stats.curr_bytes);
     assert!(
         growth <= 8_192_usize,
-        "filesystem.line must not accumulate retained heap memory across N={base_files} vs 4N={quad_files}: base={} quad={} growth={growth}",
+        "filesystem.line must not accumulate retained heap memory across N={base_files} vs 4N={quad_files}: base={} quad={} growth={growth} total_blocks_delta={total_delta} after_close_live={after_close_live}",
         base_stats.curr_bytes,
+        quad_stats.curr_bytes,
+    );
+    assert!(
+        after_close_live <= before_open_live && after_close_live < quad_stats.curr_bytes,
+        "closing worker scratch must release retained scan state: before_open={before_open_live} before_close={} after_close={after_close_live}",
         quad_stats.curr_bytes,
     );
 }

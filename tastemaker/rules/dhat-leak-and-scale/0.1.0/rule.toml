@@ -1,0 +1,517 @@
+description = "Every Rust test file calling `dhat::HeapStats::get` (directly or through a local helper) checks both retained heap (`curr_bytes` or `curr_blocks`) and total allocations (`total_blocks` or `total_bytes`)."
+why = "Checking only `total_blocks` or `total_bytes` in a DHAT allocation test misses retained-memory leaks (allocations kept alive across calls), while checking only `curr_bytes` or `curr_blocks` misses churn and per-element allocation scaling. Requiring both retained-memory and total-allocation reads — whether direct or via 1-hop local helpers such as `blocks()` / `live_bytes()`, and rejecting decoy print/format macros, discarded bindings, and renamed record-pattern bindings — prevents either half from being silently omitted."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let idents = select l."id" as "id", l."file" as "file", l."span" as "span", l."text" as "text" from tree-tokens as l where l."kind" = "ident";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+
+let all-files = select l."file" as "file" from tree-nodes as l where l."kind" = "source-file";
+let known-pkgs = select l."path" as "file", l."package" as "pkg" from "file-package" as l;
+let unknown-pkg-files = antijoin(left=all-files, right=known-pkgs, left-on=["file"], right-on=["file"]);
+let fallback-pkgs = extend(from=unknown-pkg-files, values={"pkg": "<root>"});
+let file-pkgs = union(left=known-pkgs, right=fallback-pkgs);
+let test-dir-files = select l."file" as "file", l."pkg" as "pkg" from file-pkgs as l where glob_any(l."file", "{tests/**,**/tests/**}");
+let test-dir-scoped = extend(from=test-dir-files, values={"scope": "tests"});
+let other-dir-files = antijoin(left=file-pkgs, right=test-dir-files, left-on=["file"], right-on=["file"]);
+let other-dir-scoped = extend(from=other-dir-files, values={"scope": "src"});
+let file-scopes = union(left=test-dir-scoped, right=other-dir-scoped);
+
+let scalls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."target" as "target" from "static-call" as l;
+let qual-calls = capture(from=scalls, path="target", pattern="{*prefix}::{method}", captures=["prefix", "method"]);
+let get-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."prefix" as "prefix" from qual-calls as l where l."method" = "get";
+let direct-dhat = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span" from get-calls as l where l."prefix" = "dhat::HeapStats" or l."prefix" = "::dhat::HeapStats";
+let imp-type-dhat = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span" from get-calls as l join imports as r on l."file" = r."file" and l."prefix" = r."binding" where r."resolved" = "dhat::HeapStats" or r."resolved" = "::dhat::HeapStats";
+let mod-qual = capture(from=get-calls, path="prefix", pattern="{mod_alias}::HeapStats", captures=["mod_alias"]);
+let imp-mod-dhat = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span" from mod-qual as l join imports as r on l."file" = r."file" and l."mod_alias" = r."binding" where r."resolved" = "dhat" or r."resolved" = "::dhat";
+let glob-dhat-files = select l."file" as "file" from imports as l where l."resolved" = "dhat::*" or l."resolved" = "::dhat::*";
+let imp-glob-dhat = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span" from get-calls as l join glob-dhat-files as r on l."file" = r."file" where l."prefix" = "HeapStats";
+let dhat-calls-a = union(left=direct-dhat, right=imp-type-dhat);
+let dhat-calls-b = union(left=dhat-calls-a, right=imp-mod-dhat);
+let dhat-calls-ast = union(left=dhat-calls-b, right=imp-glob-dhat);
+
+let token-trees = select * from tree-nodes where kind = "token-tree";
+let tt-children = select r."child" as "id" from token-trees as l join "syntax-child" as r on l."id" = r."parent";
+let tt-idents = select r."id" as "id", r."file" as "file", r."span" as "span", r."text" as "text" from tt-children as l join idents as r on l."id" = r."id";
+let tt-heapstats-direct = select l."id" as "id", l."file" as "file", l."span" as "span" from tt-idents as l where l."text" = "HeapStats";
+let tt-heapstats-imp = select l."id" as "id", l."file" as "file", l."span" as "span" from tt-idents as l join imports as r on l."file" = r."file" and l."text" = r."binding" where r."resolved" = "dhat::HeapStats" or r."resolved" = "::dhat::HeapStats";
+let tt-heapstats = union(left=tt-heapstats-direct, right=tt-heapstats-imp);
+let tt-hs-n1 = axis(from=tt-heapstats, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let tt-hs-c1 = select r."id" as "id", l."file" as "file", l."span" as "span" from tt-hs-n1 as l join tree-tokens as r on l."related" = r."id" where r."text" = ":";
+let tt-hs-n2 = axis(from=tt-hs-c1, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let tt-hs-c2 = select r."id" as "id", l."file" as "file", l."span" as "span" from tt-hs-n2 as l join tree-tokens as r on l."related" = r."id" where r."text" = ":";
+let tt-hs-n3 = axis(from=tt-hs-c2, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let dhat-calls-macro = select r."id" as "occurrence", l."file" as "file", l."span" as "span" from tt-hs-n3 as l join idents as r on l."related" = r."id" where r."text" = "get";
+let dhat-calls = union(left=dhat-calls-ast, right=dhat-calls-macro);
+
+let macro-calls = select * from tree-nodes where kind = "macro-call";
+let paths = select * from tree-nodes where kind = "path";
+let segments = select * from tree-nodes where kind = "path-segment";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let mc-kids = select l."id" as "mc", r."child" as "child" from macro-calls as l join "syntax-child" as r on l."id" = r."parent";
+let mc-paths = select l."mc" as "mc", r."id" as "path" from mc-kids as l join paths as r on l."child" = r."id";
+let mc-path-kids = select l."mc" as "mc", r."child" as "child" from mc-paths as l join "syntax-child" as r on l."path" = r."parent";
+let mc-segs = select l."mc" as "mc", r."id" as "seg" from mc-path-kids as l join segments as r on l."child" = r."id";
+let mc-seg-kids = select l."mc" as "mc", r."child" as "child" from mc-segs as l join "syntax-child" as r on l."seg" = r."parent";
+let mc-nrefs = select l."mc" as "mc", r."id" as "nref" from mc-seg-kids as l join name-refs as r on l."child" = r."id";
+let mc-nref-kids = select l."mc" as "mc", r."child" as "child" from mc-nrefs as l join "syntax-child" as r on l."nref" = r."parent";
+let mc-names = select l."mc" as "mc", r."text" as "name" from mc-nref-kids as l join idents as r on l."child" = r."id";
+let assert-macros = select l."mc" as "id" from mc-names as l where glob_any(l."name", "{assert,assert_*,debug_assert,debug_assert_*}");
+let assert-tts-rel = axis(from=assert-macros, relation="syntax-child", direction=descendant, domain=token-trees);
+let assert-tts = select r."id" as "id" from assert-tts-rel as l join token-trees as r on l."related" = r."id";
+let assert-tt-children = select r."child" as "id" from assert-tts as l join "syntax-child" as r on l."id" = r."parent";
+let assert-tt-idents = select r."id" as "id", r."file" as "file", r."span" as "span", r."text" as "text" from assert-tt-children as l join idents as r on l."id" = r."id";
+
+let expr-stmts = select * from tree-nodes where kind = "expr-stmt";
+let let-stmts = select * from tree-nodes where kind = "let-stmt";
+let wildcard-pats = select * from tree-nodes where kind = "wildcard-pat";
+let ident-pats = select * from tree-nodes where kind = "ident-pat";
+let name-nodes = select * from tree-nodes where kind = "name";
+let let-kids = select l."id" as "stmt", r."child" as "child" from let-stmts as l join "syntax-child" as r on l."id" = r."parent";
+let wildcard-lets = select l."stmt" as "stmt" from let-kids as l join wildcard-pats as r on l."child" = r."id";
+let ident-let-pats = select l."stmt" as "stmt", r."id" as "pat" from let-kids as l join ident-pats as r on l."child" = r."id";
+let ipat-kids = select l."stmt" as "stmt", r."child" as "child" from ident-let-pats as l join "syntax-child" as r on l."pat" = r."parent";
+let ipat-names = select l."stmt" as "stmt", r."id" as "nnode" from ipat-kids as l join name-nodes as r on l."child" = r."id";
+let ipat-name-kids = select l."stmt" as "stmt", r."child" as "child" from ipat-names as l join "syntax-child" as r on l."nnode" = r."parent";
+let let-bound-names = select l."stmt" as "stmt", r."file" as "file", r."text" as "var" from ipat-name-kids as l join idents as r on l."child" = r."id";
+
+let path-exprs = select * from tree-nodes where kind = "path-expr";
+let pe-parents = select l."id" as "pe", l."file" as "file", r."parent" as "parent" from path-exprs as l join "syntax-child" as r on l."id" = r."child";
+let pe-in-expr-stmt = select l."pe" as "pe" from pe-parents as l join expr-stmts as r on l."parent" = r."id";
+let pe-in-wild-let = select l."pe" as "pe" from pe-parents as l join wildcard-lets as r on l."parent" = r."stmt";
+let pe-discarded = union(left=pe-in-expr-stmt, right=pe-in-wild-let);
+let pe-live = antijoin(left=path-exprs, right=pe-discarded, left-on=["id"], right-on=["pe"]);
+let pe-kids = select l."id" as "pe", r."child" as "child" from pe-live as l join "syntax-child" as r on l."id" = r."parent";
+let pe-paths = select l."pe" as "pe", r."id" as "path" from pe-kids as l join paths as r on l."child" = r."id";
+let pe-path-kids = select l."pe" as "pe", r."child" as "child" from pe-paths as l join "syntax-child" as r on l."path" = r."parent";
+let pe-segs = select l."pe" as "pe", r."id" as "seg" from pe-path-kids as l join segments as r on l."child" = r."id";
+let pe-seg-kids = select l."pe" as "pe", r."child" as "child" from pe-segs as l join "syntax-child" as r on l."seg" = r."parent";
+let pe-nrefs = select l."pe" as "pe", r."id" as "nref" from pe-seg-kids as l join name-refs as r on l."child" = r."id";
+let pe-nref-kids = select l."pe" as "pe", r."child" as "child" from pe-nrefs as l join "syntax-child" as r on l."nref" = r."parent";
+let used-vars-ast = select r."file" as "file", r."text" as "var" from pe-nref-kids as l join idents as r on l."child" = r."id";
+
+let assert-prev-tok = axis(from=assert-tt-idents, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let assert-after-dot = select l."id" as "id" from assert-prev-tok as l join tree-tokens as r on l."related" = r."id" where r."kind" = "dot";
+let assert-bare-idents = antijoin(left=assert-tt-idents, right=assert-after-dot, left-on=["id"], right-on=["id"]);
+let used-vars-assert = select l."file" as "file", l."text" as "var" from assert-bare-idents as l;
+let used-vars = union(left=used-vars-ast, right=used-vars-assert);
+
+let used-let-stmts = select l."stmt" as "stmt" from let-bound-names as l join used-vars as r on l."file" = r."file" and l."var" = r."var";
+
+let name-edges = select * from "syntax-child" where field = "name-ref";
+let ref-tokens = select l."parent" as "owner", r."child" as "token" from name-edges as l join "syntax-child" as r on l."child" = r."parent";
+let named = select l."owner" as "owner", r."file" as "file", r."text" as "name" from ref-tokens as l join idents as r on l."token" = r."id";
+let field-exprs = select * from tree-nodes where kind = "field-expr";
+let raw-ast-fields = select r."id" as "node", l."file" as "file", l."name" as "name" from named as l join field-exprs as r on l."owner" = r."id" where l."name" in ["curr_bytes", "curr_blocks", "total_blocks", "total_bytes"];
+let fe-parents = select l."node" as "node", l."file" as "file", l."name" as "name", r."parent" as "parent" from raw-ast-fields as l join "syntax-child" as r on l."node" = r."child";
+let fe-in-expr-stmt = select l."node" as "node" from fe-parents as l join expr-stmts as r on l."parent" = r."id";
+let fe-in-let-stmt = select l."node" as "node", l."file" as "file", l."name" as "name", l."parent" as "stmt" from fe-parents as l join let-stmts as r on l."parent" = r."id";
+let fe-used-let = select l."node" as "node", l."file" as "file", l."name" as "name" from fe-in-let-stmt as l join used-let-stmts as r on l."stmt" = r."stmt";
+let fe-not-let = antijoin(left=raw-ast-fields, right=fe-in-let-stmt, left-on=["node"], right-on=["node"]);
+let fe-non-discard = antijoin(left=fe-not-let, right=fe-in-expr-stmt, left-on=["node"], right-on=["node"]);
+let ast-fields = union(left=fe-non-discard, right=fe-used-let);
+
+let rpat-fields = select * from tree-nodes where kind = "record-pat-field";
+let rpf-kids = select l."id" as "rpf", l."file" as "file", r."child" as "child" from rpat-fields as l join "syntax-child" as r on l."id" = r."parent";
+let rpf-nrefs = select l."rpf" as "rpf", l."file" as "file", r."id" as "nref" from rpf-kids as l join name-refs as r on l."child" = r."id";
+let rpf-nref-kids = select l."rpf" as "rpf", l."file" as "file", r."child" as "child" from rpf-nrefs as l join "syntax-child" as r on l."nref" = r."parent";
+let rpf-explicit-name = select l."rpf" as "rpf", l."file" as "file", r."text" as "name" from rpf-nref-kids as l join idents as r on l."child" = r."id" where r."text" in ["curr_bytes", "curr_blocks", "total_blocks", "total_bytes"];
+let rpf-ipats = select l."rpf" as "rpf", l."file" as "file", r."id" as "pat" from rpf-kids as l join ident-pats as r on l."child" = r."id";
+let rpf-ipat-kids = select l."rpf" as "rpf", l."file" as "file", r."child" as "child" from rpf-ipats as l join "syntax-child" as r on l."pat" = r."parent";
+let rpf-ipat-names = select l."rpf" as "rpf", l."file" as "file", r."id" as "nnode" from rpf-ipat-kids as l join name-nodes as r on l."child" = r."id";
+let rpf-ipat-toks = select l."rpf" as "rpf", l."file" as "file", r."child" as "child" from rpf-ipat-names as l join "syntax-child" as r on l."nnode" = r."parent";
+let rpf-binding = select l."rpf" as "rpf", l."file" as "file", r."text" as "var" from rpf-ipat-toks as l join idents as r on l."child" = r."id";
+let rpf-explicit-bound = select l."rpf" as "node", l."file" as "file", l."name" as "name", r."var" as "var" from rpf-explicit-name as l join rpf-binding as r on l."rpf" = r."rpf";
+let rpf-shorthand = antijoin(left=rpf-binding, right=rpf-nrefs, left-on=["rpf"], right-on=["rpf"]);
+let rpf-shorthand-bound = select l."rpf" as "node", l."file" as "file", l."var" as "name", l."var" as "var" from rpf-shorthand as l where l."var" in ["curr_bytes", "curr_blocks", "total_blocks", "total_bytes"];
+let rpf-all-bound = union(left=rpf-explicit-bound, right=rpf-shorthand-bound);
+let pat-fields = select l."node" as "node", l."file" as "file", l."name" as "name" from rpf-all-bound as l join used-vars as r on l."file" = r."file" and l."var" = r."var";
+
+let assert-dots = select r."id" as "id", r."file" as "file" from assert-tt-children as l join tree-tokens as r on l."id" = r."id" where r."kind" = "dot";
+let assert-after-dot-tok = axis(from=assert-dots, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let macro-fields = select r."id" as "node", l."file" as "file", r."text" as "name" from assert-after-dot-tok as l join idents as r on l."related" = r."id" where r."text" in ["curr_bytes", "curr_blocks", "total_blocks", "total_bytes"];
+
+let all-fields-a = union(left=ast-fields, right=pat-fields);
+let all-fields = union(left=all-fields-a, right=macro-fields);
+
+let direct-retained-nodes = select l."node" as "id", l."file" as "file" from all-fields as l where l."name" in ["curr_bytes", "curr_blocks"];
+let direct-total-nodes = select l."node" as "id", l."file" as "file" from all-fields as l where l."name" in ["total_blocks", "total_bytes"];
+
+let fn-nodes = select * from tree-nodes where kind = "fn";
+let fn-kids = select l."id" as "fn", l."file" as "file", r."child" as "child" from fn-nodes as l join "syntax-child" as r on l."id" = r."parent";
+let fn-nnode = select l."fn" as "fn", l."file" as "file", r."id" as "nnode" from fn-kids as l join name-nodes as r on l."child" = r."id";
+let fn-ntok = select l."fn" as "fn", l."file" as "file", r."child" as "child" from fn-nnode as l join "syntax-child" as r on l."nnode" = r."parent";
+let fn-named = select l."fn" as "id", l."file" as "file", r."text" as "hname" from fn-ntok as l join idents as r on l."child" = r."id";
+let test-decls = select l."declaration" as "id" from "decorates" as l where l."target" = "test";
+let helper-candidates = antijoin(left=fn-named, right=test-decls, left-on=["id"], right-on=["id"]);
+
+let dhat-call-ids = select l."occurrence" as "id" from dhat-calls as l;
+let fn-with-dhat = axis(from=helper-candidates, relation="syntax-child", direction=descendant, domain=dhat-call-ids);
+let dhat-helper-ids = project(from=fn-with-dhat, columns=["id"]);
+let dhat-helpers-raw = select l."id" as "id", l."file" as "hfile", l."hname" as "hname" from helper-candidates as l join dhat-helper-ids as r on l."id" = r."id";
+let dhat-helpers = select l."id" as "id", l."hfile" as "hfile", l."hname" as "hname", r."pkg" as "pkg", r."scope" as "scope" from dhat-helpers-raw as l join file-scopes as r on l."hfile" = r."file";
+
+let fn-with-retained = axis(from=dhat-helpers, relation="syntax-child", direction=descendant, domain=direct-retained-nodes);
+let retained-helper-ids = project(from=fn-with-retained, columns=["id"]);
+let retained-helpers = select l."hfile" as "hfile", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from dhat-helpers as l join retained-helper-ids as r on l."id" = r."id";
+
+let fn-with-total = axis(from=dhat-helpers, relation="syntax-child", direction=descendant, domain=direct-total-nodes);
+let total-helper-ids = project(from=fn-with-total, columns=["id"]);
+let total-helpers = select l."hfile" as "hfile", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from dhat-helpers as l join total-helper-ids as r on l."id" = r."id";
+
+let local-imports-raw = capture(from=imports, path="resolved", pattern="{*prefix}::{iname}", captures=["prefix", "iname"]);
+let local-imports = select l."file" as "file", l."binding" as "binding", l."iname" as "hname" from local-imports-raw as l where glob_any(l."prefix", "{crate,crate::*,super,super::*,self,self::*}");
+let local-glob-files = select l."file" as "file" from imports as l where glob_any(l."resolved", "{crate::*,crate::*::*,super::*,super::*::*,self::*,self::*::*}");
+
+let call-exprs = select * from tree-nodes where kind = "call-expr";
+let scall-parent = select l."occurrence" as "occurrence", r."parent" as "ce", l."file" as "file", l."span" as "span", l."target" as "target" from scalls as l join "syntax-child" as r on l."occurrence" = r."child";
+let fn-scalls = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", l."target" as "target" from scall-parent as l join call-exprs as r on l."ce" = r."id";
+let scalls-scoped = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", l."target" as "target", r."pkg" as "pkg", r."scope" as "scope" from fn-scalls as l join file-scopes as r on l."file" = r."file";
+let scall-same-file = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", r."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from scalls-scoped as l join dhat-helpers as r on l."file" = r."hfile" and l."target" = r."hname";
+let scall-qual-raw = capture(from=scalls-scoped, path="target", pattern="{*prefix}::{hname}", captures=["prefix", "hname"]);
+let scall-qual = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from scall-qual-raw as l where glob_any(l."prefix", "{crate,crate::*,super,super::*,self,self::*}");
+let scall-imp = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", r."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from scalls-scoped as l join local-imports as r on l."file" = r."file" and l."target" = r."binding";
+let scall-glob = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", l."target" as "hname", l."pkg" as "pkg", l."scope" as "scope" from scalls-scoped as l join local-glob-files as r on l."file" = r."file";
+let scall-cand-a = union(left=scall-same-file, right=scall-qual);
+let scall-cand-b = union(left=scall-cand-a, right=scall-imp);
+let scall-cand = union(left=scall-cand-b, right=scall-glob);
+let ast-helper-calls-ce = select l."occurrence" as "occurrence", l."ce" as "ce", l."file" as "file", l."span" as "span", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from scall-cand as l join dhat-helpers as r on l."pkg" = r."pkg" and l."scope" = r."scope" and l."hname" = r."hname";
+let ast-helper-calls = project(from=ast-helper-calls-ce, columns=["occurrence", "file", "span", "hname", "pkg", "scope"]);
+
+let ce-parents = select l."id" as "ce", r."parent" as "parent" from call-exprs as l join "syntax-child" as r on l."id" = r."child";
+let ce-in-expr-stmt = select l."ce" as "ce" from ce-parents as l join expr-stmts as r on l."parent" = r."id";
+let ce-in-let-stmt = select l."ce" as "ce", l."parent" as "stmt" from ce-parents as l join let-stmts as r on l."parent" = r."id";
+let ce-used-let = select l."ce" as "ce" from ce-in-let-stmt as l join used-let-stmts as r on l."stmt" = r."stmt";
+let ce-not-let = antijoin(left=call-exprs, right=ce-in-let-stmt, left-on=["id"], right-on=["ce"]);
+let ce-non-discard = antijoin(left=ce-not-let, right=ce-in-expr-stmt, left-on=["id"], right-on=["ce"]);
+let ce-non-discard-ids = select l."id" as "ce" from ce-non-discard as l;
+let ce-genuine = union(left=ce-non-discard-ids, right=ce-used-let);
+let ast-helper-genuine = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from ast-helper-calls-ce as l join ce-genuine as r on l."ce" = r."ce";
+
+let tt-next-tt = axis(from=tt-idents, relation="syntax-child", direction=next-sibling, domain=token-trees);
+let tt-call-raw = select l."id" as "id", l."file" as "file", l."span" as "span", l."text" as "text" from tt-idents as l join tt-next-tt as r on l."id" = r."id";
+let tt-call-prev = axis(from=tt-call-raw, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let tt-call-dot = select l."id" as "id" from tt-call-prev as l join tree-tokens as r on l."related" = r."id" where r."kind" = "dot";
+let tt-call-fn = antijoin(left=tt-call-raw, right=tt-call-dot, left-on=["id"], right-on=["id"]);
+let tt-call-scoped = select l."id" as "occurrence", l."file" as "file", l."span" as "span", l."text" as "text", r."pkg" as "pkg", r."scope" as "scope" from tt-call-fn as l join file-scopes as r on l."file" = r."file";
+let tt-call-same = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from tt-call-scoped as l join dhat-helpers as r on l."file" = r."hfile" and l."text" = r."hname";
+let tt-call-imp = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from tt-call-scoped as l join local-imports as r on l."file" = r."file" and l."text" = r."binding";
+let tt-call-glob = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."text" as "hname", l."pkg" as "pkg", l."scope" as "scope" from tt-call-scoped as l join local-glob-files as r on l."file" = r."file";
+let tt-call-colon = select l."id" as "occurrence" from tt-call-prev as l join tree-tokens as r on l."related" = r."id" where r."text" = ":";
+let tt-call-qual = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."text" as "hname", l."pkg" as "pkg", l."scope" as "scope" from tt-call-scoped as l join tt-call-colon as r on l."occurrence" = r."occurrence";
+let tt-cand-a = union(left=tt-call-same, right=tt-call-imp);
+let tt-cand-b = union(left=tt-cand-a, right=tt-call-glob);
+let tt-cand = union(left=tt-cand-b, right=tt-call-qual);
+let macro-helper-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from tt-cand as l join dhat-helpers as r on l."pkg" = r."pkg" and l."scope" = r."scope" and l."hname" = r."hname";
+let macro-helper-genuine = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."hname" as "hname", l."pkg" as "pkg", l."scope" as "scope" from macro-helper-calls as l join assert-tt-idents as r on l."occurrence" = r."id";
+
+let helper-calls-all = union(left=ast-helper-calls, right=macro-helper-calls);
+let helper-calls-genuine = union(left=ast-helper-genuine, right=macro-helper-genuine);
+
+let direct-retained-files = project(from=direct-retained-nodes, columns=["file"]);
+let helper-retained-files = select l."file" as "file" from helper-calls-genuine as l join retained-helpers as r on l."pkg" = r."pkg" and l."scope" = r."scope" and l."hname" = r."hname";
+let retained-files = union(left=direct-retained-files, right=helper-retained-files);
+
+let direct-total-files = project(from=direct-total-nodes, columns=["file"]);
+let helper-total-files = select l."file" as "file" from helper-calls-genuine as l join total-helpers as r on l."pkg" = r."pkg" and l."scope" = r."scope" and l."hname" = r."hname";
+let total-files = union(left=direct-total-files, right=helper-total-files);
+
+let both-files = select l."file" as "file" from retained-files as l join total-files as r on l."file" = r."file";
+
+let helper-dhat-sites = project(from=helper-calls-all, columns=["occurrence", "file", "span"]);
+let all-dhat-sites = union(left=dhat-calls, right=helper-dhat-sites);
+let incomplete = antijoin(left=all-dhat-sites, right=both-files, left-on=["file"], right-on=["file"]);
+let findings = project(from=incomplete, columns=["file", "span"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "DHAT allocation test calls `HeapStats::get` (directly or via helper) without checking both retained memory (`curr_bytes`/`curr_blocks`) and total allocations (`total_blocks`/`total_bytes`)"
+help = "Assert retained heap (`curr_bytes` or `curr_blocks`, or a helper such as `live_bytes()`) to catch leaks and total allocations (`total_blocks` or `total_bytes`) to bound churn and scaling."
+
+[given]
+include = ['**/tests/**/*.rs', '**/*_test.rs']
+
+[[scenarios]]
+id = 'checks-both-total-and-retained-passes'
+scenario = 'A DHAT test reading total_blocks and curr_bytes passes.'
+given.files.'tests/allocations.rs' = '''
+fn check() {
+    let before = dhat::HeapStats::get();
+    let after = dhat::HeapStats::get();
+    assert_eq!(after.total_blocks - before.total_blocks, 0);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+}
+'''
+
+[[scenarios]]
+id = 'imported-heapstats-and-macro-fields-passes'
+scenario = 'An imported HeapStats reading total_bytes and curr_blocks inside assert_eq! passes.'
+given.files.'tests/allocations.rs' = '''
+use dhat::HeapStats;
+
+fn check() {
+    let stats = HeapStats::get();
+    assert_eq!(stats.total_bytes, 0);
+    assert_eq!(stats.curr_blocks, 0);
+}
+'''
+
+[[scenarios]]
+id = 'destructured-heapstats-passes'
+scenario = 'Destructuring HeapStats into curr_bytes and total_blocks passes.'
+given.files.'tests/allocations.rs' = '''
+use dhat::HeapStats;
+
+fn check() {
+    let HeapStats { curr_bytes, total_blocks, .. } = HeapStats::get();
+    assert_eq!(curr_bytes, 0);
+    assert_eq!(total_blocks, 0);
+}
+'''
+
+[[scenarios]]
+id = 'non-dhat-test-passes'
+scenario = 'A regular test file that does not call dhat::HeapStats::get passes.'
+given.files.'tests/contracts.rs' = '''
+#[test]
+fn plain_test() {
+    assert_eq!(1 + 1, 2);
+}
+'''
+
+[[scenarios]]
+id = 'helper-calling-both-blocks-and-live-bytes-passes'
+scenario = 'A test file calling both local blocks() and live_bytes() helpers passes.'
+given.files.'tests/allocations.rs' = '''
+fn blocks() -> u64 {
+    dhat::HeapStats::get().total_blocks
+}
+fn live_bytes() -> usize {
+    dhat::HeapStats::get().curr_bytes
+}
+'''
+given.files.'tests/suites/suite.rs' = '''
+use crate::{blocks, live_bytes};
+
+#[test]
+fn checks_both_via_helpers() {
+    let b0 = blocks();
+    let l0 = live_bytes();
+    let b1 = blocks();
+    let l1 = live_bytes();
+    assert_eq!(b1 - b0, 0);
+    assert_eq!(l1, l0);
+}
+'''
+
+[[scenarios]]
+id = 'renamed-heapstats-destructured-passes'
+scenario = 'Destructuring HeapStats with renamed bindings for curr_bytes and total_blocks passes.'
+given.files.'tests/allocations.rs' = '''
+use dhat::HeapStats;
+
+#[test]
+fn renamed_destructure() {
+    let HeapStats { curr_bytes: live, total_blocks: count, .. } = HeapStats::get();
+    assert_eq!(live, 0);
+    assert_eq!(count, 0);
+}
+'''
+
+[[scenarios]]
+id = 'let-bound-curr-bytes-only-printed-flagged'
+scenario = 'Binding s.curr_bytes to a local variable only passed to println! does not satisfy the retained-memory check.'
+given.files.'tests/allocations.rs' = '''
+#[test]
+fn printed_binding_decoy() {
+    let s = dhat::HeapStats::get();
+    let live = s.curr_bytes;
+    println!("{}", live);
+    assert_eq!(s.total_blocks, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'discarded-live-bytes-helper-flagged'
+scenario = 'Discarding or only printing live_bytes() does not satisfy the retained-memory check.'
+given.files.'tests/allocations.rs' = '''
+fn blocks() -> u64 {
+    dhat::HeapStats::get().total_blocks
+}
+fn live_bytes() -> usize {
+    dhat::HeapStats::get().curr_bytes
+}
+'''
+given.files.'tests/suites/suite.rs' = '''
+use crate::{blocks, live_bytes};
+
+#[test]
+fn discarded_helper_decoy() {
+    let b0 = blocks();
+    let _ = live_bytes();
+    println!("{}", live_bytes());
+    assert_eq!(blocks() - b0, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/suites/suite.rs', line = 5 },
+  { path = 'tests/suites/suite.rs', line = 6 },
+  { path = 'tests/suites/suite.rs', line = 7 },
+  { path = 'tests/suites/suite.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'helper-only-blocks-without-live-bytes-flagged'
+scenario = 'A test file calling only the local blocks() helper without live_bytes() or curr_bytes is flagged.'
+given.files.'tests/allocations.rs' = '''
+fn blocks() -> u64 {
+    dhat::HeapStats::get().total_blocks
+}
+fn live_bytes() -> usize {
+    dhat::HeapStats::get().curr_bytes
+}
+'''
+given.files.'tests/suites/suite.rs' = '''
+use crate::blocks;
+
+#[test]
+fn only_checks_blocks() {
+    let b0 = blocks();
+    assert_eq!(blocks() - b0, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/suites/suite.rs', line = 5 },
+  { path = 'tests/suites/suite.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'glob-import-missing-retained-flagged'
+scenario = 'Glob-importing dhat::* and calling HeapStats::get without retained memory check is flagged.'
+given.files.'tests/allocations.rs' = '''
+use dhat::*;
+
+#[test]
+fn glob_only_total() {
+    let stats = HeapStats::get();
+    assert_eq!(stats.total_blocks, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'renamed-record-pat-binding-decoy-flagged'
+scenario = 'Renaming an unrelated struct field to curr_bytes in a record pattern does not satisfy the retained-memory check.'
+given.files.'tests/allocations.rs' = '''
+struct Decoy { a: usize }
+
+#[test]
+fn decoy_record_pat() {
+    let d = Decoy { a: 0 };
+    let Decoy { a: curr_bytes } = d;
+    assert_eq!(curr_bytes, 0);
+    let stats = dhat::HeapStats::get();
+    assert_eq!(stats.total_blocks, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'println-decoy-macro-flagged'
+scenario = 'Printing s.curr_bytes in println!, eprintln!, dbg!, or format! does not satisfy the retained-memory check.'
+given.files.'tests/allocations.rs' = '''
+#[test]
+fn decoy_print_macros() {
+    let s = dhat::HeapStats::get();
+    println!("{}", s.curr_bytes);
+    eprintln!("{}", s.curr_blocks);
+    dbg!(s.curr_bytes);
+    let _ = format!("{}", s.curr_bytes);
+    assert_eq!(s.total_blocks, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'missing-retained-check-flagged'
+scenario = 'A DHAT test checking only total_blocks without curr_bytes or curr_blocks is flagged.'
+given.files.'tests/allocations.rs' = '''
+fn blocks() -> u64 {
+    dhat::HeapStats::get().total_blocks
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'missing-total-check-flagged'
+scenario = 'An aliased HeapStats test checking only curr_bytes without total_blocks or total_bytes is flagged.'
+given.files.'tests/allocations.rs' = '''
+use dhat::HeapStats as Stats;
+
+fn check() {
+    let after = Stats::get();
+    assert_eq!(after.curr_bytes, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'aliased-module-and-decoy-variables-flagged'
+scenario = 'Aliased dhat module with decoy local variable and comment named curr_bytes does not bypass the check.'
+given.files.'tests/allocations.rs' = '''
+use dhat as mem;
+
+fn check() {
+    let curr_bytes = "curr_blocks";
+    let _ = curr_bytes;
+    // curr_bytes curr_blocks
+    let before = mem::HeapStats::get().total_blocks;
+    assert_eq!(before, 0);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'macro-only-heapstats-call-flagged'
+scenario = 'Calling dhat::HeapStats::get().total_blocks inside assert_eq! without retained memory check is flagged.'
+given.files.'tests/allocations.rs' = '''
+fn check() {
+    let before = 0;
+    assert_eq!(before, dhat::HeapStats::get().total_blocks);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'macro-aliased-heapstats-call-flagged'
+scenario = 'Calling an aliased HeapStats::get().total_blocks inside assert_eq! without retained memory check is flagged.'
+given.files.'tests/allocations.rs' = '''
+use dhat::HeapStats as Mem;
+
+fn check() {
+    assert_eq!(0, Mem::get().total_blocks);
+}
+'''
+then.findings = [
+  { path = 'tests/allocations.rs', line = 4 },
+]

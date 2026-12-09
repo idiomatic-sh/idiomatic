@@ -7,7 +7,6 @@ content = '''
 //! called only by an edge.
 {% for implementation in captures.implementation | default([]) %}
 /// The {{ implementation }} {{ port }} adapter, built from the clients the edge passes.
-#[must_use]
 pub fn {{ implementation }}() -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}Port {
     super::adapters::{{ implementation }}::adapter::{{ port | pascal }}{{ implementation | pascal }}Adapter
 }
@@ -84,7 +83,7 @@ given.files.'factory.rs' = '''
 //! called only by an edge.
 
 /// The disk names adapter, built from the clients the edge passes.
-#[must_use]
+#[must_use = "Pass the names port into the use case."]
 pub fn disk(root: crate::outbound::names::types::Root, budget: crate::outbound::names::types::Budget) -> impl crate::outbound::names::interface::NamesPort {
     super::adapters::disk::adapter::NamesDiskAdapter { root, budget }
 }

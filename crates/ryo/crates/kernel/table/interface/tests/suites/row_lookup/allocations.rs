@@ -51,8 +51,8 @@ fn a_warm_index_build_allocates_nothing() {
         for owned in [false, true] {
             let supplied = owned.then(|| source.clone().collect::<Vec<_>>());
             let before = dhat::HeapStats::get();
-            let index = if let Some(keys) = supplied {
-                indexes.build(black_box(keys).into_iter(), &mut spare)
+            let index = if let Some(keys) = supplied.as_ref() {
+                indexes.build(black_box(keys.as_slice()).iter().copied(), &mut spare)
             } else {
                 indexes.build(black_box(source.clone()), &mut spare)
             };
@@ -62,8 +62,14 @@ fn a_warm_index_build_allocates_nothing() {
                 after.total_bytes, before.total_bytes,
                 "warm allocated bytes"
             );
+            assert_eq!(
+                after.curr_bytes, before.curr_bytes,
+                "warm retained heap bytes must not leak: before={} after={}",
+                before.curr_bytes, after.curr_bytes,
+            );
             assert_eq!(get(&index, base.into()).0, [0, 63].map(RowNumber::from));
             give_back(index, &mut spare);
+            drop(black_box(supplied));
         }
     }
 }

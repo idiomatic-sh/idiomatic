@@ -17,7 +17,7 @@ use crate::subject::{
     TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
     VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use crate::{blocks, catalog_shape, isolated};
+use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use std::path::Path;
@@ -333,6 +333,7 @@ fn held(language: AllocatingLanguage) -> bool {
     assert!(consumer.last_accepted, "syntax acceptance recorded");
     assert_eq!(consumer.last_diagnostics, 1_usize, "metadata diagnostic");
 
+    let live_before = live_bytes();
     let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
         reader
             .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
@@ -340,6 +341,11 @@ fn held(language: AllocatingLanguage) -> bool {
     }) else {
         return false;
     };
+    let live_after = live_bytes();
+    assert_eq!(
+        live_after, live_before,
+        "warmed language reading must not retain heap across iterations"
+    );
     let Some(parser_blocks) = measure_blocks(ITERATIONS, || {
         run_baseline(&mut baseline_tree, request.source)
     }) else {

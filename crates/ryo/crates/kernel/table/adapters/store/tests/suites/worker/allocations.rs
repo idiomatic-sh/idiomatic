@@ -2,7 +2,7 @@
 
 use crate::shape_builder::make_shape;
 use crate::subject::{ColumnPoolService, Store, Stores};
-use crate::{blocks, bytes, isolated};
+use crate::{blocks, bytes, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, PackTables as _, PackedColumn,
@@ -46,9 +46,15 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
     };
 
     let _warm = run_cycle(2);
+    let live_before = live_bytes();
     let n_blocks = run_cycle(8);
     let four_n_blocks = run_cycle(32);
     assert_eq!(four_n_blocks, n_blocks * 4);
+    assert_eq!(
+        live_bytes(),
+        live_before,
+        "released worker tables must not retain extra heap bytes across cycles"
+    );
 }
 
 /// Measures constant metadata cost of population assembly and `prepare()` independent of rows/columns.

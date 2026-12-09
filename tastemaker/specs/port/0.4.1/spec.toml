@@ -22,6 +22,7 @@ templates = [
 rules = [
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "fixtures/*_test.rs"], description = "Proofs execute a real subject." },
   { rule = "factory-name", include = ["factory.rs"], description = "Each factory function matches an adapter directory." },
+  { rule = "factory-must-use", include = ["factory.rs"], description = "Every public factory function carries `#[must_use]`." },
   { rule = "idiomatic.arch/kind-suffix@0.1.0", include = ["interface.rs"], params = { kind = "port", exposed = { param = "exposed" } }, description = "Port trait is `<Dir>Port` (or plain noun when exposed)." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declares one port trait plus handles only." },
   { rule = "plain-port-types", include = ["types.rs"], description = "Port types are plain data." },
@@ -97,7 +98,7 @@ fn passes_contract() { check(&NamesMemoryAdapter); }
 '''
 given.files.'src/outbound/names/factory.rs' = '''
 //! Factory.
-#[must_use]
+#[must_use = "Pass the names port into the use case."]
 pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
     super::adapters::memory::adapter::NamesMemoryAdapter
 }
@@ -119,7 +120,7 @@ given.files.'src/outbound/names/fixtures/fake.rs' = '''
 //! Port fake.
 use crate::outbound::names::interface::NamesPort;
 use crate::outbound::names::types::{Asked, Greeting};
-pub struct NamesFake;
+pub(crate) struct NamesFake;
 impl NamesPort for NamesFake {
     fn stored(&self, asked: &Asked) -> Option<Greeting> {
         (asked.0 == "Ada").then_some(Greeting("hello, Ada"))
@@ -199,3 +200,23 @@ impl Asked { pub fn is_empty(&self) -> bool { self.name.is_empty() } }
 '''
 then.only = ['idiomatic.arch/no-inherent-impls']
 then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/outbound/names/types.rs', line = 3 }]
+
+[[scenarios]]
+id = 'rejects-factory-missing-must-use'
+scenario = 'A factory pub fn without #[must_use] is refused.'
+given.at = 'src/outbound/{port}'
+given.params = { exposed = [] }
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/outbound/names/factory.rs' = '''
+//! Factory missing must_use.
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+then.only = ['idiomatic.arch/port/factory-must-use']
+then.findings = [{ rule = 'idiomatic.arch/port/factory-must-use', path = 'src/outbound/names/factory.rs', line = 2 }]

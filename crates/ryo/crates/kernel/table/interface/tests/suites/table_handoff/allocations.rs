@@ -1,8 +1,8 @@
 //! Verify store packing independently of source-to-destination numbering.
-use crate::blocks;
 use crate::support::stored_read::fake::StoredColumn;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
+use crate::{blocks, live_bytes};
 use ryo_table::{CellKind, PackTables as _, PackedColumn, StoredRead as _, TableError};
 
 #[test]
@@ -56,6 +56,7 @@ fn a_packed_table_reads_as_its_table() {
     let mut baseline = None;
     for rows in [1000, 4000] {
         let table = written(&mut store, &schema, rows);
+        let before_live = live_bytes();
         let mut words = vec![17.into(); rows];
         words[0] = u64::MAX.into();
         let pointer = words.as_ptr();
@@ -80,6 +81,12 @@ fn a_packed_table_reads_as_its_table() {
         assert_eq!(packed.cell(3.into(), 2.into()), 17.into());
         assert!(
             matches!(&packed.0.payload[2], StoredColumn::Words(owned) if owned.as_ptr()==pointer)
+        );
+        drop(packed);
+        assert_eq!(
+            live_bytes(),
+            before_live,
+            "dropping packed table at {rows} rows must release all packed heap bytes"
         );
         assert!(matches!(
             store.pack(&table, 3.into(), Vec::new()),

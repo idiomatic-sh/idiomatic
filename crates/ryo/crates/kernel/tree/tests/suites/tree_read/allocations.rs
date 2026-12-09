@@ -9,7 +9,9 @@ fn tree_reads_cross_no_owned_cell() {
         let mut tree = ryo_tree::FileTree::<instrumentation::Off>::default();
         token_file(&mut tree, n);
         let before = crate::blocks();
+        let before_live = crate::live_bytes();
         read(&tree, n);
         assert_eq!(crate::blocks() - before, 0);
+        assert_eq!(crate::live_bytes(), before_live);
     }
 }

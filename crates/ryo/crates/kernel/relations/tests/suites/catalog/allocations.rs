@@ -13,7 +13,7 @@ fn columns_answer_a_static_slice() {
     assert_eq!(CatalogService.all().len(), 82);
     assert!(total > 82);
     assert_eq!(before, after);
-    let before_lookup = dhat::HeapStats::get().total_blocks;
+    let before_lookup = dhat::HeapStats::get();
     for &relation in CatalogService.all() {
         let name = std::hint::black_box(CatalogService.name(relation));
         assert_eq!(
@@ -26,5 +26,7 @@ fn columns_answer_a_static_slice() {
         CatalogService.relation_named(missing.into()),
         RelationLookup::NotARelation
     );
-    assert_eq!(before_lookup, dhat::HeapStats::get().total_blocks);
+    let after_lookup = dhat::HeapStats::get();
+    assert_eq!(before_lookup.total_blocks, after_lookup.total_blocks);
+    assert_eq!(before_lookup.curr_bytes, after_lookup.curr_bytes);
 }

@@ -1,10 +1,5 @@
 //! The fake of the `judge` port: what the core's tests stand in for it with.
 
-#![expect(
-    unreachable_pub,
-    reason = "port fake template requires pub struct JudgeFake inside cfg(test) pub(crate) fixtures"
-)]
-
 use super::super::interface::JudgePort;
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, NoopInstruments, real_check_service,
@@ -405,7 +400,7 @@ enum Mode {
 }
 
 /// What the core's tests stand in for `judge` with.
-pub struct JudgeFake {
+pub(crate) struct JudgeFake {
     /// Selected execution mode.
     mode: Mode,
 }

@@ -169,10 +169,11 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
         .flat_map(|origin| (1..=10).map(move |offset| vec![origin, origin + offset]))
         .collect::<Vec<_>>();
     let mut last = 0;
-    for _ in 0_u8..2 {
-        let before = dhat::HeapStats::get().total_blocks;
+    for round in 0_u8..2 {
+        let before = dhat::HeapStats::get();
         let result = builder::execute(&mut work).expect("seeded graph executes");
-        last = dhat::HeapStats::get().total_blocks - before;
+        let after = dhat::HeapStats::get();
+        last = after.total_blocks - before.total_blocks;
         let ops::NodeTable::Materialized(output) = result else {
             panic!("missing seeded answers")
         };
@@ -197,6 +198,13 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
         }
         drop(output);
         ops::run::service::ended(&mut work.worker);
+        if round == 1 {
+            let after_end = dhat::HeapStats::get();
+            assert_eq!(
+                after_end.curr_bytes, before.curr_bytes,
+                "warmed seeded graph round must not leak retained heap bytes"
+            );
+        }
     }
     last
 }

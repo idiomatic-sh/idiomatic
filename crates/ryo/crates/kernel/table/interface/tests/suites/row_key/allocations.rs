@@ -31,6 +31,12 @@ fn allocation_at_the_inline_boundary() -> io::Result<()> {
             Ok(expected_bytes),
             "bytes allocated for {width} cells"
         );
+        drop(key);
+        assert_eq!(
+            dhat::HeapStats::get().curr_bytes,
+            before.curr_bytes,
+            "dropping key releases all retained bytes for {width} cells"
+        );
         writeln!(
             io::stdout().lock(),
             "row_key/from_cells width={width} allocations={blocks} allocated-bytes={bytes}"

@@ -21,6 +21,11 @@ fn bytes() -> u64 {
     dhat::HeapStats::get().total_bytes
 }
 
+/// Returns currently retained heap bytes.
+fn live_bytes() -> usize {
+    dhat::HeapStats::get().curr_bytes
+}
+
 /// Spawns an isolated single-threaded subprocess for one allocation test, or runs inline when already isolated.
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");

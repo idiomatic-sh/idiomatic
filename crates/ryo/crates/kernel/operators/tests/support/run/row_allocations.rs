@@ -179,7 +179,7 @@ pub(crate) fn all_emitted(
     mut check: impl FnMut(usize, &TestTable),
 ) -> (u64, u64) {
     let mut price = (0, 0);
-    for _ in 0_u8..2 {
+    for round in 0_u8..2 {
         let before = dhat::HeapStats::get();
         for node in 0..row_counts.len() {
             let id = u32::try_from(node).expect("fixture node fits").into();
@@ -210,6 +210,14 @@ pub(crate) fn all_emitted(
             }
         }
         ops::run::service::ended(&mut work.worker);
+        if round == 1 {
+            let after_end = dhat::HeapStats::get();
+            assert_eq!(
+                after_end.curr_bytes, before.curr_bytes,
+                "warmed round must not leak retained heap bytes after ended(): before={} after_end={}",
+                before.curr_bytes, after_end.curr_bytes,
+            );
+        }
     }
     price
 }

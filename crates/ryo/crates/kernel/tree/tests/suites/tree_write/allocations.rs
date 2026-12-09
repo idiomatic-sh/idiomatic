@@ -43,12 +43,18 @@ fn writer_growth_on_reused_columns() {
     } in budget.samples
     {
         let before = crate::blocks();
+        let before_live = crate::live_bytes();
         token_file(&mut tree, size);
         read(&tree, size);
         let actual = crate::blocks() - before;
+        let after_live = crate::live_bytes();
         assert!(
             actual <= limit,
             "size={size} allocations={actual} reference={limit}"
+        );
+        assert_eq!(
+            after_live, before_live,
+            "reused tree write at size={size} must not retain heap bytes: before={before_live} after={after_live}"
         );
     }
 }
@@ -70,7 +76,13 @@ fn constant_file_allocations() {
     file(1024);
     let costs = [256, 1024].map(|n| {
         let before = crate::blocks();
+        let before_live = crate::live_bytes();
         file(n);
+        let after_live = crate::live_bytes();
+        assert_eq!(
+            after_live, before_live,
+            "reused file write at n={n} must not retain heap bytes: before={before_live} after={after_live}"
+        );
         crate::blocks() - before
     });
     assert_eq!(costs[0], costs[1]);

@@ -18,7 +18,7 @@ use crate::subject::{
     TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary,
 };
-use crate::{blocks, isolated};
+use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 use std::path::Path;
@@ -298,6 +298,53 @@ where
     }
 }
 
+/// Runs a pooled-fill batch across N and 4N files, verifying zero column allocations and zero retained-heap growth.
+fn assert_pooled_mode_bounds(
+    run_batch: &mut impl FnMut(
+        MeasureMode,
+        &'static str,
+        std::ops::RangeInclusive<usize>,
+    ) -> (u64, usize),
+    mode: MeasureMode,
+    rows_per_file: usize,
+    label: &str,
+) {
+    let quad_files = BASE_FILES * 4_usize;
+    let _warmup = run_batch(mode, "warmup.lang", 0..=0);
+    let live_before = live_bytes();
+    let (base_blocks, base_rows) = run_batch(mode, "batch_n.lang", 1..=BASE_FILES);
+    let live_after_base = live_bytes();
+    let (quad_blocks, quad_rows) = run_batch(
+        mode,
+        "batch_4n.lang",
+        (BASE_FILES + 1_usize)..=(BASE_FILES + quad_files),
+    );
+    let live_after_quad = live_bytes();
+    assert_eq!(
+        (base_rows, quad_rows),
+        (BASE_FILES * rows_per_file, quad_files * rows_per_file),
+        "{label} rows"
+    );
+    assert_eq!(
+        (base_blocks, quad_blocks),
+        (0_u64, 0_u64),
+        "{label} allocates zero columns"
+    );
+    assert_eq!(
+        live_after_base, live_before,
+        "{label} retained heap must not grow across N={BASE_FILES} files"
+    );
+    assert_eq!(
+        live_after_quad, live_after_base,
+        "{label} retained heap must not grow across 4N={quad_files} files"
+    );
+    assert_eq!(
+        base_blocks / u64::try_from(BASE_FILES).expect("N fits u64"),
+        quad_blocks / u64::try_from(quad_files).expect("4N fits u64"),
+        "{label} per-file allocation constant between N and 4N",
+    );
+}
+
 #[test]
 fn a_second_files_fill_allocates_no_column() {
     if !isolated(concat!(
@@ -358,33 +405,11 @@ fn a_second_files_fill_allocates_no_column() {
             (consumer.fill_blocks, consumer.verified_rows)
         };
 
-    let quad_files = BASE_FILES * 4_usize;
     for (mode, rows_per_file, label) in [
         (MeasureMode::WholeFunction, 3_usize, "whole Function"),
         (MeasureMode::KeyedTokenLink, 1_usize, "keyed TokenLink"),
     ] {
-        let _warmup = run_batch(mode, "warmup.lang", 0..=0);
-        let (base_blocks, base_rows) = run_batch(mode, "batch_n.lang", 1..=BASE_FILES);
-        let (quad_blocks, quad_rows) = run_batch(
-            mode,
-            "batch_4n.lang",
-            (BASE_FILES + 1_usize)..=(BASE_FILES + quad_files),
-        );
-        assert_eq!(
-            (base_rows, quad_rows),
-            (BASE_FILES * rows_per_file, quad_files * rows_per_file),
-            "{label} rows"
-        );
-        assert_eq!(
-            (base_blocks, quad_blocks),
-            (0_u64, 0_u64),
-            "{label} allocates zero columns"
-        );
-        assert_eq!(
-            base_blocks / u64::try_from(BASE_FILES).expect("N fits u64"),
-            quad_blocks / u64::try_from(quad_files).expect("4N fits u64"),
-            "{label} per-file allocation constant between N and 4N",
-        );
+        assert_pooled_mode_bounds(&mut run_batch, mode, rows_per_file, label);
     }
 
     // M3: repeated `partial` / `partial_at` calls after the first partial report allocate zero heap blocks.

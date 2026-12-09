@@ -1,8 +1,8 @@
 //! Exercises projection behavior through the table ports.
-use crate::blocks;
 use crate::support::table_read::fake::LocalTable;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
+use crate::{blocks, live_bytes};
 use ryo_table::{
     CellKind, ColumnRead as _, RowNumber, StoredRead as _, TableColumns as _, TableError,
     TableFill, TableWrite, Tables as _,
@@ -24,6 +24,7 @@ fn constant_extend_reuses_room() {
     let schema = shape(&[CellKind::Number; 2]);
     let table = written(&mut store, &shape(&[CellKind::Number]), 1000);
     for pass in 0_i32..3_i32 {
+        let before_live = live_bytes();
         let source = store.read(&table);
         let mut writer = store.write_prefix(&schema, &source);
         writer.append(&source);
@@ -36,6 +37,13 @@ fn constant_extend_reuses_room() {
         }
         let out = writer.finish();
         store.release(out);
+        if pass != 0_i32 {
+            assert_eq!(
+                live_bytes(),
+                before_live,
+                "warm constant extend must not retain heap bytes after release"
+            );
+        }
     }
     for count in [1_000_usize, 4_000] {
         let span_shape = shape(&[CellKind::Span]);
@@ -169,6 +177,7 @@ fn validated_slot_binds_once() {
     assert!(blocks() > before, "first dictionary snapshot allocated");
     let clone = Rc::clone(&after);
     let repeat_start = blocks();
+    let repeat_live = live_bytes();
     assert_eq!(
         validate(&mut store, &clone, true),
         Err(TableError::UnboundNode {
@@ -177,5 +186,10 @@ fn validated_slot_binds_once() {
         "repeat fault"
     );
     assert_eq!(blocks(), repeat_start, "no repeat snapshot");
+    assert_eq!(
+        live_bytes(),
+        repeat_live,
+        "no retained heap growth on repeat fault"
+    );
     assert_eq!(calls.get(), 1, "one maker through aliases");
 }

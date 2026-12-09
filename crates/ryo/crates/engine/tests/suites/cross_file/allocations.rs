@@ -19,7 +19,7 @@ use crate::subject::{
     Selection, SerialSpread, SyntaxGate, UnboundedBudget, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
-use crate::{blocks, isolated};
+use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_language::{
     FilePath, GivenProjectInventory, LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath,
@@ -152,11 +152,22 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
     let mut retained = ClosedPopulations::new();
 
     let cold_blocks = measure_cross_file(&svc, &programs, &single_req, &bindings, &mut retained);
+    let live_before_warm = live_bytes();
     let warm_one_blocks =
         measure_cross_file(&svc, &programs, &single_req, &bindings, &mut retained);
+    let live_after_warm_one = live_bytes();
     let warm_two_blocks = measure_cross_file(&svc, &programs, &dup_reqs, &bindings, &mut retained);
+    let live_after_warm_two = live_bytes();
 
     assert_eq!(port.call_count(), 1_usize);
+    assert_eq!(
+        live_after_warm_one, live_before_warm,
+        "warm ClosedPopulations hit must not retain heap bytes: before={live_before_warm} after={live_after_warm_one}"
+    );
+    assert_eq!(
+        live_after_warm_two, live_before_warm,
+        "repeat memoized cross_file hit must not retain heap bytes: before={live_before_warm} after={live_after_warm_two}"
+    );
     assert!(
         warm_one_blocks < cold_blocks,
         "warm ClosedPopulations hit ({warm_one_blocks}) must allocate strictly fewer blocks than cold uncached evaluation ({cold_blocks})"
@@ -529,6 +540,7 @@ fn measure_project_relation_hit_blocks(
         )
         .expect("cold project cross_file ok");
     let before = blocks();
+    let live_before = live_bytes();
     let ans = svc
         .cross_file(
             CrossFileRun {
@@ -543,6 +555,11 @@ fn measure_project_relation_hit_blocks(
     let used = blocks() - before;
     assert_rows(&ans.rules[0].answer, 1_usize, "1 matching FilePackage row");
     drop(ans);
+    let live_after = live_bytes();
+    assert_eq!(
+        live_after, live_before,
+        "warm project relation hit for {row_count} rows must not retain heap bytes: before={live_before} after={live_after}"
+    );
     used
 }
 

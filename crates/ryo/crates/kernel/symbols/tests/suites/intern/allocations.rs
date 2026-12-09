@@ -29,5 +29,6 @@ fn intern_allocations_independent_of_n() {
         assert_eq!(u64::from(count), u64::try_from(size).unwrap());
         assert_eq!(after.total_blocks - before.total_blocks, 0);
         assert_eq!(after.total_bytes - before.total_bytes, 0);
+        assert_eq!(after.curr_bytes, before.curr_bytes);
     }
 }

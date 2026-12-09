@@ -9,6 +9,7 @@ use ryo_table::{
     StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
 };
 /// Create the store on its owner's thread with empty frame and request memo.
+// ignore: idiomatic.arch/no-collaborator-params - free-function constructor for FileBuffers<S> at worker startup (returns FileBuffers<S>, not Self, and borrows StoreFactory rather than moving it; FileBuffers lives in types.rs where inherent impls are disallowed)
 pub fn open<S>(factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
 where
     S: Tables,

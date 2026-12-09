@@ -192,6 +192,13 @@ fn a_population_reads_its_pieces_in_file_order() {
             2 * count,
             "population length"
         );
+        store.release(population);
+        let after_release = dhat::HeapStats::get();
+        assert_eq!(
+            after_release.curr_bytes, before.curr_bytes,
+            "releasing population must return retained heap bytes to baseline: before={} after_fill={} after_release={}",
+            before.curr_bytes, after.curr_bytes, after_release.curr_bytes,
+        );
     }
 }
 

@@ -7,14 +7,14 @@ content = '''
 use super::super::interface::{{ part | pascal }};
 
 /// What the core's tests stand in for `{{ part }}` with.
-pub struct {{ part | pascal }}Fake;
+pub(crate) struct {{ part | pascal }}Fake;
 
 impl {{ part | pascal }} for {{ part | pascal }}Fake {}
 {%- else -%}
 use super::super::interface::{{ part | pascal }}Port;
 
 /// What the core's tests stand in for `{{ part }}` with.
-pub struct {{ part | pascal }}Fake;
+pub(crate) struct {{ part | pascal }}Fake;
 
 impl {{ part | pascal }}Port for {{ part | pascal }}Fake {}
 {%- endif %}
@@ -39,7 +39,7 @@ given.files.'fixtures/fake.rs' = '''
 use super::super::interface::NamesPort;
 
 /// What the core's tests stand in for `names` with.
-pub struct NamesFake;
+pub(crate) struct NamesFake;
 
 impl NamesPort for NamesFake {}
 
@@ -59,7 +59,7 @@ given.files.'fixtures/fake.rs' = '''
 use super::super::interface::NamesPort;
 
 /// A fake.
-pub struct NamesFake;
+pub(crate) struct NamesFake;
 
 impl NamesPort for NamesFake {
     fn stored(&self, name: &str) -> Option<&'static str> {
@@ -93,7 +93,7 @@ given.files.'fixtures/fake.rs' = '''
 use super::super::interface::NamesPort;
 
 /// What the core's tests stand in for `names` with.
-pub struct StoredNames;
+pub(crate) struct StoredNames;
 
 impl NamesPort for StoredNames {}
 
@@ -117,7 +117,7 @@ given.files.'fixtures/fake.rs' = '''
 use super::super::interface::Language;
 
 /// What the core's tests stand in for `language` with.
-pub struct LanguageFake;
+pub(crate) struct LanguageFake;
 
 impl Language for LanguageFake {}
 
@@ -137,7 +137,7 @@ given.files.'fixtures/fake.rs' = '''
 use super::super::interface::LanguagePort;
 
 /// What the core's tests stand in for `language` with.
-pub struct LanguageFake;
+pub(crate) struct LanguageFake;
 
 impl LanguagePort for LanguageFake {}
 

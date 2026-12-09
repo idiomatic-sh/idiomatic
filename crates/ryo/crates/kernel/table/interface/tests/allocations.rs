@@ -9,6 +9,9 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 fn blocks() -> u64 {
     dhat::HeapStats::get().total_blocks
 }
+fn live_bytes() -> usize {
+    dhat::HeapStats::get().curr_bytes
+}
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");
     let exact = ["--exact", name, "--test-threads=1", "--nocapture"];

@@ -1,7 +1,7 @@
 //! table allocations checks.
-use crate::blocks;
 use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
+use crate::{blocks, live_bytes};
 use ryo_table::table::service as table;
 use ryo_table::{
     CellKind, CellWord, ColumnRead as _, RowNumber, StoredRead as _, TableColumns as _,
@@ -27,8 +27,10 @@ fn a_cloned_table_shares_its_cells() {
         );
     let table = written(&mut store, &shape(&[CellKind::Number]), 100_000);
     let before = blocks();
+    let before_live = live_bytes();
     let clone = Rc::clone(&table);
     assert_eq!(blocks(), before, "clone allocations");
+    assert_eq!(live_bytes(), before_live, "clone retained bytes");
     store.release(table);
     assert_eq!(
         store.read(&clone).cell(99999.into(), 0.into()),

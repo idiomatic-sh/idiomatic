@@ -1,10 +1,5 @@
 //! The fake of the `check` port: what the core's tests stand in for it with.
 
-#![expect(
-    unreachable_pub,
-    reason = "port fake template requires pub struct CheckFake inside cfg(test) pub(crate) fixtures"
-)]
-
 use super::super::interface::CheckPort;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::{OperatorCatalogService, OperatorName};
@@ -335,7 +330,7 @@ enum Mode {
 }
 
 /// What the core's tests stand in for `check` with.
-pub struct CheckFake {
+pub(crate) struct CheckFake {
     /// Selected execution mode.
     mode: Mode,
 }

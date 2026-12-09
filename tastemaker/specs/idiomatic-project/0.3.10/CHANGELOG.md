@@ -1,3 +1,7 @@
+# idiomatic-project 0.3.10
+
+- Add `idiomatic.arch/dhat-leak-and-scale@0.1.0` on `["**/tests/**/*.rs", "**/*_test.rs"]` (excluding `**/tests/fixtures/**` and `**/tests/ui/**`) requiring every Rust test file calling `dhat::HeapStats::get` to read both retained memory (`curr_bytes` or `curr_blocks`) and total allocations (`total_blocks` or `total_bytes`).
+
 # idiomatic-project 0.3.9
 
 - Add `idiomatic.arch/no-throwaway-replay-calls@0.1.0` on `**/benches/suites/**/*.rs` to forbid `black_box` calls outside Divan benchmark timing closures (`bench`, `bench_local`, `bench_values`, `bench_local_values`, `bench_refs`, `bench_local_refs`).

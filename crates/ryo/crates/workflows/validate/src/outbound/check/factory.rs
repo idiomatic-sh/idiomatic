@@ -6,7 +6,7 @@ use instrumentation::Instruments;
 use ryo_ryoql::Check;
 
 /// Wraps RyoQL's check service as the `check` port; the edge calls it once.
-#[must_use]
+#[must_use = "Pass the check port into ValidateUseCaseImpl::new."]
 pub fn ryoql<C, I>(check: C, kit: I) -> impl CheckPort
 where
     C: Check + 'static,

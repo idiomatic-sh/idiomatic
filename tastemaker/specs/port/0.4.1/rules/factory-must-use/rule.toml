@@ -1,0 +1,85 @@
+description = "Every top-level `pub fn` in a port's `factory.rs` carries `#[must_use]` (bare or with a reason message)."
+why = "A factory function builds an adapter purely to hand it to a composition root; discarding its return value is always a bug. Enforcing `#[must_use]` via `decorates` (`target = \"must_use\"`) rather than hardcoding bare `#[must_use]` in the template allows factories to carry descriptive `#[must_use = \"...\"]` reasons while still preventing accidental omission."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let source-files = select * from tree-nodes where kind = "source-file";
+let top-edges = select r."child" as "child" from source-files as l join "syntax-child" as r on l."id" = r."parent";
+let top-items = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span" from top-edges as l join tree-nodes as r on l."child" = r."id";
+let fns = select * from top-items where kind = "fn";
+let f-name-nodes-all = select * from tree-nodes where kind = "name";
+let f-kids = select l."id" as "id", r."child" as "child" from fns as l join "syntax-child" as r on l."id" = r."parent";
+let f-name-nodes = select l."id" as "id", r."id" as "name-node" from f-kids as l join f-name-nodes-all as r on l."child" = r."id";
+let f-name-tokens = select l."id" as "id", r."child" as "token" from f-name-nodes as l join "syntax-child" as r on l."name-node" = r."parent";
+let f-name-texts = select l."id" as "id", r."text" as "name" from f-name-tokens as l join tree-tokens as r on l."token" = r."id";
+let fn-rows = select l."id" as "id", l."file" as "file", l."span" as "span", r."name" as "name" from fns as l join f-name-texts as r on l."id" = r."id";
+let v-vis-nodes = select * from tree-nodes where kind = "visibility";
+let v-pub-kw = select * from tree-tokens where kind = "pub-kw";
+let v-pub-vis = select l."parent" as "vis" from "syntax-child" as l join v-pub-kw as r on l."child" = r."id";
+let v-item-vis = select l."id" as "id", r."id" as "vis" from f-kids as l join v-vis-nodes as r on l."child" = r."id";
+let pub-ids = select l."id" as "id" from v-item-vis as l join v-pub-vis as r on l."vis" = r."vis";
+let pub-fns = select l."id" as "id", l."file" as "file", l."span" as "span", l."name" as "name" from fn-rows as l join pub-ids as r on l."id" = r."id";
+let must-use-decls = select l."declaration" as "id" from "decorates" as l where l."target" = "must_use";
+let missing = antijoin(left=pub-fns, right=must-use-decls, left-on=["id"], right-on=["id"]);
+let findings = project(from=missing, columns=["file", "span", "name"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "factory function `{name}` is missing `#[must_use]`"
+help = "Annotate each `pub fn` in `factory.rs` with `#[must_use]` or `#[must_use = \"...\"]`."
+
+[given]
+include = ['src/*/factory.rs']
+
+[[scenarios]]
+id = 'bare-must-use-passes'
+scenario = 'A factory pub fn with bare #[must_use] passes.'
+given.files.'src/names/factory.rs' = '''
+//! Builds the names adapters.
+#[must_use]
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+
+[[scenarios]]
+id = 'reason-must-use-passes'
+scenario = 'A factory pub fn with #[must_use = "..."] passes.'
+given.files.'src/names/factory.rs' = '''
+//! Builds the names adapters.
+#[must_use = "Pass the names port into the use case."]
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+
+[[scenarios]]
+id = 'private-helper-without-must-use-passes'
+scenario = 'A private helper function in factory.rs does not require #[must_use].'
+given.files.'src/names/factory.rs' = '''
+//! Builds the names adapters.
+#[must_use]
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    helper()
+}
+
+fn helper() -> super::adapters::memory::adapter::NamesMemoryAdapter {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+
+[[scenarios]]
+id = 'missing-must-use-flagged'
+scenario = 'A factory pub fn without #[must_use] is flagged.'
+given.files.'src/names/factory.rs' = '''
+//! Builds the names adapters.
+pub fn memory() -> impl crate::outbound::names::interface::NamesPort {
+    super::adapters::memory::adapter::NamesMemoryAdapter
+}
+'''
+then.findings = [
+  { path = 'src/names/factory.rs', line = 2 },
+]

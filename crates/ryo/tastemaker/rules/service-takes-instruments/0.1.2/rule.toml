@@ -2,7 +2,7 @@ description = "Inject the measured constructor’s kit as a generic, an environm
 why = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct whose fields include `*::Instruments`."
 query = '''
 let ctors = select id, file, span from "defines" where name = "new" and glob_any(kind, "{function,method}");
-let kits-direct = select p.owner as id from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{I,K,*::Instruments,*LintPorts<E>,*ValidatePorts<I>}");
+let kits-direct = select p.owner as id from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{I,K,*::Instruments}");
 let nodes = select id, kind, file from "syntax-tree" where text = "";
 let ctor-children = select l.id as ctor, l.file as file, r.child as child from ctors as l join "syntax-child" as r on l.id = r.parent;
 let param-lists = select l.ctor as ctor, l.file as file, r.id as list from ctor-children as l join nodes as r on l.child = r.id where r.kind = "param-list";

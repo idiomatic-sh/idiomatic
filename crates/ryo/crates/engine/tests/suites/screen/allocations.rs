@@ -12,7 +12,7 @@ use crate::subject::{
     Screen as _, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
-use crate::{blocks, isolated};
+use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::BindingNumber;
@@ -162,26 +162,32 @@ fn a_screened_relation_is_read_in_place() {
         &mut warm_verdicts,
     );
     assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
+    let warm_live = live_bytes();
 
-    let mut measure = |file: &FakeScreenFile, expected_rows: usize| -> u64 {
+    let mut measure = |file: &FakeScreenFile, expected_rows: usize| -> (u64, usize) {
         let mut verdicts = [Verdict::Run; 2];
         let before = blocks();
         service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);
         service.checks(&screens, &bindings, file, &mut scratch, &mut verdicts);
         let used = blocks() - before;
+        let after_live = live_bytes();
         assert_eq!(verdicts, [Verdict::ExactCandidate, Verdict::Run]);
         let located: Vec<_> = scratch.located(&screens, bindings[0]).collect();
         assert_eq!(located.len(), 1_usize);
         assert_eq!(located[0].nodes.iter().count(), expected_rows);
-        used
+        (used, after_live)
     };
 
-    let base_blocks = measure(&small_file, BASE_ROWS);
-    let quad_blocks = measure(&large_file, QUAD_ROWS);
+    let (base_blocks, base_live) = measure(&small_file, BASE_ROWS);
+    let (quad_blocks, quad_live) = measure(&large_file, QUAD_ROWS);
     let delta = quad_blocks.saturating_sub(base_blocks);
     assert!(
         base_blocks < u64::try_from(BASE_ROWS / 2_usize).expect("threshold fits u64")
             && delta <= 2_u64,
         "screening {BASE_ROWS} vs {QUAD_ROWS} fact rows must stay O(1) without per-cell allocation growth: base={base_blocks}, quad={quad_blocks}, delta={delta}"
+    );
+    assert!(
+        base_live <= warm_live && quad_live == warm_live,
+        "warm screening must not accumulate retained heap across {BASE_ROWS} and {QUAD_ROWS} rows: warm={warm_live} base={base_live} quad={quad_live}"
     );
 }
