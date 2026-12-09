@@ -220,7 +220,11 @@ pub use ryo_relations::{
     visibility::{Visibility, VisibilityColumn, VisibilityRow},
     workspace_member::{WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow},
 };
-pub use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextId};
+pub use ryo_symbols::intern::service::{clear, freeze, layer, seeded, share};
+pub use ryo_symbols::{
+    BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
+    TextLookup,
+};
 pub use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead, Count, Half, NameText, Offset,
     Position, RowNumber, TableFill, TableRead,
@@ -230,9 +234,10 @@ pub use ryo_tree::tree_write::service::{
     classify_written_fields, finished, structured_writer, writer,
 };
 pub use ryo_tree::{
-    ChildOrdinal, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementForm, ElementOrigin,
-    EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedText, Expanded, ExpansionId, Extent,
-    FieldCode, FileTree, FileTreeWriter, Flags, IMPLIED, KIND_LIMIT, KindBits, KindSet, Line,
-    LineColumn, NO_FIELD, Presence, PropertyId, PropertyText, SyntaxAcceptance, TOKEN, TokenText,
+    AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
+    ElementForm, ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedText,
+    Expanded, ExpansionId, Extent, FieldCode, FileTree, FileTreeWriter, Flags, IMPLIED, Implied,
+    KIND_LIMIT, KindBits, KindSet, KindsPresent, Line, LineColumn, Locate, LocateService, NO_FIELD,
+    Place, PlaceBytes, Presence, PropertyId, PropertyText, SyntaxAcceptance, TOKEN, TokenText,
     TreeImpact, TreeRead, TreeText, TreeWrite,
 };
