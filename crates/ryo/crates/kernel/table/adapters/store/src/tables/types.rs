@@ -1,6 +1,9 @@
-//! Store measurement point identifiers.
+//! Store measurement point, outcome, and count identifiers.
 
-use instrumentation::{PointName, point_literal};
+use super::constants;
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
 
 /// The store's measuring points; each converts to its stable `store.<area>.<name>` identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,34 +65,78 @@ pub enum StorePoint {
 impl From<StorePoint> for PointName {
     fn from(point: StorePoint) -> Self {
         match point {
-            StorePoint::FactoryWorker => const { point_literal(b"store.factory.worker") },
-            StorePoint::TablesPrepare => const { point_literal(b"store.tables.prepare") },
-            StorePoint::TablesWrite => const { point_literal(b"store.tables.write") },
+            StorePoint::FactoryWorker => const { point_literal(constants::POINT_FACTORY_WORKER) },
+            StorePoint::TablesPrepare => const { point_literal(constants::POINT_TABLES_PREPARE) },
+            StorePoint::TablesWrite => const { point_literal(constants::POINT_TABLES_WRITE) },
             StorePoint::TablesWriteRetained => {
-                const { point_literal(b"store.tables.write_retained") }
+                const { point_literal(constants::POINT_TABLES_WRITE_RETAINED) }
             }
-            StorePoint::TablesWriteFilled => const { point_literal(b"store.tables.write_filled") },
-            StorePoint::TablesDistinct => const { point_literal(b"store.tables.distinct") },
-            StorePoint::TablesRelease => const { point_literal(b"store.tables.release") },
-            StorePoint::TablesPack => const { point_literal(b"store.tables.pack") },
-            StorePoint::TablesRenumber => const { point_literal(b"store.tables.renumber") },
-            StorePoint::TablesPopulation => const { point_literal(b"store.tables.population") },
-            StorePoint::TablesAnswers => const { point_literal(b"store.tables.answers") },
-            StorePoint::ReaderTranslate => const { point_literal(b"store.reader.translate") },
-            StorePoint::ReaderIndex => const { point_literal(b"store.reader.index") },
-            StorePoint::PopulationPostings => const { point_literal(b"store.population.postings") },
-            StorePoint::PopulationFull => const { point_literal(b"store.population.full") },
-            StorePoint::WriterColumn => const { point_literal(b"store.writer.column") },
-            StorePoint::WriterGather => const { point_literal(b"store.writer.gather") },
-            StorePoint::WriterAppend => const { point_literal(b"store.writer.append") },
-            StorePoint::WriterFinish => const { point_literal(b"store.writer.finish") },
-            StorePoint::FillTake => const { point_literal(b"store.fill.take") },
-            StorePoint::FillColumn => const { point_literal(b"store.fill.column") },
-            StorePoint::PoolTake => const { point_literal(b"store.pool.take") },
-            StorePoint::PoolShare => const { point_literal(b"store.pool.share") },
-            StorePoint::PoolList => const { point_literal(b"store.pool.list") },
-            StorePoint::PoolGive => const { point_literal(b"store.pool.give") },
-            StorePoint::TablesFilled => const { point_literal(b"store.tables.filled") },
+            StorePoint::TablesWriteFilled => {
+                const { point_literal(constants::POINT_TABLES_WRITE_FILLED) }
+            }
+            StorePoint::TablesDistinct => const { point_literal(constants::POINT_TABLES_DISTINCT) },
+            StorePoint::TablesRelease => const { point_literal(constants::POINT_TABLES_RELEASE) },
+            StorePoint::TablesPack => const { point_literal(constants::POINT_TABLES_PACK) },
+            StorePoint::TablesRenumber => const { point_literal(constants::POINT_TABLES_RENUMBER) },
+            StorePoint::TablesPopulation => {
+                const { point_literal(constants::POINT_TABLES_POPULATION) }
+            }
+            StorePoint::TablesAnswers => const { point_literal(constants::POINT_TABLES_ANSWERS) },
+            StorePoint::ReaderTranslate => {
+                const { point_literal(constants::POINT_READER_TRANSLATE) }
+            }
+            StorePoint::ReaderIndex => const { point_literal(constants::POINT_READER_INDEX) },
+            StorePoint::PopulationPostings => {
+                const { point_literal(constants::POINT_POPULATION_POSTINGS) }
+            }
+            StorePoint::PopulationFull => const { point_literal(constants::POINT_POPULATION_FULL) },
+            StorePoint::WriterColumn => const { point_literal(constants::POINT_WRITER_COLUMN) },
+            StorePoint::WriterGather => const { point_literal(constants::POINT_WRITER_GATHER) },
+            StorePoint::WriterAppend => const { point_literal(constants::POINT_WRITER_APPEND) },
+            StorePoint::WriterFinish => const { point_literal(constants::POINT_WRITER_FINISH) },
+            StorePoint::FillTake => const { point_literal(constants::POINT_FILL_TAKE) },
+            StorePoint::FillColumn => const { point_literal(constants::POINT_FILL_COLUMN) },
+            StorePoint::PoolTake => const { point_literal(constants::POINT_POOL_TAKE) },
+            StorePoint::PoolShare => const { point_literal(constants::POINT_POOL_SHARE) },
+            StorePoint::PoolList => const { point_literal(constants::POINT_POOL_LIST) },
+            StorePoint::PoolGive => const { point_literal(constants::POINT_POOL_GIVE) },
+            StorePoint::TablesFilled => const { point_literal(constants::POINT_TABLES_FILLED) },
+        }
+    }
+}
+
+/// Closed vocabulary of fallible store operation outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreOutcome {
+    /// Operation succeeded.
+    Ok,
+    /// Operation refused invalid input.
+    Refused,
+}
+
+impl From<StoreOutcome> for OutcomeName {
+    fn from(outcome: StoreOutcome) -> Self {
+        match outcome {
+            StoreOutcome::Ok => const { outcome_literal(constants::OUTCOME_OK) },
+            StoreOutcome::Refused => const { outcome_literal(constants::OUTCOME_REFUSED) },
+        }
+    }
+}
+
+/// Closed vocabulary of count names recorded at store points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreCount {
+    /// Input-row or input-item count.
+    RowsIn,
+    /// Output-row or output-item count.
+    RowsOut,
+}
+
+impl From<StoreCount> for CountName {
+    fn from(count: StoreCount) -> Self {
+        match count {
+            StoreCount::RowsIn => const { count_literal(constants::COUNT_ROWS_IN) },
+            StoreCount::RowsOut => const { count_literal(constants::COUNT_ROWS_OUT) },
         }
     }
 }

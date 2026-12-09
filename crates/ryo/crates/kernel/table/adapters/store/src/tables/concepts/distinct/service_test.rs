@@ -8,7 +8,7 @@ use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::{TableService, table_rows};
+use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::{
@@ -36,8 +36,9 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(5_u64),
         ]],
     );
+    let storage = &table.inner().expect("table inner").storage;
     let keys: Vec<CellWord> = distinct
-        .distinct_keys_for(&table, ColumnNumber::from(0))
+        .distinct_keys_for(storage, ColumnNumber::from(0))
         .collect();
     assert_eq!(
         keys,
@@ -47,8 +48,10 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(9_u64),
         ]
     );
-    let deduped = distinct.deduplicate(table);
-    assert_eq!(table_rows(&deduped), RowCount::from(3));
+    let deduped = distinct
+        .deduplicate_storage(&table.inner().expect("table inner").storage)
+        .unwrap_or(table);
+    assert_eq!(deduped.row_count(), RowCount::from(3));
 }
 
 #[test]

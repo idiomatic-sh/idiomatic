@@ -1,31 +1,26 @@
 //! Worker-local shared room (`WorkerRoom`) and per-store packed piece blocks (`PieceBlock`).
 
-use crate::tables::concepts::packed_table::types::{HomeFile, SchemaHash, SchemaInterner};
+use crate::tables::concepts::packed_table::types::{
+    HomeFile, PackedId, SchemaHash, SchemaInterner, SequenceNumber,
+};
 use crate::tables::concepts::packed_words::types::Words;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Domain key bucketing cached `PieceBlock` handles by schema content hash, home file, and row count.
+/// Stable 128-bit identity for one worker room instance (zero global state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PieceKey {
-    /// Content hash of the packed block's schema.
-    pub schema_hash: SchemaHash,
-    /// Home file ordinal of the packed block.
-    pub home: HomeFile,
-    /// Number of rows stored in the packed block.
-    pub rows: RowCount,
-}
+pub(crate) struct RoomId(pub u128);
 
-/// Cached `PieceBlock` entries sharing one `PieceKey`, keeping the common single-block case inline.
-#[derive(Debug)]
-pub(crate) enum PieceBucket {
-    /// Single cached piece block for this key (zero inner `Vec` allocation).
-    One(Rc<PieceBlock>),
-    /// Multiple distinct packed blocks sharing the same `(schema_hash, home, rows)`.
-    Many(Vec<Rc<PieceBlock>>),
+/// Monotonic room-scoped sequence stamp minted by a `WorkerRoom`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RoomStamp {
+    /// Worker room that minted this stamp.
+    pub room: RoomId,
+    /// Monotonic sequence number within `room`.
+    pub seq: SequenceNumber,
 }
 
 /// Half-open `[start, end)` range of matching entries inside one piece column posting.
@@ -58,6 +53,8 @@ pub(crate) enum Posting {
 /// A packed table as one worker store reads it, keeping first-probe postings for the store's life.
 #[derive(Debug)]
 pub(crate) struct PieceBlock {
+    /// Stable domain identifier of the `PackedTable` backing this piece block.
+    pub packed_id: PackedId,
     /// Canonical interned shape of this packed piece.
     pub shape: Shape,
     /// Number of rows in this piece.
@@ -86,10 +83,14 @@ pub(crate) struct DistinctScratch {
 /// Shared worker-local state held behind one `Rc` across a `Store` and its tables.
 #[derive(Debug, Default)]
 pub(crate) struct WorkerRoom {
+    /// Unique 128-bit identity for this worker room.
+    pub room_id: RoomId,
+    /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
+    pub next_id: Cell<SequenceNumber>,
     /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).
     pub index_spare: RefCell<IndexSpare>,
-    /// Per-store `PieceBlock` instances keyed by `(SchemaHash, HomeFile, RowCount)` and matched by `Arc::ptr_eq`.
-    pub piece_blocks: RefCell<FxHashMap<PieceKey, PieceBucket>>,
+    /// Per-store `PieceBlock` instances keyed by stable `PackedId`.
+    pub piece_blocks: RefCell<FxHashMap<PackedId, Rc<PieceBlock>>>,
     /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
     pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.
@@ -100,9 +101,11 @@ pub(crate) struct WorkerRoom {
     pub key_scratch: RefCell<Vec<Vec<CellWord>>>,
 }
 
-/// One cached empty `PackedTable` sharing its immutable schema and empty column slice.
+/// One cached empty `PackedTable` sharing its immutable schema, stable ID, and empty column slice.
 #[derive(Debug)]
 pub(crate) struct EmptyPackEntry {
+    /// Stable domain identifier shared by repeated empty packs of this shape.
+    pub id: PackedId,
     /// Interned canonical shape of the empty packed block.
     pub shape: Shape,
     /// Shared all-null constant column slice.

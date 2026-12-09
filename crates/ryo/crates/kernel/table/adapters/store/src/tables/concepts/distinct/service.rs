@@ -75,19 +75,14 @@ impl<P, I> DistinctService<P, I> {
             tables,
         }
     }
+}
 
-    /// Deduplicates rows of `table` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
-    /// Returns `table` unchanged (zero heap allocations) when every row is already distinct.
+impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
+    /// Deduplicates rows of `storage` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
+    /// Returns `None` (zero heap allocations) when every row is already distinct.
     #[must_use = "discarding the deduplicated table drops its pooled columns"]
-    pub(crate) fn deduplicate(&self, table: WorkerTable<P, I>) -> WorkerTable<P, I>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
-        let Some(inner) = table.inner() else {
-            return table;
-        };
-        let output = match &inner.storage {
+    pub(crate) fn deduplicate_storage(&self, storage: &TableStorage) -> Option<WorkerTable<P, I>> {
+        match storage {
             TableStorage::Owned(owned) => self.distinct_columns(
                 &owned.shape,
                 Count::from(owned.columns.len()),
@@ -102,7 +97,7 @@ impl<P, I> DistinctService<P, I> {
             ),
             TableStorage::Population(pop) => {
                 if usize::from(pop.rows) <= 1 {
-                    return table;
+                    return None;
                 }
                 let full = self.population.materialize(pop);
                 self.distinct_columns(
@@ -112,8 +107,7 @@ impl<P, I> DistinctService<P, I> {
                     |col, row| slice_cell_at(&full.columns, col, row),
                 )
             }
-        };
-        output.unwrap_or(table)
+        }
     }
 
     /// Returns `Some(deduped)` when duplicates exist, or `None` when every row is already distinct.
@@ -123,11 +117,7 @@ impl<P, I> DistinctService<P, I> {
         width: Count,
         rows: RowCount,
         cell: impl Fn(ColumnNumber, RowNumber) -> CellWord,
-    ) -> Option<WorkerTable<P, I>>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    ) -> Option<WorkerTable<P, I>> {
         if usize::from(rows) <= 1 {
             return None;
         }
@@ -211,11 +201,7 @@ impl<P, I> DistinctService<P, I> {
         source_width: Count,
         kept: &[RowNumber],
         cell: impl Fn(ColumnNumber, RowNumber) -> CellWord,
-    ) -> WorkerTable<P, I>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    ) -> WorkerTable<P, I> {
         let width = Count::from(columns(shape).len());
         let out_rows = RowCount::from(kept.len());
         let mut out_cols = self.pool.list(width);
@@ -234,22 +220,15 @@ impl<P, I> DistinctService<P, I> {
         self.tables.wrap_owned(shape.clone(), out_rows, dst_cols)
     }
 
-    /// Builds a sorted unique `DistinctKeys` iterator for `column` of `table`.
+    /// Builds a sorted unique `DistinctKeys` iterator for `column` of `storage`.
     #[must_use = "discarding the key iterator drops the computed keys"]
     pub(crate) fn distinct_keys_for(
         &self,
-        table: &WorkerTable<P, I>,
+        storage: &TableStorage,
         column: ColumnNumber,
-    ) -> DistinctKeys
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
-        let Some(inner) = table.inner() else {
-            return empty_distinct_keys();
-        };
+    ) -> DistinctKeys {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        match &inner.storage {
+        match storage {
             TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
                 .pieces
                 .first()
@@ -365,7 +344,7 @@ fn filled_cell_at(filled: &FilledInner, col: ColumnNumber, row: RowNumber) -> Ce
 
 /// Returns an empty `DistinctKeys` iterator without allocating.
 #[inline]
-fn empty_distinct_keys() -> DistinctKeys {
+pub(crate) fn empty_distinct_keys() -> DistinctKeys {
     DistinctKeys::from_storage(DistinctKeysStorage::Inline {
         word: NULL_WORD,
         len: Count::from(0),

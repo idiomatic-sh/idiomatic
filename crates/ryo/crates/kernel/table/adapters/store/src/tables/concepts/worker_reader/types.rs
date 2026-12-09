@@ -40,14 +40,11 @@ impl<P: ColumnPool, I> Copy for ReaderSource<'_, P, I> {}
 #[derive(Debug)]
 pub struct WorkerReader<'t, P: ColumnPool, I>(ReaderSource<'t, P, I>);
 
-/// Wraps a borrowed `ReaderSource` in a `WorkerReader`.
-pub(super) const fn wrap_worker_reader<P, I>(
-    source: ReaderSource<'_, P, I>,
-) -> WorkerReader<'_, P, I>
-where
-    P: ColumnPool,
-{
-    WorkerReader(source)
+impl<'t, P: ColumnPool, I> From<ReaderSource<'t, P, I>> for WorkerReader<'t, P, I> {
+    #[inline]
+    fn from(source: ReaderSource<'t, P, I>) -> Self {
+        Self(source)
+    }
 }
 
 impl<'t, P: ColumnPool, I> AsRef<ReaderSource<'t, P, I>> for WorkerReader<'t, P, I> {
@@ -91,14 +88,11 @@ pub(crate) enum PiecesCursor<'t, P: ColumnPool, I> {
 #[derive(Debug)]
 pub struct WorkerPieces<'t, P: ColumnPool, I>(PiecesCursor<'t, P, I>);
 
-/// Wraps a `PiecesCursor` in a `WorkerPieces` iterator.
-pub(super) const fn wrap_worker_pieces<P, I>(
-    cursor: PiecesCursor<'_, P, I>,
-) -> WorkerPieces<'_, P, I>
-where
-    P: ColumnPool,
-{
-    WorkerPieces(cursor)
+impl<'t, P: ColumnPool, I> From<PiecesCursor<'t, P, I>> for WorkerPieces<'t, P, I> {
+    #[inline]
+    fn from(cursor: PiecesCursor<'t, P, I>) -> Self {
+        Self(cursor)
+    }
 }
 
 impl<'t, P: ColumnPool, I> AsMut<PiecesCursor<'t, P, I>> for WorkerPieces<'t, P, I> {

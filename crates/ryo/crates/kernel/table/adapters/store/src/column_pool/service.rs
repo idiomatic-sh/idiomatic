@@ -6,10 +6,9 @@ use super::types::{
     ThreadPool,
 };
 use crate::tables::constants::{
-    CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, ROWS_IN, ROWS_OUT,
-    UNKNOWN_ROOM_MAX_CLASS,
+    CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, UNKNOWN_ROOM_MAX_CLASS,
 };
-use crate::tables::types::StorePoint;
+use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_table::{CellWord, Count, RowCount, WorkerShare};
@@ -176,11 +175,11 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: u64::try_from(workers).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: u64::try_from(next_limit).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -213,11 +212,11 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: u64::try_from(width).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: u64::try_from(list.capacity()).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -242,11 +241,11 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: u64::try_from(requested_rows).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -284,11 +283,11 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: u64::try_from(retained_cells).unwrap_or(u64::MAX).into(),
                 },
             ],

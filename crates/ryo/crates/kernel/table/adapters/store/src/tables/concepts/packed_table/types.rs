@@ -5,6 +5,23 @@ use rustc_hash::FxHashMap;
 use ryo_table::{RowCount, Shape};
 use std::sync::Arc;
 
+/// Random 128-bit origin tag scoping monotonic sequence numbers without global state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct OriginId(pub u128);
+
+/// Monotonic sequence number within an `OriginId` or `RoomId`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct SequenceNumber(pub u64);
+
+/// Stable domain identifier distinguishing packed table blocks without pointer comparisons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PackedId {
+    /// Per-room or standalone 128-bit random origin tag.
+    pub origin: OriginId,
+    /// Monotonic sequence number within `origin`.
+    pub seq: SequenceNumber,
+}
+
 /// Content hash of a `Shape`'s ordered column names and kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct SchemaHash(pub u64);
@@ -16,6 +33,8 @@ pub(crate) struct HomeFile(pub u32);
 /// Internal storage of a sendable packed table block.
 #[derive(Debug)]
 pub(super) struct PackedTableStorage {
+    /// Stable domain identifier for cache lookup and piece equality.
+    pub id: PackedId,
     /// Interned canonical shape shared across packed blocks.
     pub shape: Shape,
     /// Number of rows stored in this block.
@@ -48,4 +67,8 @@ impl AsRef<PackedTableStorage> for PackedTable {
 pub(crate) struct SchemaInterner {
     /// Hash buckets mapping content hashes to canonical shapes.
     pub buckets: FxHashMap<SchemaHash, Vec<Shape>>,
+    /// Per-interner random origin for minted renumbered `PackedId`s.
+    pub origin: OriginId,
+    /// Monotonic sequence counter for minted renumbered `PackedId`s.
+    pub next_seq: SequenceNumber,
 }

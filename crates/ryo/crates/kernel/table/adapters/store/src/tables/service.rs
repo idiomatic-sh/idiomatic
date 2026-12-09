@@ -2,19 +2,17 @@
 
 use super::concepts::answer_rows::service as answer_service;
 use super::concepts::answer_rows::types::{AnswerRows, AnswerRowsWriter};
+use super::concepts::distinct::service::empty_distinct_keys;
 use super::concepts::distinct::types::DistinctKeys;
 use super::concepts::packed_table::types::PackedTable;
 use super::concepts::population::service::{reach as population_reach, same_population};
 use super::concepts::prepared_shape::service as prepared_service;
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::types::Store;
-use super::concepts::worker_reader::service::{pieces_for, read_table};
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
-use super::concepts::worker_table::service::{table_rows, table_shape};
 use super::concepts::worker_table::types::{TableStorage, WorkerTable};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
-use super::constants::{OK, REFUSED};
-use super::types::StorePoint;
+use super::types::{StoreOutcome, StorePoint};
 use crate::column_pool::interface::ColumnPool;
 use instrumentation::Instruments;
 use ryo_table::table::service::columns;
@@ -45,7 +43,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     where
         Self: 't,
     {
-        read_table(table)
+        WorkerReader::of_table(table)
     }
 
     fn prepare(&mut self, shape: &Shape) -> PreparedShape {
@@ -68,8 +66,9 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         source: &impl StoredRead,
     ) -> WorkerWriter<P, I> {
         let rows = source.rows();
+        let prefix_width = source.width();
         let start = self.instruments().enter(StorePoint::TablesWrite.into());
-        let writer = self.writer_service().open_prefix(shape, source);
+        let writer = self.writer_service().open_prefix(shape, prefix_width, rows);
         self.room_service().leave_rows(start, rows, rows);
         writer
     }
@@ -94,7 +93,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn filled(&mut self, fill: WorkerFiller<P, I>) -> Result<ValidatedFill<P, I>, TableError> {
-        self.writer_service().validate_fill(fill)
+        self.writer_service().validate_fill(fill.into_parts())
     }
 
     fn raw<'t>(
@@ -138,39 +137,77 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
-        let rows_in = table_rows(&table);
+        let rows_in = table.row_count();
         let start = self.instruments().enter(StorePoint::TablesDistinct.into());
-        let result = self.distinct_service().deduplicate(table);
-        let rows_out = table_rows(&result);
+        let result = match table.inner() {
+            Some(inner) => self
+                .distinct_service()
+                .deduplicate_storage(&inner.storage)
+                .unwrap_or(table),
+            None => table,
+        };
+        let rows_out = result.row_count();
         self.room_service().leave_rows(start, rows_in, rows_out);
         result
     }
 
     fn each_key(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> DistinctKeys {
-        self.distinct_service().distinct_keys_for(table, column)
+        match table.inner() {
+            Some(inner) => self
+                .distinct_service()
+                .distinct_keys_for(&inner.storage, column),
+            None => empty_distinct_keys(),
+        }
     }
 
     fn same_rows(&self, left: &WorkerTable<P, I>, right: &WorkerTable<P, I>) -> PopulationEquality {
-        let (Some(left_rc), Some(right_rc)) = (left.inner_rc(), right.inner_rc()) else {
-            return if left.inner_rc().is_none() && right.inner_rc().is_none() {
+        let (Some(left_inner), Some(right_inner)) = (left.inner(), right.inner()) else {
+            return if left.inner().is_none() && right.inner().is_none() {
                 PopulationEquality::Same
             } else {
                 PopulationEquality::Different
             };
         };
-        if Rc::ptr_eq(left_rc, right_rc) {
+        if left_inner.id == right_inner.id {
             return PopulationEquality::Same;
         }
-        match (&left_rc.storage, &right_rc.storage) {
-            (TableStorage::Population(left_pop), TableStorage::Population(right_pop)) => {
-                same_population(left_pop, right_pop)
-            }
-            _ => compare_tables_by_cells(left, right),
+        if let (TableStorage::Population(left_pop), TableStorage::Population(right_pop)) =
+            (&left_inner.storage, &right_inner.storage)
+        {
+            return same_population(left_pop, right_pop);
         }
+        if left_inner.shape() != right_inner.shape() {
+            return PopulationEquality::Different;
+        }
+        let left_reader = self.read(left);
+        let right_reader = self.read(right);
+        let rows = usize::from(left_reader.rows());
+        let width = usize::from(left_reader.width());
+        if rows != usize::from(right_reader.rows()) || width != usize::from(right_reader.width()) {
+            return PopulationEquality::Different;
+        }
+        for col in 0..width {
+            let Ok(col_ord) = u32::try_from(col) else {
+                return PopulationEquality::Different;
+            };
+            let left_col = left_reader.column(ColumnNumber::from(col_ord));
+            let right_col = right_reader.column(ColumnNumber::from(col_ord));
+            for row in 0..rows {
+                let Ok(row_ord) = u32::try_from(row) else {
+                    return PopulationEquality::Different;
+                };
+                if ryo_table::ColumnRead::at(&left_col, RowNumber::from(row_ord))
+                    != ryo_table::ColumnRead::at(&right_col, RowNumber::from(row_ord))
+                {
+                    return PopulationEquality::Different;
+                }
+            }
+        }
+        PopulationEquality::Same
     }
 
     fn release(&mut self, table: WorkerTable<P, I>) {
-        let rows = table_rows(&table);
+        let rows = table.row_count();
         let start = self.instruments().enter(StorePoint::TablesRelease.into());
         drop(table);
         self.room_service()
@@ -204,13 +241,15 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
             Ok(pop) => {
                 let rows = pop.rows;
                 self.instruments()
-                    .outcome(StorePoint::TablesPopulation.into(), OK);
+                    .outcome(StorePoint::TablesPopulation.into(), StoreOutcome::Ok.into());
                 self.room_service().leave_rows(start, rows, rows);
                 Ok(self.table_service().wrap_population(pop))
             }
             Err(error) => {
-                self.instruments()
-                    .outcome(StorePoint::TablesPopulation.into(), REFUSED);
+                self.instruments().outcome(
+                    StorePoint::TablesPopulation.into(),
+                    StoreOutcome::Refused.into(),
+                );
                 self.room_service()
                     .leave_rows(start, RowCount::from(0), RowCount::from(0));
                 Err(error)
@@ -234,7 +273,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     where
         Self: 't,
     {
-        pieces_for(table, column, key)
+        WorkerPieces::for_table(table, column, key)
     }
 
     fn reach(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> KeyReach {
@@ -246,43 +285,4 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         };
         population_reach(pop, column)
     }
-}
-
-/// Compares non-population tables by shape, row count, and cell values.
-fn compare_tables_by_cells<P, I>(
-    left: &WorkerTable<P, I>,
-    right: &WorkerTable<P, I>,
-) -> PopulationEquality
-where
-    P: ColumnPool,
-    I: Instruments,
-{
-    if table_shape(left) != table_shape(right) {
-        return PopulationEquality::Different;
-    }
-    let left_reader = read_table(left);
-    let right_reader = read_table(right);
-    let rows = usize::from(left_reader.rows());
-    let width = usize::from(left_reader.width());
-    if rows != usize::from(right_reader.rows()) || width != usize::from(right_reader.width()) {
-        return PopulationEquality::Different;
-    }
-    for col in 0..width {
-        let Ok(col_ord) = u32::try_from(col) else {
-            return PopulationEquality::Different;
-        };
-        let left_col = left_reader.column(ColumnNumber::from(col_ord));
-        let right_col = right_reader.column(ColumnNumber::from(col_ord));
-        for row in 0..rows {
-            let Ok(row_ord) = u32::try_from(row) else {
-                return PopulationEquality::Different;
-            };
-            if ryo_table::ColumnRead::at(&left_col, RowNumber::from(row_ord))
-                != ryo_table::ColumnRead::at(&right_col, RowNumber::from(row_ord))
-            {
-                return PopulationEquality::Different;
-            }
-        }
-    }
-    PopulationEquality::Same
 }

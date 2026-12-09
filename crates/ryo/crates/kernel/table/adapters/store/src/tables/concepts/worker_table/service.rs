@@ -1,17 +1,22 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
 
 use super::types::{
-    FilledInner, OwnedInner, TableStorage, WorkerTable, WorkerTableInner, WorkerTableStorage,
+    FilledInner, OwnedInner, TableId, TableStorage, WorkerTable, WorkerTableInner,
+    WorkerTableStorage,
 };
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::kept_indexes::service::rows_for;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::service::{self as column_service, ColumnService};
+use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns as shape_columns, run_word};
-use ryo_table::{CellKind, CellWord, ColumnNumber, Count, IndexKey, MatchedRows, RowCount, Shape};
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, Count, IndexKey, MatchedRows, RowCount, RowNumber, Shape,
+};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -28,10 +33,31 @@ impl<P: ColumnPool, I> WorkerTable<P, I> {
         self.as_ref().inner.as_deref()
     }
 
-    /// Borrows the shared `Rc` inner handle for pointer-identity comparisons.
-    #[must_use = "discarding the Rc reference drops the identity check"]
+    /// Borrows the shared `Rc` inner handle in tests asserting zero-copy sharing.
+    #[cfg(test)]
+    #[must_use = "discarding the Rc reference drops the sharing assertion"]
     pub(crate) fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<P, I>>> {
         self.as_ref().inner.as_ref()
+    }
+
+    /// Returns the row count of this `WorkerTable`.
+    #[must_use = "discarding the row count ignores table length"]
+    pub(crate) fn row_count(&self) -> RowCount {
+        let Some(inner) = self.inner() else {
+            return RowCount::from(0);
+        };
+        match &inner.storage {
+            TableStorage::Owned(owned) => owned.rows,
+            TableStorage::Filled(filled) => filled.rows,
+            TableStorage::Population(pop) => pop.rows,
+        }
+    }
+
+    /// Returns a reference to the `Shape` of this `WorkerTable`.
+    #[cfg(test)]
+    #[must_use = "discarding the shape ignores table metadata"]
+    pub(crate) fn shape(&self) -> Option<&Shape> {
+        Some(self.inner()?.shape())
     }
 }
 
@@ -65,7 +91,9 @@ impl<P, I> TableService<P, I> {
     pub(crate) const fn rooms(&self) -> &RoomService<I> {
         self.population.rooms()
     }
+}
 
+impl<P: ColumnPool, I: Instruments> TableService<P, I> {
     /// Wraps computed or retained columns in a `WorkerTable`.
     #[must_use = "discarding the table handle drops its pooled columns"]
     pub(crate) fn wrap_owned(
@@ -73,14 +101,12 @@ impl<P, I> TableService<P, I> {
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
-    ) -> WorkerTable<P, I>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    ) -> WorkerTable<P, I> {
         let width = Count::from(shape_columns(&shape).len());
         let indexes = self.population.indexes().new_kept(width);
+        let id = TableId(self.population.rooms().next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
+            id,
             storage: TableStorage::Owned(OwnedInner {
                 shape,
                 rows,
@@ -95,12 +121,10 @@ impl<P, I> TableService<P, I> {
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops the filled table view"]
-    pub(crate) fn wrap_filled(&self, filled: Rc<FilledInner>) -> WorkerTable<P, I>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    pub(crate) fn wrap_filled(&self, filled: Rc<FilledInner>) -> WorkerTable<P, I> {
+        let id = TableId(self.population.rooms().next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
+            id,
             storage: TableStorage::Filled(filled),
             pool: self.pool.clone(),
             columns: self.columns.clone(),
@@ -110,12 +134,10 @@ impl<P, I> TableService<P, I> {
 
     /// Wraps a `Population` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops the assembled population"]
-    pub(crate) fn wrap_population(&self, population: Population) -> WorkerTable<P, I>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    pub(crate) fn wrap_population(&self, population: Population) -> WorkerTable<P, I> {
+        let id = TableId(self.population.rooms().next_stamp());
         WorkerTable::from_inner(Rc::new(WorkerTableInner {
+            id,
             storage: TableStorage::Population(population),
             pool: self.pool.clone(),
             columns: self.columns.clone(),
@@ -134,7 +156,83 @@ impl<P: ColumnPool, I: Instruments> Clone for TableService<P, I> {
     }
 }
 
+impl<P: ColumnPool, I> WorkerTableInner<P, I> {
+    /// Borrows the declared `Shape` of this table backing.
+    #[inline]
+    pub(crate) fn shape(&self) -> &Shape {
+        match &self.storage {
+            TableStorage::Owned(owned) => &owned.shape,
+            TableStorage::Filled(filled) => &filled.shape,
+            TableStorage::Population(pop) => &pop.shape,
+        }
+    }
+}
+
 impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
+    /// Reads one cell from this table backing.
+    #[inline]
+    pub(crate) fn cell_at(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        match &self.storage {
+            TableStorage::Owned(owned) => owned
+                .columns
+                .get(col_idx)
+                .and_then(|col| col.get(row_idx))
+                .copied()
+                .unwrap_or(NULL_WORD),
+            TableStorage::Filled(filled) => {
+                let Some(col) = filled.columns.get(col_idx) else {
+                    return NULL_WORD;
+                };
+                let kind = shape_columns(&filled.shape)
+                    .get(col_idx)
+                    .map_or(CellKind::Number, |decl| decl.kind);
+                self.columns
+                    .lent_cell(&filled.cache, column, row, col, kind, filled.word_map.get())
+            }
+            TableStorage::Population(pop) => {
+                let full = self.population.materialize(pop);
+                full.columns
+                    .get(col_idx)
+                    .and_then(|col| col.get(row_idx))
+                    .copied()
+                    .unwrap_or(NULL_WORD)
+            }
+        }
+    }
+
+    /// Opens a `WorkerColumn` cursor for `column` on this table backing.
+    pub(crate) fn column_at(&self, column: ColumnNumber) -> WorkerColumn<'_> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        match &self.storage {
+            TableStorage::Owned(owned) => owned
+                .columns
+                .get(col_idx)
+                .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
+                    column_service::wrap(ColumnCursor::Owned(col.as_slice()))
+                }),
+            TableStorage::Filled(filled) => {
+                let Some(col) = filled.columns.get(col_idx) else {
+                    return column_service::wrap(ColumnCursor::Empty);
+                };
+                let kind = shape_columns(&filled.shape)
+                    .get(col_idx)
+                    .map_or(CellKind::Number, |decl| decl.kind);
+                self.columns
+                    .lent_column(&filled.cache, column, col, kind, filled.word_map.get())
+            }
+            TableStorage::Population(pop) => {
+                let full = self.population.materialize(pop);
+                full.columns
+                    .get(col_idx)
+                    .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
+                        column_service::wrap(ColumnCursor::Owned(col.as_slice()))
+                    })
+            }
+        }
+    }
+
     /// Looks up `key` in an owned table's lazily-built column index.
     pub(crate) fn owned_rows_of<'a>(
         &'a self,
@@ -236,34 +334,4 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
             })
             .map_or(MatchedRows(&[]), |index| rows_for(index, key))
     }
-}
-
-/// Returns the row count of a `WorkerTable`.
-#[must_use = "discarding the row count ignores table length"]
-pub(crate) fn table_rows<P, I>(table: &WorkerTable<P, I>) -> RowCount
-where
-    P: ColumnPool,
-{
-    let Some(inner) = table.inner() else {
-        return RowCount::from(0);
-    };
-    match &inner.storage {
-        TableStorage::Owned(owned) => owned.rows,
-        TableStorage::Filled(filled) => filled.rows,
-        TableStorage::Population(pop) => pop.rows,
-    }
-}
-
-/// Returns a reference to the `Shape` of a `WorkerTable`.
-#[must_use = "discarding the shape ignores table metadata"]
-pub(crate) fn table_shape<P, I>(table: &WorkerTable<P, I>) -> Option<&Shape>
-where
-    P: ColumnPool,
-{
-    let inner = table.inner()?;
-    Some(match &inner.storage {
-        TableStorage::Owned(owned) => &owned.shape,
-        TableStorage::Filled(filled) => &filled.shape,
-        TableStorage::Population(pop) => &pop.shape,
-    })
 }

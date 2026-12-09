@@ -1,6 +1,6 @@
 //! Unit tests for `worker_table` `TableService` constructors and metadata accessors.
 
-use super::service::{TableService, table_rows, table_shape};
+use super::service::TableService;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::population::service::PopulationService;
@@ -30,6 +30,6 @@ fn table_rows_and_shape_report_owned_metadata() {
         RowCount::from(2),
         vec![vec![CellWord::from(1_u64), CellWord::from(2_u64)]],
     );
-    assert_eq!(table_rows(&table), RowCount::from(2));
-    assert_eq!(table_shape(&table), Some(&shape));
+    assert_eq!(table.row_count(), RowCount::from(2));
+    assert_eq!(table.shape(), Some(&shape));
 }

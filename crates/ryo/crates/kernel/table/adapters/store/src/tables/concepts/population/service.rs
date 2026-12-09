@@ -1,7 +1,7 @@
 //! Population assembly, equality, piece routing, full materialization and keyed matching via `PopulationService`.
 
 use super::types::{
-    HomePieces, MaterializedTable, PieceIndex, PieceMatch, PieceSelection, Population,
+    HomePieces, MaterializedTable, PieceIndex, PieceMatch, PieceSelection, Population, PopulationId,
 };
 use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
@@ -19,7 +19,6 @@ use ryo_table::{
     RowNumber, Shape, TableError,
 };
 use std::cell::OnceCell;
-use std::sync::Arc;
 
 /// Population operations bound to one worker's room and index services.
 #[derive(Debug)]
@@ -46,7 +45,9 @@ impl<I> PopulationService<I> {
     pub(crate) const fn indexes(&self) -> &IndexService<I> {
         &self.indexes
     }
+}
 
+impl<I: Instruments> PopulationService<I> {
     /// Assembles a `Population` from ordered `PackedTable` pieces against `prepared_shape`.
     ///
     /// # Errors
@@ -58,10 +59,7 @@ impl<I> PopulationService<I> {
         &self,
         prepared_shape: &Shape,
         pieces: &[&PackedTable],
-    ) -> Result<Population, TableError>
-    where
-        I: Instruments,
-    {
+    ) -> Result<Population, TableError> {
         let mut established: Option<Shape> = None;
         let mut nonempty = Vec::new();
         let mut total_rows = 0_usize;
@@ -92,7 +90,9 @@ impl<I> PopulationService<I> {
             return Err(TableError::ShapesDiffer);
         }
 
+        let id = PopulationId(self.rooms.next_stamp());
         Ok(Population {
+            id,
             shape: prepared_shape.clone(),
             original_schema: established,
             pieces: nonempty,
@@ -111,10 +111,7 @@ impl<I> PopulationService<I> {
         column: ColumnNumber,
         key: CellWord,
         mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit
-    where
-        I: Instruments,
-    {
+    ) -> RowHit {
         let offsets = piece_offsets(pop);
         match matching_piece_indices(pop, column, key) {
             PieceSelection::All => {
@@ -157,10 +154,7 @@ impl<I> PopulationService<I> {
         column: ColumnNumber,
         key: CellWord,
         hit: &mut impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit
-    where
-        I: Instruments,
-    {
+    ) -> RowHit {
         let (Some(piece), Some(base)) = (
             pop.pieces.get(piece_idx.0),
             offsets.get(piece_idx.0).copied().map(u32::from),
@@ -180,9 +174,7 @@ impl<I> PopulationService<I> {
         column: ColumnNumber,
         key: CellWord,
         into: &mut Vec<RowNumber>,
-    ) where
-        I: Instruments,
-    {
+    ) {
         into.clear();
         let _hit: RowHit = self.find_in_population(pop, column, key, |row| {
             into.push(row);
@@ -191,10 +183,7 @@ impl<I> PopulationService<I> {
     }
 
     /// Lazily materializes the whole population into contiguous retained columns once.
-    pub(crate) fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable
-    where
-        I: Instruments,
-    {
+    pub(crate) fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable {
         pop.materialized.get_or_init(|| {
             let start = self.rooms.enter(StorePoint::PopulationFull);
             let width = columns(&pop.shape).len();
@@ -324,10 +313,10 @@ pub(crate) fn matching_piece_indices(
     }
 }
 
-/// Compares two populations by schema presence/content, row count, ordered nonempty pieces and cell values.
+/// Compares two populations by stable ID, schema presence/content, row count, ordered nonempty pieces and cell values.
 #[must_use = "discarding the equality check ignores whether populations match"]
 pub(crate) fn same_population(left: &Population, right: &Population) -> PopulationEquality {
-    if core::ptr::eq(left, right) {
+    if left.id == right.id {
         return PopulationEquality::Same;
     }
     if left.rows != right.rows
@@ -348,12 +337,12 @@ pub(crate) fn same_population(left: &Population, right: &Population) -> Populati
     }
 }
 
-/// Compares two piece blocks by length, home, shared `Arc` storage identity, then cell values.
+/// Compares two piece blocks by length, home, stable `PackedId`, then cell values.
 fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
     if left.rows != right.rows || left.home != right.home {
         return PieceMatch::Different;
     }
-    if Arc::ptr_eq(&left.columns, &right.columns) {
+    if left.packed_id == right.packed_id {
         return PieceMatch::Equal;
     }
     if left.columns.len() != right.columns.len() {
@@ -364,13 +353,20 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
         .columns
         .iter()
         .zip(right.columns.iter())
-        .all(|(left_col, right_col)| {
-            Arc::ptr_eq(left_col, right_col)
-                || (0..row_len).all(|row| {
+        .all(
+            |(left_col, right_col)| match (left_col.as_ref(), right_col.as_ref()) {
+                (Words::Constant(left_word), Words::Constant(right_word)) => {
+                    left_word == right_word
+                }
+                (Words::Sequence(left_base), Words::Sequence(right_base)) => {
+                    left_base == right_base
+                }
+                _ => (0..row_len).all(|row| {
                     let ord = RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX));
                     words_service::at(left_col, ord) == words_service::at(right_col, ord)
-                })
-        });
+                }),
+            },
+        );
     if same_cells {
         PieceMatch::Equal
     } else {

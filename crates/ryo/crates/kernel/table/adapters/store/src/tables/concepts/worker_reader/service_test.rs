@@ -1,7 +1,6 @@
 //! Unit tests for `WorkerReader`, `WorkerColumn` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 
-use super::service::{pieces_for, read_table};
-use super::types::WorkerReader;
+use super::types::{WorkerPieces, WorkerReader};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
@@ -32,10 +31,10 @@ fn a_reader_and_a_column_are_copy() {
     let shape = test_shape(&[("n", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let table = store.write(&prepared, RowCount::from(0)).finish();
-    let reader = read_table(&table);
+    let reader = WorkerReader::of_table(&table);
     let copied = reader;
     assert_eq!(reader.rows(), copied.rows());
-    let mut pieces = pieces_for(&table, ColumnNumber::from(0), CellWord::from(0_u64));
+    let mut pieces = WorkerPieces::for_table(&table, ColumnNumber::from(0), CellWord::from(0_u64));
     assert!(pieces.next().is_some());
 }
 

@@ -53,7 +53,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     let writers = WriterService::new(pool, Off, indexes, tables);
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
-    let refused = writers.validate_fill(bad_fill);
+    let refused = writers.validate_fill(bad_fill.into_parts());
     assert_eq!(
         refused.err(),
         Some(TableError::WrongColumnCount {

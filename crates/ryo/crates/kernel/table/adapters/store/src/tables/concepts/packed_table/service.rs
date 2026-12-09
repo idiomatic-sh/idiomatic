@@ -1,32 +1,82 @@
 //! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
 
-use super::types::{HomeFile, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner};
+use super::types::{
+    HomeFile, OriginId, PackedId, PackedTable, PackedTableStorage, SchemaHash, SchemaInterner,
+    SequenceNumber,
+};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
-use core::hash::{Hash as _, Hasher as _};
+use core::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use rustc_hash::FxHasher;
 use ryo_table::table::service::columns;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
     StoredRead, WordRenumbering,
 };
+use std::collections::hash_map::RandomState;
 use std::sync::Arc;
 
+impl Default for OriginId {
+    fn default() -> Self {
+        let state = RandomState::new();
+        let low = u128::from(state.hash_one(0_u64));
+        let high = u128::from(state.hash_one(1_u64));
+        Self(low | (high << 64))
+    }
+}
+
+impl Default for PackedId {
+    fn default() -> Self {
+        Self {
+            origin: OriginId::default(),
+            seq: SequenceNumber(0),
+        }
+    }
+}
+
+/// Allocates the next monotonic `PackedId` from `interner`.
+fn next_packed_id(interner: &mut SchemaInterner) -> PackedId {
+    let seq = interner.next_seq;
+    interner.next_seq = SequenceNumber(seq.0.wrapping_add(1));
+    PackedId {
+        origin: interner.origin,
+        seq,
+    }
+}
+
 impl PackedTable {
-    /// Builds a `PackedTable` from canonical shape, row count, home file, and shared packed columns.
-    pub(crate) fn from_parts(
+    /// Builds a `PackedTable` with an explicit `PackedId`, canonical shape, row count, home file, and columns.
+    pub(crate) fn from_parts_with_id(
+        id: PackedId,
         shape: Shape,
         rows: RowCount,
         home: HomeFile,
         columns: Arc<[Arc<Words>]>,
     ) -> Self {
         Self::from(PackedTableStorage {
+            id,
             shape,
             rows,
             home,
             columns,
         })
+    }
+
+    /// Builds a `PackedTable` with a fresh standalone `PackedId`.
+    #[cfg(test)]
+    pub(crate) fn from_parts(
+        shape: Shape,
+        rows: RowCount,
+        home: HomeFile,
+        columns: Arc<[Arc<Words>]>,
+    ) -> Self {
+        Self::from_parts_with_id(PackedId::default(), shape, rows, home, columns)
+    }
+
+    /// Returns the stable domain identifier of this packed block.
+    pub(crate) fn id(&self) -> PackedId {
+        self.as_ref().id
     }
 
     /// Borrows the canonical `Shape`.
@@ -92,7 +142,8 @@ pub(crate) fn renumber(
         HomeFile(files.0.get(index).copied().map_or(0, u32::from))
     };
     if row_len == 0 {
-        return PackedTable::from_parts(
+        return PackedTable::from_parts_with_id(
+            next_packed_id(interner),
             shape,
             RowCount::from(0),
             home,
@@ -133,7 +184,13 @@ pub(crate) fn renumber(
         };
         next_columns.push(Arc::new(remapped));
     }
-    PackedTable::from_parts(shape, row_count, home, Arc::from(next_columns))
+    PackedTable::from_parts_with_id(
+        next_packed_id(interner),
+        shape,
+        row_count,
+        home,
+        Arc::from(next_columns),
+    )
 }
 
 /// Remaps one File, Node (file half only), or Symbol word while preserving `NULL`.

@@ -6,6 +6,10 @@ use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::concepts::worker_writer::service::WriterService;
+use crate::tables::constants::{
+    DEBUG_FIELD_DISTINCT, DEBUG_FIELD_INSTRUMENTS, DEBUG_FIELD_PACKS, DEBUG_FIELD_POPULATION,
+    DEBUG_FIELD_ROOMS, DEBUG_FIELD_TABLES, DEBUG_FIELD_WRITERS, DEBUG_STORE_STORAGE,
+};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
@@ -44,14 +48,14 @@ impl<P: ColumnPool + core::fmt::Debug, I: core::fmt::Debug> core::fmt::Debug
     for StoreStorage<P, I>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("StoreStorage")
-            .field("instruments", &self.instruments)
-            .field("rooms", &self.rooms)
-            .field("distinct", &self.distinct)
-            .field("writers", &self.writers)
-            .field("population", &self.population)
-            .field("tables", &self.tables)
-            .field("packs", &self.packs)
+        f.debug_struct(DEBUG_STORE_STORAGE)
+            .field(DEBUG_FIELD_INSTRUMENTS, &self.instruments)
+            .field(DEBUG_FIELD_ROOMS, &self.rooms)
+            .field(DEBUG_FIELD_DISTINCT, &self.distinct)
+            .field(DEBUG_FIELD_WRITERS, &self.writers)
+            .field(DEBUG_FIELD_POPULATION, &self.population)
+            .field(DEBUG_FIELD_TABLES, &self.tables)
+            .field(DEBUG_FIELD_PACKS, &self.packs)
             .finish_non_exhaustive()
     }
 }

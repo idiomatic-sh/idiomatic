@@ -9,14 +9,14 @@ use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::worker_column::service::{ColumnService, translate_node};
-use crate::tables::concepts::worker_reader::service::read_table;
+use crate::tables::concepts::worker_reader::types::WorkerReader;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::{TableService, table_rows, table_shape};
+use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
 use crate::tables::concepts::worker_writer::service::WriterService;
-use crate::tables::constants::{NULL_WORD, OK, REFUSED};
-use crate::tables::types::StorePoint;
+use crate::tables::constants::NULL_WORD;
+use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns as shape_columns, run_word};
 use ryo_table::{
@@ -99,21 +99,17 @@ impl<P: ColumnPool, I> Store<P, I> {
     }
 }
 
-impl<I> PackService<I> {
-    /// Packs one descriptor per column of `table`, checking actual consumed descriptor count and lengths.
-    pub(crate) fn pack_columns<P>(
+impl<I: Instruments> PackService<I> {
+    /// Packs one descriptor per column of `storage`, checking actual consumed descriptor count and lengths.
+    pub(crate) fn pack_columns(
         &self,
-        table: &WorkerTable<P, I>,
+        storage: &TableStorage,
         shape: &Shape,
         width: Count,
         rows: RowCount,
         origin: CellWord,
         descriptors: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<PackedTable, TableError>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    ) -> Result<PackedTable, TableError> {
         let expected_width = usize::from(width);
         let row_len = usize::from(rows);
         let mut iter = descriptors.into_iter();
@@ -153,7 +149,7 @@ impl<I> PackService<I> {
                     }
                     Arc::new(words_service::pack_owned(values))
                 }
-                PackedColumn::Original => self.pack_original_column(table, col_num, rows),
+                PackedColumn::Original => self.pack_original_column(storage, col_num, rows),
             };
             packed_columns.push(column_words);
         }
@@ -168,7 +164,8 @@ impl<I> PackService<I> {
 
         let canonical_shape = self.rooms.intern_shape(shape);
         let home = HomeFile(u32::try_from(u64::from(origin)).unwrap_or(0));
-        Ok(PackedTable::from_parts(
+        Ok(PackedTable::from_parts_with_id(
+            self.rooms.next_packed_id(),
             canonical_shape,
             rows,
             home,
@@ -176,24 +173,17 @@ impl<I> PackService<I> {
         ))
     }
 
-    /// Adopts an existing `Arc<Words>` backing when `table` already holds compatible immutable storage,
+    /// Adopts an existing `Arc<Words>` backing when `storage` already holds compatible immutable storage,
     /// or encodes a flat column on first transfer.
-    fn pack_original_column<P>(
+    fn pack_original_column(
         &self,
-        table: &WorkerTable<P, I>,
+        storage: &TableStorage,
         column: ColumnNumber,
         rows: RowCount,
-    ) -> Arc<Words>
-    where
-        P: ColumnPool,
-        I: Instruments,
-    {
+    ) -> Arc<Words> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let row_len = usize::from(rows);
-        let Some(inner) = table.inner() else {
-            return Arc::new(Words::Constant(NULL_WORD));
-        };
-        match &inner.storage {
+        match storage {
             TableStorage::Population(pop) if pop.pieces.len() == 1 => pop
                 .pieces
                 .first()
@@ -261,7 +251,7 @@ impl<P: ColumnPool, I: Instruments> PackTables for Store<P, I> {
     where
         Self: 't,
     {
-        read_table(table)
+        WorkerReader::of_table(table)
     }
 
     fn pack(
@@ -271,10 +261,10 @@ impl<P: ColumnPool, I: Instruments> PackTables for Store<P, I> {
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError> {
         let start = self.instruments().enter(StorePoint::TablesPack.into());
-        let rows = table_rows(table);
-        let Some(shape) = table_shape(table) else {
+        let rows = table.row_count();
+        let Some(inner) = table.inner() else {
             self.instruments()
-                .outcome(StorePoint::TablesPack.into(), REFUSED);
+                .outcome(StorePoint::TablesPack.into(), StoreOutcome::Refused.into());
             self.room_service()
                 .leave_rows(start, RowCount::from(0), RowCount::from(0));
             return Err(TableError::WrongColumnCount {
@@ -282,18 +272,23 @@ impl<P: ColumnPool, I: Instruments> PackTables for Store<P, I> {
                 shape: Count::from(0),
             });
         };
+        let shape = inner.shape();
         let width = Count::from(shape_columns(shape).len());
-        let result = self
-            .pack_service()
-            .pack_columns(table, shape, width, rows, origin, columns);
-        let outcome = if result.is_ok() { OK } else { REFUSED };
+        let result =
+            self.pack_service()
+                .pack_columns(&inner.storage, shape, width, rows, origin, columns);
+        let outcome = if result.is_ok() {
+            StoreOutcome::Ok
+        } else {
+            StoreOutcome::Refused
+        };
         let rows_out = if result.is_ok() {
             rows
         } else {
             RowCount::from(0)
         };
         self.instruments()
-            .outcome(StorePoint::TablesPack.into(), outcome);
+            .outcome(StorePoint::TablesPack.into(), outcome.into());
         self.room_service().leave_rows(start, rows, rows_out);
         result
     }

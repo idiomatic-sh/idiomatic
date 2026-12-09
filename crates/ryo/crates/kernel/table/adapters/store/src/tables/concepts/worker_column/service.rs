@@ -5,10 +5,9 @@ use super::types::{
 };
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::constants::{
-    CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD, ROWS_IN,
-    ROWS_OUT,
+    CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
 };
-use crate::tables::types::StorePoint;
+use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::run_word;
 use ryo_table::{
@@ -98,12 +97,11 @@ impl<I> ColumnService<I> {
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> ColumnService<I> {
     /// Translates an entire lent column into owned run-namespace words in one typed pass.
-    fn translate_all(&self, cursor: ColumnCursor<'_>, rows: RowCount) -> Vec<CellWord>
-    where
-        I: Instruments,
-    {
+    fn translate_all(&self, cursor: ColumnCursor<'_>, rows: RowCount) -> Vec<CellWord> {
         let row_len = usize::from(rows);
         let start = self.instruments.enter(StorePoint::ReaderTranslate.into());
         let mut translated = Vec::with_capacity(row_len);
@@ -130,11 +128,11 @@ impl<I> ColumnService<I> {
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: u64::try_from(row_len).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: u64::try_from(translated.len()).unwrap_or(u64::MAX).into(),
                 },
             ],
@@ -152,10 +150,7 @@ impl<I> ColumnService<I> {
         slice: &[CellWord],
         kind: CellKind,
         words: Option<&WordMap>,
-    ) -> CellWord
-    where
-        I: Instruments,
-    {
+    ) -> CellWord {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         if let Some(slot) = cache.cells.get(col_idx)
@@ -202,10 +197,7 @@ impl<I> ColumnService<I> {
         slice: &'c [CellWord],
         kind: CellKind,
         words: Option<&'c WordMap>,
-    ) -> WorkerColumn<'c>
-    where
-        I: Instruments,
-    {
+    ) -> WorkerColumn<'c> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         if let Some(slot) = cache.cells.get(col_idx)
             && let Some(cached) = slot.get()

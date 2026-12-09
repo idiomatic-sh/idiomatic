@@ -2,8 +2,7 @@
 
 use super::types::KeptIndexes;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::constants::{ROWS_IN, ROWS_OUT};
-use crate::tables::types::StorePoint;
+use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::row_lookup::service::get;
 use ryo_table::{CellWord, ColumnIndex, ColumnNumber, Count, IndexBuilder, IndexKey, MatchedRows};
@@ -36,7 +35,9 @@ impl<I> IndexService<I> {
             room: Rc::clone(&self.room),
         }
     }
+}
 
+impl<I: Instruments> IndexService<I> {
     /// Gets or lazily builds the `ColumnIndex` for `column` using the exact-size key iterator.
     pub(crate) fn get_or_build<'a, K>(
         &self,
@@ -45,7 +46,6 @@ impl<I> IndexService<I> {
         keys: impl FnOnce() -> K,
     ) -> Option<&'a ColumnIndex>
     where
-        I: Instruments,
         K: ExactSizeIterator<Item = IndexKey>,
     {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
@@ -61,11 +61,11 @@ impl<I> IndexService<I> {
                 start,
                 &[
                     MeasurementCount {
-                        name: ROWS_IN,
+                        name: StoreCount::RowsIn.into(),
                         value: u64::try_from(row_count).unwrap_or(u64::MAX).into(),
                     },
                     MeasurementCount {
-                        name: ROWS_OUT,
+                        name: StoreCount::RowsOut.into(),
                         value: u64::try_from(row_count).unwrap_or(u64::MAX).into(),
                     },
                 ],

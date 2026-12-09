@@ -1,17 +1,20 @@
 //! Operations on `WorkerRoom` and `PieceBlock` postings via `RoomService`.
 
 use super::types::{
-    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PieceBucket, PieceKey,
-    PiecePostingBounds, Posting, WorkerRoom,
+    BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
+    RoomStamp, WorkerRoom,
 };
 use crate::tables::concepts::packed_table::service::{
     intern_shape, renumber as renumber_block, shape_hash,
 };
-use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
+use crate::tables::concepts::packed_table::types::{
+    HomeFile, OriginId, PackedId, PackedTable, SequenceNumber,
+};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
-use crate::tables::constants::{NULL_WORD, ROWS_IN, ROWS_OUT};
-use crate::tables::types::StorePoint;
+use crate::tables::constants::NULL_WORD;
+use crate::tables::types::{StoreCount, StorePoint};
+use core::hash::BuildHasher as _;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::columns;
 use ryo_table::{
@@ -19,11 +22,21 @@ use ryo_table::{
     Shape, WordRenumbering,
 };
 use std::cell::{OnceCell, RefMut};
+use std::collections::hash_map::RandomState;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// Maximum number of sorted key scratch vectors kept per worker room.
 const MAX_KEY_SCRATCH: usize = 16;
+
+impl Default for RoomId {
+    fn default() -> Self {
+        let state = RandomState::new();
+        let low = u128::from(state.hash_one(0_u64));
+        let high = u128::from(state.hash_one(1_u64));
+        Self(low | (high << 64))
+    }
+}
 
 /// Worker-room operations bound to one worker's shared room and measuring adapter.
 #[derive(Debug)]
@@ -45,6 +58,25 @@ impl<I> RoomService<I> {
     #[must_use = "discarding the room handle drops scratch recycling"]
     pub(crate) fn share_room(&self) -> Rc<WorkerRoom> {
         Rc::clone(&self.room)
+    }
+
+    /// Mints the next monotonic `RoomStamp` scoped to this worker room.
+    pub(crate) fn next_stamp(&self) -> RoomStamp {
+        let seq = self.room.next_id.get();
+        self.room.next_id.set(SequenceNumber(seq.0.wrapping_add(1)));
+        RoomStamp {
+            room: self.room.room_id,
+            seq,
+        }
+    }
+
+    /// Mints the next monotonic `PackedId` scoped to this worker room.
+    pub(crate) fn next_packed_id(&self) -> PackedId {
+        let stamp = self.next_stamp();
+        PackedId {
+            origin: OriginId(stamp.room.0),
+            seq: stamp.seq,
+        }
     }
 
     /// Borrows the reusable distinct scratch buffers mutably.
@@ -70,19 +102,14 @@ impl<I> RoomService<I> {
 
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across populations.
     pub(crate) fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
-        let key = PieceKey {
-            schema_hash: shape_hash(packed.shape()),
-            home: packed.home(),
-            rows: packed.row_count(),
-        };
+        let packed_id = packed.id();
         let mut blocks = self.room.piece_blocks.borrow_mut();
-        if let Some(bucket) = blocks.get(&key)
-            && let Some(existing) = find_matching_block(bucket, packed)
-        {
+        if let Some(existing) = blocks.get(&packed_id) {
             return Rc::clone(existing);
         }
         let shape = self.intern_shape(packed.shape());
         let block = Rc::new(PieceBlock {
+            packed_id,
             shape,
             rows: packed.row_count(),
             home: packed.home(),
@@ -90,7 +117,7 @@ impl<I> RoomService<I> {
             postings: OnceCell::new(),
             identity_rows: OnceCell::new(),
         });
-        insert_piece_block(&mut blocks, key, Rc::clone(&block));
+        let _previous = blocks.insert(packed_id, Rc::clone(&block));
         block
     }
 
@@ -105,6 +132,7 @@ impl<I> RoomService<I> {
         let canonical = self.intern_shape(shape);
         let constant_null = Arc::new(Words::Constant(NULL_WORD));
         let entry = EmptyPackEntry {
+            id: self.next_packed_id(),
             columns: core::iter::repeat_with(|| Arc::clone(&constant_null))
                 .take(columns(&canonical).len())
                 .collect(),
@@ -121,33 +149,29 @@ impl<I> RoomService<I> {
         vector.clear();
         vector
     }
+}
 
+impl<I: Instruments> RoomService<I> {
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]
-    pub(crate) fn enter(&self, point: StorePoint) -> I::Start
-    where
-        I: Instruments,
-    {
+    pub(crate) fn enter(&self, point: StorePoint) -> I::Start {
         self.instruments.enter(point.into())
     }
 
     /// Emits standard `rows_in` / `rows_out` counts on leaving an instrumentation point.
     #[inline]
-    pub(crate) fn leave_rows(&self, start: I::Start, rows_in: RowCount, rows_out: RowCount)
-    where
-        I: Instruments,
-    {
+    pub(crate) fn leave_rows(&self, start: I::Start, rows_in: RowCount, rows_out: RowCount) {
         let count_in = u64::try_from(usize::from(rows_in)).unwrap_or(u64::MAX);
         let count_out = u64::try_from(usize::from(rows_out)).unwrap_or(u64::MAX);
         self.instruments.leave(
             start,
             &[
                 MeasurementCount {
-                    name: ROWS_IN,
+                    name: StoreCount::RowsIn.into(),
                     value: count_in.into(),
                 },
                 MeasurementCount {
-                    name: ROWS_OUT,
+                    name: StoreCount::RowsOut.into(),
                     value: count_out.into(),
                 },
             ],
@@ -161,10 +185,7 @@ impl<I> RoomService<I> {
         column: ColumnNumber,
         key: CellWord,
         mut hit: impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit
-    where
-        I: Instruments,
-    {
+    ) -> RowHit {
         let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let Some(words) = block.columns.get(col) else {
             return RowHit::Miss;
@@ -215,10 +236,7 @@ impl<I> RoomService<I> {
         block: &'a PieceBlock,
         column: ColumnNumber,
         key: CellWord,
-    ) -> MatchedRows<'a>
-    where
-        I: Instruments,
-    {
+    ) -> MatchedRows<'a> {
         let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let Some(words) = block.columns.get(col) else {
             return MatchedRows(&[]);
@@ -261,10 +279,7 @@ impl<I> RoomService<I> {
         block: &'a PieceBlock,
         column: ColumnNumber,
         words: &Words,
-    ) -> Option<&'a Posting>
-    where
-        I: Instruments,
-    {
+    ) -> Option<&'a Posting> {
         let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let slots = block.postings.get_or_init(|| {
             core::iter::repeat_with(OnceCell::new)
@@ -306,49 +321,10 @@ impl WorkerRoom {
     }
 }
 
-/// Finds an already-cached `PieceBlock` for `packed` within `bucket`.
-fn find_matching_block<'a>(
-    bucket: &'a PieceBucket,
-    packed: &PackedTable,
-) -> Option<&'a Rc<PieceBlock>> {
-    match bucket {
-        PieceBucket::One(existing) => (Arc::ptr_eq(&existing.columns, packed.columns())
-            && existing.rows == packed.row_count()
-            && existing.home == packed.home()
-            && existing.shape == *packed.shape())
-        .then_some(existing),
-        PieceBucket::Many(list) => list.iter().find(|existing| {
-            Arc::ptr_eq(&existing.columns, packed.columns())
-                && existing.rows == packed.row_count()
-                && existing.home == packed.home()
-                && existing.shape == *packed.shape()
-        }),
-    }
-}
-
-/// Inserts `block` into `blocks` under `key`, promoting `One` to `Many` only on bucket collision.
-fn insert_piece_block(
-    blocks: &mut rustc_hash::FxHashMap<PieceKey, PieceBucket>,
-    key: PieceKey,
-    block: Rc<PieceBlock>,
-) {
-    match blocks.remove(&key) {
-        None => {
-            let _previous = blocks.insert(key, PieceBucket::One(block));
-        }
-        Some(PieceBucket::One(existing)) => {
-            let _previous = blocks.insert(key, PieceBucket::Many(vec![existing, block]));
-        }
-        Some(PieceBucket::Many(mut list)) => {
-            list.push(block);
-            let _previous = blocks.insert(key, PieceBucket::Many(list));
-        }
-    }
-}
-
-/// Materializes an empty `PackedTable` handle sharing an `EmptyPackEntry`'s canonical schema and columns.
+/// Materializes an empty `PackedTable` handle sharing an `EmptyPackEntry`'s canonical schema, ID, and columns.
 fn entry_to_packed(entry: &EmptyPackEntry) -> PackedTable {
-    PackedTable::from_parts(
+    PackedTable::from_parts_with_id(
+        entry.id,
         entry.shape.clone(),
         RowCount::from(0),
         HomeFile(0),

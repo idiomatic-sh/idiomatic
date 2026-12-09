@@ -2,11 +2,15 @@
 
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::packed_table::types::HomeFile;
-use crate::tables::concepts::worker_room::types::PieceBlock;
+use crate::tables::concepts::worker_room::types::{PieceBlock, RoomStamp};
 use rustc_hash::FxHashMap;
 use ryo_table::{CellWord, KeyReach, RowCount, RowNumber, Shape};
 use std::cell::OnceCell;
 use std::rc::Rc;
+
+/// Stable domain identifier distinguishing assembled populations without pointer identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PopulationId(pub RoomStamp);
 
 /// Index into `Population::pieces`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,6 +59,8 @@ pub(crate) struct MaterializedTable {
 /// Ordered packed pieces from one or more files read in place as one table.
 #[derive(Debug)]
 pub(crate) struct Population {
+    /// Stable domain identifier for fast same-population equality checks.
+    pub id: PopulationId,
     /// Step's prepared shape (used for `width` / `kind` even when empty).
     pub shape: Shape,
     /// Original provider schema when at least one piece (even empty) was supplied; `None` for zero pieces.
