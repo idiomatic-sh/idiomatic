@@ -385,6 +385,8 @@ pub(crate) struct WalkObserved {
     token_words: u64,
     /// Total `token-link` rows filled into the local pooled table mock during single-parse visits.
     filled_rows: u64,
+    /// Whether `walk.projections()` reports the expected `TokenLink` projection.
+    projections_ok: bool,
 }
 
 /// Prepared state for one `WalkReplay` iteration.
@@ -423,6 +425,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
             elements,
             token_words,
             filled_rows,
+            projections_ok: true,
         };
         let mut files_map = HashMap::with_capacity(fixture.files.len());
         let mut inputs = Vec::with_capacity(fixture.files.len());
@@ -447,9 +450,9 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let walk = &state.walk;
-        let _projections = black_box(walk.projections());
+        let projections_ok = walk.projections().contains(&Relation::TokenLink);
         let inputs = &state.inputs;
-        std::thread::scope(|scope| {
+        let mut observed = std::thread::scope(|scope| {
             scope
                 .spawn(move || {
                     let mut store = open_worker(Off);
@@ -490,7 +493,9 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                 })
                 .join()
                 .unwrap_or_default()
-        })
+        });
+        observed.projections_ok = projections_ok;
+        observed
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -538,6 +543,17 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                     ReplayError::new(format!(
                         "walk filled_rows mismatch: expected {}, observed {}",
                         expected.filled_rows, actual.filled_rows
+                    ))
+                }),
+        );
+        checks.check(
+            "projections",
+            (actual.projections_ok == expected.projections_ok)
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new(format!(
+                        "walk projections mismatch: expected {}, observed {}",
+                        expected.projections_ok, actual.projections_ok
                     ))
                 }),
         );

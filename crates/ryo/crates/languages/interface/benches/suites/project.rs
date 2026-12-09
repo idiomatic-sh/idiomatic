@@ -406,8 +406,8 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let _manifest_names = black_box(state.engine.manifest_names());
-        let coverage_ok = state.engine.coverage(Relation::WorkspaceMember) == Coverage::Answers
+        let coverage_ok = state.engine.manifest_names() == MANIFEST_NAMES
+            && state.engine.coverage(Relation::WorkspaceMember) == Coverage::Answers
             && state.engine.coverage(Relation::PackageDependency) == Coverage::Answers
             && state.engine.coverage(Relation::SourceDependency)
                 == Coverage::Absent(AbsenceCause::NoManifests)
