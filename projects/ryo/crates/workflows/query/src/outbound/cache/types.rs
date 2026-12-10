@@ -104,6 +104,15 @@ pub struct KeptEntry {
     pub scope: KeptScope,
 }
 
+/// Whether a [`super::interface::CachePort`] retains and serves entries or discards all writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CachePersistence {
+    /// Store reads and keeps findings entries.
+    Active,
+    /// No-op discard store (`cache::off()`): skips content hashing and scope-key derivation.
+    Discard,
+}
+
 /// Whole cache snapshot as a plain value: retained scopes ordered least recent first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {

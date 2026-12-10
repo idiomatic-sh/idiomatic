@@ -7,7 +7,9 @@ use crate::domain::cache::types::{InProcessStore, KeptRun};
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::{FilePath, RootPath};
-use ryo_query::outbound::cache::types::{CacheBuild, CacheDirectory, CacheLocation, Kept};
+use ryo_query::outbound::cache::types::{
+    CacheBuild, CacheDirectory, CacheLocation, CachePersistence, Kept,
+};
 use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
 use std::path::{Path, PathBuf};
 
@@ -18,6 +20,10 @@ const SKIP_DOT: char = '.';
 const SKIP_SEPARATOR: char = '/';
 
 impl<C: CachePort> CachePort for DiskStore<C> {
+    fn persistence(&self) -> CachePersistence {
+        self.inner.persistence()
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         self.inner.read()
     }

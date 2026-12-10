@@ -56,7 +56,9 @@ use crate::domain::route::types::{
     ByteLength, FileIndex, OverlayEntry, RequestHosts, Shard, ShardBudget,
 };
 use crate::outbound::cache::interface::CachePort;
-use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex};
+use crate::outbound::cache::types::{
+    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex,
+};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{
@@ -83,7 +85,7 @@ use ryo_engine::{
     CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
     FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
     JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
-    ProjectReach, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan, ScanBinding,
+    ProjectReach, ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan, ScanBinding,
     ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
     SelectionNumber, TransferVocabulary, WorkerState as _,
 };
@@ -1432,22 +1434,32 @@ impl<E: PipelineEnv> PipelineService<E> {
             }
         };
         let canonical_paths = listed.paths.as_ref();
+        let persistence = self.parts.cache.persistence();
         let mut files = Vec::with_capacity(canonical_paths.len());
-        let mut file_seeds = Vec::with_capacity(canonical_paths.len());
+        let mut file_seeds = if persistence == CachePersistence::Active {
+            Vec::with_capacity(canonical_paths.len())
+        } else {
+            Vec::new()
+        };
         for path in canonical_paths {
-            let held = self.read_effective_file(path, &listed, counters);
-            file_seeds.push(FileKeySeed {
-                path: held.path.clone(),
-                mode: held.mode_bits,
-                executable: held.executable_tag,
-                read_state: read_state_tag(held.failure.as_ref()),
-                content: held.content,
-            });
+            let held = self.read_effective_file(path, &listed, persistence, counters);
+            if persistence == CachePersistence::Active {
+                file_seeds.push(FileKeySeed {
+                    path: held.path.clone(),
+                    mode: held.mode_bits,
+                    executable: held.executable_tag,
+                    read_state: read_state_tag(held.failure.as_ref()),
+                    content: held.content,
+                });
+            }
             files.push(held);
         }
         let rule_seeds = build_cached_scope_rules(&self.session, &specs);
-        let scope_key =
-            compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds);
+        let scope_key = if persistence == CachePersistence::Active {
+            compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds)
+        } else {
+            KeptKey::default()
+        };
         self.parts.instruments.leave(
             admit_start,
             &[MeasurementCount {
@@ -1504,16 +1516,21 @@ impl<E: PipelineEnv> PipelineService<E> {
         res
     }
 
-    /// Reads one effective file version from overlay or `CorpusPort` once and digests its bytes.
+    /// Reads one effective file version from overlay or `CorpusPort` once and digests its bytes when caching is active.
     fn read_effective_file(
         &self,
         path: &FilePath,
         listed: &ListedSlot,
+        persistence: CachePersistence,
         counters: &mut BatchCounters,
     ) -> HeldFile {
         if let Some(overlay) = listed.overlays.get(path) {
             let bytes = overlay.source.as_ref().as_bytes().to_vec();
-            let content = digest_bytes(EncodedSlice(&bytes));
+            let content = if persistence == CachePersistence::Active {
+                digest_bytes(EncodedSlice(&bytes))
+            } else {
+                ContentDigest::default()
+            };
             let exec_tag = match overlay.permission {
                 EngineExecutable::Executable => ExecutableFlagTag(1_u8),
                 EngineExecutable::NotExecutable => ExecutableFlagTag(0_u8),
@@ -1539,7 +1556,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: digest_bytes(EncodedSlice(&[])),
+                content: if persistence == CachePersistence::Active {
+                    digest_bytes(EncodedSlice(&[]))
+                } else {
+                    ContentDigest::default()
+                },
             };
         }
         let read_start = self
@@ -1556,7 +1577,11 @@ impl<E: PipelineEnv> PipelineService<E> {
         match read_res {
             Ok(version) => {
                 let bytes = version.bytes.as_ref().to_vec();
-                let content = digest_bytes(EncodedSlice(&bytes));
+                let content = if persistence == CachePersistence::Active {
+                    digest_bytes(EncodedSlice(&bytes))
+                } else {
+                    ContentDigest::default()
+                };
                 let mode_bits = match version.stamp.origin {
                     FileOrigin::Disk {
                         mode: DiskMode::Posix(bits),
@@ -1603,7 +1628,11 @@ impl<E: PipelineEnv> PipelineService<E> {
                     executable: EngineExecutable::NotExecutable,
                     mode_bits: FileModeBits(0_u32),
                     executable_tag: ExecutableFlagTag(2_u8),
-                    content: digest_bytes(EncodedSlice(&[])),
+                    content: if persistence == CachePersistence::Active {
+                        digest_bytes(EncodedSlice(&[]))
+                    } else {
+                        ContentDigest::default()
+                    },
                 }
             }
         }
@@ -2369,8 +2398,10 @@ impl<E: PipelineEnv> PipelineService<E> {
                     &mut handover,
                     &mut job_counters,
                 ) {
-                    per_file_outcomes.push(outcome);
                     shard_files = shard_files.saturating_add(1_usize);
+                    if !outcome.outcomes.is_empty() {
+                        per_file_outcomes.push(outcome);
+                    }
                 }
             }
             self.parts.instruments.leave(
@@ -2454,9 +2485,19 @@ impl<E: PipelineEnv> PipelineService<E> {
             .scan(scan_file, scratch, file_answers, &mut file_handover);
         drop(file_handover);
         accumulate_scan_counters(job_counters, scan_res.counters);
+        let mut sparse = Vec::new();
+        for outcome in file_answers.rules.drain(..) {
+            if matches!(
+                &outcome.answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ) {
+                continue;
+            }
+            sparse.push(outcome);
+        }
         Some(FileOutcomes {
             file_index: Count::from(file_idx),
-            outcomes: core::mem::take(&mut file_answers.rules),
+            outcomes: sparse,
         })
     }
 
