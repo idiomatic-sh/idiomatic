@@ -2,8 +2,11 @@
 
 A job that runs the same groups for every product asks each product for the ones its tools declare, since asymptote refuses a
 `--groups` naming a group no tool of the product declares. A group no product declares is refused, not dropped, so a misspelt
-group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run. A hand
-release's check is one job per row of `RELEASE_ROWS`: the product's rows are the ones whose group it declares, and the root's.
+group never leaves a check unseen; so are a product with no `asymptote.toml` and a product left with no group to run.
+A hand release's check is one job per row of `RELEASE_ROWS`: the product's rows are the ones whose group it declares (and for
+`api`, only when the product declares `[workspace.metadata.api] package`), plus the root's.
+The nightly workflow's check is one job per row of `nightly_rows`: the root's full groups (`repository`, `repository-check`,
+`repository-nightly`) plus every slow, cross-OS, coverage, memory, benchmark, and release check for each selected product.
 """
 
 from __future__ import annotations
@@ -19,8 +22,8 @@ if typing.TYPE_CHECKING:
 
 # A hand release's check, one job per row: a row's group on its machine, from the product's root, or from the repository's root
 # (`root`) for the root's own `repository` group, which no product has. The tests (check, release-tests) run on every machine;
-# the groups whose verdict is the same on every platform run once, on Linux, but the SDK's API, on macOS, where cargo-public-api
-# ships a prebuilt. bench holds the linter benches. check.yml runs these rows for each product a run checks (ci/changes).
+# the groups whose verdict is the same on every platform run once, on Linux, and `api` on macOS only for products declaring
+# `[workspace.metadata.api] package`.
 RELEASE_ROWS: tuple[dict[str, str], ...] = (
     {"runner": "ubuntu-26.04", "group": "repository", "root": "."},
     {"runner": "ubuntu-26.04", "group": "lint"},
@@ -36,12 +39,29 @@ RELEASE_ROWS: tuple[dict[str, str], ...] = (
     {"runner": "windows-2025", "group": "release-tests"},
     {"runner": "ubuntu-26.04", "group": "release-clippy"},
     {"runner": "ubuntu-26.04", "group": "release-coverage"},
+    {"runner": "ubuntu-26.04", "group": "python-release"},
     {"runner": "ubuntu-26.04", "group": "memory"},
     {"runner": "ubuntu-26.04", "group": "bench"},
     {"runner": "ubuntu-26.04", "group": "release-msrv"},
     {"runner": "ubuntu-26.04", "group": "release-dylint"},
     {"runner": "ubuntu-26.04", "group": "release-hack"},
     {"runner": "ubuntu-26.04", "group": "release-resolution"},
+)
+
+# Nightly per-product rows beyond Linux combined check: cross-OS, release checks, benchmarks, and API.
+NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory")
+NIGHTLY_EXTRA_ROWS: tuple[tuple[str, str, str], ...] = (
+    ("ubuntu-26.04-arm", "check,release-tests", "check-tests-arm"),
+    ("macos-26", "check,release-tests", "check-tests-macos"),
+    ("windows-2025", "check,release-tests", "check-tests-windows"),
+    ("ubuntu-26.04", "release-clippy", "release-clippy"),
+    ("ubuntu-26.04", "release-msrv", "release-msrv"),
+    ("ubuntu-26.04", "release-dylint", "release-dylint"),
+    ("ubuntu-26.04", "release-hack", "release-hack"),
+    ("ubuntu-26.04", "release-resolution", "release-resolution"),
+    ("ubuntu-26.04", "python-release", "python-release"),
+    ("ubuntu-26.04", "bench", "bench"),
+    ("macos-26", "api", "api"),
 )
 
 
@@ -82,7 +102,56 @@ class UseCase:
 
     def rows(self, product: str) -> tuple[dict[str, str], ...]:
         """The rows of `RELEASE_ROWS` a hand release of `product` checks, in their order: the root's, and each whose group the
-        product's tools declare, through `run`, so a group no product declares is refused here too."""
+        product's tools declare (skipping `api` unless `[workspace.metadata.api] package` is set), through `run`."""
         asked = tuple(dict.fromkeys(row["group"] for row in RELEASE_ROWS if "root" not in row))
         kept = set(self.run(Request(product, asked)))
+        if not self.manifest.has_api_package(product):
+            kept.discard("api")
         return tuple(row for row in RELEASE_ROWS if "root" in row or row["group"] in kept)
+
+    def nightly_rows(self, product: str = "") -> tuple[dict[str, str], ...]:
+        """The full nightly matrix for `nightly.yml`: the root's full groups plus every slow/cross-OS/release check for all
+        products (or the single named `product` when supplied)."""
+        if product == "all":
+            product = ""
+        if product and product not in PRODUCTS:
+            raise Refused(f"{product} is not a product: {', '.join(PRODUCTS)}")
+        targets = (product,) if product else PRODUCTS
+        result: list[dict[str, str]] = [
+            {
+                "label": "root",
+                "product": "root",
+                "runner": "ubuntu-26.04",
+                "group": "repository,repository-check,repository-nightly",
+                "root": ".",
+            }
+        ]
+        for each in targets:
+            linux = self.run(Request(each, NIGHTLY_LINUX_GROUPS))
+            result.append(
+                {
+                    "label": f"{each}-linux",
+                    "product": each,
+                    "runner": "ubuntu-26.04",
+                    "group": ",".join(linux),
+                    "root": f"projects/{each}",
+                }
+            )
+            own = self.manifest.groups(each) or frozenset()
+            has_api = self.manifest.has_api_package(each)
+            for runner, groups_csv, label in NIGHTLY_EXTRA_ROWS:
+                requested = tuple(groups_csv.split(","))
+                if requested == ("api",) and not has_api:
+                    continue
+                matched = tuple(group for group in requested if group in own)
+                if matched:
+                    result.append(
+                        {
+                            "label": f"{each}-{label}",
+                            "product": each,
+                            "runner": runner,
+                            "group": ",".join(matched),
+                            "root": f"projects/{each}",
+                        }
+                    )
+        return tuple(result)

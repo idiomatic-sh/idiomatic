@@ -155,9 +155,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="instrumentation-archive-") as temporary:
         work = Path(temporary)
         api_tool = shutil.which("cargo-public-api")
-        if not api_tool or output(api_tool, "--version").strip() != f"cargo-public-api {PUBLIC_API}":
-            run("cargo", "install", "--locked", "--version", PUBLIC_API, "--root", work / "host", "cargo-public-api")
-            api_tool = work / "host/bin/cargo-public-api"
+        if not api_tool:
+            raise RuntimeError(
+                f"cargo-public-api {PUBLIC_API} is required on PATH (install prebuilt via `uv run --script tools/install.py`); refusing to compile from source"
+            )
+        installed_version = output(api_tool, "--version").strip()
+        if installed_version != f"cargo-public-api {PUBLIC_API}":
+            raise RuntimeError(
+                f"expected cargo-public-api {PUBLIC_API} on PATH, found {installed_version!r}; install the pinned prebuilt binary via `uv run --script tools/install.py`"
+            )
         # Only the host prepares the pinned registry and builds the analysis tool; the archive gate is entirely offline.
         run("cargo", "fetch", "--locked", cwd=PACKAGE)
         archive(work, api_tool)

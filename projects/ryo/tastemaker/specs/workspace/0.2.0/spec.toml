@@ -1,0 +1,202 @@
+description = "Ryo product workspace spec: composes `rust-product`, `idiomatic-rust@0.2.0`, `idiomatic-project@0.4.0`, helper scripts, and every workspace-wide architectural invariant of Ryo."
+why = "Keeps `projects/ryo/tastemaker.toml` a concise ~60-line architectural map while enforcing every global Ryo boundary (`crate-layers`, `edges-apart`, `no-language-names`, `no-cell-copies`, `operator-meaning-once`, `catalog-lists-every-item`, `registered-relation-trait`, `fact-reads-through-lookup`, `derived-view-acquisition`, `runtime-authority`, `program-implementation-boundary`, `relation-columns-by-name`, `grammar-lists-every-parser`, `instruments-composed-at-edge`, `no-path-to`, `foreign-fixtures`, `contract-fixture-surface`, `entry-traits-witnessed`) at 100% strength."
+closed = false
+specs = [
+  { spec = "idiomatic.arch/rust-product@0.2.0", include = ["."], params = { product = "ryo", version = "0.2.0", cli = "crates/edges/cli" }, description = "Shared Rust product root files (Cargo.toml, Cargo.lock, clippy, deny, mutants, nextest, release-plz, tastemaker.lock, README, asymptote)." },
+  { spec = "idiomatic.arch/idiomatic-rust@0.2.0", include = ["."], params = { domain-packages = { param = "domain-packages" }, vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
+  { spec = "idiomatic.arch/idiomatic-project@0.4.0", include = ["."], params = { allowed-test-targets = ["allocation", "allocations", "bdd", "check", "command_line", "command_tree", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "readme", "routes", "smoke"], replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }], cli = "crates/edges/cli" }, description = "Workspace-wide project hygiene, file length, Cargo workspace, test-only feature, and test layout rules." },
+]
+templates = [
+  { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
+]
+rules = [
+  { rule = "idiomatic.arch/catalog-lists-every-item@0.1.0", include = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/catalog/schema.rs"], params = { collection = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/terms/collections/vocabularies.rs"], catalog = ["crates/kernel/relations/src/catalog/schema.rs"], except = ["interface"] }, description = "Every relation and vocabulary item appears in the catalog schema." },
+  { rule = "idiomatic.arch/operator-meaning-once@0.2.0", include = ["crates/kernel/operators/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], params = { calls = ["{OperatorCall,*::OperatorCall}::*"], engine = ["crates/engine/src/**"], kinds = ["crates/kernel/operators/src/operator_catalog/types.rs"], modules = ["crates/engine/src/**"], functions = ["crates/engine/src/**"], engine-calls = ["{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}"] }, description = "Each operator's execution meaning lives in one place." },
+  { alias = "query-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/workflows/query/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Query workflow never depends on concrete language providers or edges." },
+  { alias = "validate-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/workflows/validate/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Validate workflow never depends on concrete language providers, engine, or edges." },
+  { alias = "sdk-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/sdk/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = [] }, description = "SDK never links language provider crates or the CLI." },
+  { alias = "cli-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/cli/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-sdk"] }, description = "CLI is the sole edge that links language providers." },
+  { rule = "idiomatic.arch/item-fixtures@0.1.0", include = ["crates/kernel/operators/**", "crates/languages/adapters/**"], description = "Collection items declare their fixtures consistently." },
+  { rule = "idiomatic.arch/no-cell-copies@0.1.3", include = ["crates/kernel/operators/src/**/*.rs", "crates/kernel/operators/tests/**/*.rs", "crates/kernel/operators/benches/**/*.rs", "crates/kernel/ryoql/src/**/*.rs", "crates/kernel/plan/src/**/*.rs", "crates/kernel/programs/src/**/*.rs", "crates/languages/interface/src/**/*.rs", "crates/languages/interface/tests/**/*.rs", "crates/languages/interface/benches/**/*.rs", "crates/languages/adapters/**/src/**/*.rs", "crates/languages/adapters/**/tests/**/*.rs", "crates/engine/src/**/*.rs", "crates/engine/tests/**/*.rs", "crates/engine/benches/**/*.rs", "crates/workflows/**/src/**/*.rs", "crates/workflows/**/tests/**/*.rs", "crates/workflows/**/benches/**/*.rs", "crates/edges/**/src/**/*.rs"], params = { test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine", "**/workflows/query", "crates/workflows/query"], cell-types = ["CellWord", "*::CellWord"], lent-methods = ["read", "column", "cell", "at", "facts", "frontier", "hosted", "observation", "rows"], lent-types = ["AdmittedSubjects", "*::AdmittedSubjects"], sink-methods = ["column", "row"], fill-methods = ["take"] }, description = "Cell values stay lent through tables without unnecessary copies." },
+  { alias = "engine-and-store-service-instruments", rule = "idiomatic.ryo/service-takes-instruments@0.1.2", include = ["crates/engine/src/*/service.rs", "crates/kernel/table/adapters/store/src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Engine and store services receive instruments through their constructors." },
+  { alias = "instruments-composed-at-edge", rule = "idiomatic.ryo/instruments-composed-at-edge@0.3.0", include = ["crates/**/*.rs"], exclude = [], params = { plain = ["crates/edges/cli/src/main.rs", "crates/edges/sdk/src/resources/query/run/entry.rs", "crates/edges/sdk/src/resources/query/validate/entry.rs", "crates/edges/sdk/src/resources/query/cache/entry.rs", "crates/edges/sdk/src/resources/query/report/entry.rs"], metered = [], real-tools = ["ryo_profile::*", "idiomatic-sh-ryo-profile", "profile_tools::*", "idiomatic-sh-profile-tools", "InstrumentsRunCountersAdapter", "InstrumentsOnAdapter"] }, description = "Instrumentation is composed only at edges." },
+  { alias = "crate-layers", rule = "idiomatic.arch/layer-order@0.4.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { layers = [["crates/edges/cli"], ["crates/edges/sdk", "crates/languages/adapters/css", "crates/languages/adapters/go", "crates/languages/adapters/html", "crates/languages/adapters/json", "crates/languages/adapters/markdown", "crates/languages/adapters/python", "crates/languages/adapters/rust", "crates/languages/adapters/toml", "crates/languages/adapters/typescript"], ["crates/workflows/query", "crates/workflows/validate"], ["crates/engine"], ["crates/languages/interface"], ["crates/kernel/programs"], ["crates/kernel/plan"], ["crates/kernel/ryoql"], ["crates/kernel/operators"], ["crates/kernel/relations"], ["crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/table/adapters/store"], ["crates/kernel/table/interface"]], internal-packages = { param = "internal-packages" }, allowed-external-internals = ["idiomatic-instrumentation"], allowed-dev-internals = ["idiomatic-sh-ryo-replay", "idiomatic-instrumentation"] }, description = "Workspace crate dependencies flow strictly downward across architectural rings with closed internal-package membership across normal, build, and dev dependencies." },
+  { alias = "edges-apart", rule = "idiomatic.arch/layer-order@0.3.0", include = ["crates/edges/cli/Cargo.toml"], params = { layers = [["crates/edges/sdk"], ["crates/edges/cli"]] }, description = "The CLI and SDK remain independent edges." },
+  { rule = "idiomatic.ryo/fact-reads-through-lookup@0.1.0", include = ["crates/kernel/plan/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], params = { forbidden = ["*Relation::*"] }, description = "Plan and engine read facts through lookup interfaces, never concrete relation types." },
+  { rule = "idiomatic.arch/entry-traits-witnessed@0.1.0", include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], params = { interfaces = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs"], witness = ["crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], implementer = ["Measured"], non-entries = [] }, description = "Every entry trait is witnessed by its measured composition and points test." },
+  { rule = "idiomatic.arch/bdd-members@0.1.0", include = ["**/src/inbound/use_cases/*.rs", "**/src/inbound/contracts/*.rs", "**/src/inbound/use_cases/*/acceptance.*", "**/src/inbound/contracts/*/acceptance.*", "**/tests/bdd.rs"], exclude = ["**/tests/fixtures/**"], description = "Colocated acceptance pairs have their owner and are declared by the integration harness across owned scopes." },
+  { rule = "idiomatic.arch/interface-present-unless-item-trait@0.1.0", include = ["crates/kernel/operators/src/**/collections/*/interface.rs", "crates/kernel/operators/src/**/collections/*/*/item.rs", "crates/kernel/relations/src/terms/collections/*/interface.rs", "crates/kernel/relations/src/terms/collections/*/*/item.rs", "crates/languages/adapters/*/src/**/collections/*/interface.rs", "crates/languages/adapters/*/src/**/collections/*/*/item.rs"], description = "A collection has an interface.rs exactly when its items import it." },
+  { rule = "idiomatic.arch/no-language-names@0.4.1", include = ["crates/kernel/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs"], params = { languages = ["css", "go", "html", "javascript", "json", "markdown", "python", "rust", "toml", "typescript"], written = ["go", "Go", "Go[!A-Za-z0-9]*", "*[!A-Za-z0-9]Go", "*[!A-Za-z0-9]Go[!A-Za-z0-9]*", "*golang*", "*JavaScript*", "*TypeScript*"] }, description = "Kernel, engine, and workflows remain strictly language-agnostic." },
+  { rule = "idiomatic.arch/extension-point-ports@0.1.0", include = ["crates/languages"], params = { exposed = [] }, description = "Language extension-point ports follow port naming and adapter rules." },
+  { alias = "derived-view-query", rule = "idiomatic.ryo/derived-view-acquisition@0.3.1", include = ["crates/workflows/query/src/**"], params = { confined = ["FileInputs", "FileResources"], owner-concept = "crates/engine/src/scan/**" }, description = "Derived file views stay confined to scan." },
+  { alias = "derived-view-engine", rule = "idiomatic.ryo/derived-view-acquisition@0.3.1", include = ["crates/engine/src/**", "crates/kernel/operators/src/**"], params = { confined = ["FileInputs", "FileResources"], owner-concept = "crates/engine/src/scan/**" }, description = "Derived file views stay confined to scan in engine and operators." },
+  { rule = "idiomatic.ryo/runtime-authority@0.3.1", include = ["crates/engine/src/**", "crates/kernel/operators/src/**", "crates/kernel/programs/src/**"], params = { owner-records = [{ record = "BoundPrograms", owner = "crates/kernel/programs/src/bind/types.rs", visibility = "private" }, { record = "PreparedProgram", owner = "crates/kernel/operators/src/prepare/types.rs", visibility = "private" }] }, description = "Runtime authority records keep their private ownership." },
+  { rule = "idiomatic.ryo/program-implementation-boundary@0.5.1", include = ["crates/workflows/query/src/**", "crates/kernel/programs/src/**", "crates/engine/src/**"], description = "Program implementation details stay behind the programs boundary." },
+  { rule = "idiomatic.ryo/relation-columns-by-name@0.1.0", include = ["crates/kernel/plan/src/**", "crates/kernel/ryoql/src/**", "crates/workflows/query/src/**"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures/**", "**/fixtures.rs", "**/tests/**", "**/acceptance.rs"], description = "Relation columns are referenced by name, never positional index." },
+  { rule = "idiomatic.arch/grammar-lists-every-parser@0.1.0", include = ["crates/kernel/ryoql/src/program_text/service.rs", "crates/kernel/ryoql/src/program_line/service.rs", "crates/kernel/ryoql/src/query_syntax/service.rs", "crates/kernel/ryoql/src/query_tokens/service.rs", "crates/kernel/ryoql/src/syntax/service_test.rs"], params = { parsers = ["crates/kernel/ryoql/src/program_text/service.rs", "crates/kernel/ryoql/src/program_line/service.rs", "crates/kernel/ryoql/src/query_syntax/service.rs", "crates/kernel/ryoql/src/query_tokens/service.rs"], grammar = ["crates/kernel/ryoql/src/syntax/service_test.rs"], input = ["&mut LocatingSlice<&*str>"], field = ["name"] }, description = "The grammar test lists every RyoQL parser." },
+  { rule = "idiomatic.ryo/no-path-to@0.2.0", include = ["crates/**/*.rs"], params = { owned = [{ file = "crates/kernel/ryoql/src/{program_text,program_line,query_syntax,query_tokens,syntax}/service.rs", target = "winnow::*" }, { file = "crates/kernel/ryoql/src/syntax/constants.rs", target = "winnow::*" }], bans = [{ scope = "crates/kernel/**/src/**/*.rs", exclude = "{**/*_test.rs,**/*_test/**,**/fixtures.rs,**/fixtures/**,**/test.rs}", forbidden = "winnow::*" }, { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" }, { scope = "crates/workflows/query/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" }, { scope = "crates/kernel/programs/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" }, { scope = "crates/engine/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" }, { scope = "crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs", exclude = "__no_file__", forbidden = "{*ThreadPoolBuilder*,*build_global,rayon::ThreadPool::new}" }, { scope = "crates/**/*.rs", exclude = "{crates/workflows/query/src/outbound/scheduler/adapters/{rayon,rayon_over}/**,crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/**}", forbidden = "{rayon::*,rayon}" }, { scope = "{crates/**/*.rs,tools/**/*.rs}", exclude = "{**/benchmarks/**,**/benches/**}", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" }] }, description = "Confined external crates (winnow, rayon, timing) and forbidden cross-crate fixture/check paths stay blocked." },
+  { rule = "idiomatic.ryo/foreign-fixtures@0.4.0", include = ["Cargo.toml", "crates/**/Cargo.toml"], params = { features = ["idiomatic-*/fixtures"] }, description = "No crate declares or depends on a test-only fixtures feature." },
+  { rule = "idiomatic.ryo/contract-fixture-surface@0.2.0", include = ["crates/**/src/**/*.rs"], description = "Contract fixtures stay confined to their declared surface." },
+  { rule = "idiomatic.ryo/registered-relation-trait@0.1.0", include = ["crates/kernel/relations/src/catalog/collections/relations/interface.rs", "crates/kernel/relations/src/form/service.rs"], description = "The catalog owns its sealed relation interface; form implements that exact interface for each declared row." },
+  { rule = "idiomatic.arch/compiler-ui@0.2.0", include = ["crates/languages/interface/tests/compile_fail.rs"], description = "Language interface compile-fail runner checks both pass and fail UI cases." },
+  { alias = "kernel-bench-suite-indexes", rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["crates/kernel/symbols/benches/suites.rs", "crates/kernel/table/interface/benches/suites.rs", "crates/kernel/tree/benches/suites.rs", "crates/kernel/relations/benches/suites.rs"], description = "Kernel benchmark suite index files contain only external module declarations." },
+]
+
+[params]
+domain-packages = { type = "set<string>", description = "Package names of the product's pure domain crates." }
+internal-packages = { type = "set<string>", description = "Exact internal workspace package identities governed by `internal-package-allowlist`." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/workspace", include = ["."], params = { domain-packages = ["idiomatic-sh-ryo-table"], internal-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-cache", "idiomatic-instrumentation", "idiomatic-sh-ryo-replay"] } },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = [
+  "crates/edges/sdk",
+  "crates/workflows/query",
+  "crates/engine",
+  "crates/languages/adapters/rust",
+  "crates/kernel/table/adapters/store",
+  "crates/kernel/table/interface",
+]
+'''
+files.'crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/edges/sdk/src/lib.rs' = ''
+files.'crates/workflows/query/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-query"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/workflows/query/src/lib.rs' = ''
+files.'crates/engine/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-engine"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/engine/src/lib.rs' = ''
+files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-rust"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/languages/adapters/rust/src/lib.rs' = ''
+files.'crates/kernel/table/adapters/store/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-table = { path = "../../interface" }
+'''
+files.'crates/kernel/table/adapters/store/src/lib.rs' = ''
+files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-table"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/kernel/table/interface/src/table/service.rs' = '''
+pub fn lookup() {}
+'''
+
+[[scenarios]]
+id = 'language-agnostic-kernel-passes'
+scenario = 'Language-agnostic kernel code passes no-language-names.'
+then.only = ['idiomatic.arch/no-language-names']
+
+[[scenarios]]
+id = 'language-name-in-kernel-fails'
+scenario = 'Naming a concrete language inside crates/kernel fails no-language-names.'
+given.files.'crates/kernel/table/interface/src/table/service.rs' = '''
+pub const LANGUAGE: &str = "python";
+'''
+then.only = ['idiomatic.arch/no-language-names']
+then.findings = [
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/kernel/table/interface/src/table/service.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'rayon-outside-scheduler-fails'
+scenario = 'Importing rayon outside allowed scheduler adapters fails no-path-to.'
+given.files.'crates/kernel/table/interface/src/table/service.rs' = '''
+use rayon::prelude::*;
+'''
+then.only = ['idiomatic.ryo/no-path-to']
+then.findings = [
+  { rule = 'idiomatic.ryo/no-path-to', path = 'crates/kernel/table/interface/src/table/service.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'store-depending-on-engine-query-or-rust-fails'
+scenario = 'store depending on engine, query, or rust fails crate-layers.'
+given.files.'crates/kernel/table/adapters/store/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-table = { path = "../../interface" }
+idiomatic-sh-ryo-engine = { path = "../../../../engine" }
+idiomatic-sh-ryo-query = { path = "../../../../workflows/query" }
+idiomatic-sh-ryo-rust = { path = "../../../../languages/adapters/rust" }
+'''
+then.only = ['idiomatic.arch/layer-order']
+then.findings = [
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'engine-depending-on-rust-adapter-fails'
+scenario = 'engine depending on idiomatic-sh-ryo-rust fails crate-layers.'
+given.files.'crates/engine/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-rust = { path = "../languages/adapters/rust" }
+'''
+then.only = ['idiomatic.arch/layer-order']
+then.findings = [
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/engine/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'table-interface-dev-depending-on-sdk-and-unlayered-internal-fail'
+scenario = 'table/interface dev-depending on idiomatic-sh-ryo-sdk or depending on unlayered idiomatic-sh-ryo-cache fails crate-layers.'
+given.files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-table"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-cache = "0.1"
+
+[dev-dependencies]
+idiomatic-sh-ryo-sdk = { path = "../../../edges/sdk" }
+'''
+then.only = ['idiomatic.arch/layer-order']
+then.findings = [
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+  { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+]

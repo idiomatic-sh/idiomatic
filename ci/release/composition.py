@@ -12,6 +12,7 @@ from ci.release.build.adapters.npm.adapter import NpmBuild
 from ci.release.build.adapters.pypi.adapter import PypiBuild
 from ci.release.manifest.adapters.cargo.adapter import CargoManifest
 from ci.release.publish.adapters.cargo.adapter import CargoPublish
+from ci.release.publish.adapters.github.adapter import GithubPublish
 from ci.release.publish.adapters.npm.adapter import NpmPublish
 from ci.release.publish.adapters.pypi.adapter import PypiPublish
 from ci.release.smoke.adapters.npm.adapter import NpmSmoke
@@ -45,8 +46,8 @@ def build(dist: Path) -> UseCase:
                 "cargo": Registry(CargoBuild(ROOT), None, CargoPublish()),
                 "npm": Registry(NpmBuild(ROOT, dist), NpmSmoke(ROOT), NpmPublish()),
                 "pypi": Registry(PypiBuild(ROOT, dist), PypiSmoke(ROOT), PypiPublish()),
-                # The release's archives upload through the workflow, with `gh`.
-                "github": Registry(GithubBuild(ROOT, dist), None, None),
+                # The GitHub Release: SHA256SUMS + draft release + upload + publish via `gh`.
+                "github": Registry(GithubBuild(ROOT, dist), None, GithubPublish(ROOT)),
             },
         )
     )

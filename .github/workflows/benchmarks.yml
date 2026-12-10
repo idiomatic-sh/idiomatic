@@ -61,9 +61,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml', 'tools/lints/Cargo.toml') }}
       - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py
+        run: uv run --script tools/install.py --profile full --no-build
         env:
           # cargo-binstall asks GitHub for each release: unauthenticated, the rate limit stalls it.
           GH_TOKEN: ${{ github.token }}
@@ -120,9 +120,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml', 'tools/lints/Cargo.toml') }}
       - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py
+        run: uv run --script tools/install.py --profile full --no-build
         env:
           GH_TOKEN: ${{ github.token }}
       - id: check

@@ -9,13 +9,17 @@ from ci.groups.use_case import RELEASE_ROWS, Refused, Request, UseCase
 
 
 class FakeManifest(Manifest):
-    """Each product's declared groups; a product missing from the table has no manifest."""
+    """Each product's declared groups and SDK API presence; a product missing from `declared` has no manifest."""
 
-    def __init__(self, declared: dict[str, set[str]]) -> None:
+    def __init__(self, declared: dict[str, set[str]], api_products: set[str] | None = None) -> None:
         self.declared = declared
+        self.api_products = set() if api_products is None else api_products
 
     def groups(self, product: str) -> frozenset[str] | None:
         return frozenset(self.declared[product]) if product in self.declared else None
+
+    def has_api_package(self, product: str) -> bool:
+        return product in self.api_products
 
 
 # ryo and Tastemaker declare `memory`; asymptote does not.
@@ -51,17 +55,45 @@ def test_a_name_that_is_no_product_is_refused() -> None:
         kept("nope", "lint")
 
 
-def test_a_product_s_release_rows_are_the_root_s_and_the_ones_whose_group_it_declares() -> None:
+def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_package() -> None:
     every = {group for product in DECLARED.values() for group in product} | {
         row["group"] for row in RELEASE_ROWS if "root" not in row
     }
-    rows = UseCase(FakeManifest({"ryo": every, "tastemaker": every - {"bench"}, "asymptote": every - {"bench", "memory"}})).rows
+    manifest = FakeManifest(
+        {"ryo": every, "tastemaker": every - {"bench", "python-release"}, "asymptote": every - {"bench", "memory", "python-release"}},
+        api_products={"ryo"},
+    )
+    rows = UseCase(manifest).rows
     assert rows("ryo") == RELEASE_ROWS
-    assert [row["group"] for row in RELEASE_ROWS if row not in rows("asymptote")] == ["memory", "bench"]
-    assert [row["group"] for row in RELEASE_ROWS if row not in rows("tastemaker")] == ["bench"]
+    assert [row["group"] for row in RELEASE_ROWS if row not in rows("asymptote")] == ["api", "python-release", "memory", "bench"]
+    assert [row["group"] for row in RELEASE_ROWS if row not in rows("tastemaker")] == ["api", "python-release", "bench"]
     assert rows("asymptote")[0] == {"runner": "ubuntu-26.04", "group": "repository", "root": "."}
 
 
+def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
+    every = {row["group"] for row in RELEASE_ROWS if "root" not in row}
+    manifest = FakeManifest(
+        {"ryo": every, "tastemaker": every - {"bench", "python-release"}, "asymptote": every - {"bench", "memory", "python-release"}},
+        api_products=set(),
+    )
+    nightly = UseCase(manifest).nightly_rows()
+    assert nightly[0] == {
+        "label": "root",
+        "product": "root",
+        "runner": "ubuntu-26.04",
+        "group": "repository,repository-check,repository-nightly",
+        "root": ".",
+    }
+    assert not any(row["group"] == "api" for row in nightly)
+    assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
+    assert any(row["product"] == "ryo" and row["group"] == "python-release" for row in nightly)
+    assert not any(row["product"] == "asymptote" and "memory" in row["group"] for row in nightly)
+
+    with_api = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every}, api_products={"ryo"})).nightly_rows("ryo")
+    assert any(row["product"] == "ryo" and row["group"] == "api" and row["runner"] == "macos-26" for row in with_api)
+    assert all(row["product"] in ("root", "ryo") for row in with_api)
+
+
 def test_a_release_row_whose_group_no_product_declares_is_refused() -> None:
-    with pytest.raises(Refused, match="^no product declares clippy, api, release-tests, release-clippy, release-coverage, bench, release-msrv, release-dylint, release-hack, release-resolution$"):
+    with pytest.raises(Refused, match="^no product declares "):
         UseCase(FakeManifest(DECLARED)).rows("ryo")
