@@ -7,7 +7,8 @@ use crate::program_builder::{
 };
 use crate::recorder::PointLog;
 use crate::rule_builder::{
-    antijoin_on, build_mixed_programs, col_eq_text, expr_and, project_cols, split_planned_rule,
+    antijoin_on, build_mixed_programs, col_eq_text, col_ne_text, expr_and, project_cols,
+    split_planned_rule,
 };
 use crate::scan_builder::{
     DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
@@ -432,7 +433,7 @@ fn build_crossing_programs() -> ryo_programs::Programs {
             project_cols(0_usize, &["file", "name"]),
             select_where(
                 1_usize,
-                expr_and(col_eq_text("name", "fn_000"), col_eq_text("name", "fn_001")),
+                expr_and(col_eq_text("name", "fn_000"), col_ne_text("name", "fn_000")),
             ),
         ],
         2_usize,
@@ -488,8 +489,8 @@ fn assert_crossing_snapshot(snap: crate::store_recorder::CrossingSnapshot, row_c
     );
     assert_eq!(
         snap.fact_at,
-        8_usize * row_count,
-        "exact fact_at crossings must equal cells read"
+        9_usize * row_count + 2_usize,
+        "exact fact_at crossings must equal cells read (including FactMatching + FactColumnMatches screen check)"
     );
 }
 

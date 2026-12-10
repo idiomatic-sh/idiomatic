@@ -52,6 +52,20 @@ pub(crate) fn col_eq_text(col: &str, literal: &str) -> PlanExpression {
     })
 }
 
+/// Builds `col != text` expression.
+pub(crate) fn col_ne_text(col: &str, literal: &str) -> PlanExpression {
+    PlanExpression::Compare(RowComparison {
+        comparator: Comparator::NotEqual,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from(col.to_owned()),
+            alias: SourceAlias::Unwritten,
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+            LiteralText::from(literal.to_owned()),
+        ))),
+    })
+}
+
 /// Builds `matches(col, pattern)` expression.
 pub(crate) fn col_matches(col: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {

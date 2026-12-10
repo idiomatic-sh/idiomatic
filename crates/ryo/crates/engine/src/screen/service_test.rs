@@ -941,6 +941,7 @@ impl ParityFile {
                 );
             }
             w.leave_node(Offset::from(u32::try_from(source.len()).unwrap_or(0_u32)));
+            let _ = ryo_tree::tree_write::service::finished(&mut w);
         }
         let mut words = vec![dict.intern(TextBytes::from(b"".as_slice()))];
         for &(_, start, end) in tokens {
@@ -1381,13 +1382,29 @@ fn the_screen_never_changes_a_finding() {
     );
     assert_eq!(
         v3,
-        Verdict::Run,
-        "unrepresented Compare condition must never produce ExactCandidate"
+        Verdict::Skip,
+        "Kind + Text witness intersection proves call-only target_fn empty"
     );
     assert!(
         spans3.is_empty(),
         "call node with target_fn text must produce 0 findings"
     );
+    let file_matching_kind = ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]);
+    let (v3_match, spans3_match) = eval_spans_screen_on(
+        &service,
+        &screens,
+        &programs,
+        &bound,
+        BindingNumber(Count::from(3_usize)),
+        &file_matching_kind,
+        &kind_words,
+    );
+    assert_ne!(
+        v3_match,
+        Verdict::Skip,
+        "matching function node with target_fn must never be skipped"
+    );
+    assert_eq!(spans3_match.len(), 1_usize);
 }
 
 #[test]
