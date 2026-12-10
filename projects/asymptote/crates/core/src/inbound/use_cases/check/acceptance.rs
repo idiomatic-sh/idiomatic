@@ -5,8 +5,8 @@ use cucumber::{given, then, when};
 use crate::Behavior;
 
 use asymptote_core::inbound::use_cases::check::fixtures::{
-    expected_report, fixing, literal_product, lock_state, measured_product, request, scenario,
-    scene, seed_lock, use_case,
+    diff_product, expected_report, fixing, literal_product, lock_state, measured_product, request,
+    scenario, scene, seed_lock, use_case,
 };
 use asymptote_core::inbound::use_cases::check::interface::CheckUseCase as _;
 use asymptote_core::inbound::use_cases::check::types::{Against, CheckRequest, Fixing, Reuse};
@@ -226,6 +226,30 @@ fn literal(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
         .lines()
         .collect::<Vec<_>>()
         .join("+");
+    Ok(())
+}
+
+/// Checks a real-Git diff scenario against `reference` and formats its verdict, ran tools, and counts.
+#[when(expr = "the diff product {string} is checked against {string}")]
+fn diff_checked(
+    world: &mut Behavior,
+    input: String,
+    reference: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let product = diff_product(&input)?;
+    let report = real_check(product.path()).check(CheckRequest {
+        start: ProductRoot(product.path().display().to_string().into()),
+        against: Against::Since(Revision(reference.into())),
+        ..request()
+    })?;
+    let ran: Vec<&str> = report.runs.iter().map(|run| &*run.run.tool.0).collect();
+    world.answer = format!(
+        "{:?}; ran {}; {} new {} resolved",
+        report.verdict,
+        ran.join("+"),
+        report.outcome.new.len(),
+        report.outcome.resolved.len(),
+    );
     Ok(())
 }
 

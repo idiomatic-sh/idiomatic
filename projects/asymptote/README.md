@@ -102,7 +102,7 @@ members = ["crates/*"]
 ```sh
 asymptote check                       # run every tool against the lock
 asymptote check --groups lint,check   # run only these groups
-asymptote check --diff origin/main   # only what this branch introduced is new
+asymptote check --diff origin/main   # run checks for changes since origin/main against the lock
 asymptote check --fix                 # run each tool's fix command first
 asymptote up --reason "<why>"         # accept unresolved violations
 asymptote down                        # clear resolved violations

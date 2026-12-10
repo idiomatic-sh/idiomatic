@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::errors::OperationsError;
 use super::fixtures::{
-    coverage_across_snapshots, drained, flickering, id, kept, operation, other,
+    changed_lock_tools, coverage_across_snapshots, drained, flickering, id, kept, operation, other,
     perf_removal_across_snapshot, record, removal_across_snapshot, since,
 };
 use super::service::{fold, shape, snapshot};
@@ -50,6 +50,8 @@ enum Graph {
     /// A perf record set, removed, and set again from the first by a concurrent branch: the verdict uncompacted and after a
     /// snapshot replaced the first two.
     PerfRemovalAcrossSnapshot,
+    /// Two folded locks compared to find which tools' records changed.
+    ChangedTools,
 }
 
 /// What the fold kept: each record as `id:count:reasons`, joined.
@@ -127,6 +129,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Graph::PerfRemovalAcrossSnapshot,
         expect: Expect::Value(std::borrow::Cow::Borrowed("uncompacted: compacted:")),
+    },
+    Case {
+        name: CaseName("changed_tools_identifies_only_tools_whose_lock_records_differ"),
+        word: Word::Succeeds,
+        input: || Graph::ChangedTools,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "same=none; record=t; perf=bench",
+        )),
     },
     Case {
         name: CaseName("a_missing_parent_is_refused"),
@@ -220,7 +230,8 @@ fn graph(shape: Graph) -> BTreeMap<OperationId, Operation> {
         | Graph::CoverageAcrossSnapshots
         | Graph::Drained
         | Graph::Flickering
-        | Graph::PerfRemovalAcrossSnapshot => Vec::new(),
+        | Graph::PerfRemovalAcrossSnapshot
+        | Graph::ChangedTools => Vec::new(),
         Graph::Twice => vec![(
             "1",
             operation(&[], vec![record(1, "one")], vec![record(1, "one")]),
@@ -240,6 +251,7 @@ fn told(form: Input) -> Result<String, Failure> {
         Graph::Drained => Some(drained()),
         Graph::Flickering => Some(flickering()),
         Graph::PerfRemovalAcrossSnapshot => Some(perf_removal_across_snapshot()),
+        Graph::ChangedTools => Some(changed_lock_tools()),
         Graph::Descendant
         | Graph::ConcurrentRemoval
         | Graph::ConcurrentAcceptances

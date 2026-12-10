@@ -3,19 +3,20 @@
 
 use super::errors::CheckError;
 use super::fixtures::{
-    LOG, Scenario, after_a_commit, improved, improving, reading_a_range, request, scenario,
-    two_tools, up, up_request, use_case, with_sarif,
+    LOG, Scenario, after_a_commit, down, down_request, improved, improving, reading_a_range,
+    request, scenario, two_tools, up, up_request, use_case, with_sarif,
 };
 use super::interface::CheckUseCase as _;
 use super::types::{Against, CheckRequest, Fixing, Reuse};
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::domain::ratchet::service::accepting;
+use crate::inbound::use_cases::down::interface::DownUseCase as _;
 use crate::inbound::use_cases::up::interface::UpUseCase as _;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::lock::interface::LockPort as _;
-use crate::outbound::sarif::fixtures::fake::SarifFake;
+use crate::outbound::sarif::fixtures::fake::{SarifFake, reading};
 use asymptote_values::domain::judgement::types::Status;
-use asymptote_values::domain::manifest::types::ProductRoot;
+use asymptote_values::domain::manifest::types::{Pathspec, ProductRoot, Target};
 use asymptote_values::domain::operations::types::{Day, Operation, Provenance, Reason, Revision};
 use asymptote_values::domain::reports::service::failures;
 use asymptote_values::domain::selection::types::Selectors;
@@ -41,8 +42,16 @@ enum Scene {
     Accepted,
     /// The tool's output is no SARIF log.
     Unreadable,
-    /// Judged against another revision's branch, which accepted nothing.
+    /// Judged against the working-tree lock under `--diff <ref>`, with nothing accepted.
     Since,
+    /// Judged under `--diff <ref>` after accepting findings into the working-tree lock.
+    SinceAccepted,
+    /// Judged under `--diff <ref>` after resolving findings without draining the working-tree lock.
+    SinceResolvedStale,
+    /// Judged under `--diff <ref>` after resolving findings and draining the working-tree lock.
+    SinceResolvedDrained,
+    /// Two targeted tools under `--diff <ref>` when only the lockfile changed for `lint`.
+    SinceLockOnly,
     /// Started where no product is.
     Nowhere,
     /// Judged against another branch in a tree with no commit.
@@ -172,10 +181,34 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("0/2/0 Pass ran 2")),
     },
     Case {
-        name: CaseName("against_a_branch_that_accepted_nothing_both_are_introduced"),
+        name: CaseName("against_an_empty_working_tree_lock_under_diff_both_are_introduced"),
         word: Word::Succeeds,
         input: || Scene::Since,
         expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed ran 1")),
+    },
+    Case {
+        name: CaseName("diff_passes_when_working_tree_lock_accepts_the_findings"),
+        word: Word::Succeeds,
+        input: || Scene::SinceAccepted,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0/2/0 Pass ran 2")),
+    },
+    Case {
+        name: CaseName("diff_fails_when_resolved_findings_remain_in_working_tree_lock"),
+        word: Word::Succeeds,
+        input: || Scene::SinceResolvedStale,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0/0/2 Changed ran 2")),
+    },
+    Case {
+        name: CaseName("diff_passes_after_down_drains_resolved_findings_from_working_tree_lock"),
+        word: Word::Succeeds,
+        input: || Scene::SinceResolvedDrained,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0/0/0 Pass ran 3")),
+    },
+    Case {
+        name: CaseName("diff_runs_only_the_targeted_tool_whose_lock_changed"),
+        word: Word::Succeeds,
+        input: || Scene::SinceLockOnly,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("ran lint; verdict Changed")),
     },
     Case {
         name: CaseName("a_tool_whose_output_is_no_log_leaves_the_run_undetermined"),
@@ -325,13 +358,16 @@ fn initial(scene: Input) -> Scenario {
             }
         }
         Scene::RangeKept | Scene::RangeMoved => reading_a_range(),
-        Scene::OneInputEdited | Scene::FailureBesideSuccess => two_tools(),
+        Scene::OneInputEdited | Scene::FailureBesideSuccess | Scene::SinceLockOnly => two_tools(),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
         Scene::First
         | Scene::Warm
         | Scene::Edited
         | Scene::Accepted
         | Scene::Since
+        | Scene::SinceAccepted
+        | Scene::SinceResolvedStale
+        | Scene::SinceResolvedDrained
         | Scene::Unread
         | Scene::SaveRefused
         | Scene::FailedAfterWarm
@@ -594,6 +630,71 @@ fn captured_failure(scenario: &Scenario, scene: Scene) -> Result<String, Failure
     Ok("retained full streams; failed twice".into())
 }
 
+/// Two targeted tools (`lint` on `src/**`, `docs` on `docs/**`) where only `.asymptote/operations/**` changed,
+/// adding a bogus lock record for `lint`: `--diff` runs only `lint` and catches the stale lock entry.
+fn since_lock_only(scenario: Scenario) -> Result<String, Failure> {
+    let mut manifest = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["lint", "docs"],
+    );
+    for tool in &mut manifest.manifest.tools {
+        tool.target = match &*tool.id.0 {
+            "lint" => Target::Glob(Pathspec("src/**".into())),
+            _ => Target::Glob(Pathspec("docs/**".into())),
+        };
+    }
+    let first = use_case(&scenario).check(request())?;
+    let lint_only: Vec<_> = first
+        .outcome
+        .new
+        .iter()
+        .filter(|finding| &*finding.tool.0 == "lint")
+        .cloned()
+        .collect();
+    let lock = std::sync::Arc::clone(&scenario.lock);
+    let made = accepting(
+        &[],
+        &lint_only,
+        &Provenance::Unknown,
+        &Day("2026-10-19".into()),
+        Some(&Reason("bogus".into())),
+        &|key| lock.id(key),
+    );
+    lock.append(&Operation {
+        parents: Vec::new(),
+        covers: Vec::new(),
+        accepted: made.records,
+        removed: Vec::new(),
+        perf: Vec::new(),
+        perf_removed: Vec::new(),
+    })?;
+    let targeted = Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+        repository: std::sync::Arc::new(
+            crate::outbound::repository::fixtures::fake::RepositoryFake {
+                changed_targets: vec![Pathspec(".asymptote/operations/**".into())],
+                files: vec![
+                    asymptote_values::domain::violations::types::RepoPath("docs/guide.md".into()),
+                    asymptote_values::domain::violations::types::RepoPath("src/a.rs".into()),
+                ],
+                ..crate::outbound::repository::fixtures::fake::RepositoryFake::default()
+            },
+        ),
+        ..scenario
+    };
+    let report = use_case(&targeted).check(CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        ..request()
+    })?;
+    let ran: Vec<&str> = report.runs.iter().map(|run| &*run.run.tool.0).collect();
+    Ok(format!(
+        "ran {}; verdict {:?}",
+        ran.join("+"),
+        report.verdict
+    ))
+}
+
 fn told(scene: Input) -> Result<String, Failure> {
     let scenario = initial(scene);
     match scene {
@@ -647,7 +748,7 @@ fn told(scene: Input) -> Result<String, Failure> {
                 .write("src/a.rs", "fn a() {}\nfn b() {}\n// more\n");
             said(&scenario, request())
         }
-        Scene::Accepted => {
+        Scene::Accepted | Scene::SinceAccepted => {
             let first = use_case(&scenario).check(request())?;
             let lock = std::sync::Arc::clone(&scenario.lock);
             let made = accepting(
@@ -668,8 +769,41 @@ fn told(scene: Input) -> Result<String, Failure> {
             };
             // The accepting operation's id is not needed: the check reads the lock back through the same fake.
             lock.append(&operation)?;
-            said(&scenario, request())
+            let asked = if matches!(scene, Scene::SinceAccepted) {
+                CheckRequest {
+                    against: Against::Since(Revision("origin/main".into())),
+                    ..request()
+                }
+            } else {
+                request()
+            };
+            said(&scenario, asked)
         }
+        Scene::SinceResolvedStale | Scene::SinceResolvedDrained => {
+            let first = use_case(&scenario).check(request())?;
+            let accepted = up(&scenario)
+                .up(up_request(Selectors::default()))
+                .expect("up accepts the findings");
+            assert_eq!(accepted.recorded.len(), 2, "both findings recorded");
+            assert_eq!(first.outcome.new.len(), 2, "two findings reported");
+            let clean = with_sarif(scenario, reading(LOG, Vec::new()));
+            let diff_request = CheckRequest {
+                against: Against::Since(Revision("origin/main".into())),
+                ..request()
+            };
+            if matches!(scene, Scene::SinceResolvedStale) {
+                said(&clean, diff_request)
+            } else {
+                let stale = use_case(&clean).check(diff_request.clone())?;
+                assert_eq!(stale.outcome.resolved.len(), 2, "both findings resolved");
+                let drained = down(&clean)
+                    .down(down_request())
+                    .expect("down drains the resolved findings");
+                assert_eq!(drained.dropped.len(), 2, "both findings drained");
+                said(&clean, diff_request)
+            }
+        }
+        Scene::SinceLockOnly => since_lock_only(scenario),
         Scene::Since | Scene::Detached => said(
             &scenario,
             CheckRequest {

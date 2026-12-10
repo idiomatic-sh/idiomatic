@@ -81,8 +81,6 @@ pub enum Basis<'a> {
         /// The commit that added each operation.
         introduced: &'a BTreeMap<OperationId, Revision>,
     },
-    /// Every committed rename: the history already starts after a merge base.
-    Branch,
     /// None is known to apply; only the working tree's do.
     Unknown,
 }

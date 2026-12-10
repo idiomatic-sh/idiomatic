@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::constants::COMPACT_AT;
 use super::errors::OperationsError;
 use super::types::{
-    Count, Decision, Descent, Folded, Lineage, Maximal, Operation, OperationId, PerfDecision,
-    PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
+    Count, Decision, Descent, Folded, Lineage, LockChanges, Maximal, Operation, OperationId,
+    PerfDecision, PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
 };
-use crate::domain::violations::types::{Id, Standing};
+use crate::domain::violations::types::{Id, Standing, ToolId};
 
 /// What is already known of which operation descends from which.
 type Reach = HashMap<Lineage, Descent>;
@@ -408,5 +408,70 @@ pub fn snapshot(
         removed: dropped.chain(standing).collect(),
         perf: folded.perf.clone(),
         perf_removed: folded.perf_removals.clone(),
+    }
+}
+
+/// Collects each key's tool whose record differs between `before` and `after`.
+fn diff_tools<K, V>(
+    before: &BTreeMap<K, V>,
+    after: &BTreeMap<K, V>,
+    tool_of: impl Fn(&V) -> &ToolId,
+    changed: &mut BTreeSet<ToolId>,
+) where
+    K: Ord,
+    V: PartialEq,
+{
+    for (key, value) in before {
+        if after.get(key) != Some(value) {
+            let _inserted = changed.insert(tool_of(value).clone());
+        }
+    }
+    for (key, value) in after {
+        if before.get(key) != Some(value) {
+            let _inserted = changed.insert(tool_of(value).clone());
+        }
+    }
+}
+
+/// The tools whose accepted or performance records differ between `before` and `after`.
+#[must_use]
+pub fn changed_tools(before: &Folded, after: &Folded) -> LockChanges {
+    let mut tools = BTreeSet::new();
+    let prior_records: BTreeMap<&Id, &Record> = before
+        .records
+        .iter()
+        .map(|record| (&record.id, record))
+        .collect();
+    let current_records: BTreeMap<&Id, &Record> = after
+        .records
+        .iter()
+        .map(|record| (&record.id, record))
+        .collect();
+    diff_tools(
+        &prior_records,
+        &current_records,
+        |record| &record.key.tool,
+        &mut tools,
+    );
+    let prior_perf: BTreeMap<&PerfKey, &PerfRecord> = before
+        .perf
+        .iter()
+        .map(|record| (&record.key, record))
+        .collect();
+    let current_perf: BTreeMap<&PerfKey, &PerfRecord> = after
+        .perf
+        .iter()
+        .map(|record| (&record.key, record))
+        .collect();
+    diff_tools(
+        &prior_perf,
+        &current_perf,
+        |record| &record.key.tool,
+        &mut tools,
+    );
+    if tools.is_empty() {
+        LockChanges::None
+    } else {
+        LockChanges::Tools(tools)
     }
 }

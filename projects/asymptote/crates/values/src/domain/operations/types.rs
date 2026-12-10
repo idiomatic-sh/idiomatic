@@ -103,6 +103,18 @@ pub struct Folded {
     pub perf_removals: Vec<PerfKey>,
 }
 
+/// What a lock diff between a base revision and the working tree requires to run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LockChanges {
+    /// No accepted or performance records changed.
+    #[default]
+    None,
+    /// Only these tools' accepted or performance records changed.
+    Tools(std::collections::BTreeSet<ToolId>),
+    /// Every eligible tool must run because the base lock could not be compared.
+    All,
+}
+
 /// Whether a folded lock is already one snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {

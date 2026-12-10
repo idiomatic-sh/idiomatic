@@ -202,13 +202,14 @@ and the mapped pre-commit hook use the index to select checks and run their comm
 These modes omit tools without targets. A staged check reports its results without rewriting the working-tree report
 or lock. Apply fixes in the working tree.
 
-A revision selects targets changed from the merge base to HEAD, including both names of a rename, and includes
-untargeted tools in the selected groups. A full check runs every declared tool even on a clean tree. See the
-[five workflows](working-tree-checks.md) for examples. Tools skipped by group or target retain their accepted records.
+A revision selects targets changed from the merge base to HEAD, including both names of a rename, plus any tool whose
+lock records changed since the merge base, and includes untargeted tools in the selected groups. A full check runs every
+declared tool even on a clean tree. See the [five workflows](working-tree-checks.md) for examples. Tools skipped by
+group or target retain their accepted records.
 
-`check --diff <rev>` judges the run against what `<rev>`'s branch accepted: the union of the lock at the merge base of
-`HEAD` and `<rev>` and at `<rev>` itself, carried through the renames committed since the merge base. A finding this
-branch accepted with `up` is still new against it, so a run sees exactly what its branch introduced:
+`check --diff <rev>` judges the selected runs against the working-tree lock (carried through git renames), so pull
+requests that ratchet accepted findings with `up` or drain resolved findings with `down` pass cleanly while unratcheted
+additions, un-drained resolutions, and lockfile-only edits that disagree with reality all fail:
 
 ```text
 $ asymptote check --diff origin/main
@@ -241,7 +242,7 @@ with them.
 |---|---|
 | one file per operation, never edited, merged by git | "Concurrent branches add different files, so stock Git, jj, and Mercurial merge them without a custom driver or local installation." |
 | the fold: a descendant wins, concurrent accepts keep both reasons and the stricter count, a concurrent removal wins | "one concurrent branch removes an id: removal wins, so the gate fails closed" |
-| `--diff <rev>` | the accepted set is the union of the lock at the merge base and at the target's tip, so a run cannot pass by accepting its own findings; a caller uses it to decide what a branch introduced |
+| `--diff <rev>` | selects tools whose targets or lock records changed from the merge base to `HEAD` (plus untargeted tools) and judges against the working-tree lock, so PRs that ratchet with `up` or `down` work cleanly while lockfile-only edits are still verified |
 | `check --fix` runs each tool's fix command first, and never writes the lock | the path to a clean run is `check --fix` then `check`; accepting a finding is `up`, with `--reason` |
 | `up` needs `--reason`, which applies to every record it writes | "`--reason` is mandatory and lands on every record it writes, so accepting a finding is a visible, attributable act in review" |
 | renames carried through git: a record moves to the new path only when the run reports its identity there; `down` drops it otherwise | "A git rename carries a record to the new path only when the run reports its identity there; otherwise the record is dropped." |
@@ -268,8 +269,7 @@ exit-status one.
    1, is a failed tool: no finding is dropped unjudged.
 4. Key each finding: the item fingerprint of its line (the item that encloses it: a function, a method, a type),
    the whole file's for a result with no region, or the tool's `primaryLocationLineHash` when the file cannot be read.
-5. Fold the lock; under `--diff`, fold the lock at the
-   merge base and at the revision and unite them.
+5. Fold the working-tree lock.
 6. Carry the records through git's renames since the earliest operation that accepted one, and the working tree's.
 7. Judge: a key seen more often than accepted is new by the surplus; a record short at its path takes the same content
    found unaccepted elsewhere; one seen less often is resolved when its tool completed

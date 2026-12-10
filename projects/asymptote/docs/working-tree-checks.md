@@ -14,7 +14,7 @@ A project can group its checks by workload. For example, `edit` can run a fast l
 | On a pull request | `asymptote check --diff origin/main --groups ci` | Targeted checks for committed changes from the merge base with the PR’s base branch to `HEAD`, plus untargeted checks in the group. Use `--diff HEAD~1` for the latest commit alone. |
 | Run the full workload | `asymptote check` | All declared checks, even on a clean tree. Add `--groups ci` to run only that workload. |
 
-Supply positional paths or a single `--diff` selector. Positional paths, `--diff working-tree`, and `--diff staged` run a check only when its declared target matches a selected path. A revision or a full run also includes checks without a target. For `--diff <rev>`, Asymptote uses the merge base to select paths and judges findings against the accepted records from the merge base and the named revision.
+Supply positional paths or a single `--diff` selector. Positional paths, `--diff working-tree`, and `--diff staged` run a check only when its declared target or lock records match a selected path. A revision or a full run also includes checks without a target. For `--diff <rev>`, Asymptote uses the merge base to select changed targets and any tool whose lock records changed, and judges findings against the working-tree lock.
 
 `asymptote check --hook pre-commit` gets its groups from `[hooks]` and runs matching checks against the full index snapshot, preserving later edits on disk. Staged checks are read-only for the ratchet. They report the result without replacing the last working-tree report or updating a performance baseline. A staged invocation rejects `--fix` so it cannot discard a fix in a temporary checkout.
 

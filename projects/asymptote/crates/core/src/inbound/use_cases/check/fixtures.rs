@@ -640,3 +640,244 @@ pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
         failed_fixes: Vec::new(),
     }
 }
+
+/// Runs `git` with `arguments` in `root`, failing if git exits nonzero.
+fn run_git(root: &std::path::Path, arguments: &[&str]) -> std::io::Result<()> {
+    let output = std::process::Command::new("git")
+        .args(arguments)
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "git {} failed: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+/// Builds a real Git repository adapter bound to `product`.
+fn disk_repo(
+    product: &ProductRoot,
+) -> Arc<dyn crate::outbound::repository::interface::RepositoryPort> {
+    use crate::outbound::repository;
+    use crate::outbound::repository::interface::RepositoryPort as _;
+    let lister =
+        repository::factory::git(product.clone(), Ok(repository::types::Worktree::default()));
+    Arc::new(repository::factory::git(product.clone(), lister.worktree()))
+}
+
+/// Builds a real-adapter `check` use case bound to `root`.
+fn disk_check(root: &std::path::Path) -> CheckUseCaseImpl {
+    use crate::outbound::{bmf, check_store, digest, lock, manifest, sarif, sources, tools};
+    let product = ProductRoot(root.display().to_string().into());
+    let repo = disk_repo(&product);
+    CheckUseCaseImpl::new(CheckPorts {
+        manifest: Arc::new(manifest::factory::toml()),
+        accepted: AcceptedState::new(
+            Arc::new(lock::factory::toml(product.clone())),
+            Arc::clone(&repo),
+        ),
+        tools: Arc::new(tools::factory::subprocess(
+            tools::factory::ToolsConnection::default(),
+        )),
+        sarif: Arc::new(sarif::factory::serde_sarif()),
+        bmf: Arc::new(bmf::factory::json()),
+        lock: Arc::new(lock::factory::toml(product.clone())),
+        sources: Arc::new(sources::factory::disk(product)),
+        digest: Arc::new(digest::factory::blake3()),
+        store: Arc::new(check_store::factory::postcard(
+            check_store::fixtures::fake::kept_beneath(root),
+        )),
+        repository: repo,
+    })
+}
+
+/// Runs real `up` over the product at `root`, accepting all findings from the last check.
+fn disk_up(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::inbound::use_cases::up::interface::UpUseCase as _;
+    use crate::inbound::use_cases::up::types::UpRequest;
+    use crate::inbound::use_cases::up::use_case::{UpPorts, UpUseCaseImpl};
+    use crate::outbound::{check_store, clock, lock, manifest, matching, sources};
+    let product = ProductRoot(root.display().to_string().into());
+    let repo = disk_repo(&product);
+    let service = UpUseCaseImpl::new(UpPorts {
+        accepted: AcceptedState::new(
+            Arc::new(lock::factory::toml(product.clone())),
+            Arc::clone(&repo),
+        ),
+        report: CachedReport::new(Arc::new(sources::factory::disk(product.clone()))),
+        manifest: Arc::new(manifest::factory::toml()),
+        lock: Arc::new(lock::factory::toml(product)),
+        store: Arc::new(check_store::factory::postcard(
+            check_store::fixtures::fake::kept_beneath(root),
+        )),
+        repository: repo,
+        clock: Arc::new(clock::factory::system()),
+        matching: Arc::new(matching::factory::globset()),
+    });
+    let _report = service.up(UpRequest {
+        start: ProductRoot(root.display().to_string().into()),
+        reason: asymptote_values::domain::operations::types::Reason("accepted".into()),
+        selectors: asymptote_values::domain::selection::types::Selectors::default(),
+        writing: crate::domain::ratchet::types::Writing::Write,
+    })?;
+    Ok(())
+}
+
+/// Runs real `down` over the product at `root`, draining resolved records from the last check.
+fn disk_down(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::inbound::use_cases::down::interface::DownUseCase as _;
+    use crate::inbound::use_cases::down::types::DownRequest;
+    use crate::inbound::use_cases::down::use_case::{DownPorts, DownUseCaseImpl};
+    use crate::outbound::{check_store, clock, lock, manifest, sources};
+    let product = ProductRoot(root.display().to_string().into());
+    let repo = disk_repo(&product);
+    let service = DownUseCaseImpl::new(DownPorts {
+        accepted: AcceptedState::new(
+            Arc::new(lock::factory::toml(product.clone())),
+            Arc::clone(&repo),
+        ),
+        report: CachedReport::new(Arc::new(sources::factory::disk(product.clone()))),
+        manifest: Arc::new(manifest::factory::toml()),
+        lock: Arc::new(lock::factory::toml(product)),
+        store: Arc::new(check_store::factory::postcard(
+            check_store::fixtures::fake::kept_beneath(root),
+        )),
+        repository: repo,
+        clock: Arc::new(clock::factory::system()),
+    });
+    let _report = service.down(DownRequest {
+        start: ProductRoot(root.display().to_string().into()),
+        writing: crate::domain::ratchet::types::Writing::Write,
+    })?;
+    Ok(())
+}
+
+/// Sets up a real Git repository with two targeted SARIF tools (`alpha` on `alpha/**`, `beta` on `beta/**`),
+/// branching `pr` off `main` as named by `input`, ready for `check --diff main`.
+///
+/// # Errors
+///
+/// When filesystem, Git, or ratchet setup fails.
+pub fn diff_product(input: &str) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    use crate::inbound::use_cases::check::interface::CheckUseCase as _;
+    use crate::outbound::lock::interface::LockPort as _;
+    use asymptote_values::domain::operations::types::{
+        Count, Day, Operation, Provenance, Reason, Record,
+    };
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Key, Level, MessageText, RuleId, Standing,
+    };
+    let clean = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[]}]}"#;
+    let found = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[{"ruleId":"r1","level":"error","message":{"text":"finding"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"alpha/a.rs"},"region":{"startLine":1}}}]}]}]}"#;
+    let product = tempfile::tempdir()?;
+    let root = product.path();
+    std::fs::create_dir_all(root.join("alpha"))?;
+    std::fs::create_dir_all(root.join("beta"))?;
+    std::fs::write(
+        root.join("asymptote.toml"),
+        "[[tools]]\nid=\"alpha\"\ngroups=[\"ci\"]\ntarget=\"alpha/**\"\nrun=[\"sh\",\"-c\",\"cat alpha/lint.sarif\"]\noutput=\"sarif\"\n\n[[tools]]\nid=\"beta\"\ngroups=[\"ci\"]\ntarget=\"beta/**\"\nrun=[\"sh\",\"-c\",\"cat beta/lint.sarif\"]\noutput=\"sarif\"\n",
+    )?;
+    std::fs::write(root.join("alpha/a.rs"), "fn a() {}\n")?;
+    std::fs::write(root.join("beta/b.rs"), "fn b() {}\n")?;
+    let seeded_finding = matches!(input, "unresolved-stale" | "ratcheted-down");
+    std::fs::write(
+        root.join("alpha/lint.sarif"),
+        if seeded_finding { found } else { clean },
+    )?;
+    std::fs::write(root.join("beta/lint.sarif"), clean)?;
+    run_git(root, &["init", "-q", "-b", "main"])?;
+    run_git(root, &["config", "user.email", "test@example.com"])?;
+    run_git(root, &["config", "user.name", "Test"])?;
+    run_git(root, &["add", "."])?;
+    run_git(root, &["commit", "-qm", "base"])?;
+    let plain = CheckRequest {
+        start: ProductRoot(root.display().to_string().into()),
+        ..request()
+    };
+    if seeded_finding {
+        let _report = disk_check(root).check(plain.clone())?;
+        disk_up(root)?;
+        run_git(root, &["add", ".asymptote/operations"])?;
+        run_git(root, &["commit", "-qm", "seed lock"])?;
+    }
+    run_git(root, &["switch", "-qc", "pr"])?;
+    match input {
+        "target-scoped" => {
+            std::fs::write(root.join("alpha/a.rs"), "fn a() { let x = 1; }\n")?;
+            run_git(root, &["add", "alpha/a.rs"])?;
+            run_git(root, &["commit", "-qm", "edit alpha"])?;
+        }
+        "unratcheted" => {
+            std::fs::write(root.join("alpha/a.rs"), "fn bad() {}\n")?;
+            std::fs::write(root.join("alpha/lint.sarif"), found)?;
+            run_git(root, &["add", "alpha"])?;
+            run_git(root, &["commit", "-qm", "introduce finding"])?;
+        }
+        "ratcheted-up" => {
+            std::fs::write(root.join("alpha/a.rs"), "fn bad() {}\n")?;
+            std::fs::write(root.join("alpha/lint.sarif"), found)?;
+            run_git(root, &["add", "alpha"])?;
+            run_git(root, &["commit", "-qm", "introduce finding"])?;
+            let _report = disk_check(root).check(plain)?;
+            disk_up(root)?;
+            run_git(root, &["add", ".asymptote/operations"])?;
+            run_git(root, &["commit", "-qm", "ratchet up"])?;
+        }
+        "unresolved-stale" => {
+            std::fs::write(root.join("alpha/a.rs"), "fn fixed() {}\n")?;
+            std::fs::write(root.join("alpha/lint.sarif"), clean)?;
+            run_git(root, &["add", "alpha"])?;
+            run_git(root, &["commit", "-qm", "fix finding without down"])?;
+        }
+        "ratcheted-down" => {
+            std::fs::write(root.join("alpha/a.rs"), "fn fixed() {}\n")?;
+            std::fs::write(root.join("alpha/lint.sarif"), clean)?;
+            run_git(root, &["add", "alpha"])?;
+            run_git(root, &["commit", "-qm", "fix finding"])?;
+            let _report = disk_check(root).check(plain)?;
+            disk_down(root)?;
+            run_git(root, &["add", ".asymptote/operations"])?;
+            run_git(root, &["commit", "-qm", "ratchet down"])?;
+        }
+        "lock-only-edit" => {
+            let lock = crate::outbound::lock::factory::toml(ProductRoot(
+                root.display().to_string().into(),
+            ));
+            let key = Key {
+                tool: ToolId("alpha".into()),
+                rule: RuleId("r1".into()),
+                path: RepoPath("alpha/a.rs".into()),
+                level: Level::Error,
+                standing: Standing::Reported,
+                fingerprint: Fingerprint(42),
+            };
+            let bogus = Record {
+                id: lock.id(&key),
+                key,
+                count: Count(1),
+                message: MessageText("phantom".into()),
+                since_rev: Provenance::Unknown,
+                since: Day("2026-12-10".into()),
+                reasons: vec![Reason("bogus".into())],
+            };
+            lock.append(&Operation {
+                parents: Vec::new(),
+                covers: Vec::new(),
+                accepted: vec![bogus],
+                removed: Vec::new(),
+                perf: Vec::new(),
+                perf_removed: Vec::new(),
+            })?;
+            run_git(root, &["add", ".asymptote/operations"])?;
+            run_git(root, &["commit", "-qm", "edit lock only"])?;
+        }
+        other => return Err(format!("unknown diff case: {other}").into()),
+    }
+    Ok(product)
+}

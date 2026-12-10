@@ -107,7 +107,6 @@ pub fn project(
                     .min()
                     .copied()
             }),
-            Basis::Branch => Some(0),
             Basis::Unknown => None,
         };
         let mut path = original.key.path.clone();
@@ -139,28 +138,6 @@ pub fn project(
         records: projected,
         migrations,
     }
-}
-
-/// The accepted set as another branch holds it: the union of its lock at the merge base and at its tip. The base
-/// alone would blame a branch for what the target accepted after it forked; the tip alone for what it fixed since.
-#[must_use]
-pub fn on_branch(base: Vec<Record>, target: Vec<Record>) -> Vec<Record> {
-    let mut accepted: BTreeMap<Id, Record> = base
-        .into_iter()
-        .map(|record| (record.id.clone(), record))
-        .collect();
-    for candidate in target {
-        let _: &mut Record = accepted
-            .entry(candidate.id.clone())
-            .and_modify(|record| {
-                record.count = record.count.max(candidate.count);
-                record.reasons.extend(candidate.reasons.iter().cloned());
-                record.reasons.sort();
-                record.reasons.dedup();
-            })
-            .or_insert(candidate);
-    }
-    accepted.into_values().collect()
 }
 
 /// Splits the projections by whether the run reports their identity: `observed`, every key it reported, holds the
