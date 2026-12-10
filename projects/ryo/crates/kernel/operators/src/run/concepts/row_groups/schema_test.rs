@@ -45,7 +45,7 @@ fn posting_rows() {
     for row in 0_u32..4 {
         assert!(first(&mut scratch, &distinct_cols, row.into()) == Occurrence::First);
     }
-    let capacity = scratch.0.capacity();
+    let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
     clear(&mut scratch);
     assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
@@ -53,7 +53,7 @@ fn posting_rows() {
         EQUALITY,
         "a_recycled_index_keeps_the_capacity_it_grew",
         &capacity,
-        &scratch.0.capacity(),
+        &scratch.slots.capacity(),
     );
 }
 

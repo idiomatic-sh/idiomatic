@@ -8,14 +8,133 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
-use rustc_hash::FxHashSet;
 use ryo_relations::NodeId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, TableWrite,
     Tables,
 };
 use ryo_tree::TreeRead as _;
+use std::collections::VecDeque;
+use std::hash::Hasher as _;
 use std::ops::ControlFlow;
+
+/// Maximum slot count retained in a local `VisitedNodes` table across start rows (8192 × 16B = 128 KiB).
+const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;
+
+/// Initial power-of-two slot count when allocating `VisitedNodes`.
+const INITIAL_VISITED_SLOTS: usize = 16;
+
+/// One slot in the generation-stamped visited-node set.
+#[derive(Clone, Copy)]
+struct VisitedSlot {
+    /// Generation stamp matching `VisitedNodes::epoch` when occupied.
+    epoch: u32,
+    /// Node identity visited in that epoch.
+    node: NodeId,
+}
+
+/// Generation-stamped open-addressed visited set that resets in O(1) without memsetting high-water tables.
+struct VisitedNodes {
+    /// Power-of-two slot buffer.
+    slots: Vec<VisitedSlot>,
+    /// Number of nodes inserted in the active epoch.
+    len: usize,
+    /// Active epoch stamp (always >= 1 when live).
+    epoch: u32,
+}
+
+/// Create an empty generation-stamped visited set.
+fn visited_new() -> VisitedNodes {
+    VisitedNodes {
+        slots: Vec::new(),
+        len: 0,
+        epoch: 1,
+    }
+}
+
+/// Hash a `NodeId` into a power-of-two slot index without lossy casts.
+#[inline]
+fn visited_index(node: NodeId, mask: usize) -> usize {
+    let mut hasher = rustc_hash::FxHasher::default();
+    hasher.write_u64(u64::from(node));
+    let mask_u64 = u64::try_from(mask).unwrap_or(0);
+    usize::try_from(hasher.finish() & mask_u64).unwrap_or(0)
+}
+
+/// Reset the visited set in O(1) by advancing its epoch, shrinking only after oversized walks.
+fn visited_clear(seen: &mut VisitedNodes) {
+    if seen.len == 0 {
+        return;
+    }
+    seen.len = 0;
+    if seen.slots.len() > MAX_RETAINED_VISITED_SLOTS {
+        seen.slots = Vec::new();
+        seen.epoch = 1;
+        return;
+    }
+    seen.epoch = seen.epoch.wrapping_add(1);
+    if seen.epoch == 0 {
+        for slot in &mut seen.slots {
+            slot.epoch = 0;
+        }
+        seen.epoch = 1;
+    }
+}
+
+/// Grow `seen.slots` to the next power of two, reinserting only active-epoch nodes.
+fn visited_grow(seen: &mut VisitedNodes) {
+    let next_len = if seen.slots.is_empty() {
+        INITIAL_VISITED_SLOTS
+    } else {
+        seen.slots.len().saturating_mul(2)
+    };
+    let empty = VisitedSlot {
+        epoch: 0,
+        node: NodeId::from(0_u64),
+    };
+    let mut next = vec![empty; next_len];
+    let mask = next_len - 1;
+    let epoch = seen.epoch;
+    for slot in &seen.slots {
+        if slot.epoch != epoch {
+            continue;
+        }
+        let mut idx = visited_index(slot.node, mask);
+        while let Some(target) = next.get_mut(idx) {
+            if target.epoch != epoch {
+                *target = *slot;
+                break;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+    seen.slots = next;
+}
+
+/// Record `node` as visited in the active epoch, returning `true` only on first encounter.
+#[inline]
+fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> bool {
+    if seen.slots.is_empty()
+        || seen.len.saturating_add(1).saturating_mul(4) > seen.slots.len().saturating_mul(3)
+    {
+        visited_grow(seen);
+    }
+    let mask = seen.slots.len() - 1;
+    let epoch = seen.epoch;
+    let mut idx = visited_index(node, mask);
+    while let Some(slot) = seen.slots.get_mut(idx) {
+        if slot.epoch != epoch {
+            *slot = VisitedSlot { epoch, node };
+            seen.len += 1;
+            return true;
+        }
+        if slot.node == node {
+            return false;
+        }
+        idx = (idx + 1) & mask;
+    }
+    false
+}
 
 /// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
 pub(crate) enum Links<'a, P, R> {
@@ -178,7 +297,8 @@ where
 fn nearest<S, P, R>(
     links: &Links<'_, P, R>,
     start: NodeId,
-    seen: &mut FxHashSet<NodeId>,
+    seen: &mut VisitedNodes,
+    queue: &mut VecDeque<NodeId>,
     allowed: impl Fn(NodeId) -> Option<NodeId>,
     mut emit: impl FnMut(NodeId),
 ) where
@@ -186,10 +306,11 @@ fn nearest<S, P, R>(
     P: PlanInputs<S>,
     R: TableRead,
 {
-    let mut queue = std::collections::VecDeque::from([start]);
+    queue.clear();
+    queue.push_back(start);
     while let Some(candidate) = queue.pop_front() {
         if neighbors::<S, P, R>(links, candidate, Direction::Parent, |neighbor| {
-            if seen.insert(neighbor) {
+            if visited_insert(seen, neighbor) {
                 if allowed(neighbor).is_some() {
                     emit(neighbor);
                     return ControlFlow::Break(());
@@ -274,8 +395,9 @@ where
     }
     let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
     let allowed = |node: NodeId| admitted(domain, domain_id, node);
-    let mut seen = FxHashSet::default();
+    let mut seen = visited_new();
     let mut stack = Vec::new();
+    let mut queue = VecDeque::new();
     for row_number in row_numbers(input.rows())? {
         let start = NodeId::from(u64::from(src.at(row_number)));
         let mut emit = |candidate: NodeId| {
@@ -288,7 +410,7 @@ where
                 CellWord::from(u64::from(candidate)),
             );
         };
-        seen.clear();
+        visited_clear(&mut seen);
         stack.clear();
         stack.push(start);
         match args.direction {
@@ -300,7 +422,7 @@ where
                 }
             }
             Direction::NearestAncestor => {
-                nearest::<S, P, R>(links, start, &mut seen, allowed, &mut emit);
+                nearest::<S, P, R>(links, start, &mut seen, &mut queue, allowed, &mut emit);
             }
             Direction::Deep => {
                 let Links::Tree(inputs, _) = links else {
@@ -333,7 +455,7 @@ where
                 let transitive = matches!(direction, Direction::Ancestor | Direction::Descendant);
                 while let Some(candidate) = stack.pop() {
                     let visit = |neighbor| {
-                        if !seen.insert(neighbor) {
+                        if !visited_insert(&mut seen, neighbor) {
                             return ControlFlow::Continue(());
                         }
                         if let Some(reached) = allowed(neighbor) {
