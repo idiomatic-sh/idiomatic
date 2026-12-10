@@ -511,4 +511,4 @@ given.files."legacy/b.rs" = 'const B: &str = "shared-name";'
 given.files."rewrite/a.rs" = 'const A: &str = "shared-name";'
 given.files."rewrite/b.rs" = 'const B: &str = "shared-name";'
 given.files."consumer.py" = 'x = "shared-name"'
-then.findings = [{path="legacy/a.rs",line=1},{path="legacy/b.rs",line=1},{path="rewrite/a.rs",line=1},{path="rewrite/b.rs",line=1},{path="consumer.py",line=1}]
+then.findings = [{ path = "legacy/a.rs", line = 1 }, { path = "legacy/b.rs", line = 1 }, { path = "rewrite/a.rs", line = 1 }, { path = "rewrite/b.rs", line = 1 }, { path = "consumer.py", line = 1 }]

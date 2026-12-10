@@ -1,0 +1,31 @@
+## 0.6.1
+
+- Replace RyoQL `in [...]` in role-filenames and pin tm 0.1.4-compatible child versions.
+
+# 0.6.0
+
+- Drop dead and allowlist-mirroring parameters (`plugins`, `exposed`, `implements`, `concept-implements`, `item-trait`), retaining only `adapter-packages` and `domain-libraries`.
+- Replace allowlisted `plugin-schemas` with structural pairing: any outbound port carrying `schemas.rs` must pair it with `schemas_test.rs` (and vice versa) beside `interface.rs`.
+- Upgrade `src/domain/{concept}` to `idiomatic.arch/concept@0.3.3`.
+
+# 0.5.3
+
+- Upgrade `idiomatic.arch/no-process-globals` from `0.1.0` to `0.2.0`.
+
+# 0.5.2
+
+- Upgrade `src/outbound/{port}` from `idiomatic.arch/port@0.4.0` to `idiomatic.arch/port@0.4.1` (`pub(crate) struct <Port>Fake` and factory functions supporting `#[must_use = "..."]` reason strings).
+
+# 0.5.1
+
+- Wire `idiomatic.arch/no-process-globals@0.1.0` on `src/**/*.rs` (excluding tests, fixtures, and acceptance suites).
+- Wire `idiomatic.arch/schema-shape@0.1.0` on `src/domain/*/schema.rs` and `src/domain/*/concepts/*/schema.rs`.
+- Wire `idiomatic.arch/types-shape@0.1.0` on `src/**/types.rs` (excluding `**/*_test.rs`) to ban inherent `impl` blocks, business-logic trait `impl`s, and free/nested functions in `types.rs`.
+- Wire `idiomatic.arch/no-adapter-dependencies@0.1.0` on `Cargo.toml` parameterized by `adapter-packages`.
+- Wire `idiomatic.arch/replay-covers-interface-methods@0.1.0` on `["src/**/*.rs", "benches/**/*.rs"]`.
+
+# 0.5.0
+
+- Upgrade `src/domain/{concept}` from `idiomatic.arch/concept@0.2.3` to `idiomatic.arch/concept@0.3.2` + `idiomatic.arch/subconcept@0.1.0` (`src/domain/<concept>/concepts/<subconcept>/`), eliminating legacy `<value>/value.rs` mixed-tier folders and `CASES` boilerplate inside domain concepts.
+- Replace `concept-module` with `idiomatic.arch/part-module@0.1.0` checked by `test-group-namespace`.
+- Add `role-filenames` over `src/**` directly (`filesystem.file`), unbypassable by manual `[[templates]]`.

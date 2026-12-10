@@ -1,5 +1,5 @@
 # The asymptote this repository needs: every run of another stops, and `tools/install.py` installs this one.
-asymptote = "0.1.3"
+asymptote = "0.2.0"
 
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
@@ -12,17 +12,18 @@ pre-commit = ["lint", "repository"]
 
 [[tools]]
 id = "tastemaker"
-group = "repository"
+groups = ["repository"]
+target = "**"
 # The repository root is a Tastemaker workspace of its own, closed over every top-level file and directory beside the
-# products: the whole tree is its input.
+# products.
 run = ["tm", "check", "--format", "sarif"]
 output = "sarif"
 timeout-seconds = 1800
-inputs = ["."]
 
 [[tools]]
 id = "taplo"
-group = "repository"
+groups = ["repository"]
+target = "**/*.toml"
 # Every TOML file parses and is formatted as taplo.toml says.
 run = ["taplo", "fmt", "--check"]
 fix = ["taplo", "fmt"]
@@ -30,21 +31,24 @@ timeout-seconds = 600
 
 [[tools]]
 id = "yamllint"
-group = "repository"
+groups = ["repository"]
+target = "**/*.y*ml"
 # Every YAML file parses (.yamllint.yaml).
 run = ["yamllint", "."]
 timeout-seconds = 600
 
 [[tools]]
 id = "editorconfig"
-group = "repository"
+groups = ["repository"]
+target = "**"
 # Every text file ends with a newline and has no trailing whitespace (.editorconfig, .editorconfig-checker.json).
 run = ["ec"]
 timeout-seconds = 600
 
 [[tools]]
 id = "merge-conflict"
-group = "repository"
+groups = ["repository"]
+target = "**"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
 run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
@@ -52,7 +56,8 @@ timeout-seconds = 300
 
 [[tools]]
 id = "typos"
-group = "repository"
+groups = ["repository"]
+target = "**"
 # Spelling (_typos.toml).
 run = ["typos"]
 fix = ["typos", "--write-changes"]
@@ -60,7 +65,8 @@ timeout-seconds = 600
 
 [[tools]]
 id = "shellcheck"
-group = "repository"
+groups = ["repository"]
+target = "**/*.sh"
 # Every tracked shell script. Exit 1 is a finding; shellcheck writes no SARIF, so the run passes only when it finds none.
 # shellcheck writes its messages as UTF-8 and fails under another locale.
 run = ["bash", "-c", "git ls-files -z -- '*.sh' | LC_ALL=C.UTF-8 xargs -0 -r shellcheck"]
@@ -68,26 +74,25 @@ timeout-seconds = 600
 
 [[tools]]
 id = "actionlint"
-group = "repository"
+groups = ["repository"]
+target = ".github/**"
 # GitHub's own schema and expressions in the workflows.
 run = ["actionlint"]
 timeout-seconds = 600
-inputs = [".github"]
 
 [[tools]]
 id = "commitizen"
-group = "pull-request"
+groups = ["pull-request"]
 # The message main keeps is a conventional commit (cz.toml). Main takes squash merges alone, so a pull request lands as its title:
 # a pull request's run checks the title, and a push to main the commits it added. Both are read from the event GitHub hands the run
-# ($GITHUB_EVENT_PATH), which is no file of the repository and no stamp holds, so its group is run by a job that keeps no asymptote
-# store (check.yml's pull-request job) and it checks the live event every time. A run with no event has no message to check.
+# ($GITHUB_EVENT_PATH). A run with no event has no message to check.
 run = ["bash", "-c", "uv run ci/scripts/checks/commitizen.py \"${GITHUB_EVENT_PATH:-}\""]
 timeout-seconds = 300
-inputs = ["cz.toml", "ci/scripts/checks/commitizen.py"]
 
 [[tools]]
 id = "gitleaks"
-group = "repository"
+groups = ["repository"]
+target = "**"
 # No secret is committed (.gitleaks.toml: gitleaks' default rules and the allowlist of what is proven not a secret; .gitleaksignore:
 # single findings proven not secrets). The pre-commit hook runs the repository group, so this scans the staged change alone, which is
 # fast; gitleaks-history scans the branch's commits. Exit 1 is a finding; --redact keeps the secret out of the output.
@@ -96,7 +101,7 @@ timeout-seconds = 600
 
 [[tools]]
 id = "gitleaks-history"
-group = "repository-check"
+groups = ["repository-check"]
 # Every commit of the branch since its merge-base with origin/main, so a secret committed and then deleted still fails, and a
 # checkout of a pushed branch (CI's) scans the branch's own commits; secrets matter for the whole history, which was scanned once,
 # on 2026-11-09. In the repository-check group, which the CI root job runs and the pre-commit hook does not.
@@ -106,30 +111,28 @@ timeout-seconds = 600
 
 [[tools]]
 id = "ci-tests"
-group = "repository-check"
+groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
-# settings, and cargo's metadata of every workspace: the whole tree is their input, so no file they read can change unseen.
+# settings, and cargo's metadata of every workspace.
 run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
 timeout-seconds = 1800
-inputs = ["."]
 
 [[tools]]
 id = "global-tool-dependencies"
-group = "repository-check"
+groups = ["repository-nightly"]
 run = ["python3", "ci/scripts/checks/global_tool_dependencies.py", "--fetch"]
 timeout-seconds = 1800
-inputs = ["."]
 
 [[tools]]
 id = "instrumentation-package"
-group = "repository-check"
-run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py"]
+groups = ["repository-nightly"]
+# Strictly nightly-only: uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
 timeout-seconds = 1800
-inputs = ["tools/perf/instrumentation/interface", "rust-toolchain.toml", ".cargo"]
 
 [[tools]]
 id = "instrumentation-off"
-group = "repository-check"
+groups = ["repository-nightly"]
 run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
 timeout-seconds = 900
-inputs = ["tools/perf/instrumentation/interface", "tools/install.py", "rust-toolchain.toml", ".cargo"]

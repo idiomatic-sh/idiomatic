@@ -6,7 +6,11 @@
     "\\.patch$",
     "^projects/ryo/crates/languages/adapters/[^/]+/tests/fixtures/(suite|corpus)/",
     "^projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/(rules|profiles|evidence|results)/",
-    "^projects/ryo/crates/languages/adapters/[^/]+/tests/fixtures/manifests/invalid-manifest/"
+    "^projects/ryo/crates/languages/adapters/[^/]+/tests/fixtures/manifests/invalid-manifest/",
+    "\\.capture$",
+    "^projects/ryo/crates/languages/adapters/json/tests/fixtures/allocation/whitespace\\.json$",
+    "^projects/ryo/crates/languages/adapters/markdown/tests/fixtures/spelled/spelled_kinds\\.md$",
+    "^projects/ryo/crates/languages/adapters/toml/tests/fixtures/spelled/broken\\.toml$"
   ],
   "SpacesAfterTabs": false,
   "NoColor": true

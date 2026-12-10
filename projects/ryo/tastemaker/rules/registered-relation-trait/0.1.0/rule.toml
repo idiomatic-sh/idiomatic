@@ -65,7 +65,7 @@ use external::RelationsItem;
 macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 each_relation!(implement_rows);
 """
-then.findings = [{path="src/form/service.rs"}]
+then.findings = [{ path = "src/form/service.rs" }]
 
 [[scenarios]]
 id = "unregistered-implementation"
@@ -74,7 +74,7 @@ given.files.'src/form/service.rs' = """
 use crate::catalog::collections::relations::interface::RelationsItem;
 macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 """
-then.findings = [{path="src/form/service.rs"}]
+then.findings = [{ path = "src/form/service.rs" }]
 
 [[scenarios]]
 id = "disconnected-generator"
@@ -85,4 +85,4 @@ macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
 macro_rules! implement_rows { ($m:ident) => {} }
 each_relation!(implement_rows);
 """
-then.findings = [{path="src/form/service.rs"}]
+then.findings = [{ path = "src/form/service.rs" }]

@@ -1,0 +1,7 @@
+# 0.2.0
+
+- Bump `cargo-workspace` to `0.16.0` and `asymptote-config` to `0.12.0`.
+
+# 0.1.0
+
+- Initial release bundling the eleven shared Rust product root templates (`Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`, `.cargo/mutants.toml`, `.config/nextest.toml`, `release-plz.toml`, `tastemaker.lock`, `README.md`, `asymptote.toml`, `.asymptote/operations/{operation}.lock`).

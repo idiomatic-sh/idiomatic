@@ -85,9 +85,9 @@ def test_a_secret_committed_on_the_branch_and_deleted_is_found_after_the_push(tm
 
 
 def test_the_pre_commit_hook_scans_the_staged_change_alone_and_the_history_scan_runs_outside_it() -> None:
-    hooked = tomllib.loads((ROOT / "asymptote.toml").read_text())["hooks"]["pre-commit"]
-    assert tool("gitleaks")["group"] in hooked and "--staged" in tool("gitleaks")["run"]
-    assert tool("gitleaks-history")["group"] not in hooked
+    hooked = set(tomllib.loads((ROOT / "asymptote.toml").read_text())["hooks"]["pre-commit"])
+    assert set(tool("gitleaks")["groups"]) & hooked and "--staged" in tool("gitleaks")["run"]
+    assert not (set(tool("gitleaks-history")["groups"]) & hooked)
 
 
 def test_a_staged_secret_fails_the_pre_commit_scan(tmp_path) -> None:

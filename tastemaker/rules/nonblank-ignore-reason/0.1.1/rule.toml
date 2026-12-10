@@ -1,0 +1,64 @@
+description = "An explicit Rust ignore message must contain a reason for skipping the test."
+why = "An empty or whitespace-only message leaves the test author and the next person running the suite without an explanation. Clippy checks a bare ignore attribute."
+
+query = '''
+let metas = select id, file, span from "syntax-tree" where kind = "key-value-meta";
+let children = select m.id as meta, m.file as file, m.span as span, c.child as child from metas as m join "syntax-child" as c on m.id = c.parent;
+let ignores = select c.meta as meta, c.file as file, c.span as span from children as c join "attribute-path" as p on c.child = p.id where glob_any(p.name, "{ignore,r#ignore}");
+let blanks = select c.meta as meta from children as c join "string-literal" as s on c.child = s.occurrence where matches(s.value, "^\s*$");
+let missing = select i.file as file, i.span as span from ignores as i join blanks as b on i.meta = b.meta;
+emit missing subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "the ignored test's reason is blank"
+help = 'Write #[ignore = "…"] and explain why this test is skipped.'
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "empty-or-whitespace"
+scenario = "Rust decodes an ordinary, escaped or raw literal before it is checked for whitespace."
+given.files.'tests/contracts.rs' = '''
+#[test]
+#[ignore = ""]
+fn a() {}
+#[test]
+#[ignore = " \t\n\u{2003}"]
+fn b() {}
+#[test]
+#[r#ignore = r##"   "##]
+fn c() {}
+#[test]
+#[cfg_attr(unix, cfg_attr(all(), ignore = " "))]
+fn d() {}
+'''
+then.findings = [{ path = "tests/contracts.rs", line = 2 }, { path = "tests/contracts.rs", line = 5 }, { path = "tests/contracts.rs", line = 8 }, { path = "tests/contracts.rs", line = 11 }]
+
+[[scenarios]]
+id = "reason-given"
+scenario = "Direct and conditional test exclusions can explain their prerequisites."
+given.files.'tests/contracts.rs' = '''
+#[test]
+#[ignore = "Needs the live upstream corpus."]
+fn a() {}
+#[test]
+#[cfg_attr(unix, ignore = r#"Requires Windows file locking."#)]
+fn b() {}
+'''
+
+[[scenarios]]
+id = "bare-is-checked-by-clippy"
+scenario = "Clippy owns a missing reason and text resembling a Rust attribute has no effect."
+given.files.'tests/contracts.rs' = '''
+/// Example: `#[ignore = ""]`.
+#[test]
+#[ignore]
+fn a() {}
+#[test]
+#[cfg_attr(unix, ignore)]
+#[other::ignore = ""]
+fn b() { let _ = r#"#[ignore = ""]"#; }
+'''

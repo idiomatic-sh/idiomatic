@@ -9,7 +9,7 @@ from ci.groups.manifest.interface import Manifest
 
 
 class FileManifest(Manifest):
-    """`manifest` through file: the product's asymptote.toml as the checkout holds it."""
+    """`manifest` through file: the product's asymptote.toml and Cargo.toml as the checkout holds them."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -18,4 +18,15 @@ class FileManifest(Manifest):
         manifest = self.root / "projects" / product / "asymptote.toml"
         if not manifest.is_file():
             return None
-        return frozenset(tool["group"] for tool in tomllib.loads(manifest.read_text(encoding="utf-8")).get("tools", []))
+        return frozenset(
+            group
+            for tool in tomllib.loads(manifest.read_text(encoding="utf-8")).get("tools", [])
+            for group in tool.get("groups", ())
+        )
+
+    def has_api_package(self, product: str) -> bool:
+        cargo = self.root / "projects" / product / "Cargo.toml"
+        if not cargo.is_file():
+            return False
+        api = tomllib.loads(cargo.read_text(encoding="utf-8")).get("workspace", {}).get("metadata", {}).get("api", {})
+        return "package" in api

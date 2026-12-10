@@ -1,9 +1,0 @@
-# idiomatic-project 0.4.0
-
-- Upgrade to `test-only-features@0.3.0` enforcing `["*/fixtures"]` structurally across all crates, removing the `test-only-features` manual list parameter.
-- Remove the obsolete `public-roots` parameter (superseded by structural `test-imports@0.2.0`).
-- Fold `idiomatic.arch/test-directory-layout@0.2.0` directly into `idiomatic-project`.
-
-# idiomatic-project 0.3.13
-
-Pin `file-length@0.4.0`, `closed-test-targets@0.1.0`, `markdown-paths-exist@0.1.0`, `replay-corpus-matrix@0.1.0`, `no-throwaway-replay-calls@0.1.0`, `dhat-leak-and-scale@0.1.0`, `no-fixtures-feature@0.1.0`, and `test-only-features@0.2.0`.

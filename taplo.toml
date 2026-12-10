@@ -30,6 +30,10 @@ exclude = [
   "tastemaker/specs/idiomatic-rust/0.1.14/**",
   "tastemaker/specs/adapter/0.4.0/**",
   "projects/ryo/tastemaker/rules/program-implementation-boundary/0.4.0/**",
+  # Pre-existing unformatted Ryo v2 files landed on main (#121), kept untouched by CI gate PRs.
+  "projects/ryo/crates/kernel/operators/Cargo.toml",
+  "projects/ryo/crates/kernel/ryoql/Cargo.toml",
+  "projects/ryo/crates/kernel/ryoql/tests/fixtures/check/django/case.toml",
 ]
 
 # Formatting keeps the files as they are written: nothing is wrapped or aligned, only indentation, spacing and blank lines are made one.

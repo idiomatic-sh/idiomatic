@@ -19,6 +19,21 @@ writeable = "writeable"
 # The `toml` crate names its serializer module `ser` (`toml::ser::Error`), which the serialize-dont-format rule's scenarios
 # quote; typos reads it as "set".
 ser = "ser"
+# Short technical identifiers in RyoQL rules and Rust tests/macros: literals (`lits`), inherent impls (`inh`, `inherents`),
+# self receivers (`selfs`), Unicode decimal digit category (`Nd`), syntax node macro bindings (`nd`), ancestor index (`anc`),
+# AB/BA ordering (`BA`, `ba`), Ruff copyright rule prefix (`CPY`), hyphenated prefix (`mis-keyed`), and valid variant `unparseable`.
+lits = "lits"
+inh = "inh"
+inherents = "inherents"
+selfs = "selfs"
+Nd = "Nd"
+nd = "nd"
+anc = "anc"
+BA = "BA"
+ba = "ba"
+CPY = "CPY"
+mis = "mis"
+unparseable = "unparseable"
 
 # Commit SHAs (the canonical ryo pin, README revision rows) split into words at
 # their digits; `7ba46a81...` read as `ba`.
@@ -27,9 +42,10 @@ ser = "ser"
 # misspelling of "all".
 # A hash written straight after a word (`source6bf638e1f...`) has no word
 # boundary before it.
-# A Python test source's `café`, escaped in a recorded JSON string (`caf\u00e9`), reads as the word `caf`. A review verdict's plural
-# (`ALLOWs`) splits into `ALLO` and `Ws`. A perf diagnosis says a predicate is `ANDed` across a Union, which splits into `AN` and `Ded`.
-extend-ignore-re = ['\b[0-9a-f]{7,40}\b', '[0-9a-f]{10,}', '\bcatch-alls\b', 'caf\\u00e9', '\bALLOWs\b', '\bANDed\b']
+# A Python test source's `café`, escaped in a recorded JSON or Rust byte/UTF-8 string (`caf\u00e9`, `caf\xc3\xa9`, `caf\xe9`,
+# `caf\u{FFFD}`), reads as the word `caf`. A review verdict's plural (`ALLOWs`) splits into `ALLO` and `Ws`. A perf diagnosis says
+# a predicate is `ANDed` across a Union, which splits into `AN` and `Ded`.
+extend-ignore-re = ['\b[0-9a-f]{7,40}\b', '[0-9a-f]{10,}', '\bcatch-alls\b', 'caf\\(u00e9|xc3\\xa9|xe9|u\{FFFD\})', '\bALLOWs\b', '\bANDed\b']
 
 # RyoQL tests misspell a field ("colums") and an operation ("projct", "selekt") on
 # purpose, to prove the reader refuses an unknown one; typos rewrote them, which made each
@@ -37,7 +53,7 @@ extend-ignore-re = ['\b[0-9a-f]{7,40}\b', '[0-9a-f]{10,}', '\bcatch-alls\b', 'ca
 # A pending recording's query (`selec`) is misspelled on purpose too, to fail on another ground than the one recorded. Test texts
 # are data: the regex matcher's non-matching `"ba"` and the symbol `parseXML_2nd`.
 [type.rust]
-extend-ignore-re = ['"[0-9a-f]{16}:[0-9]+"', '"colums=?"', '\bprojct\b', '\bselekt\b', '\bselec\b', 'SearchText\("ba"\)', '_2nd\b']
+extend-ignore-re = ['"[0-9a-f]{16}:[0-9]+"', '"colums=?"', '\bprojct\b', '\bselekt\b', '\bselec\b', 'SearchText\("ba"\)', '_2nd\b', 'b"abd"']
 
 # Quotations in Markdown are kept as written, misspellings included; one that wraps
 # across lines in a CHANGELOG may span a few wrapped lines.
@@ -72,4 +88,6 @@ extend-exclude = [
   "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/rules/**",
   "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/profiles/**",
   "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/results/**",
+  # Binary serialized tree fixtures hold upstream Django/Dagster source text verbatim.
+  "projects/ryo/crates/kernel/tree/tests/fixtures/tree_write/**/tree.bin",
 ]

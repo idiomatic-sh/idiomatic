@@ -1,0 +1,66 @@
+description = "A domain crate's `src/lib.rs` holds only `mod` lines, `use` lines and attributes: no item of its own and no inline module."
+why = "The crate root declares its concepts and re-exports their public names. The concept directory holds each definition and its proof."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let source-files = select * from tree-nodes where kind = "source-file";
+let top-edges = select r."child" as "child" from source-files as l join "syntax-child" as r on l."id" = r."parent";
+let top-nodes = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span" from top-edges as l join tree-nodes as r on l."child" = r."id";
+let items = select * from top-nodes where not glob_any(kind, "{module,use,attr,comment,whitespace,extern-crate}");
+let item-rows = project(from=items, columns=["file", "span", "kind"]);
+let item-findings = extend(from=item-rows, values={"problem": "is an item of the root"});
+let modules = select * from top-nodes where kind = "module";
+let module-edges = select l."file" as "file", l."span" as "span", r."child" as "child" from modules as l join "syntax-child" as r on l."id" = r."parent";
+let item-lists = select * from tree-nodes where kind = "item-list";
+let inline-rows = select l."file" as "file", l."span" as "span" from module-edges as l join item-lists as r on l."child" = r."id";
+let inline-projected = extend(from=inline-rows, values={"kind": "module"});
+let inline-findings = extend(from=inline-projected, values={"problem": "is an inline module of the root"});
+let findings = union(left=item-findings, right=inline-findings);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this `{kind}` {problem}: the root declares concepts and re-exports, nothing else"
+help = "Move the item into the role of the concept that owns it. Re-export its public name from the root."
+
+[given]
+include = ['src/lib.rs']
+
+[[scenarios]]
+id = 'declares-and-reexports'
+scenario = 'Concept modules, re-exports and crate attributes.'
+given.files.'src/lib.rs' = '''
+//! The lookup crate.
+#![forbid(unsafe_code)]
+
+mod intern;
+mod lookup;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
+
+pub use intern::interface::Intern;
+pub use lookup::{interface::Lookup, types::TextId};
+'''
+
+[[scenarios]]
+id = 'items-in-the-root'
+scenario = 'A function, a struct and an inline module in the root.'
+given.files.'src/lib.rs' = '''
+mod lookup;
+
+pub fn helper() -> u32 {
+    0
+}
+
+pub struct Loose;
+
+mod inline {
+    pub fn x() {}
+}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 7 },
+  { path = 'src/lib.rs', line = 9 },
+]

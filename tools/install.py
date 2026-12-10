@@ -5,16 +5,20 @@
 # ///
 """Installs every command-line tool the repository's checks run, each at the version declared for it, so the checks name bare tools.
 
-    uv run --script tools/install.py            install what is missing or at another version
+    uv run --script tools/install.py                             install everything (`--profile full`)
+    uv run --script tools/install.py --profile pull-request --no-build
+    uv run --script tools/install.py --profile root --no-build
+    uv run --script tools/install.py --profile pr-rust --no-build
+    uv run --script tools/install.py --profile full --no-build
 
 Where a version is declared:
 
 - a Rust tool more than one product runs, or that no product declares, once, in `ROOT_CRATES` below; our own tools are installed at
   the version the root's own file names (`tastemaker = "x.y.z"` in `tastemaker.toml`, `asymptote = "x.y.z"` in `asymptote.toml`), the
   line the tool checks itself against on every run; `ryo` at the version written beside it below. Each is pinned apart from its
-  product's workspace version, so a change that bumps a product still installs the release before it. A tool whose declared version
-  is the version its own crate has in this tree and that crates.io does not hold yet (the change that bumps a product and pins it) is
-  built from that crate (`cargo install --locked --path`), on every run, as its sources may change while its version does not.
+  product's workspace version, so a change that bumps a product still installs the release before it. Locally (without `--no-build`),
+  a tool whose declared version is the version its own crate has in this tree and that crates.io does not hold yet is built from that
+  crate (`cargo install --locked --path`). With `--no-build` (enabled in CI), compiling any tool from source is hard-banned.
 - a Rust tool only one product runs, in that product's `[workspace.metadata.bin]` (its `projects/*/Cargo.toml`):
   `name = { version = "x.y.z", locked = true, bins = [...] }`. A tool is
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
@@ -26,26 +30,30 @@ Where a version is declared:
 - `cargo-binstall`, which installs the prebuilt Rust tools, in `BINSTALL` below: its official release archive for this machine, checked
   against the SHA-256 recorded there, never compiled.
 
-A Rust tool is fetched prebuilt with `cargo binstall`, which may not compile it: no tool is compiled from a registry. A tool with no prebuilt release for a
-machine is named in its `unavailable` (the machine's target) with the reason, and is not installed there: the groups that run it do not run
-on that machine. Any other missing prebuilt fails the install. A tool whose release ships archives cargo-binstall does not find (a gzipped
-executable, or a tar.gz or zip holding it), Rust or not, is in `ARCHIVES`, each archive's SHA-256 recorded. Our own published tools come prebuilt from the GitHub Release of their tag, the installed
-command checked against the archive the release's `SHA256SUMS` names. A tool whose installed version is the declared one is left as it
-is.
+A Rust tool is fetched prebuilt with `cargo binstall`, which may not compile it: no tool is compiled from a registry. Our own published
+tools (`idiomatic-sh-*`) are fetched directly from their GitHub Release archive, verified against `SHA256SUMS`, so jobs without a Rust
+toolchain (`pull-request`, `root`) install `asymptote` and `tm` without installing Rust or `cargo-binstall`. A tool with no prebuilt
+release for a machine is named in its `unavailable` (the machine's target) with the reason, and is not installed there: the groups that
+run it do not run on that machine. Any other missing prebuilt fails the install. A tool whose release ships archives cargo-binstall does
+not find (a gzipped executable, or a tar.gz or zip holding it), Rust or not, is in `ARCHIVES`, each archive's SHA-256 recorded. A tool
+whose installed version is the declared one is left as it is.
 """
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -54,6 +62,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+USER_AGENT = "idiomatic-tools-install/1.0"
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def open_url(url: str, *, attempts: int = 3):
+    """Opens `url` with an explicit User-Agent header, retrying transient HTTP 429/5xx and transport errors."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for attempt in range(1, attempts + 1):
+        try:
+            return urllib.request.urlopen(request)  # noqa: S310 - a fixed https URL
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRYABLE_STATUSES or attempt == attempts:
+                raise
+            time.sleep(float(attempt))
+        except urllib.error.URLError:
+            if attempt == attempts:
+                raise
+            time.sleep(float(attempt))
+    raise AssertionError("unreachable")
 
 # cargo-binstall, from its release archive for this machine, each archive's SHA-256 as downloaded from the release.
 BINSTALL = {
@@ -87,6 +114,18 @@ class Crate:
     features: tuple[str, ...] = ()
     # The machines (targets) it has no prebuilt release for, each with the reason: it is not installed there.
     unavailable: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A named subset of tools to install for a CI job or developer workflow."""
+
+    crates: frozenset[str] | None  # None means all crates (ROOT_CRATES + declared_crates + dylint)
+    archives: frozenset[str] | None  # None means all ARCHIVES
+    python_tools: frozenset[str] | None  # None means all TOOLS
+    node_tools: bool = False
+    gh_extensions: bool = False
+    nightly: bool = False
 
 
 # The Rust tools declared once for the whole repository: every tool more than one product's checks run, and the ones the release
@@ -137,6 +176,59 @@ TOOLS = {
 NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
+
+# Named install profiles: each CI job installs ONLY the prebuilt tools its checks run.
+PROFILES: dict[str, Profile] = {
+    "pull-request": Profile(
+        crates=frozenset({"idiomatic-sh-asymptote"}),
+        archives=frozenset(),
+        python_tools=frozenset({"cz"}),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "root": Profile(
+        crates=frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"}),
+        archives=frozenset({"taplo", "gitleaks"}),
+        python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest", "cz"}),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "pr-rust": Profile(
+        crates=frozenset(
+            {
+                "idiomatic-sh-asymptote",
+                "idiomatic-sh-tastemaker",
+                "cargo-nextest",
+                "cargo-deny",
+                "cargo-machete",
+                "clippy-sarif",
+            }
+        ),
+        archives=frozenset(),
+        python_tools=frozenset(),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "release-pr": Profile(
+        crates=frozenset({"release-plz"}),
+        archives=frozenset(),
+        python_tools=frozenset(),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "full": Profile(
+        crates=None,
+        archives=None,
+        python_tools=None,
+        node_tools=True,
+        gh_extensions=True,
+        nightly=True,
+    ),
+}
 
 
 def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> list[Crate]:
@@ -208,6 +300,8 @@ def install_gh_extensions(installed: dict[str, str]) -> list[str]:
 
 def installed_crates() -> dict[str, tuple[str, str]]:
     """The crates `cargo install` and `cargo binstall` left: crate -> (version, source)."""
+    if shutil.which("cargo") is None:
+        return {}
     listing = run(["cargo", "install", "--list"], capture=True).stdout
     found = {}
     for line in listing.splitlines():
@@ -269,6 +363,47 @@ def stale_crate(crate: Crate, installed: dict[str, tuple[str, str]]) -> str | No
     return None
 
 
+def own_bin_installed(crate: Crate, bin_dir: Path) -> bool:
+    """Whether every binary of our own `crate` is already present in `bin_dir` at `crate.version`."""
+    commands = crate.bins or (crate.name,)
+    for command in commands:
+        name = command + (".exe" if os.name == "nt" else "")
+        found = shutil.which(name, path=str(bin_dir))
+        if not found:
+            return False
+        answered = run([found, "--version"], check=False, capture=True)
+        if answered.returncode != 0:
+            return False
+        tokens = answered.stdout.strip().split()
+        if len(tokens) < 2 or not meets(tokens[1].lstrip("v"), crate.version):
+            return False
+    return True
+
+
+def install_own_release(crate: Crate, host: str, bin_dir: Path) -> str:
+    """Installs our own `crate` directly from its verified GitHub Release archive into `bin_dir` (needs no Rust/cargo)."""
+    if host in crate.unavailable:
+        return f"not installed: {crate.unavailable[host]}"
+    if own_bin_installed(crate, bin_dir):
+        return "installed"
+    archive = f"{crate.name}-{host}" + (".zip" if host.endswith("-windows-msvc") else ".tar.gz")
+    try:
+        with open_url(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:
+            sums = {file: digest for digest, file in (line.split() for line in response.read().decode().splitlines() if line.strip())}
+    except urllib.error.HTTPError as error:
+        sys.exit(f"{crate.name} {crate.version} has no verified GitHub Release archive for {host}: HTTP {error.code}")
+    if archive not in sums:
+        sys.exit(f"{crate.name} {crate.version}: its SHA256SUMS names no {archive}")
+    data = fetched(RELEASE_URL.format(name=crate.name, version=crate.version, file=archive), sums[archive])
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for command in crate.bins or (crate.name,):
+        name = command + (".exe" if os.name == "nt" else "")
+        content = unpacked(data, archive, name)
+        (bin_dir / name).write_bytes(content)
+        (bin_dir / name).chmod(0o755)
+    return "prebuilt release"
+
+
 def install_crate(crate: Crate, host: str) -> str:
     """Installs `crate` on `host` and says how: prebuilt, or not at all where it names `host` unavailable."""
     options = ([] if crate.default_features else ["--no-default-features"]) + (["--features", ",".join(crate.features)] if crate.features else [])
@@ -296,7 +431,7 @@ def published(name: str) -> set[str]:
     lowered = name.lower()
     path = {1: "1/{0}", 2: "2/{0}", 3: "3/{1}/{0}"}.get(len(lowered), "{2}/{3}/{0}").format(lowered, lowered[:1], lowered[:2], lowered[2:4])
     try:
-        with urllib.request.urlopen(INDEX_URL.format(path=path)) as response:  # noqa: S310 - a fixed https URL
+        with open_url(INDEX_URL.format(path=path)) as response:
             lines = response.read().decode().splitlines()
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -347,7 +482,7 @@ def verify_release(crate: Crate, host: str, bin_dir: Path) -> None:
     """Stops the install unless each command cargo-binstall wrote for `crate` is the one in the release archive for `host` whose
     SHA-256 the release's `SHA256SUMS` names."""
     archive = f"{crate.name}-{host}" + (".zip" if host.endswith("-windows-msvc") else ".tar.gz")
-    with urllib.request.urlopen(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:  # noqa: S310 - a fixed https URL
+    with open_url(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:
         sums = {file: digest for digest, file in (line.split() for line in response.read().decode().splitlines() if line.strip())}
     if archive not in sums:
         sys.exit(f"{crate.name} {crate.version}: its SHA256SUMS names no {archive}")
@@ -416,7 +551,7 @@ ARCHIVES = {
 def fetched(url: str, sha256: str) -> bytes:
     """The file at `url`, once its SHA-256 is `sha256`; the install stops on any other."""
     print("+ fetch", url, flush=True)
-    with urllib.request.urlopen(url) as response:  # noqa: S310 - a fixed https URL
+    with open_url(url) as response:
         data = response.read()
     digest = hashlib.sha256(data).hexdigest()
     if digest != sha256:
@@ -459,9 +594,22 @@ def install_archive(command: str, host: str, bin_dir: Path) -> str:
 
 
 def host_target() -> str:
-    """This machine's target triple, as rustc names it."""
-    said = run(["rustc", "-vV"], capture=True).stdout
-    return next(line.removeprefix("host: ") for line in said.splitlines() if line.startswith("host: "))
+    """This machine's target triple: read from `rustc -vV` when available, or derived from Python's platform on Rust-free jobs."""
+    if shutil.which("rustc") is not None:
+        said = run(["rustc", "-vV"], capture=True).stdout
+        return next(line.removeprefix("host: ") for line in said.splitlines() if line.startswith("host: "))
+    arch_map = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+    arch = arch_map.get(platform.machine().lower())
+    system = platform.system().lower()
+    if arch is None:
+        sys.exit(f"unsupported architecture: {platform.machine()}")
+    if system == "linux":
+        return f"{arch}-unknown-linux-gnu"
+    if system == "darwin":
+        return f"{arch}-apple-darwin"
+    if system == "windows":
+        return f"{arch}-pc-windows-msvc"
+    sys.exit(f"unsupported operating system: {platform.system()}")
 
 
 def binstall_asset(host: str) -> str:
@@ -500,46 +648,102 @@ def install_binstall(host: str, bin_dir: Path) -> None:
     (bin_dir / name).chmod(0o755)
 
 
+def parse(argv: list[str]) -> argparse.Namespace:
+    """The command line's arguments."""
+    parser = argparse.ArgumentParser(prog="tools/install.py", description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--profile",
+        choices=sorted(PROFILES),
+        default="full",
+        help="which subset of tools to install (default: full)",
+    )
+    parser.add_argument(
+        "--no-build",
+        action="store_true",
+        help="hard-ban compiling any tool from source (enabled in CI): fail fast if any pinned tool lacks a verified prebuilt archive",
+    )
+    return parser.parse_args(argv)
+
+
+def selected_crates(profile: Profile, root: Path = ROOT) -> list[Crate]:
+    """The Rust crates `profile` installs."""
+    if profile.crates is None:
+        crates = [*ROOT_CRATES, *declared_crates(root)]
+        dylint = dylint_version(root)
+        # `release-dylint` runs on Linux x64.
+        windows = {"x86_64-pc-windows-msvc": "no Windows archive in its release"}
+        return [*crates, Crate("cargo-dylint", dylint, unavailable=windows), Crate("dylint-link", dylint, unavailable=windows)]
+    all_crates = {crate.name: crate for crate in [*ROOT_CRATES, *declared_crates(root)]}
+    return [all_crates[name] for name in sorted(profile.crates)]
+
+
 def main(argv: list[str]) -> int:
-    if argv:
-        print(__doc__)
-        return 2
-    crates = [*ROOT_CRATES, *declared_crates()]
-    dylint = dylint_version()
-    # `release-dylint` runs on Linux x64.
-    windows = {"x86_64-pc-windows-msvc": "no Windows archive in its release"}
-    crates += [Crate("cargo-dylint", dylint, unavailable=windows), Crate("dylint-link", dylint, unavailable=windows)]
+    args = parse(argv)
+    profile = PROFILES[args.profile]
+    crates = selected_crates(profile)
+    own_crates = [crate for crate in crates if crate.name.startswith(OURS)]
+    third_party_crates = [crate for crate in crates if not crate.name.startswith(OURS)]
+    archives = sorted(ARCHIVES) if profile.archives is None else sorted(profile.archives)
+    python_tools = TOOLS if profile.python_tools is None else {k: TOOLS[k] for k in sorted(profile.python_tools)}
+
     host = host_target()
     bin_dir = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
-    if binstall_installed() != BINSTALL["version"]:
-        install_binstall(host, bin_dir)
-    tree = tree_crates()
-    built = {crate.name: directory for crate in crates if (directory := unreleased(crate, tree))}
-    how = {crate.name: install_from_tree(crate, built[crate.name]) for crate in crates if crate.name in built}
-    installed = installed_crates()
-    how |= {crate.name: install_crate(crate, host) for crate in crates if crate.name not in built and stale_crate(crate, installed)}
-    how |= {command: install_archive(command, host, bin_dir) for command in ARCHIVES}
+    # Ensure bin_dir is on PATH for both this process (e.g. freshly installed cargo-binstall) and subsequent GitHub Actions steps.
+    os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+    github_path = os.environ.get("GITHUB_PATH")
+    if github_path:
+        with Path(github_path).open("a", encoding="utf-8") as handle:
+            handle.write(f"{bin_dir}\n")
+
+    how: dict[str, str] = {}
+    tree = tree_crates() if not args.no_build else {}
+    built = {crate.name: directory for crate in own_crates if not args.no_build and (directory := unreleased(crate, tree))}
+    for crate in own_crates:
+        if crate.name in built:
+            how[crate.name] = install_from_tree(crate, built[crate.name])
+        else:
+            how[crate.name] = install_own_release(crate, host, bin_dir)
+
+    if third_party_crates:
+        if binstall_installed() != BINSTALL["version"]:
+            install_binstall(host, bin_dir)
+        installed = installed_crates()
+        for crate in third_party_crates:
+            if stale_crate(crate, installed):
+                how[crate.name] = install_crate(crate, host)
+
+    for command in archives:
+        how[command] = install_archive(command, host, bin_dir)
+
     for name, done in how.items():
         print(f"{name}: {done}", flush=True)
-    have = installed_python()
-    for command, tool in TOOLS.items():
-        if stale_tool(tool, have):
-            extra = [part for each in tool.get("with", []) for part in ("--with", each)]
-            python = ["--python", tool["python"]] if "python" in tool else []
-            run(["uv", "tool", "install", "--force", *python, *extra, f"{tool['package']}=={tool['version']}"])
-    stale = [f"{command}@{version}" for command, version in NODE_TOOLS.items() if installed_node(command) != version]
-    if stale:
-        npm = shutil.which("npm")
-        if npm is None:
-            sys.exit(f"npm installs {', '.join(stale)}: install Node.js first")
-        run([npm, "install", "--global", *stale])
-    if shutil.which("gh") is None:
-        sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
-    install_gh_extensions(installed_gh_extensions())
-    toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
-    wanted = nightly()
-    if not toolchains.count(wanted):
-        run(["rustup", "toolchain", "install", wanted, "--profile", "minimal"])
+
+    if python_tools:
+        have = installed_python()
+        for command, tool in python_tools.items():
+            if stale_tool(tool, have):
+                extra = [part for each in tool.get("with", []) for part in ("--with", each)]
+                python = ["--python", tool["python"]] if "python" in tool else []
+                run(["uv", "tool", "install", "--force", *python, *extra, f"{tool['package']}=={tool['version']}"])
+
+    if profile.node_tools:
+        stale = [f"{command}@{version}" for command, version in NODE_TOOLS.items() if installed_node(command) != version]
+        if stale:
+            npm = shutil.which("npm")
+            if npm is None:
+                sys.exit(f"npm installs {', '.join(stale)}: install Node.js first")
+            run([npm, "install", "--global", *stale])
+
+    if profile.gh_extensions:
+        if shutil.which("gh") is None:
+            sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
+        install_gh_extensions(installed_gh_extensions())
+
+    if profile.nightly:
+        toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
+        wanted = nightly()
+        if not toolchains.count(wanted):
+            run(["rustup", "toolchain", "install", wanted, "--profile", "minimal"])
     return 0
 
 

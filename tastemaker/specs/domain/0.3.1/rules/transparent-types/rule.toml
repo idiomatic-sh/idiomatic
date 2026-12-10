@@ -1,0 +1,277 @@
+description = "types.rs declares data. Handwritten methods can only construct, borrow or project its representation."
+why = "A reader of types.rs can inspect the representation without walking through storage policy or an algorithm. A conversion trait name alone makes no such promise. Check the written method body as well. A schema or service owns behavior and can implement methods on the same type. Derives remain available. These checks describe Rust syntax, not the runtime meaning of names after resolution or macro expansion."
+
+query = '''
+let nodes = select id, file, span, kind from "syntax-tree" where text = "";
+let roots = select * from nodes where kind = "source-file" and not glob_any(file,"{schema.rs,**/schema.rs}");
+let top-edges = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let top = select r.id as id, r.file as file, r.span as span, r.kind as kind from top-edges as l join nodes as r on l.id = r.id;
+
+let free = select id, file, span from top where kind = "fn";
+let children = select l.id as fun, l.file as file, r.child as child from free as l join "syntax-child" as r on l.id = r.parent;
+let vis = select l.fun as fun, r.id as id from children as l join nodes as r on l.child = r.id where r.kind = "visibility";
+let super-tokens = select id from "syntax-tree" where kind = "super-kw";
+let supers = axis(from=vis, relation="syntax-child", direction=descendant, domain=super-tokens);
+let restricted-names = select id from "syntax-tree" where glob_any(kind, "{colon2,in-kw}");
+let broad-vis = axis(from=vis,relation="syntax-child",direction=descendant,domain=restricted-names);
+let scoped = antijoin(left=supers,right=broad-vis,left-on=["fun"],right-on=["fun"]);
+let const-tokens = select id from "syntax-tree" where kind = "const-kw";
+let constant = select l.fun as fun from children as l join const-tokens as r on l.child = r.id;
+let params-free = select owner as fun, name from "parameter";
+let several = select l.fun as fun from params-free as l join params-free as r on l.fun = r.fun where l.name != r.name;
+let unique-param = antijoin(left=params-free, right=several, left-on=["fun"], right-on=["fun"]);
+let local-records = select file, name from "defines" where kind = "struct";
+let body = select l.fun as fun, l.file as file, r.id as id from children as l join nodes as r on l.child = r.id where r.kind = "block-expr";
+let contents = axis(from=body, relation="syntax-child", direction=descendant, domain=nodes);
+let free-shape = select l.fun as fun, l.file as file, r.kind as kind, r.id as id from contents as l join nodes as r on l.related = r.id;
+let bad-shape = select fun from free-shape where not glob_any(kind, "{stmt-list,call-expr,arg-list,path-expr,path,path-segment,name-ref,field-expr}");
+let identifiers-free = select id, text from "syntax-tree" where kind = "ident";
+let occurrences = axis(from=body, relation="syntax-child", direction=descendant, domain=identifiers-free);
+let names-free = select l.fun as fun, r.text as name from occurrences as l join identifiers-free as r on l.related = r.id;
+let calls-free = select l.fun as fun, l.file as file, r.target as name from free-shape as l join "static-call" as r on l.id = r.occurrence;
+let matches-type = select l.fun as fun, l.name as name from calls-free as l join local-records as r on l.file = r.file and l.name = r.name;
+let call-nodes = select fun,id from free-shape where kind = "call-expr";
+let several-calls = select l.fun as fun from call-nodes as l join call-nodes as r on l.fun = r.fun where l.id != r.id;
+let fields-free = select fun,id from free-shape where kind = "field-expr";
+let multi-fields = select l.fun as fun from fields-free as l join fields-free as r on l.fun = r.fun where l.id != r.id;
+let non-parameters = antijoin(left=names-free, right=unique-param, left-on=["fun","name"], right-on=["fun","name"]);
+let foreign-names = antijoin(left=non-parameters, right=matches-type, left-on=["fun","name"], right-on=["fun","name"]);
+let passed = select l.fun as fun from names-free as l join unique-param as r on l.fun = r.fun and l.name = r.name;
+let raw-wrap = select l.fun as fun from matches-type as l join constant as r on l.fun = r.fun;
+let arg-lists-free = select fun,id from free-shape where kind = "arg-list";
+let path-values = select id from nodes where kind = "path-expr";
+let arguments = select l.fun as fun, r.child as child from arg-lists-free as l join "syntax-child" as r on l.id = r.parent;
+let passed-values = select l.fun as fun,r.id as id from arguments as l join path-values as r on l.child=r.id;
+let multiple-values = select l.fun as fun from passed-values as l join passed-values as r on l.fun=r.fun where l.id != r.id;
+let one-wrap = antijoin(left=raw-wrap,right=multiple-values,left-on=["fun"],right-on=["fun"]);
+let pure-wrap = antijoin(left=one-wrap,right=fields-free,left-on=["fun"],right-on=["fun"]);
+let wrap = antijoin(left=pure-wrap,right=several-calls,left-on=["fun"],right-on=["fun"]);
+let zero = select id from "syntax-tree" where text = "0";
+let zero-index = axis(from=fields-free,relation="syntax-child",direction=descendant,domain=zero);
+let single = antijoin(left=zero-index,right=multi-fields,left-on=["fun"],right-on=["fun"]);
+let unwrapped = antijoin(left=single,right=call-nodes,left-on=["fun"],right-on=["fun"]);
+let param-nodes = select id from nodes where kind = "param-list";
+let lists-free = select l.fun as fun, l.file as file, r.id as id from children as l join param-nodes as r on l.child = r.id;
+let arg-idents = axis(from=lists-free,relation="syntax-child",direction=descendant,domain=identifiers-free);
+let types-free = select l.fun as fun,l.file as file,r.text as name from arg-idents as l join identifiers-free as r on l.related = r.id;
+let local-parameters = select l.fun as fun from types-free as l join local-records as r on l.file = r.file and l.name = r.name;
+let projectable = select l.fun as fun from unwrapped as l join local-parameters as r on l.fun = r.fun;
+let candidates = union(left=wrap,right=projectable);
+let taken = select l.fun as fun from candidates as l join passed as r on l.fun = r.fun;
+let private-candidates = select l.fun as fun from taken as l join scoped as r on l.fun = r.fun;
+let clean = antijoin(left=private-candidates,right=bad-shape,left-on=["fun"],right-on=["fun"]);
+let legitimate = antijoin(left=clean,right=foreign-names,left-on=["fun"],right-on=["fun"]);
+let rejected = antijoin(left=free,right=legitimate,left-on=["id"],right-on=["fun"]);
+
+let modules = select id, file, span from top where kind = "module";
+let named = select id from "defines" where kind = "namespace" and name = "conversions";
+let named-modules = select l.id as id, l.file as file from modules as l join named as r on l.id = r.id where glob_any(l.file, "{types.rs,**/types.rs}");
+let edges = select l.id as id, r.child as child from named-modules as l join "syntax-child" as r on l.id = r.parent;
+let disallowed = select l.id as id from edges as l join nodes as r on l.child = r.id where glob_any(r.kind, "{visibility,attr,item-list}");
+let local = antijoin(left=named-modules,right=disallowed,left-on=["id"],right-on=["id"]);
+let data-parents = capture(from=roots,path="file",pattern="{*parent}/{concept}/types.rs",captures=["parent","concept"]);
+let child-files = capture(from=roots,path="file",pattern="{*parent}/{concept}/types/{child}.rs",captures=["parent","concept","child"]);
+let permitted-modules = project(from=local,columns=["id"]);
+let bad-modules = antijoin(left=modules,right=permitted-modules,left-on=["id"],right-on=["id"]);
+let child-findings = select file,span from child-files where child!="conversions";
+let schema-roots = select * from nodes where kind = "source-file" and glob_any(file,"{schema.rs,**/schema.rs}");
+let schema-top-edges = select r.child as id from schema-roots as l join "syntax-child" as r on l.id=r.parent;
+let macros = select r.id as id,r.file as file from schema-top-edges as l join nodes as r on l.id=r.id where r.kind="macro-rules";
+let def-names = select l.id as macro, l.file as file, r.child as child from macros as l join "syntax-child" as r on l.id=r.parent;
+let macro-names = select l.macro as macro,l.file as file,r.id as id from def-names as l join nodes as r on l.child=r.id where r.kind="name";
+let tokens = select id,text from "syntax-tree" where kind="ident";
+let full-names = axis(from=macro-names,relation="syntax-child",direction=descendant,domain=tokens);
+let defined = select l.macro as macro,l.file as file,r.text as name from full-names as l join tokens as r on l.related=r.id;
+let declaration-keywords = select id from "syntax-tree" where glob_any(text, "{enum,struct,union,type}");
+let operations-in-declaration = select id from "syntax-tree" where glob_any(text, "{fn,impl,extern,const,static,mod,trait,unsafe}");
+let creates-types = axis(from=macros,relation="syntax-child",direction=descendant,domain=declaration-keywords);
+let creates-work = axis(from=macros,relation="syntax-child",direction=descendant,domain=operations-in-declaration);
+let bangs = select id from "syntax-tree" where text="!";
+let nested-bangs = axis(from=macros,relation="syntax-child",direction=descendant,domain=bangs);
+let nested-sites = select related as id,file from nested-bangs;
+let solid = select id,text from "syntax-tree" where not glob_any(kind, "{whitespace,comment}");
+let bang-parents = select l.id as site,l.file as file,r.parent as parent,r.ordinal as end from nested-sites as l join "syntax-child" as r on l.id=r.child;
+let bang-neighbors = select l.site as site,l.file as file,l.end as end,r.child as id,r.ordinal as pos from bang-parents as l join "syntax-child" as r on l.parent=r.parent;
+let bang-before = select site,file,id,pos from bang-neighbors where pos<end;
+let bang-tokens = select l.site as site,l.file as file,l.id as id,l.pos as pos,r.text as text from bang-before as l join solid as r on l.id=r.id;
+let bang-rank = select l.site as site,l.id as id,l.pos as current,r.pos as later from bang-tokens as l join bang-tokens as r on l.site=r.site;
+let bang-earlier = select site,id from bang-rank where current<later;
+let bang-prev = antijoin(left=bang-tokens,right=bang-earlier,left-on=["site","id"],right-on=["site","id"]);
+let invoked = select id,file,text as name from bang-prev;
+let operand-parents = select l.id as site,l.file as file,r.parent as parent,r.ordinal as end from invoked as l join "syntax-child" as r on l.id=r.child;
+let operand-neighbors = select l.site as site,l.file as file,l.end as end,r.child as id,r.ordinal as pos from operand-parents as l join "syntax-child" as r on l.parent=r.parent;
+let operand-before = select site,file,id,pos from operand-neighbors where pos<end;
+let operand-tokens = select l.site as site,l.file as file,l.id as id,l.pos as pos,r.text as text from operand-before as l join solid as r on l.id=r.id;
+let operand-rank = select l.site as site,l.id as id,l.pos as current,r.pos as later from operand-tokens as l join operand-tokens as r on l.site=r.site;
+let operand-earlier = select site,id from operand-rank where current<later;
+let operand-prev = antijoin(left=operand-tokens,right=operand-earlier,left-on=["site","id"],right-on=["site","id"]);
+let callback-tokens = select site as id from operand-prev where text="$";
+let local-macros = select l.id as id from invoked as l join defined as r on l.file=r.file and l.name=r.name;
+let helpers = select id from invoked where glob_any(name, "{stringify,macro_rules,macro_rules!}");
+let admitted = union(left=local-macros,right=helpers);
+let static-sites = antijoin(left=invoked,right=callback-tokens,left-on=["id"],right-on=["id"]);
+let external = antijoin(left=static-sites,right=admitted,left-on=["id"],right-on=["id"]);
+let external-files = project(from=external,columns=["file"]);
+let work-files = project(from=creates-work,columns=["file"]);
+let bad-schema = union(left=external-files,right=work-files);
+let only-data = antijoin(left=creates-types,right=bad-schema,left-on=["file"],right-on=["file"]);
+let data-macros = project(from=only-data,columns=["id","file"]);
+let located = capture(from=defined,path="file",pattern="{*parent}/{concept}/schema.rs",captures=["parent","concept"]);
+let callback-defs = select macro as id from located;
+let nested-callbacks = axis(from=callback-defs,relation="syntax-child",direction=descendant,domain=callback-tokens);
+let data-definitions = antijoin(left=data-macros,right=nested-callbacks,left-on=["id"],right-on=["id"]);
+let valid-callbacks = select l.parent as parent,l.concept as concept,l.name as callback,l.macro as definition from located as l join data-definitions as r on l.macro=r.id;
+let other-declarations = select id from "syntax-tree" where glob_any(text, "{struct,union,type,use}");
+let other-data = axis(from=callback-defs,relation="syntax-child",direction=descendant,domain=other-declarations);
+let other-kinds = project(from=other-data,columns=["id"]);
+let macro-keywords = select id from "syntax-tree" where text="macro_rules";
+let macro-markers = axis(from=callback-defs,relation="syntax-child",direction=descendant,domain=macro-keywords);
+let nested-macros = select l.id as id from macro-markers as l join macro-markers as r on l.id=r.id where l.related!=r.related;
+let helper-calls = select id from invoked where not glob_any(name, "{macro_rules,macro_rules!,stringify}");
+let invokes-helper = axis(from=callback-defs,relation="syntax-child",direction=descendant,domain=helper-calls);
+let helper-users = project(from=invokes-helper,columns=["id"]);
+let additional-macros = union(left=helper-users,right=nested-macros);
+let invalid-callbacks = union(left=other-kinds,right=additional-macros);
+let complete-callbacks = antijoin(left=valid-callbacks,right=invalid-callbacks,left-on=["definition"],right-on=["id"]);
+let supplied-callback = axis(from=macros,relation="syntax-child",direction=descendant,domain=callback-tokens);
+let providers = select l.parent as parent,l.concept as concept,l.name as source from located as l join supplied-callback as r on l.macro=r.id;
+let available = select l.parent as parent,l.concept as concept,r.source as source,l.callback as callback from complete-callbacks as l join providers as r on l.parent=r.parent and l.concept=r.concept;
+let calls-to-schema = select id,file from top where kind="macro-call";
+let surfaces = project(from=data-parents,columns=["parent","concept","file","span"]);
+let exact-calls = select l.id as id,l.file as file,r.parent as parent,r.concept as concept from calls-to-schema as l join surfaces as r on l.file=r.file;
+let registration = select l.id as invocation,l.file as file,r.source as source,r.callback as callback from exact-calls as l join available as r on l.parent=r.parent and l.concept=r.concept;
+let children-of-call = select l.invocation as invocation,l.source as source,l.callback as callback,r.child as child from registration as l join "syntax-child" as r on l.invocation=r.parent;
+let heads = select l.invocation as invocation,l.source as source,l.callback as callback,r.id as id from children-of-call as l join nodes as r on l.child=r.id where r.kind="path";
+let head-names = axis(from=heads,relation="syntax-child",direction=descendant,domain=tokens);
+let matched-heads = select l.invocation as invocation,l.source as source,l.callback as callback from head-names as l join tokens as r on l.related=r.id where l.source=r.text;
+let head-aliases = select l.invocation as invocation,l.source as source,l.callback as callback from head-names as l join tokens as r on l.related=r.id where l.source!=r.text;
+let separators = select id from "syntax-tree" where text="::";
+let qualified-heads = axis(from=heads,relation="syntax-child",direction=descendant,domain=separators);
+let foreign-paths = project(from=qualified-heads,columns=["invocation","source","callback"]);
+let bad-heads = union(left=head-aliases,right=foreign-paths);
+let natural-head = antijoin(left=matched-heads,right=bad-heads,left-on=["invocation","source","callback"],right-on=["invocation","source","callback"]);
+let argument-groups = select l.invocation as invocation,l.source as source,l.callback as callback,r.id as id from children-of-call as l join nodes as r on l.child=r.id where r.kind="token-tree";
+let expansion-arguments = select l.invocation as invocation,l.source as source,l.callback as callback,r.child as child from argument-groups as l join "syntax-child" as r on l.id=r.parent;
+let actual-callback = select l.invocation as invocation,l.source as source,l.callback as callback from expansion-arguments as l join tokens as r on l.child=r.id where l.callback=r.text;
+let syntax-tokens = select id,kind,text from "syntax-tree";
+let other-arguments = select l.invocation as invocation,l.source as source,l.callback as callback from expansion-arguments as l join syntax-tokens as r on l.child=r.id where r.text!=l.callback and not glob_any(r.kind, "{l-paren,r-paren,whitespace}");
+let simple = antijoin(left=actual-callback,right=other-arguments,left-on=["invocation","source","callback"],right-on=["invocation","source","callback"]);
+let verified = select l.invocation as id from simple as l join natural-head as r on l.invocation=r.invocation and l.source=r.source and l.callback=r.callback;
+let unrecognized = antijoin(left=calls-to-schema,right=verified,left-on=["id"],right-on=["id"]);
+let failed-calls = select r.file as file,r.span as span from unrecognized as l join top as r on l.id=r.id;
+let misplaced-parent = select file, span from top where not glob_any(kind, "{use,attr,struct,enum,union,type-alias,impl,fn,module,macro-call}");
+let forbidden-child = select file, span from top where glob_any(file, "{types/conversions.rs,**/types/conversions.rs}") and not glob_any(kind, "{use,attr,impl}");
+let conversion-impls = select id, file, span from top where kind = "impl" and glob_any(file, "{types/conversions.rs,**/types/conversions.rs}");
+let traits-edges = select l.id as id,r.child as child from conversion-impls as l join "syntax-child" as r on l.id = r.parent;
+let conversions = select occurrence from "inherits" where glob_any(target, "{From,Into,AsRef,AsMut,core::convert::From,core::convert::Into,core::convert::AsRef,core::convert::AsMut,std::convert::From,std::convert::Into,std::convert::AsRef,std::convert::AsMut}");
+let good-impls = select l.id as id from traits-edges as l join conversions as r on l.child = r.occurrence;
+let bad-impls = antijoin(left=conversion-impls, right=good-impls,left-on=["id"],right-on=["id"]);
+let disallowed-modules = project(from=bad-modules,columns=["file","span"]);
+let disallowed-impls = project(from=bad-impls,columns=["file","span"]);
+let misplaced-child = union(left=forbidden-child,right=disallowed-impls);
+let rejected-heads = union(left=failed-calls, right=disallowed-modules);
+let other-items = union(left=misplaced-parent,right=rejected-heads);
+let misplaced-base = union(left=other-items,right=misplaced-child);
+let rejected-files = project(from=rejected,columns=["file","span"]);
+let invalid-layout = union(left=misplaced-base,right=child-findings);
+let misplaced = union(left=invalid-layout, right=rejected-files);
+let bad-items = extend(from=misplaced, values={"problem": "is outside the data declarations and representation impls allowed here"});
+
+let impls = select * from top where kind = "impl";
+let impl-children = select l.id as impl, l.file as file, l.span as span, r.child as child from impls as l join "syntax-child" as r on l.id = r.parent;
+let fors = select id from "syntax-tree" where kind = "for-kw";
+let traits = select l.impl as impl, l.file as file, l.span as span from impl-children as l join fors as r on l.child = r.id;
+let convert = select occurrence from "inherits" where glob_any(target, "{From,Into,AsRef,AsMut,core::convert::From,core::convert::Into,core::convert::AsRef,core::convert::AsMut,std::convert::From,std::convert::Into,std::convert::AsRef,std::convert::AsMut}");
+let representation = select l.impl as impl from impl-children as l join convert as r on l.child = r.occurrence;
+let other-traits = antijoin(left=traits, right=representation, left-on=["impl"], right-on=["impl"]);
+let bad-traits = extend(from=other-traits, values={"problem": "implements a trait other than a representation conversion or borrow"});
+
+let lists = select id from nodes where kind = "assoc-item-list";
+let item-lists = select l.impl as impl, r.id as id from impl-children as l join lists as r on l.child = r.id;
+let member-edges = select l.impl as impl, r.child as child from item-lists as l join "syntax-child" as r on l.id = r.parent;
+let members = select l.impl as impl, r.id as id, r.kind as kind, r.file as file, r.span as span from member-edges as l join nodes as r on l.child = r.id;
+let others = select file, span from members where not glob_any(kind, "{fn,attr}");
+let bad-members = extend(from=others, values={"problem": "adds an associated item other than a transparent method"});
+let methods = select id, file, span from members where kind = "fn";
+let blocks = select id from nodes where kind = "block-expr";
+let method-edges = select l.id as method, r.child as child from methods as l join "syntax-child" as r on l.id = r.parent;
+let bodies = select l.method as method, r.id as id from method-edges as l join blocks as r on l.child = r.id;
+let descendants = axis(from=bodies, relation="syntax-child", direction=descendant, domain=nodes);
+let syntax = select l.method as method, r.kind as kind, r.id as id from descendants as l join nodes as r on l.related = r.id;
+let operations = select method from syntax where not glob_any(kind, "{stmt-list,call-expr,arg-list,path-expr,path,path-segment,name-ref,field-expr,ref-expr,record-expr,record-expr-field-list,record-expr-field}");
+let calls = select method, id from syntax where kind = "call-expr";
+let callees = select l.method as method, l.id as call, r.child as child from calls as l join "syntax-child" as r on l.id = r.parent;
+let constructors = select occurrence from "static-call" where target = "Self" or glob_any(target, "{u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize}::from_le_bytes") or glob_any(target, "{u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize}::from_be_bytes");
+let allowed-calls = select l.call as id, l.child as callee from callees as l join constructors as r on l.child = r.occurrence;
+let foreign-calls = antijoin(left=calls, right=allowed-calls, left-on=["id"], right-on=["id"]);
+
+let paths = select method, id from syntax where kind = "path-expr";
+let inputs = antijoin(left=paths, right=allowed-calls, left-on=["id"], right-on=["callee"]);
+let words = select id, text from "syntax-tree" where glob_any(kind, "{ident,self-kw,self-type-kw,colon2}");
+let read-words = axis(from=inputs, relation="syntax-child", direction=descendant, domain=words);
+let reads = select l.method as method, l.id as id, r.text as name from read-words as l join words as r on l.related = r.id;
+let params = select owner, name from "parameter";
+let noninputs = antijoin(left=reads, right=params, left-on=["method", "name"], right-on=["owner", "name"]);
+let called = project(from=foreign-calls, columns=["method"]);
+let branching-or-call = union(left=operations, right=called);
+let outside = project(from=noninputs, columns=["method"]);
+let methods-with-work = union(left=branching-or-call, right=outside);
+let bodies-with-work = select l.file as file, l.span as span from methods as l join methods-with-work as r on l.id = r.method;
+let bad-bodies = extend(from=bodies-with-work, values={"problem": "does more than construct or project its representation from its inputs"});
+
+let trait-findings = project(from=bad-traits, columns=["file", "span", "problem"]);
+let shape = union(left=bad-items, right=trait-findings);
+let declarations = union(left=shape, right=bad-members);
+let findings = union(left=declarations, right=bad-bodies);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this item in the data module {problem}"
+help = "Keep the named data, derives, field access and transparent conversions in types.rs. Express policy as a module function in the owning service or schema."
+
+[given]
+include = ["src/*/types.rs", "src/*/types/*.rs", "src/*/schema.rs"]
+
+[[scenarios]]
+id = "transparent-data-and-sibling-schema-macro-pass"
+scenario = "Plain data types, trivial representation conversions, and sibling schema.rs enum-generating macro_rules! calls pass even when schema.rs defines multiple provider macros."
+given.files."src/catalog/schema.rs" = """
+#[macro_export]
+macro_rules! each_relation {
+    ($cb:ident) => { $cb!(Assigns, Calls); };
+}
+#[macro_export]
+macro_rules! relation_names {
+    ($cb:ident) => { $cb!(Assigns); };
+}
+macro_rules! catalog_types {
+    ($($name:ident),*) => { pub enum Relation { $($name),* } };
+}
+"""
+given.files."src/catalog/types.rs" = """
+each_relation!(catalog_types);
+pub struct Count(pub usize);
+impl From<usize> for Count { fn from(value: usize) -> Self { Self(value) } }
+"""
+
+[[scenarios]]
+id = "arbitrary-macro-and-behavior-in-types-refused"
+scenario = "A macro that generates functions in schema.rs, an unknown macro call, or a free logic function in types.rs are refused."
+given.files."src/catalog/schema.rs" = """
+macro_rules! each_relation {
+    ($cb:ident) => { $cb!(Assigns); };
+}
+macro_rules! bad_callback {
+    ($name:ident) => { pub enum Relation { $name } pub fn leak() {} };
+}
+"""
+given.files."src/catalog/types.rs" = """
+each_relation!(bad_callback);
+pub fn compute(x: usize) -> usize { x + 1 }
+"""
+then.findings = [
+  { path = "src/catalog/types.rs", line = 1 },
+  { path = "src/catalog/types.rs", line = 2 },
+]

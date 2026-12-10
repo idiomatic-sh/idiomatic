@@ -1,0 +1,1087 @@
+description = "Outside the crates that own cells, no cell read from a table is copied into a container: no type expression in a signature, a field, a `static`, a `const`, a `type` alias or a turbofish is an owned list of cells; a local cell list holds only cells the function makes, reaches the store and is never returned or stored; nothing a table lends is cloned, turned into a vector or collected; and no iterator over a reader's cells is collected, extended or pushed."
+why = "Hot data stays in the store (PATTERN.md section 8): the store is injected and swapped (section 7), so it chooses the layout, the pool and the budget of every cell. A cell list kept outside it bypasses all three: it is allocated per call, outlives the store's budget and holds a copy that the store cannot release or measure. The store chooses the representation of a reader or cursor; both implement `Copy`. a caller reads a cell where it stands (`cursor.at(row)`) and hands rows, not cells, between steps (`Vec<RowNumber>` selections are admitted). A registered test-only table store may own the actual buffers of its declared reader and writer (proven by the paired test modules, implemented ryo_table ports, associated storage types and publication method), or of a test-only `TableFill` sink in its test-support files (`tests/support.rs`, `tests/support/**`, `src/fixtures/**`), scoped to the sink's `impl TableFill for <S>`, its owning struct `<S>`, and its inherent `impl <S>` blocks in that file. Other declarations and callers remain subject to this rule. The one sanctioned cell list is the fill path: the store lends its spare (`fill.take()`), the function pushes cells it makes, and hands the list back (`fill.column(v)`). Read as written, with no type inference: a cell type is a path the entry lists in `cell-types` (written, or through a `use` of the file, renamed too); an owned list is `Vec<C>`, `VecDeque<C>`, `Box<[C]>`, `Rc<[C]>`, `Arc<[C]>` or `[C; N]` (so `SmallVec<[C; N]>` too), written in a type or a path (`Vec::<C>::with_capacity`); a lent value is the result of a call to a method named in `lent-methods`, a binding a `let` initialises with one, or a field of a parameter or `let` annotated with a `lent-types` type; a store sink is a method named in `sink-methods`, a fill source one named in `fill-methods`. A collect explicitly projecting a function or impl type parameter without a written cursor or reader equality bound through the real TableColumns cursor or Tables reader, optionally inside Result, may retain store-defined handles. Concrete projections remain checked, since a concrete cursor can itself hold a cell. This source check cannot establish the representation of a downstream generic instantiation. Any mapped cell access in that collection or an inferred or unrelated associated type remains checked. Methods are matched by name alone, so a method of another type with a lent method's name reads as lent. Bindings are matched by name within their function. An associated type of a trait impl (`type Words = [CellWord; 2];` for `RelationsItem`) is the trait's contract, held where the trait is declared, and not read here. Not seen: a list typed only by inference (`let v = Vec::new(); v.push(cursor.at(r))` is arm (d)'s only when written as an iterator chain), a cell list built inside a macro's tokens, and a struct literal that stores a local list by field shorthand."
+params = { test-table-stores = { type = "set<string>", description = "Exactly the registered test-store directories. Each authorizes either a paired fake/builder `Tables` test store or a test-only `TableFill` sink in `tests/support.rs`, `tests/support/**`, or `src/fixtures/**`." }, cell-types = { type = "set<string>", description = "The cell types, as globs over the written path (`[\"CellWord\", \"*::CellWord\"]`)." }, lent-methods = { type = "set<string>", description = "The methods whose result a table lends, by name (`read`, `column`, `cell`, `at`, `facts`, `frontier`, `hosted`, `observation`, `rows`)." }, lent-types = { type = "set<string>", description = "The types whose fields are lent cells, as globs over the written path (`[\"AdmittedSubjects\", \"*::AdmittedSubjects\"]`)." }, sink-methods = { type = "set<string>", description = "The store's methods that take a cell list back, by name (`column`, `row`)." }, fill-methods = { type = "set<string>", description = "The store's methods that lend a spare cell list to fill, by name (`take`)." } }
+
+query = '''
+param test-table-stores: set<string>;
+param cell-types: set<string>;
+param lent-methods: set<string>;
+param lent-types: set<string>;
+param sink-methods: set<string>;
+param fill-methods: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let child-tokens = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let ref-texts = select l."id" as "id", r."text" as "text" from name-refs as l join child-tokens as r on l."id" = r."parent";
+let fns = select * from tree-nodes where kind = "fn";
+let paths = select * from tree-nodes where kind = "path";
+let segments = select * from tree-nodes where kind = "path-segment";
+let path-types = select * from tree-nodes where kind = "path-type";
+let path-exprs = select * from tree-nodes where kind = "path-expr";
+let generic-lists = select * from tree-nodes where kind = "generic-arg-list";
+let type-args = select * from tree-nodes where kind = "type-arg";
+let slice-types = select * from tree-nodes where kind = "slice-type";
+let array-types = select * from tree-nodes where kind = "array-type";
+let method-calls = select * from tree-nodes where kind = "method-call-expr";
+let arg-lists = select * from tree-nodes where kind = "arg-list";
+let let-stmts = select * from tree-nodes where kind = "let-stmt";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "target" from "static-import" as l;
+let pt-path-edges = select l."id" as "pt", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let pt-paths = select l."pt" as "pt", r."id" as "path" from pt-path-edges as l join paths as r on l."child" = r."id";
+let pt-written = select l."pt" as "pt", r."file" as "file", r."target" as "target" from pt-paths as l join "reference" as r on l."path" = r."occurrence";
+let pt-imported = select l."pt" as "pt", l."file" as "file", r."target" as "target" from pt-written as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let pt-targets = union(left=pt-written, right=pt-imported);
+let cell-pt-rows = select * from pt-targets where glob_any(target, $cell-types);
+let cell-pts = project(from=cell-pt-rows, columns=["pt"]);
+let lent-type-rows = select * from pt-targets where glob_any(target, $lent-types);
+let lent-type-pts = project(from=lent-type-rows, columns=["pt"]);
+let segment-name-edges = select l."id" as "segment", r."child" as "child" from segments as l join "syntax-child" as r on l."id" = r."parent";
+let segment-names = select l."segment" as "segment", r."text" as "text" from segment-name-edges as l join ref-texts as r on l."child" = r."id";
+let segment-lists = select l."segment" as "segment", r."id" as "list" from segment-name-edges as l join generic-lists as r on l."child" = r."id";
+let list-arg-edges = select l."id" as "list", r."child" as "child" from generic-lists as l join "syntax-child" as r on l."id" = r."parent";
+let list-args = select l."list" as "list", r."id" as "arg" from list-arg-edges as l join type-args as r on l."child" = r."id";
+let arg-type-edges = select l."arg" as "arg", r."child" as "child" from list-args as l join "syntax-child" as r on l."arg" = r."parent";
+let arg-cells = select l."arg" as "arg" from arg-type-edges as l join cell-pts as r on l."child" = r."pt";
+let slice-elements = select l."id" as "slice", r."child" as "child" from slice-types as l join "syntax-child" as r on l."id" = r."parent";
+let cell-slices = select l."slice" as "slice" from slice-elements as l join cell-pts as r on l."child" = r."pt";
+let arg-slices = select l."arg" as "arg" from arg-type-edges as l join cell-slices as r on l."child" = r."slice";
+let list-cells = select l."list" as "list" from list-args as l join arg-cells as r on l."arg" = r."arg";
+let list-slices = select l."list" as "list" from list-args as l join arg-slices as r on l."arg" = r."arg";
+let vec-segments = select * from segment-names where glob_any(text, "{Vec,VecDeque}");
+let boxed-segments = select * from segment-names where glob_any(text, "{Box,Rc,Arc}");
+let vec-lists = select l."segment" as "segment", r."list" as "list" from vec-segments as l join segment-lists as r on l."segment" = r."segment";
+let boxed-lists = select l."segment" as "segment", r."list" as "list" from boxed-segments as l join segment-lists as r on l."segment" = r."segment";
+let vec-cells = select l."segment" as "id" from vec-lists as l join list-cells as r on l."list" = r."list";
+let boxed-cells = select l."segment" as "id" from boxed-lists as l join list-slices as r on l."list" = r."list";
+let array-elements = select l."id" as "array", r."child" as "child" from array-types as l join "syntax-child" as r on l."id" = r."parent";
+let array-cells = select l."array" as "id" from array-elements as l join cell-pts as r on l."child" = r."pt";
+let owned-1 = union(left=vec-cells, right=boxed-cells);
+let owned-ids = union(left=owned-1, right=array-cells);
+let owned = select r."id" as "id", r."file" as "file", r."span" as "span" from owned-ids as l join tree-nodes as r on l."id" = r."id";
+let mc-edges = select l."id" as "call", r."child" as "child", r."ordinal" as "ordinal" from method-calls as l join "syntax-child" as r on l."id" = r."parent";
+let mc-names = select l."call" as "call", r."text" as "method" from mc-edges as l join ref-texts as r on l."child" = r."id";
+let mc-lists = select l."call" as "call", r."id" as "list" from mc-edges as l join generic-lists as r on l."child" = r."id";
+let mc-args = select l."call" as "call", r."id" as "args" from mc-edges as l join arg-lists as r on l."child" = r."id";
+let mc-receivers = select l."call" as "call", l."child" as "receiver" from mc-edges as l where l."ordinal" = 0;
+let calls = select l."id" as "call", l."file" as "file", l."span" as "span", r."method" as "method" from method-calls as l join mc-names as r on l."id" = r."call";
+let contexts-a-nodes = select * from tree-nodes where glob_any(kind, "{param,ret-type,record-field,tuple-field,static,const,type-alias,let-stmt,fn}");
+let impls = select * from tree-nodes where kind = "impl";
+let impl-list-edges = select r."child" as "child" from impls as l join "syntax-child" as r on l."id" = r."parent";
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let impl-lists = select r."id" as "id" from impl-list-edges as l join assoc-lists as r on l."child" = r."id";
+let impl-item-edges = select r."child" as "id" from impl-lists as l join "syntax-child" as r on l."id" = r."parent";
+let impl-aliases = select r."id" as "id" from impl-item-edges as l join tree-nodes as r on l."id" = r."id" where r."kind" = "type-alias";
+let contexts-a-all = project(from=contexts-a-nodes, columns=["id", "kind"]);
+let contexts-a = antijoin(left=contexts-a-all, right=impl-aliases, left-on=["id"], right-on=["id"]);
+let turbofish-rows = select r."id" as "id" from mc-lists as l join tree-nodes as r on l."list" = r."id";
+let turbofish = extend(from=turbofish-rows, values={"kind": "turbofish"});
+let contexts = union(left=contexts-a, right=turbofish);
+let owned-context = axis(from=owned, relation="syntax-child", direction=nearest-ancestor, domain=contexts);
+let owned-kinds = select l."id" as "id", l."file" as "file", l."span" as "span", l."related" as "context", r."kind" as "context-kind" from owned-context as l join contexts as r on l."related" = r."id";
+let typed-rows = select * from owned-kinds where glob_any(context-kind, "{param,ret-type,record-field,tuple-field,static,const,type-alias,turbofish}");
+let guard-impls = select id from impls where glob_any(file,"{src/cases.rs,**/src/cases.rs}");
+let impl-args = select l.id as owner,r.child as child from guard-impls as l join "syntax-child" as r on l.id=r.parent;
+let writers = select occurrence from "inherits" where target="ryo_table::TableWrite";
+let port-impls = select l.owner as id from impl-args as l join writers as r on l.child=r.occurrence;
+let methods-in-port = axis(from=port-impls,relation="syntax-child",direction=descendant,domain=impl-item-edges);
+let columns = select id from "defines" where kind="method" and name="column";
+let methods-column = select r.id as id from methods-in-port as l join columns as r on l.related=r.id;
+let formals = select id from tree-nodes where kind="param";
+let params-column = axis(from=methods-column,relation="syntax-child",direction=descendant,domain=formals);
+let pat-children = select l.related as id,r.child as child from params-column as l join "syntax-child" as r on l.related=r.parent;
+let unused-patterns = select id from tree-nodes where kind="wildcard-pat";
+let unused-params = select l.id as id from pat-children as l join unused-patterns as r on l.child=r.id;
+let typed-checked = antijoin(left=typed-rows,right=unused-params,left-on=["context"],right-on=["id"]);
+let typed-projected = project(from=typed-checked, columns=["file", "span"]);
+let typed = extend(from=typed-projected, values={"problem": "is an owned list of cells in a type: outside the store a cell is read where it stands, and a step hands on rows, not cells"});
+let let-owned = select l."context" as "let" from owned-kinds as l where l."context-kind" = "let-stmt";
+let let-edges = select l."id" as "let", r."child" as "child" from let-stmts as l join "syntax-child" as r on l."id" = r."parent";
+let let-inits = select l."let" as "let", r."call" as "call", r."method" as "method" from let-edges as l join calls as r on l."child" = r."call";
+let fill-lets = select l."let" as "let" from let-inits as l where l."method" in $fill-methods;
+let cell-let-ids = union(left=let-owned, right=fill-lets);
+let cell-lets = project(from=cell-let-ids, columns=["let"]);
+let ident-pats = select * from tree-nodes where kind = "ident-pat";
+let name-nodes = select * from tree-nodes where kind = "name";
+let let-pats = select l."let" as "let", r."id" as "pat" from let-edges as l join ident-pats as r on l."child" = r."id";
+let pat-edges = select l."let" as "let", r."child" as "child" from let-pats as l join "syntax-child" as r on l."pat" = r."parent";
+let pat-names = select l."let" as "let", r."id" as "name" from pat-edges as l join name-nodes as r on l."child" = r."id";
+let let-names = select l."let" as "let", r."text" as "binding" from pat-names as l join child-tokens as r on l."name" = r."parent";
+let let-sites = select l."id" as "id", l."file" as "file", l."span" as "span" from let-stmts as l;
+let let-fns = axis(from=let-sites, relation="syntax-child", direction=nearest-ancestor, domain=fns);
+let let-scopes = select l."id" as "let", l."file" as "file", l."span" as "span", l."related" as "fn", r."binding" as "binding" from let-fns as l join let-names as r on l."id" = r."let";
+let cell-bindings = select l."let" as "let", l."file" as "file", l."span" as "span", l."fn" as "fn", l."binding" as "binding" from let-scopes as l join cell-lets as r on l."let" = r."let";
+let pe-path-edges = select l."id" as "pe", r."child" as "child" from path-exprs as l join "syntax-child" as r on l."id" = r."parent";
+let pe-paths = select l."pe" as "pe", r."id" as "path" from pe-path-edges as l join paths as r on l."child" = r."id";
+let pe-texts = select l."pe" as "id", r."target" as "text" from pe-paths as l join "reference" as r on l."path" = r."occurrence";
+let pe-sites = select l."id" as "id", l."file" as "file", l."span" as "span" from path-exprs as l;
+let pe-fns = axis(from=pe-sites, relation="syntax-child", direction=nearest-ancestor, domain=fns);
+let uses = select l."id" as "pe", l."related" as "fn", r."text" as "binding" from pe-fns as l join pe-texts as r on l."id" = r."id";
+let receivers-named = select l."call" as "call", r."fn" as "fn", r."binding" as "binding" from mc-receivers as l join uses as r on l."receiver" = r."pe";
+let call-recv = select l."call" as "call", l."method" as "method", l."file" as "file", l."span" as "span", r."fn" as "fn", r."binding" as "binding" from calls as l join receivers-named as r on l."call" = r."call";
+let pushes = select * from call-recv where glob_any(method, "{push,push_back,push_front,extend,extend_from_slice,insert,append}");
+let cell-pushes = select l."call" as "call", l."file" as "file", l."span" as "span" from pushes as l join cell-bindings as r on l."fn" = r."fn" and l."binding" = r."binding";
+let push-args = select l."call" as "call", l."file" as "file", l."span" as "span", r."args" as "id" from cell-pushes as l join mc-args as r on l."call" = r."call";
+let push-arg-parts = axis(from=push-args, relation="syntax-child", direction=descendant, domain=method-calls);
+let lent-calls = select * from calls where method in $lent-methods;
+let pushed-lent = select l."file" as "file", l."span" as "span" from push-arg-parts as l join lent-calls as r on l."related" = r."call";
+let pushed-projected = project(from=pushed-lent, columns=["file", "span"]);
+let pushed = extend(from=pushed-projected, values={"problem": "moves a cell a table lends into a local cell list: read the cell where it stands"});
+let sink-calls = select * from calls where method in $sink-methods;
+let sink-args = select l."call" as "call", r."args" as "id" from sink-calls as l join mc-args as r on l."call" = r."call";
+let sink-arg-parts = axis(from=sink-args, relation="syntax-child", direction=descendant, domain=path-exprs);
+let sunk = select r."fn" as "fn", r."binding" as "binding" from sink-arg-parts as l join uses as r on l."related" = r."pe";
+let unsunk = antijoin(left=cell-bindings, right=sunk, left-on=["fn", "binding"], right-on=["fn", "binding"]);
+let unsunk-projected = project(from=unsunk, columns=["file", "span"]);
+let kept = extend(from=unsunk-projected, values={"problem": "is a local cell list that never reaches the store: hand it to a store sink in this function, or read the cells where they stand"});
+let returns = select * from tree-nodes where glob_any(kind, "{return-expr,stmt-list}");
+let return-edges = select r."child" as "child" from returns as l join "syntax-child" as r on l."id" = r."parent";
+let returned = select r."fn" as "fn", r."binding" as "binding", r."pe" as "pe" from return-edges as l join uses as r on l."child" = r."pe";
+let bin-exprs = select * from tree-nodes where kind = "bin-expr";
+let field-exprs = select * from tree-nodes where kind = "field-expr";
+let bin-edges = select l."id" as "bin", r."child" as "child", r."ordinal" as "ordinal" from bin-exprs as l join "syntax-child" as r on l."id" = r."parent";
+let field-lhs = select l."bin" as "bin" from bin-edges as l join field-exprs as r on l."child" = r."id" where l."ordinal" = 0;
+let bin-rhs = select l."bin" as "bin", r."fn" as "fn", r."binding" as "binding" from bin-edges as l join uses as r on l."child" = r."pe";
+let stored = select r."fn" as "fn", r."binding" as "binding" from field-lhs as l join bin-rhs as r on l."bin" = r."bin";
+let returned-pairs = project(from=returned, columns=["fn", "binding"]);
+let escapes = union(left=returned-pairs, right=stored);
+let escaped = select l."file" as "file", l."span" as "span" from cell-bindings as l join escapes as r on l."fn" = r."fn" and l."binding" = r."binding";
+let escaped-projected = project(from=escaped, columns=["file", "span"]);
+let escaping = extend(from=escaped-projected, values={"problem": "is a local cell list returned or stored in a field: it outlives the call outside the store"});
+let lent-lets = select l."let" as "let" from let-inits as l where l."method" in $lent-methods;
+let lent-let-bindings = select l."fn" as "fn", l."binding" as "binding" from let-scopes as l join lent-lets as r on l."let" = r."let";
+let params = select * from tree-nodes where kind = "param";
+let typed-holders = union(left=params, right=let-stmts);
+let holder-edges = select l."id" as "holder", r."child" as "child" from typed-holders as l join "syntax-child" as r on l."id" = r."parent";
+let holder-children = select l."holder" as "holder", l."child" as "id" from holder-edges as l;
+let holder-types = axis(from=holder-children, relation="syntax-child", direction=descendant, domain=path-types);
+let holder-types-rows = project(from=holder-types, columns=["holder", "related"]);
+let holder-direct = select l."holder" as "holder", l."child" as "related" from holder-edges as l;
+let holder-all-types = union(left=holder-types-rows, right=holder-direct);
+let holder-lent = select l."holder" as "holder" from holder-all-types as l join lent-type-pts as r on l."related" = r."pt";
+let holder-pats = select l."holder" as "holder", r."id" as "pat" from holder-edges as l join ident-pats as r on l."child" = r."id";
+let holder-pat-edges = select l."holder" as "holder", r."child" as "child" from holder-pats as l join "syntax-child" as r on l."pat" = r."parent";
+let holder-names = select l."holder" as "holder", r."id" as "name" from holder-pat-edges as l join name-nodes as r on l."child" = r."id";
+let holder-bindings = select l."holder" as "holder", r."text" as "binding" from holder-names as l join child-tokens as r on l."name" = r."parent";
+let holder-sites = select l."id" as "id", l."file" as "file", l."span" as "span" from typed-holders as l;
+let holder-fns = axis(from=holder-sites, relation="syntax-child", direction=nearest-ancestor, domain=fns);
+let lent-holders = select l."holder" as "holder", r."binding" as "binding" from holder-lent as l join holder-bindings as r on l."holder" = r."holder";
+let lent-typed-bindings = select r."related" as "fn", l."binding" as "binding" from lent-holders as l join holder-fns as r on l."holder" = r."id";
+let copy-calls = select * from calls where glob_any(method, "{clone,to_vec,to_owned,into_boxed_slice,copied,cloned,collect}");
+let chain-calls = select l."call" as "from", l."receiver" as "to" from mc-receivers as l;
+let field-edges = select l."id" as "from", r."child" as "to" from field-exprs as l join "syntax-child" as r on l."id" = r."parent" where r."ordinal" = 0;
+let chain-edges = union(left=chain-calls, right=field-edges);
+let chains = closure(edges=chain-edges, source="from", destination="to");
+let copy-chains = select l."call" as "call", l."file" as "file", l."span" as "span", r."to" as "link" from copy-calls as l join chains as r on l."call" = r."from";
+let copy-direct = select l."call" as "call", l."file" as "file", l."span" as "span" from copy-chains as l join lent-calls as r on l."link" = r."call";
+let copy-links = select l."call" as "call", l."file" as "file", l."span" as "span", r."fn" as "fn", r."binding" as "binding" from copy-chains as l join uses as r on l."link" = r."pe";
+let copy-of-lent = select l."call" as "call", l."file" as "file", l."span" as "span" from copy-links as l join lent-let-bindings as r on l."fn" = r."fn" and l."binding" = r."binding";
+let field-bases = select l."id" as "field", r."child" as "base" from field-exprs as l join "syntax-child" as r on l."id" = r."parent" where r."ordinal" = 0;
+let field-uses = select l."field" as "field", r."fn" as "fn", r."binding" as "binding" from field-bases as l join uses as r on l."base" = r."pe";
+let lent-fields = select l."field" as "field" from field-uses as l join lent-typed-bindings as r on l."fn" = r."fn" and l."binding" = r."binding";
+let copy-of-field = select l."call" as "call", l."file" as "file", l."span" as "span" from copy-chains as l join lent-fields as r on l."link" = r."field";
+let copied-1 = union(left=copy-direct, right=copy-of-lent);
+let copied-2 = union(left=copied-1, right=copy-of-field);
+let copied-projected = project(from=copied-2, columns=["file", "span"]);
+let copied = extend(from=copied-projected, values={"problem": "copies what a table lends: a reader, a cursor and a lent row set are borrowed, read them where they stand"});
+let closures = select * from tree-nodes where kind = "closure-expr";
+let mapping-calls = select * from calls where glob_any(method, "{map,filter_map,flat_map,for_each}");
+let mapping-args = select l."call" as "call", l."file" as "file", l."span" as "span", r."args" as "args" from mapping-calls as l join mc-args as r on l."call" = r."call";
+let mapping-closure-edges = select l."call" as "call", l."file" as "file", l."span" as "span", r."child" as "child" from mapping-args as l join "syntax-child" as r on l."args" = r."parent";
+let mapping-closures = select l."call" as "call", l."file" as "file", l."span" as "span", r."id" as "id" from mapping-closure-edges as l join closures as r on l."child" = r."id";
+let closure-calls = axis(from=mapping-closures, relation="syntax-child", direction=descendant, domain=method-calls);
+let lent-mappings-rows = select l."call" as "id", l."file" as "file", l."span" as "span" from closure-calls as l join lent-calls as r on l."related" = r."call";
+let lent-mappings = project(from=lent-mappings-rows, columns=["id", "file", "span"]);
+let mapping-chain = select l."from" as "outer", l."to" as "id" from chains as l;
+let gathered-outer = select l."outer" as "outer", l."id" as "id" from mapping-chain as l join lent-mappings as r on l."id" = r."id";
+let gathering-calls = select * from calls where glob_any(method, "{collect,extend,push}");
+let edges = select l.parent as parent,r.id as id,r.kind as kind,l.ordinal as ordinal from "syntax-child" as l join tree-nodes as r on l.child=r.id;
+let as-words = select id from tree-tokens where text="as";
+let as-places = select l.parent as anchor,l.ordinal as ordinal from "syntax-child" as l join as-words as r on l.child=r.id;
+let actual-trait-side = select l.parent as anchor,l.id as pt from edges as l join as-places as r on l.parent=r.anchor where l.ordinal>r.ordinal;
+let named-handle-ports = select l.anchor as anchor,r.target as port from actual-trait-side as l join pt-targets as r on l.pt=r.pt where glob_any(r.target, "{ryo_table::TableColumns,ryo_table::Tables}");
+let self-position = select l.parent as anchor,l.id as pt from edges as l join as-places as r on l.parent=r.anchor where l.ordinal<r.ordinal and l.kind="path-type";
+let projection-self = select l.anchor as id,r.target as name from self-position as l join pt-written as r on l.pt=r.pt;
+let enclosing-handle-fns = axis(from=projection-self,relation="syntax-child",direction=nearest-ancestor,domain=fns);
+let generic-owners = select * from tree-nodes where glob_any(kind, "{fn,impl}");
+let generic-fns = select l.id as method,r.id as list from generic-owners as l join edges as r on l.id=r.parent where r.kind="generic-param-list";
+let fn-generics = select l.method as method,r.id as param from generic-fns as l join edges as r on l.list=r.parent where r.kind="type-param";
+let param-identifier = select l.method as method,r.id as name from fn-generics as l join edges as r on l.param=r.parent where r.kind="name";
+let fn-type-names = select l.method as method,r.text as name from param-identifier as l join child-tokens as r on l.name=r.parent;
+let impl-nodes = select * from tree-nodes where kind="impl";
+let enclosing-impls = axis(from=projection-self,relation="syntax-child",direction=nearest-ancestor,domain=impl-nodes);
+let fn-scopes = select id,name,related as method from enclosing-handle-fns;
+let impl-scopes = select id,name,related as method from enclosing-impls;
+let scopes = union(left=fn-scopes,right=impl-scopes);
+let generic-handles = select l.id as anchor from scopes as l join fn-type-names as r on l.method=r.method and l.name=r.name;
+let predicate-sites = select * from tree-nodes where glob_any(kind, "{where-pred,type-param}");
+let associated-equalities = select l.id as id from tree-nodes as l join child-tokens as r on l.id=r.parent where l.kind="assoc-type-arg" and r.text="=";
+let equal-names = select l.id as id,r.id as name from associated-equalities as l join edges as r on l.id=r.parent where r.kind="name-ref";
+let handle-equalities = select l.id as id from equal-names as l join ref-texts as r on l.name=r.id where glob_any(r.text, "{Cursor,Reader}");
+let constrained = axis(from=handle-equalities,relation="syntax-child",direction=nearest-ancestor,domain=predicate-sites);
+let constrained-params = select l.related as id,r.id as name from constrained as l join edges as r on l.related=r.parent where r.kind="name";
+let inline-names = select l.id as id,r.text as name from constrained-params as l join child-tokens as r on l.name=r.parent;
+let constrained-where = select l.related as id,r.id as pt from constrained as l join edges as r on l.related=r.parent where r.kind="path-type";
+let where-names = select l.id as id,r.target as name from constrained-where as l join pt-written as r on l.pt=r.pt;
+let restricted = union(left=inline-names,right=where-names);
+let restricted-owners = axis(from=restricted,relation="syntax-child",direction=nearest-ancestor,domain=generic-owners);
+let fixed-handles = select l.id as anchor from scopes as l join restricted-owners as r on l.method=r.related and l.name=r.name;
+let generic-projections = antijoin(left=generic-handles,right=fixed-handles,left-on=["anchor"],right-on=["anchor"]);
+let handle-ports = select l.anchor as anchor,l.port as port from named-handle-ports as l join generic-projections as r on l.anchor=r.anchor;
+let anchored-segments = select l.parent as segment,r.port as port from edges as l join handle-ports as r on l.id=r.anchor where l.kind="type-anchor";
+let anchored-paths = select l.parent as qualifier,r.port as port from edges as l join anchored-segments as r on l.id=r.segment;
+let projected-paths = select l.parent as path,r.port as port from edges as l join anchored-paths as r on l.id=r.qualifier where l.kind="path";
+let path-segments = select parent as path,id as segment from edges where kind="path-segment";
+let associated-names = select l.path as path,l.port as port,r.segment as segment from projected-paths as l join path-segments as r on l.path=r.path;
+let projected-names = select l.path as path,l.port as port,r.text as name from associated-names as l join segment-names as r on l.segment=r.segment;
+let permitted-projections = select path from projected-names where (port="ryo_table::TableColumns" and name="Cursor") or (port="ryo_table::Tables" and name="Reader");
+let handle-pts = select l.pt as pt from pt-paths as l join permitted-projections as r on l.path=r.path;
+let generic-type-args = select l.parent as list,l.id as arg,l.ordinal as ordinal from edges as l where l.kind="type-arg";
+let later-args = select l.arg as arg from generic-type-args as l join generic-type-args as r on l.list=r.list where l.ordinal>r.ordinal;
+let first-type-args = antijoin(left=generic-type-args,right=later-args,left-on=["arg"],right-on=["arg"]);
+let arguments-by-list = select l.list as list,r.child as pt from first-type-args as l join arg-type-edges as r on l.arg=r.arg;
+let generic-paths = select l.path as path,r.list as list from path-segments as l join segment-lists as r on l.segment=r.segment;
+let generic-types = select l.pt as pt,r.list as list from pt-paths as l join generic-paths as r on l.path=r.path;
+let generic-inners = select l.pt as pt,r.pt as inner from generic-types as l join arguments-by-list as r on l.list=r.list;
+let vec-types = select pt from pt-targets where glob_any(target, "{Vec,std::vec::Vec,alloc::vec::Vec}");
+let vec-elements = select l.pt as pt,l.inner as inner from generic-inners as l join vec-types as r on l.pt=r.pt;
+let handle-vectors = select l.pt as pt from vec-elements as l join handle-pts as r on l.inner=r.pt;
+let result-types = select pt from pt-targets where glob_any(target, "{Result,std::result::Result,core::result::Result}");
+let result-elements = select l.pt as pt,l.inner as inner from generic-inners as l join result-types as r on l.pt=r.pt;
+let result-vectors = select l.pt as pt from result-elements as l join handle-vectors as r on l.inner=r.pt;
+let handle-results = union(left=handle-vectors,right=result-vectors);
+let collect-types = select l.call as call,r.pt as pt from mc-lists as l join arguments-by-list as r on l.list=r.list;
+let handle-collections = select l.call as call from collect-types as l join handle-results as r on l.pt=r.pt;
+let collect-calls = select call from calls where method="collect";
+let typed-collect = select l.call as call from handle-collections as l join collect-calls as r on l.call=r.call;
+let other-lent = select call from lent-calls where not glob_any(method, "{column,read}");
+let collection-roots = select call as id from typed-collect;
+let collected-parts = axis(from=collection-roots,relation="syntax-child",direction=descendant,domain=method-calls);
+let other-access = select l.id as call from collected-parts as l join other-lent as r on l.related=r.call;
+let borrowed-handles = antijoin(left=typed-collect,right=other-access,left-on=["call"],right-on=["call"]);
+let copying-gathers = antijoin(left=gathering-calls,right=borrowed-handles,left-on=["call"],right-on=["call"]);
+let gathered-by-chain = select l."id" as "id" from gathered-outer as l join copying-gathers as r on l."outer" = r."call";
+let gather-args = select l."call" as "call", r."args" as "id" from copying-gathers as l join mc-args as r on l."call" = r."call";
+let gather-arg-parts = axis(from=gather-args, relation="syntax-child", direction=descendant, domain=method-calls);
+let gathered-by-arg = select r."id" as "id" from gather-arg-parts as l join lent-mappings as r on l."related" = r."id";
+let gathered-ids = union(left=gathered-by-chain, right=gathered-by-arg);
+let gathered-rows = select r."file" as "file", r."span" as "span" from gathered-ids as l join lent-mappings as r on l."id" = r."id";
+let gathered-projected = project(from=gathered-rows, columns=["file", "span"]);
+let gathered = extend(from=gathered-projected, values={"problem": "gathers the cells a reader lends into a list: iterate the rows and read each cell where it stands"});
+let findings-1 = union(left=typed, right=pushed);
+let findings-2 = union(left=findings-1, right=kept);
+let findings-3 = union(left=findings-2, right=escaping);
+let findings-4 = union(left=findings-3, right=copied);
+let findings = union(left=findings-4, right=gathered);
+
+let fixture-files = project(from=tree-nodes,columns=["file"]);
+let fake-roots = capture(from=fixture-files,path="file",pattern="{*base}/tests/support/tables/fake.rs",captures=["base"]);
+let build-roots = capture(from=fixture-files,path="file",pattern="{*base}/tests/support/tables/builder.rs",captures=["base"]);
+let registered-fakes = select * from fake-roots where glob_any(base,$test-table-stores);
+let concrete-pairs = select l.base as base,l.file as fake,r.file as builder from registered-fakes as l join build-roots as r on l.base=r.base;
+let tree-literals = select * from tree-nodes where kind="literal";
+let literal-values = select l.id as id,r.value as value from tree-literals as l join "string-literal" as r on l.file=r.file and l.span=r.span;
+let fixture-targets = select * from literal-values where glob_any(value,"{**/tests/support/tables/fake.rs,**/tests/support/tables/builder.rs}");
+let fixture-attributes = select id from tree-nodes where kind="attr";
+let target-attributes = axis(from=fixture-targets,relation="syntax-child",direction=ancestor,domain=fixture-attributes);
+let target-modules = select r.declaration as decl,r.file as file from target-attributes as l join "decorates" as r on l.related=r.occurrence where glob_any(r.target, "{path,cfg_attr}");
+let test-cfgs = select declaration as decl from "decorates" where target="cfg" and arguments="test";
+let unsafe-modules = antijoin(left=target-modules,right=test-cfgs,left-on=["decl"],right-on=["decl"]);
+let macro-calls = select * from tree-nodes where kind="macro-call";
+let macro-edges = select l.id as owner,l.file as file,r.child as child from macro-calls as l join "syntax-child" as r on l.id=r.parent;
+let macro-names = select l.owner as id,l.file as file,r.target as spelling from macro-edges as l join "reference" as r on l.child=r.occurrence;
+let includes = select * from macro-names where spelling="include";
+let fixture-strings = select l.id as id from "syntax-tree" as l where glob_any(l.text,"*tests/support/tables/{fake,builder}.rs*");
+let direct-includes = axis(from=fixture-strings,relation="syntax-child",direction=ancestor,domain=includes);
+let include-files = select r.file as file from direct-includes as l join includes as r on l.related=r.id;
+let path-files = project(from=unsafe-modules,columns=["file"]);
+let unguarded-files = union(left=path-files,right=include-files);
+let exposed-packages = capture(from=unguarded-files,path="file",pattern="{*base}/src/{*source}",captures=["base","source"]);
+let private-pairs = antijoin(left=concrete-pairs,right=exposed-packages,left-on=["base"],right-on=["base"]);
+let fixture-impl-edges = select l.id as owner,l.file as file,r.child as child from impls as l join "syntax-child" as r on l.id=r.parent;
+let written-ports = select l.owner as id,l.file as file,r.target as port from fixture-impl-edges as l join "inherits" as r on l.child=r.occurrence;
+let imported-ports = select l.id as id,l.file as file,r.target as port from written-ports as l join imports as r on l.file=r.file and l.port=r.binding;
+let fixture-ports = union(left=written-ports,right=imported-ports);
+let for-tokens = select id from tree-tokens where text="for";
+let for-positions = select l.parent as owner,l.ordinal as ordinal from "syntax-child" as l join for-tokens as r on l.child=r.id;
+let possible-types = select l.parent as owner,l.ordinal as ordinal,r.id as id from "syntax-child" as l join path-types as r on l.child=r.id;
+let after-for = select l.owner as owner,l.id as id from possible-types as l join for-positions as r on l.owner=r.owner where l.ordinal > r.ordinal;
+let self-types = select l.owner as id,r.target as spelling from after-for as l join pt-written as r on l.id=r.pt;
+let bound-ports = select l.id as id,l.file as file,l.port as port,r.spelling as spelling from fixture-ports as l join self-types as r on l.id=r.id;
+let fake-writers = select * from bound-ports where port="ryo_table::TableWrite" and spelling="TestWriter";
+let fake-readers = select * from bound-ports where port="ryo_table::TableColumns" and spelling="TestReader";
+let fake-factories = select * from bound-ports where port="ryo_table::StoreFactory" and spelling="Store";
+let fake-stores = select * from bound-ports where port="ryo_table::Tables" and spelling="Store";
+let declared-methods = select id,name from "defines" where kind="method";
+let finish-operations = select id from declared-methods where name="finish";
+let published-writers = axis(from=fake-writers,relation="syntax-child",direction=descendant,domain=finish-operations);
+let writers-publishing = select l.id as id,l.file as file from fake-writers as l join published-writers as r on l.id=r.id;
+let with-writer = select l.base as base,l.fake as fake,l.builder as builder from private-pairs as l join writers-publishing as r on l.fake=r.file;
+let with-reader = select l.base as base,l.fake as fake,l.builder as builder from with-writer as l join fake-readers as r on l.fake=r.file;
+let with-factory = select l.base as base,l.fake as fake,l.builder as builder from with-reader as l join fake-factories as r on l.fake=r.file;
+let table-types = axis(from=fake-stores,relation="syntax-child",direction=descendant,domain=impl-aliases);
+let alias-nodes = project(from=table-types,columns=["related"]);
+let alias-children = select l.related as alias,r.child as id from alias-nodes as l join "syntax-child" as r on l.related=r.parent;
+let alias-titles = select l.alias as alias,r.id as id from alias-children as l join tree-nodes as r on l.id=r.id where r.kind="name";
+let alias-name-tokens = select l.alias as alias,r.child as id from alias-titles as l join "syntax-child" as r on l.id=r.parent;
+let alias-names = select l.alias as alias,r.text as name from alias-name-tokens as l join tree-tokens as r on l.id=r.id;
+let rhs-types = select l.alias as alias,r.id as id from alias-children as l join tree-nodes as r on l.id=r.id where r.kind="path-type";
+let rhs-spellings = select l.id as id,r.target as text from rhs-types as l join pt-written as r on l.id=r.pt;
+let rhs-bindings = select l.alias as alias,r.text as text from rhs-types as l join rhs-spellings as r on l.id=r.id;
+let alias-pairs = select l.alias as alias,l.name as name,r.text as text from alias-names as l join rhs-bindings as r on l.alias=r.alias;
+let reader-bindings = select alias from alias-pairs where name="Reader" and text="TestReader";
+let writer-bindings = select alias from alias-pairs where name="Writer" and text="TestWriter";
+let has-reader = select l.id as id from table-types as l join reader-bindings as r on l.related=r.alias;
+let has-writer = select l.id as id from table-types as l join writer-bindings as r on l.related=r.alias;
+let bound-stores = select l.id as id from has-reader as l join has-writer as r on l.id=r.id;
+let store-files = select l.id as id,l.file as file from fake-stores as l join bound-stores as r on l.id=r.id;
+let proven-pairs = select l.base as base,l.fake as fake,l.builder as builder from with-factory as l join store-files as r on l.builder=r.file;
+let storage-owners = select id,file from "defines" where glob_any(kind, "{struct,type-alias,type}") and glob_any(name, "{Contents,TestWriter,TestReader,TestCursor,TestTable,DistinctKeys,Postings}");
+let local-layout = select l.id as id from storage-owners as l join proven-pairs as r on l.file=r.fake;
+let store-bodies = select l.id as id from store-files as l join proven-pairs as r on l.file=r.builder;
+let role-names = select id from self-types where glob_any(spelling, "{TestWriter,TestReader,TestCursor,TestTable,Store}");
+let trait-method-owners = select l.id as id,l.file as file from impls as l join role-names as r on l.id=r.id;
+let inherent-types = antijoin(left=possible-types,right=for-positions,left-on=["owner"],right-on=["owner"]);
+let inherent-names = select l.owner as id,r.target as spelling from inherent-types as l join pt-written as r on l.id=r.pt;
+let inherent-role-names = select id from inherent-names where glob_any(spelling, "{TestWriter,TestReader,TestCursor,TestTable,Store}");
+let inherent-method-owners = select l.id as id,l.file as file from impls as l join inherent-role-names as r on l.id=r.id;
+let storage-method-owners = union(left=trait-method-owners,right=inherent-method-owners);
+let local-bodies = select l.id as id from storage-method-owners as l join proven-pairs as r on l.file=r.fake;
+let local-authority = union(left=local-layout,right=local-bodies);
+let storage-authority = union(left=local-authority,right=store-bodies);
+let support-root-files = capture(from=fixture-files,path="file",pattern="{*base}/tests/support.rs",captures=["base"]);
+let support-dir-files = capture(from=fixture-files,path="file",pattern="{*base}/tests/support/{*rest}",captures=["base","rest"]);
+let src-fixture-files = capture(from=fixture-files,path="file",pattern="{*base}/src/fixtures/{*rest}",captures=["base","rest"]);
+let support-root-projected = project(from=support-root-files,columns=["base","file"]);
+let support-dir-projected = project(from=support-dir-files,columns=["base","file"]);
+let src-fixture-projected = project(from=src-fixture-files,columns=["base","file"]);
+let support-files-1 = union(left=support-root-projected,right=support-dir-projected);
+let support-files-all = union(left=support-files-1,right=src-fixture-projected);
+let registered-support = select * from support-files-all where glob_any(base,$test-table-stores);
+let support-targets = select * from literal-values where glob_any(value,"{**/tests/support.rs,**/tests/support/**,tests/support.rs,tests/support/**}");
+let support-target-attributes = axis(from=support-targets,relation="syntax-child",direction=ancestor,domain=fixture-attributes);
+let support-target-modules = select r.declaration as decl,r.file as file from support-target-attributes as l join "decorates" as r on l.related=r.occurrence where glob_any(r.target, "{path,cfg_attr}");
+let support-unsafe-modules = antijoin(left=support-target-modules,right=test-cfgs,left-on=["decl"],right-on=["decl"]);
+let support-strings = select l.id as id from "syntax-tree" as l where glob_any(l.text,"{*tests/support.rs*,*tests/support/*}");
+let support-direct-includes = axis(from=support-strings,relation="syntax-child",direction=ancestor,domain=includes);
+let support-include-files = select r.file as file from support-direct-includes as l join includes as r on l.related=r.id;
+let support-path-files = project(from=support-unsafe-modules,columns=["file"]);
+let support-unguarded-files = union(left=support-path-files,right=support-include-files);
+let support-exposed-packages = capture(from=support-unguarded-files,path="file",pattern="{*base}/src/{*source}",captures=["base","source"]);
+let private-support = antijoin(left=registered-support,right=support-exposed-packages,left-on=["base"],right-on=["base"]);
+let fill-ports = select * from bound-ports where glob_any(port,"{TableFill,*::TableFill}");
+let fill-sinks = select l.id as id,l.file as file,l.spelling as spelling from fill-ports as l join private-support as r on l.file=r.file;
+let fill-sink-impls = project(from=fill-sinks,columns=["id"]);
+let struct-defs = select id,file,name from "defines" where kind="struct";
+let fill-sink-structs = select l.id as id from struct-defs as l join fill-sinks as r on l.file=r.file and l.name=r.spelling;
+let inherent-impl-files = select l.id as id,l.file as file,r.spelling as spelling from impls as l join inherent-names as r on l.id=r.id;
+let fill-sink-inherents = select l.id as id from inherent-impl-files as l join fill-sinks as r on l.file=r.file and l.spelling=r.spelling;
+let fill-sink-1 = union(left=fill-sink-impls,right=fill-sink-structs);
+let fill-sink-authority = union(left=fill-sink-1,right=fill-sink-inherents);
+let all-storage-authority = union(left=storage-authority,right=fill-sink-authority);
+let body-syntax = axis(from=all-storage-authority,relation="syntax-child",direction=descendant,domain=tree-nodes);
+let checked-owners = select r.file as file,r.span as span from body-syntax as l join tree-nodes as r on l.related=r.id;
+let outside-store = antijoin(left=findings,right=checked-owners,left-on=["file","span"],right-on=["file","span"]);
+emit outside-store subject "file" key("span", "problem");
+
+'''
+
+[diagnostic]
+primary = "span"
+message = "this {problem}"
+help = "Read a cell where the store keeps it (`let c = reader.column(k); c.at(row)`), hand rows between steps (`Vec<RowNumber>`), and fill a column through the store's spare (`let mut v = fill.take(); v.push(cell); fill.column(v);`). A crate that owns cells (the table, the store) is excluded by the entry. An ignore is never the fix."
+
+[given]
+include = ['src/**/*.rs', 'packages/**/*.rs']
+
+params = { test-table-stores = ['packages/accepted'], cell-types = ['CellWord', '*::CellWord'], lent-methods = ['read', 'column', 'cell', 'at', 'facts', 'frontier', 'hosted', 'observation', 'rows'], lent-types = ['AdmittedSubjects', '*::AdmittedSubjects'], sink-methods = ['column', 'row'], fill-methods = ['take'] }
+
+[[scenarios]]
+id = 'kernel-reads-in-place'
+scenario = 'A kernel reads a key column where it stands.'
+given.files.'src/kernel.rs' = '''
+pub fn probe_all<R: TableRead>(r: &R, k: ColumnNumber, rows: &[RowNumber]) -> usize {
+    let c = r.column(k);
+    let mut hits = 0;
+    for i in rows {
+        hits += probe(c.at(*i));
+    }
+    hits
+}
+'''
+
+[[scenarios]]
+id = 'filler-hands-back'
+scenario = "A filler takes the store's spare, pushes cells it makes and hands it back."
+given.files.'src/fill.rs' = '''
+use demo_table::CellWord;
+
+pub fn fill_one(fill: &mut dyn TableFill) {
+    let mut col = fill.take();
+    col.push(CellWord(7));
+    fill.column(col);
+}
+'''
+
+[[scenarios]]
+id = 'selection-of-rows'
+scenario = 'A selection list of row numbers, a single cell in a binding and a borrowed cell slice passed to a sink.'
+given.files.'src/select.rs' = '''
+use demo_table::CellWord;
+
+pub fn select<R: TableRead, W: TableWrite>(r: &R, w: &mut W, key: CellWord, cells: &[CellWord]) -> Vec<RowNumber> {
+    let mut rows: Vec<RowNumber> = Vec::new();
+    r.matching(ColumnNumber(0), key, &mut rows);
+    let one: CellWord = r.cell(RowNumber(0), ColumnNumber(0));
+    w.row(cells);
+    rows
+}
+'''
+
+[[scenarios]]
+id = 'local-list-of-read-cells'
+scenario = 'A local cell list collects the cells a cursor lends, then reaches the store.'
+given.files.'src/kernel.rs' = '''
+use demo_table::CellWord;
+
+pub fn keys<R: TableRead, W: TableWrite>(r: &R, w: &mut W, n: usize) {
+    let c = r.column(ColumnNumber(0));
+    let mut keys = Vec::<CellWord>::with_capacity(n);
+    keys.push(c.at(RowNumber(0)));
+    w.column(&keys);
+}
+'''
+then.findings = [
+  { path = 'src/kernel.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'filler-keeps-its-list'
+scenario = 'A filler that never hands the list back.'
+given.files.'src/fill.rs' = '''
+use demo_table::CellWord;
+
+pub fn fill_one(fill: &mut dyn TableFill) {
+    let mut col = fill.take();
+    col.push(CellWord(7));
+}
+'''
+then.findings = [
+  { path = 'src/fill.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'local-list-returned'
+scenario = 'A local cell list, renamed through an import, handed to a sink and also returned.'
+given.files.'src/fill.rs' = '''
+use demo_table::CellWord as Word;
+
+pub fn words(w: &mut dyn TableWrite) -> usize {
+    let v: Vec<Word> = Vec::new();
+    w.row(&v);
+    return v;
+}
+'''
+then.findings = [
+  { path = 'src/fill.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'scratch-field'
+scenario = 'A struct field holds an owned cell list.'
+given.files.'src/scratch.rs' = '''
+pub struct Scratch {
+    keys: Vec<demo_table::CellWord>,
+}
+'''
+then.findings = [
+  { path = 'src/scratch.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'boxed-return'
+scenario = 'A method returns a boxed slice of cells, and a const holds an array of them.'
+given.files.'src/screen.rs' = '''
+use demo_table::CellWord;
+
+const SEEDS: [CellWord; 2] = [CellWord(1), CellWord(2)];
+
+pub fn words(n: usize) -> Box<[CellWord]> {
+    todo!()
+}
+'''
+then.findings = [
+  { path = 'src/screen.rs', line = 3 },
+  { path = 'src/screen.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'reader-cloned'
+scenario = 'A reader the store lends is cloned.'
+given.files.'src/run.rs' = '''
+pub fn twice<S: Tables>(store: &S, t: &S::Table) {
+    let r = store.read(t);
+    let s = r.clone();
+}
+'''
+then.findings = [
+  { path = 'src/run.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'lent-subjects-copied'
+scenario = 'The rows of a lent subject set are turned into a vector, and a lent column is cloned.'
+given.files.'src/project.rs' = '''
+pub fn carry<R: TableRead>(subjects: &AdmittedSubjects, reader: &R) -> usize {
+    let copy = subjects.0.to_vec();
+    let col = reader.column(ColumnNumber(0)).clone();
+    copy.len()
+}
+'''
+then.findings = [
+  { path = 'src/project.rs', line = 2 },
+  { path = 'src/project.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'cells-collected-by-iteration'
+scenario = 'An iterator over row numbers reads each cell and is collected with an inferred type, and another extends a list.'
+given.files.'src/gather.rs' = '''
+pub fn gather<C: ColumnRead>(cur: C, n: u32, out: &mut Vec<u64>) -> usize {
+    let all = (0..n).map(|i| cur.at(RowNumber(i))).collect::<Vec<_>>();
+    out.extend((0..n).map(|i| cur.at(RowNumber(i)).0));
+    all.len()
+}
+'''
+then.findings = [
+  { path = 'src/gather.rs', line = 2 },
+  { path = 'src/gather.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'local-list-stored'
+scenario = 'A local cell list is handed to a sink and also stored in a field.'
+given.files.'src/keep.rs' = '''
+use demo_table::CellWord;
+
+impl Keeper {
+    pub fn keep(&mut self, w: &mut dyn TableWrite) {
+        let mut v: Vec<CellWord> = Vec::new();
+        v.push(CellWord(1));
+        w.row(&v);
+        self.last = v;
+    }
+}
+'''
+then.findings = [
+  { path = 'src/keep.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'impl-associated-type'
+scenario = "An item's associated type fixes the cells its row encodes to, as its trait's contract asks."
+given.files.'src/item.rs' = '''
+impl RelationsItem for Package {
+    type Words = [demo_table::CellWord; 2];
+}
+'''
+
+[[scenarios]]
+id = "anonymous-test-guard"
+scenario = "Only the test recorder’s unused mandatory owned parameter is admitted."
+given.files.'src/cases.rs' = 'impl ryo_table::TableWrite for TestWriter { fn column(&mut self, _: Vec<ryo_table::CellWord>) { panic!("unexpected column") } }'
+
+[[scenarios]]
+id = "bound-test-storage"
+scenario = "Only the test recorder’s unused mandatory owned parameter is admitted."
+given.files.'src/cases.rs' = 'impl ryo_table::TableWrite for TestWriter { fn column(&mut self, cells: Vec<ryo_table::CellWord>) { self.consume(cells); } }'
+then.findings = [{ path = "src/cases.rs", line = 1 }]
+
+[[scenarios]]
+id = "unrelated-test-signature"
+scenario = "Only the test recorder’s unused mandatory owned parameter is admitted."
+given.files.'src/cases.rs' = 'impl OtherPort for TestWriter { fn column(&mut self, _: Vec<ryo_table::CellWord>) {} }'
+then.findings = [{ path = "src/cases.rs", line = 1 }]
+
+[[scenarios]]
+id = 'registered-fixture-store'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = []
+
+[[scenarios]]
+id = 'regular-caller-still-borrows'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+fn copies_outside_the_store() -> Vec<CellWord> { todo!() }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 9 }]
+
+[[scenarios]]
+id = 'wrong-writer-association'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = OtherWriter; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'unregistered-fixture'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/elsewhere/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/elsewhere/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = [{ path = "packages/elsewhere/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'production-lookalike'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/src/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/src/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = [{ path = "packages/accepted/src/tests/support/tables/fake.rs", line = 1 }]
+[[scenarios]]
+id = 'unrelated-port-receiver'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for DifferentWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'production-import'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+given.files.'packages/accepted/src/lib.rs' = '#[path="../tests/support/tables/fake.rs"] mod fake;'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'indirect-associated-storage'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = Proxy<TestWriter>; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'production-include'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+given.files.'packages/accepted/src/service.rs' = 'include!("../tests/support/tables/fake.rs");'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = 'explicit-test-build'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+given.files.'packages/accepted/src/lib.rs' = '#[cfg(test)] #[path="../tests/support/tables/fake.rs"] mod fake;'
+then.findings = []
+
+[[scenarios]]
+id = 'imported-table-port'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+use ryo_table::TableWrite as WriterPort;
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl WriterPort for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = []
+
+[[scenarios]]
+id = 'other-imported-port'
+scenario = 'Cell storage is confined to its registered and implemented test port.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+use unrelated::TableWrite as WriterPort;
+struct Contents { words: Vec<CellWord> }
+struct TestTable(Contents);
+struct TestWriter;
+struct TestReader;
+struct Store;
+impl ryo_table::TableColumns for TestReader { fn column(&self) {} }
+impl WriterPort for TestWriter { type Table = TestTable; fn finish(self) -> Self::Table { todo!() } }
+impl ryo_table::StoreFactory for Store { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 2 }]
+
+[[scenarios]]
+id = "retains-table-cursors"
+scenario = "The associated cursor of the table port remains borrowed after collection."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "retains-table-readers"
+scenario = "A store may lend one reader per selected handle."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| store.read(key)).collect::<Vec<<T as ryo_table::Tables>::Reader<'_>>>();
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "retains-fallible-table-cursors"
+scenario = "Binding ordinals before returning borrowed cursors preserves lookup failures."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| Ok(reader.column(*key))).collect::<Result<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>, Fault>>();
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "rejects-unrelated-cursor-associated-type"
+scenario = "An unrelated lookalike trait cannot certify store ownership."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as unrelated::TableColumns>::Cursor<'_>>>();
+}
+'''
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "rejects-wrong-cursor-association"
+scenario = "A different table associated type cannot certify cursor collection."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::Tables>::Cursor<'_>>>();
+}
+'''
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "rejects-cells-through-a-handle-type"
+scenario = "Explicit handle syntax cannot hide a cell read in the mapping."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key).at(row)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+'''
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "rejects-hidden-cells-in-result"
+scenario = "A borrowed type in the error arm does not cover a vector of copied payload."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| Ok(reader.column(*key))).collect::<Result<Vec<u64>, Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>>();
+}
+'''
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "rejects-untyped-handle-gather"
+scenario = "The source must identify the specific borrowed table port."
+given.files.'src/use.rs' = '''
+fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<_>>();
+}
+'''
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+
+[[scenarios]]
+id = "rejects-concrete-copying-cursor"
+scenario = "A concrete table cursor can store the copied cell, so its associated projection cannot excuse a collect."
+given.files.'src/use.rs' = """
+fn gather<T>(reader: &Row<T>, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<Row<T> as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+"""
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "gat-equality-bound"
+scenario = "Gat equality bound is exercised on its declared Rust owner."
+given.files.'src/use.rs' = """
+fn gather<T: for<'c> ryo_table::TableColumns<Cursor<'c> = Single>>(reader: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+"""
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "where-equality-bound"
+scenario = "Where equality bound is exercised on its declared Rust owner."
+given.files.'src/use.rs' = """
+fn gather<T>(reader: &T, keys: &[Key]) where T: for<'c> ryo_table::TableColumns<Cursor<'c> = Single> {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+"""
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "impl-level-generic"
+scenario = "Impl level generic is exercised on its declared Rust owner."
+given.files.'src/use.rs' = """
+impl<T: ryo_table::TableColumns> Gather<T> {
+fn gather(reader: &T, keys: &[Key]) {
+    let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
+}
+}
+"""
+then.findings = []
+
+[[scenarios]]
+id = "lifetime-equality-bound"
+scenario = "Lifetime equality bound is exercised on its declared Rust owner."
+given.files.'src/use.rs' = """
+fn gather<'a, T: ryo_table::TableColumns<Cursor<'a> = Single>>(reader: &'a T, keys: &[Key]) -> Vec<Single> {
+    keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'a>>>()
+}
+"""
+then.findings = [{ path = "src/use.rs", line = 2 }]
+
+[[scenarios]]
+id = "table-fill-sink-in-tests-support"
+scenario = "A test-only TableFill sink in a registered crate's tests/support.rs owns its cell buffer."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    columns: Vec<Vec<CellWord>>,
+}
+
+impl Collector {
+    fn new() -> Self {
+        Self { columns: Vec::new() }
+    }
+
+    fn take_cells(&mut self) -> Vec<CellWord> {
+        let mut out = Vec::<CellWord>::new();
+        out
+    }
+}
+
+impl ryo_language::TableFill for Collector {
+    fn take(&mut self) -> Vec<CellWord> {
+        Vec::new()
+    }
+
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.columns.push(cells);
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-in-tests-support-subdir"
+scenario = "An imported TableFill sink in a registered crate's tests/support/ subdirectory owns its cell buffer."
+given.files.'packages/accepted/tests/support/sink.rs' = '''
+use ryo_table::TableFill;
+
+struct Sink(Vec<CellWord>);
+
+impl Sink {
+    fn cells(&self) -> Vec<CellWord> {
+        self.0.clone()
+    }
+}
+
+impl TableFill for Sink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.0 = cells;
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-in-src-fixtures"
+scenario = "A test-only TableFill sink in a registered crate's src/fixtures/ owns its cell buffer."
+given.files.'packages/accepted/src/fixtures/reading.rs' = '''
+struct ReadingSink {
+    cells: Vec<CellWord>,
+}
+
+impl ReadingSink {
+    fn into_cells(self) -> Vec<CellWord> {
+        self.cells
+    }
+}
+
+impl ryo_language::TableFill for ReadingSink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-does-not-exempt-unrelated-items"
+scenario = "An unrelated struct or function beside a TableFill sink in tests/support.rs is still rejected."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+
+struct Rogue {
+    cells: Vec<CellWord>,
+}
+'''
+then.findings = [{ path = "packages/accepted/tests/support.rs", line = 12 }]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-in-production-src"
+scenario = "A TableFill sink in production src/domain/service.rs of a registered crate is still rejected."
+given.files.'packages/accepted/src/domain/service.rs' = '''
+struct ProductionSink {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for ProductionSink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = [
+  { path = "packages/accepted/src/domain/service.rs", line = 2 },
+  { path = "packages/accepted/src/domain/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-in-unregistered-crate"
+scenario = "A TableFill sink in tests/support.rs of an unregistered crate is still rejected."
+given.files.'packages/other/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = [
+  { path = "packages/other/tests/support.rs", line = 2 },
+  { path = "packages/other/tests/support.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-when-included-from-production-src"
+scenario = "A TableFill sink in tests/support.rs loses its exemption when included unguarded from production src/."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+given.files.'packages/accepted/src/lib.rs' = '#[path="../tests/support.rs"] mod support;'
+then.findings = [
+  { path = "packages/accepted/tests/support.rs", line = 2 },
+  { path = "packages/accepted/tests/support.rs", line = 6 },
+]

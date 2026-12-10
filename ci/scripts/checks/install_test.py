@@ -221,7 +221,7 @@ def test_an_archive_tool_installs_the_member_it_names_for_the_machine(tmp_path, 
         "assets": {"aarch64-unknown-linux-gnu": ("aarch64-unknown-linux-gnu.tar.gz", hashlib.sha256(data).hexdigest())},
     }
     monkeypatch.setitem(install.ARCHIVES, "oxlint", tool)
-    monkeypatch.setattr(install.urllib.request, "urlopen", lambda url: io.BytesIO(data))
+    monkeypatch.setattr(install.urllib.request, "urlopen", lambda req: io.BytesIO(data))
     monkeypatch.setattr(install.os, "name", "posix")
     assert install.install_archive("oxlint", "aarch64-unknown-linux-gnu", tmp_path) == "prebuilt archive"
     assert (tmp_path / "oxlint").read_bytes() == b"linter"
@@ -240,7 +240,7 @@ def test_an_own_tool_is_kept_only_when_it_is_the_command_of_the_release_archive_
     data = packed.getvalue()
     name = "idiomatic-sh-ryo-x86_64-unknown-linux-gnu.tar.gz"
     files = {"SHA256SUMS": f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode(), name: data}
-    monkeypatch.setattr(install.urllib.request, "urlopen", lambda url: io.BytesIO(files[url.rsplit("/", 1)[1]]))
+    monkeypatch.setattr(install.urllib.request, "urlopen", lambda req: io.BytesIO(files[req.full_url.rsplit("/", 1)[1]]))
     monkeypatch.setattr(install.os, "name", "posix")
     crate = install.Crate("idiomatic-sh-ryo", "0.1.1", bins=("ryo",))
     (tmp_path / "ryo").write_bytes(b"release")
@@ -309,7 +309,9 @@ def test_the_published_versions_are_read_from_the_crates_io_index(monkeypatch) -
 
     asked: list[str] = []
 
-    def urlopen(url):
+    def urlopen(req):
+        url = req.full_url
+        assert req.get_header("User-agent") == install.USER_AGENT
         asked.append(url)
         if url.endswith("/absent-crate"):
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -332,3 +334,108 @@ def test_every_own_tool_is_found_in_the_tree() -> None:
         if crate.name.startswith(install.OURS):
             assert crate.name in tree, crate.name
     assert tree["idiomatic-sh-asymptote"][0] == ROOT / "projects/asymptote/cli"
+
+
+def test_profiles_install_only_their_declared_subsets() -> None:
+    pr = install.PROFILES["pull-request"]
+    assert pr.crates == frozenset({"idiomatic-sh-asymptote"})
+    assert pr.python_tools == frozenset({"cz"})
+    assert not pr.archives and not pr.node_tools and not pr.gh_extensions and not pr.nightly
+
+    root_prof = install.PROFILES["root"]
+    assert root_prof.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"})
+    assert root_prof.archives == frozenset({"taplo", "gitleaks"})
+    assert root_prof.python_tools == frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest", "cz"})
+    assert not root_prof.node_tools and not root_prof.gh_extensions and not root_prof.nightly
+
+    pr_rust = install.PROFILES["pr-rust"]
+    assert pr_rust.crates == frozenset(
+        {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "cargo-machete", "clippy-sarif"}
+    )
+    assert not pr_rust.archives and not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+
+
+def test_no_build_bans_compiling_from_tree_and_fails_fast_without_release(tmp_path, monkeypatch) -> None:
+    import urllib.error
+
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.setattr(install, "host_target", lambda: "x86_64-unknown-linux-gnu")
+    monkeypatch.setattr(install, "installed_python", lambda: {"commitizen": ("4.17.0", frozenset(), "3.12")})
+    built_calls: list[str] = []
+    monkeypatch.setattr(install, "install_from_tree", lambda crate, directory: built_calls.append(crate.name))
+
+    def missing_release(req):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(install.urllib.request, "urlopen", missing_release)
+    with pytest.raises(SystemExit, match="has no verified GitHub Release archive"):
+        install.main(["--profile", "pull-request", "--no-build"])
+    assert built_calls == []
+
+
+def test_host_target_works_without_rustc(monkeypatch) -> None:
+    monkeypatch.setattr(install.shutil, "which", lambda cmd: None)
+    monkeypatch.setattr(install.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(install.platform, "machine", lambda: "x86_64")
+    assert install.host_target() == "x86_64-unknown-linux-gnu"
+    monkeypatch.setattr(install.platform, "machine", lambda: "aarch64")
+    assert install.host_target() == "aarch64-unknown-linux-gnu"
+
+
+def test_install_own_release_verifies_sha256sums_without_cargo(tmp_path, monkeypatch) -> None:
+    import hashlib
+    import io
+    import tarfile
+
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+        info = tarfile.TarInfo("asymptote")
+        info.size = 7
+        archive.addfile(info, io.BytesIO(b"release"))
+    data = packed.getvalue()
+    name = "idiomatic-sh-asymptote-x86_64-unknown-linux-gnu.tar.gz"
+    files = {"SHA256SUMS": f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode(), name: data}
+    monkeypatch.setattr(install.urllib.request, "urlopen", lambda req: io.BytesIO(files[req.full_url.rsplit("/", 1)[1]]))
+    monkeypatch.setattr(install.os, "name", "posix")
+    crate = install.Crate("idiomatic-sh-asymptote", "0.2.0", bins=("asymptote",))
+    assert install.install_own_release(crate, "x86_64-unknown-linux-gnu", tmp_path) == "prebuilt release"
+    assert (tmp_path / "asymptote").read_bytes() == b"release"
+
+
+def test_own_bin_installed_matches_binary_version_token_only(tmp_path, monkeypatch) -> None:
+    tm = tmp_path / "tm"
+    tm.write_text("#!/bin/sh\n")
+    tm.chmod(0o755)
+    # Parenthesized language versions (0.2.0) must NEVER satisfy a crate version check for tm 0.2.0 when tm itself is 0.1.4!
+    monkeypatch.setattr(
+        install,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, "tm 0.1.4 (css 0.2.0, rust 0.2.0)\n", ""),
+    )
+    assert install.own_bin_installed(install.Crate("idiomatic-sh-tastemaker", "0.1.4", bins=("tm",)), tmp_path)
+    assert not install.own_bin_installed(install.Crate("idiomatic-sh-tastemaker", "0.2.0", bins=("tm",)), tmp_path)
+
+
+def test_open_url_retries_transient_503_with_user_agent(monkeypatch) -> None:
+    import io
+    import urllib.error
+
+    calls: list[str] = []
+    monkeypatch.setattr(install.time, "sleep", lambda _: None)
+
+    def flaky(req):
+        calls.append(req.get_header("User-agent"))
+        if len(calls) < 2:
+            raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+        return io.BytesIO(b"ok")
+
+    monkeypatch.setattr(install.urllib.request, "urlopen", flaky)
+    with install.open_url("https://example.test/file") as resp:
+        assert resp.read() == b"ok"
+    assert calls == [install.USER_AGENT, install.USER_AGENT]
+
+
+def test_isolated_instrumentation_check_refuses_cargo_install_without_nightly_flag() -> None:
+    source = (ROOT / "tools/perf/instrumentation/interface/checks/isolated.py").read_text(encoding="utf-8")
+    assert "--allow-nightly-build" in source
+    assert "if not args.allow_nightly_build:" in source

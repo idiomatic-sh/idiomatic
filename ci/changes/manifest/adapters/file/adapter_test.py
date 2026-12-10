@@ -12,19 +12,19 @@ def test_the_file_adapter_implements_the_port() -> None:
     conforms(FileManifest)
 
 
-def test_a_product_names_the_products_its_tool_inputs_reach_and_not_the_whole_tree(tmp_path) -> None:
+def test_a_product_names_the_products_its_tool_targets_reach(tmp_path) -> None:
     manifest = tmp_path / "projects" / "asymptote" / "asymptote.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(
-        '[[tools]]\nid = "test-cli"\ngroup = "check"\ninputs = [".", "../tastemaker", "../..", "../../rust-toolchain.toml"]\n\n'
-        '[[tools]]\nid = "bench"\ngroup = "bench"\ninputs = ["../ryo/languages/{lang}", "languages/{lang}"]\n\n'
-        '[[tools]]\nid = "fmt"\ngroup = "lint"\n'
+        '[[tools]]\nid = "test-cli"\ngroups = ["check"]\ntarget = "../tastemaker/**"\n\n'
+        '[[tools]]\nid = "bench"\ngroups = ["bench"]\ntarget = "../ryo/crates/**"\n\n'
+        '[[tools]]\nid = "fmt"\ngroups = ["lint"]\n'
     )
     assert FileManifest(tmp_path).named("asymptote") == frozenset({"tastemaker", "ryo"})
 
 
-def test_a_product_whose_inputs_stay_home_names_none(tmp_path) -> None:
+def test_a_product_whose_targets_stay_home_names_none(tmp_path) -> None:
     manifest = tmp_path / "projects" / "ryo" / "asymptote.toml"
     manifest.parent.mkdir(parents=True)
-    manifest.write_text('[[tools]]\nid = "fmt"\ngroup = "lint"\ninputs = [".", "../../rustfmt.toml", "../.."]\n')
+    manifest.write_text('[[tools]]\nid = "fmt"\ngroups = ["lint"]\ntarget = "crates/**"\n')
     assert FileManifest(tmp_path).named("ryo") == frozenset()

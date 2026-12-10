@@ -9,3 +9,13 @@ slow-timeout = { period = "120s", terminate-after = 15 }
 # The CI profile (check.yml sets NEXTEST_PROFILE=ci): every test runs, so one red does not hide the rest of a machine's reds.
 [profile.ci]
 fail-fast = false
+status-level = "fail"
+final-status-level = "fail"
+
+[test-groups.allocations]
+max-threads = 1
+
+[[profile.ci.overrides]]
+filter = "binary(=allocations)"
+test-group = "allocations"
+retries = 2

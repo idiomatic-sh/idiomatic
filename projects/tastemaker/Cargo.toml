@@ -245,20 +245,20 @@ unescaped_backticks = "deny"
 
 # Keep the adapter on its reviewed Ryo revision while the workspace is rebuilt.
 [patch.crates-io]
-idiomatic-sh-ryo-core = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-css = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-go = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-html = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-json = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-language = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-markdown = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-python = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-query_language = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-rust = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-sdk = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-toml = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-typescript = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
-idiomatic-sh-ryo-values = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }
+idiomatic-sh-ryo-core = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-css = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-go = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-html = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-json = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-language = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-markdown = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-python = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-query_language = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-rust = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-sdk = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-toml = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-typescript = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
+idiomatic-sh-ryo-values = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "f865102d12333b5dae9835bf41ad51942f064624" }
 
 [profile.release]
 lto = "fat"
@@ -274,7 +274,7 @@ inherits = "dev"
 opt-level = 3
 
 [profile.dev]
-opt-level = 2
+opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package."*"]

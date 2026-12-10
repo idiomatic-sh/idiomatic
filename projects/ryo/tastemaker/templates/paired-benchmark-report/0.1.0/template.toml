@@ -24,4 +24,4 @@ scenario = "An unrelated function alone cannot satisfy the proof."
 given.files.'benches/report.rs' = '''
 pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> { todo!() }
 '''
-then.findings = [{rule = "#template", path = "benches/report.rs"}]
+then.findings = [{ rule = "#template", path = "benches/report.rs" }]

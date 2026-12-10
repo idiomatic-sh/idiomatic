@@ -140,6 +140,11 @@ def archive(output_parent, api_tool):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inside", action="store_true")
+    parser.add_argument(
+        "--allow-nightly-build",
+        action="store_true",
+        help="build cargo-public-api from source into CARGO_HOME when absent on Linux (nightly-only: upstream v0.52.0 ships no Linux prebuilt archive; never used in PR CI)",
+    )
     args = parser.parse_args()
     if args.inside:
         check_archive()
@@ -150,14 +155,22 @@ def main():
                                    capture_output=True, text=True)
         if installed.returncode or any(not any(line.startswith(name + "-") for line in installed.stdout.splitlines())
                                        for name in components):
-            args = [arg for name in components for arg in ("--component", name)]
-            run("rustup", "toolchain", "install", version, "--profile", "minimal", *args)
+            install_args = [arg for name in components for arg in ("--component", name)]
+            run("rustup", "toolchain", "install", version, "--profile", "minimal", *install_args)
     with tempfile.TemporaryDirectory(prefix="instrumentation-archive-") as temporary:
         work = Path(temporary)
         api_tool = shutil.which("cargo-public-api")
-        if not api_tool or output(api_tool, "--version").strip() != f"cargo-public-api {PUBLIC_API}":
-            run("cargo", "install", "--locked", "--version", PUBLIC_API, "--root", work / "host", "cargo-public-api")
-            api_tool = work / "host/bin/cargo-public-api"
+        expected_version = f"cargo-public-api {PUBLIC_API}"
+        installed_version = output(api_tool, "--version").strip() if api_tool else ""
+        if not api_tool or installed_version != expected_version:
+            if not args.allow_nightly_build:
+                raise RuntimeError(
+                    f"expected {expected_version} on PATH, found {installed_version or 'nothing'!r}; "
+                    "pass --allow-nightly-build in nightly CI (cargo-public-api 0.52.0 ships no Linux prebuilt archive)"
+                )
+            cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+            run("cargo", "install", "--locked", "--version", PUBLIC_API, "--root", str(cargo_home), "cargo-public-api")
+            api_tool = str(cargo_home / "bin" / "cargo-public-api")
         # Only the host prepares the pinned registry and builds the analysis tool; the archive gate is entirely offline.
         run("cargo", "fetch", "--locked", cwd=PACKAGE)
         archive(work, api_tool)

@@ -35,15 +35,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.26.5"
-          # No go.mod at the root: there is nothing for the module cache to key on.
-          cache: false
-      # The repository's .cargo/config.toml links with mold on Linux: install.py builds the local tools with it.
+      # The repository's .cargo/config.toml links with mold on Linux.
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -58,9 +50,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py
+        run: uv run --script tools/install.py --profile pr-rust --no-build
         env:
           # cargo-binstall asks GitHub for each release: unauthenticated, the rate limit stalls it.
           GH_TOKEN: ${{ github.token }}
@@ -99,9 +91,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'projects/*/Cargo.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-release-pr-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py') }}
       - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py
+        run: uv run --script tools/install.py --profile release-pr --no-build
         env:
           GH_TOKEN: ${{ github.token }}
       - run: uv run ci/release_pr/command.py --product ${{ inputs.product }}

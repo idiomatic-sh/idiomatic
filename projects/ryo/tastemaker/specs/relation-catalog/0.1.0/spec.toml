@@ -28,4 +28,4 @@ given.files.'call/item_test.rs' = 'use super::item::Call; #[test] fn row_order()
 id = "unowned-role"
 scenario = "A per-relation helper with no catalog role is rejected."
 given.files.'call/helpers.rs' = 'fn repair() {}'
-then.findings = [{rule = "#closed", path = "call/helpers.rs"}]
+then.findings = [{ rule = "#closed", path = "call/helpers.rs" }]

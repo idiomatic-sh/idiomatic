@@ -1,3 +1,0 @@
-# 0.1.0
-
-- Initial composite spec for the Ryo CLI crate combining `idiomatic.arch/rust-crate@0.1.0` and `idiomatic.arch/cli@0.15.0`.

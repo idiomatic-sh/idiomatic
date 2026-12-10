@@ -1,0 +1,11 @@
+## 0.1.4
+
+- Replace RyoQL `in [...]` list membership with `glob_any` for published tm 0.1.4 compatibility.
+
+# no-cell-copies 0.1.3
+
+Also recognize test-only `TableFill` sink implementations (`TableFill` or `*::TableFill`) in registered `test-table-stores` crates' test-support files (`tests/support.rs`, `tests/support/**`, `src/fixtures/**`), exempting only each sink's `impl TableFill for <S>`, its owning struct `<S>`, and its inherent `impl <S>` blocks inside that file.
+
+# no-cell-copies 0.1.2
+
+Identify the concrete test store by its registered package, reader and writer associations, publication method and factory. Other callers still borrow cells.

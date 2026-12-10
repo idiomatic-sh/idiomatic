@@ -1,0 +1,160 @@
+description = "A flat-domain unit helper carries an assertion about the value it reads."
+why = "The domain supplies its local types and row recorder. The shared assertion compares distinct immutable parameter bindings or their fields. Computed expressions and diagnostic arguments do not establish a value oracle."
+params.case-layout = { type = "string", description = "The selected unit-test layout." }
+query = '''
+param case-layout: string;
+let scope = select path as file from "filesystem.file" where $case-layout = "flat_domain_unit";
+let files = select file from scope where glob_any(file,"{src/cases.rs,**/src/cases.rs}");
+let layered = select file from scope where glob_any(file,"{**/src/inbound.rs,**/src/domain.rs,**/src/application.rs,**/src/resources.rs,**/src/main.rs,src/inbound.rs,src/domain.rs,src/application.rs,src/resources.rs,src/main.rs}");
+let nodes = select id, file from "syntax-tree" where kind = "macro-call";
+let paths = select id from "syntax-tree" where kind = "path";
+let heads = select l.id as invocation, l.file as file, r.child as child from nodes as l join "syntax-child" as r on l.id = r.parent;
+let macros = select l.invocation as invocation, l.file as file, r.id as id from heads as l join paths as r on l.child = r.id;
+let names = select id from "syntax-tree" where kind = "ident" and glob_any(text, "{assert,assert_eq,assert_ne}");
+let checked = axis(from=macros, relation="syntax-child", direction=descendant, domain=names);
+let functions = select id from "syntax-tree" where kind="fn";
+let registered = select l.invocation as id,l.file as file from checked as l;
+let parents = axis(from=registered,relation="syntax-child",direction=nearest-ancestor,domain=functions);
+let parameters = select id from "syntax-tree" where glob_any(kind, "{param,self-param}");
+let bindings = select id from "syntax-tree" where kind="ident-pat";
+let ids = select id,text from "syntax-tree" where kind="ident";
+let fn-params = axis(from=parameters,relation="syntax-child",direction=nearest-ancestor,domain=functions);
+let param-binds = axis(from=parameters,relation="syntax-child",direction=descendant,domain=bindings);
+let bound-names = select l.id as param,l.related as id from param-binds as l;
+let name-use = axis(from=bound-names,relation="syntax-child",direction=descendant,domain=ids);
+let bind-names = select l.param as param,r.text as name from name-use as l join ids as r on l.related=r.id;
+let receivers = select id as param from "syntax-tree" where kind="self-param";
+let self-inputs = extend(from=receivers,values={"name":"self"});
+let written-inputs = union(left=bind-names,right=self-inputs);
+let mutable = select id from "syntax-tree" where kind="mut-kw";
+let binding-tokens = select l.id as param,r.child as id from param-binds as l join "syntax-child" as r on l.related=r.parent;
+let mutable-params = select l.param as param from binding-tokens as l join mutable as r on l.id=r.id;
+let fixed-inputs = antijoin(left=written-inputs,right=mutable-params,left-on=["param"],right-on=["param"]);
+let fn-inputs = select l.related as function,l.id as param,r.name as name from fn-params as l join fixed-inputs as r on l.id=r.param;
+let local-statements = select id from "syntax-tree" where kind="let-stmt";
+let let-pats = axis(from=local-statements,relation="syntax-child",direction=descendant,domain=bindings);
+let local-bindings = select related as id from let-pats;
+let local-words = axis(from=local-bindings,relation="syntax-child",direction=descendant,domain=ids);
+let let-names = select l.id as binding,r.text as name from local-words as l join ids as r on l.related=r.id;
+let enclosing = axis(from=local-bindings,relation="syntax-child",direction=nearest-ancestor,domain=functions);
+let rebound = select l.related as function,r.name as name from enclosing as l join let-names as r on l.id=r.binding;
+let unshadowed = antijoin(left=fn-inputs,right=rebound,left-on=["function","name"],right-on=["function","name"]);
+let inputs = select l.id as invocation,r.param as param,r.name as name from parents as l join unshadowed as r on l.related=r.function;
+let body = select id from "syntax-tree" where kind="token-tree";
+let macro-bodies = select l.id as invocation,l.file as file,r.child as child from registered as l join "syntax-child" as r on l.id=r.parent;
+let tt = select l.invocation as invocation,l.file as file,r.id as tt from macro-bodies as l join body as r on l.child=r.id;
+let contents = select l.invocation as invocation,l.file as file,r.child as id,r.ordinal as pos from tt as l join "syntax-child" as r on l.tt=r.parent;
+let tokens = select id,kind,text from "syntax-tree" where not glob_any(kind, "{whitespace,comment,l-paren,r-paren,amp}");
+let args = select l.invocation as invocation,l.file as file,l.pos as pos,r.kind as kind,r.text as text from contents as l join tokens as r on l.id=r.id;
+let heads-named = select l.invocation as invocation,r.text as name from checked as l join "syntax-tree" as r on l.related=r.id;
+let separators = select l.invocation as invocation,l.pos as pos from args as l join heads-named as r on l.invocation=r.invocation where (glob_any(r.name, "{assert_eq,assert_ne}") and l.kind="comma") or (r.name="assert" and glob_any(l.kind, "{eq,eq2,neq}"));
+let later-separators = select l.invocation as invocation,l.pos as pos from separators as l join separators as r on l.invocation=r.invocation where l.pos>r.pos;
+let first = antijoin(left=separators,right=later-separators,left-on=["invocation","pos"],right-on=["invocation","pos"]);
+let left-args = select l.invocation as invocation,l.file as file,l.pos as pos,l.kind as kind,l.text as text from args as l join first as r on l.invocation=r.invocation where l.pos<r.pos;
+let tail = select l.invocation as invocation,l.file as file,l.pos as pos,l.kind as kind,l.text as text from args as l join first as r on l.invocation=r.invocation where l.pos>r.pos;
+let comma = select invocation,pos from tail where kind="comma";
+let message = select l.invocation as invocation,l.pos as pos from tail as l join comma as r on l.invocation=r.invocation where l.pos>=r.pos;
+let right-args = antijoin(left=tail,right=message,left-on=["invocation","pos"],right-on=["invocation","pos"]);
+let lhs-expressions = select invocation from left-args where not glob_any(kind, "{ident,self-kw,dot}");
+let rhs-expressions = select invocation from right-args where not glob_any(kind, "{ident,self-kw,dot,eq}");
+let calculated = union(left=lhs-expressions,right=rhs-expressions);
+let lhs = select l.invocation as invocation,l.file as file,r.param as param from left-args as l join inputs as r on l.invocation=r.invocation and l.text=r.name;
+let rhs = select l.invocation as invocation,r.param as param from right-args as l join inputs as r on l.invocation=r.invocation and l.text=r.name;
+let same = select l.invocation as invocation from lhs as l join rhs as r on l.invocation=r.invocation and l.param=r.param;
+let distinct = select l.invocation as invocation,l.file as file from lhs as l join rhs as r on l.invocation=r.invocation where l.param!=r.param;
+let independent = antijoin(left=distinct,right=same,left-on=["invocation"],right-on=["invocation"]);
+let simple = antijoin(left=independent,right=calculated,left-on=["invocation"],right-on=["invocation"]);
+let evidence = project(from=simple,columns=["file"]);
+let without = antijoin(left=files, right=evidence, left-on=["file"], right-on=["file"]);
+let defects = union(left=without,right=layered);
+emit defects subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "flat_domain_unit requires a flat package whose shared assertions inspect actual inputs"
+help = "Compare the result recorded by the helper with the expected value supplied by the calling test."
+[given]
+include = ["app/src/cases.rs"]
+params.case-layout = "flat_domain_unit"
+
+[[scenarios]]
+id = "compare-cell-words"
+scenario = "A unit recorder compares its actual and expected row."
+given.files.'app/src/cases.rs' = 'pub(crate) fn words(actual: &[u64], expected: &[u64]) { assert_eq!(actual, expected); }'
+
+[[scenarios]]
+id = "helper-with-no-assertion"
+scenario = "An empty helper cannot satisfy all its calling unit tests."
+given.files.'app/src/cases.rs' = 'pub(crate) fn words(_: &[u64], _: &[u64]) {}'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "tautology"
+scenario = "An unconditional assertion does not inspect the row."
+given.files.'app/src/cases.rs' = 'pub(crate) fn words(actual: &[u64], expected: &[u64]) { assert!(true); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "layered-core-cannot-select-flat-unit-role"
+scenario = "Even a valid domain assertion cannot replace a layered core’s four-word test framework."
+given.include = ["app/src/cases.rs", "app/src/inbound.rs"]
+given.files."app/src/cases.rs" = 'pub(crate) fn same(a:u32,b:u32){assert_eq!(a,b);}'
+given.files."app/src/inbound.rs" = 'pub struct Entry;'
+then.findings = [{ path = "app/src/inbound.rs" }]
+
+[[scenarios]]
+id = "same-input"
+scenario = "Repeatedly naming only one observed operand cannot provide an expected value."
+given.files.'app/src/cases.rs' = 'pub(crate) fn words(actual: &[u64], expected:&[u64]) { assert_eq!(actual,actual); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "distinct-through-boolean"
+scenario = "A real comparison reads distinct inputs before its optional message."
+given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert!(actual == expected); }'
+
+[[scenarios]]
+id = "equal-with-message"
+scenario = "A real comparison reads distinct inputs before its optional message."
+given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert_eq!(actual, actual, "row {:?}", expected); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "boolean-self"
+scenario = "A real comparison reads distinct inputs before its optional message."
+given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert!(actual == actual); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "clone-of-same"
+scenario = "A real comparison reads distinct inputs before its optional message."
+given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert_eq!(actual, actual.clone()); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "separate-receiver"
+scenario = "A real comparison reads distinct inputs before its optional message."
+given.files.'app/src/cases.rs' = 'struct Check { expected:u32 } impl Check { fn record(&self,actual:u32){ assert_eq!(actual, self.expected); } }'
+
+[[scenarios]]
+id = "expected-shadowed-by-actual"
+scenario = "A second name for the observed value is not an independent parameter."
+given.files.'app/src/cases.rs' = 'fn same(actual:u32,expected:u32){ let expected=actual; assert_eq!(actual,expected); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "bound-reference-outcome"
+scenario = "An observation can arrive through the recorded outcome parameter."
+given.files.'app/src/cases.rs' = 'fn check(Expected(value):Expected,actual:&u32){assert_eq!(actual,&value,"recorded row");}'
+
+[[scenarios]]
+id = "mutable-expected-from-actual"
+scenario = "A mutable expected argument can be replaced by the observed value."
+given.files.'app/src/cases.rs' = 'fn same(actual:u32,mut expected:u32){ expected=actual; assert_eq!(actual,expected); }'
+then.findings = [{ path = "app/src/cases.rs" }]
+
+[[scenarios]]
+id = "expressions-discard-both-inputs"
+scenario = "Mentioning two parameters in arbitrary arithmetic is not a scalar comparison witness."
+given.files.'app/src/cases.rs' = 'fn same(actual:u32, expected:u32){ assert_eq!(actual*0,expected*0); }'
+then.findings = [{ path = "app/src/cases.rs" }]

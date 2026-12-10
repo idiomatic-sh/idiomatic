@@ -1,0 +1,224 @@
+description = "Every file under a nu-hex crate's `src/` uses a recognized layer or role filename; domain concept names belong on directories (`src/domain/<concept>/` or `src/domain/<concept>/concepts/<subconcept>/`), never on filenames and never mixed into the same tier as design primitives."
+why = "Directories name layers (`inbound`, `application`, `domain`, `outbound`), use cases, application operations, domain concepts, private sub-concepts (under `concepts/`), ports, adapters, collection entries (under `collections/`), and test groups (under `*_test/`). Filenames identify roles only. Because this rule inspects `filesystem.file` directly, manual `[[templates]]` entries in `tastemaker.toml` cannot smuggle domain-named helper files like `src/domain/tables/stores/value.rs`, `src/domain/tables/service/helper.rs`, or 2nd-level `concepts/*/concepts/` into `src/`."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*prefix}/src/{*rel}", captures=["prefix", "rel"]);
+let direct = capture(from=files, path="path", pattern="src/{*rel}", captures=["rel"]);
+let direct-prefixed = extend(from=direct, values={"prefix": "."});
+let all-src = union(left=nested, right=direct-prefixed);
+
+let roots = select path from all-src where glob_any(rel, "{lib.rs,main.rs,cases.rs,cases_test.rs,fixtures.rs,inbound.rs,application.rs,domain.rs,outbound.rs,inbound/use_cases.rs,inbound/contracts.rs}");
+
+let dom-beneath = capture(from=all-src, path="rel", pattern="domain/{concept}/{*rest}", captures=["concept", "rest"]);
+let dom-dirs = project(from=dom-beneath, columns=["prefix", "concept"]);
+let dom-shells = capture(from=all-src, path="rel", pattern="domain/{concept}.rs", captures=["concept"]);
+let valid-dom-shells = select l.path as path from dom-shells as l join dom-dirs as r on l.prefix = r.prefix and l.concept = r.concept;
+
+let dom-files = capture(from=all-src, path="rel", pattern="domain/{concept}/{file}", captures=["concept", "file"]);
+let valid-dom-roles = select path from dom-files where glob_any(file, "{interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs,fixtures.rs}");
+let dom-conv = capture(from=all-src, path="rel", pattern="domain/{concept}/types/conversions.rs", captures=["concept"]);
+let valid-dom-conv = project(from=dom-conv, columns=["path"]);
+
+let dom-sub-files = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/{file}", captures=["concept", "sub", "file"]);
+let valid-dom-sub-roles = select path from dom-sub-files where glob_any(file, "{interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs}");
+let dom-sub-conv = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/types/conversions.rs", captures=["concept", "sub"]);
+let valid-dom-sub-conv = project(from=dom-sub-conv, columns=["path"]);
+let dom-sub-beneath = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/{*rest}", captures=["concept", "sub", "rest"]);
+let dom-sub-dirs = project(from=dom-sub-beneath, columns=["prefix", "concept", "sub"]);
+let dom-sub-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}.rs", captures=["concept", "sub"]);
+let valid-dom-sub-shells = select l.path as path from dom-sub-shells as l join dom-sub-dirs as r on l.prefix = r.prefix and l.concept = r.concept and l.sub = r.sub;
+let dom-sub-parents = project(from=dom-sub-beneath, columns=["prefix", "concept"]);
+let dom-concepts-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts.rs", captures=["concept"]);
+let valid-dom-concepts-shells = select l.path as path from dom-concepts-shells as l join dom-sub-parents as r on l.prefix = r.prefix and l.concept = r.concept;
+
+let dom-coll-items = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}/{entry}/{role}", captures=["concept", "collection", "entry", "role"]);
+let valid-dom-coll-items = select path from dom-coll-items where glob_any(role, "{item.rs,item_test.rs,constants.rs,constants_test.rs,types.rs,types_test.rs}");
+let dom-coll-dirs = project(from=dom-coll-items, columns=["prefix", "concept", "collection", "entry"]);
+let dom-coll-entry-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}/{entry}.rs", captures=["concept", "collection", "entry"]);
+let valid-dom-coll-entry-shells = select l.path as path from dom-coll-entry-shells as l join dom-coll-dirs as r on l.prefix = r.prefix and l.concept = r.concept and l.collection = r.collection and l.entry = r.entry;
+let dom-coll-ifaces = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}/interface.rs", captures=["concept", "collection"]);
+let valid-dom-coll-ifaces = project(from=dom-coll-ifaces, columns=["path"]);
+let dom-coll-fix = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}/fixtures/{*rest}", captures=["concept", "collection", "rest"]);
+let valid-dom-coll-fix = project(from=dom-coll-fix, columns=["path"]);
+let dom-coll-fix-shell = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}/fixtures.rs", captures=["concept", "collection"]);
+let valid-dom-coll-fix-shell = project(from=dom-coll-fix-shell, columns=["path"]);
+let dom-coll-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/collections/{collection}.rs", captures=["concept", "collection"]);
+let valid-dom-coll-shells = project(from=dom-coll-shells, columns=["path"]);
+let dom-collections-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/collections.rs", captures=["concept"]);
+let valid-dom-collections-shells = project(from=dom-collections-shells, columns=["path"]);
+
+let dom-fix = capture(from=all-src, path="rel", pattern="domain/{concept}/fixtures/{*rest}", captures=["concept", "rest"]);
+let valid-dom-fix = project(from=dom-fix, columns=["path"]);
+
+let app-beneath = capture(from=all-src, path="rel", pattern="application/{op}/{*rest}", captures=["op", "rest"]);
+let app-dirs = project(from=app-beneath, columns=["prefix", "op"]);
+let app-shells = capture(from=all-src, path="rel", pattern="application/{op}.rs", captures=["op"]);
+let valid-app-shells = select l.path as path from app-shells as l join app-dirs as r on l.prefix = r.prefix and l.op = r.op;
+let app-files = capture(from=all-src, path="rel", pattern="application/{op}/{file}", captures=["op", "file"]);
+let valid-app-roles = select path from app-files where glob_any(file, "{interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs,fixtures.rs}");
+let app-sub-files = capture(from=all-src, path="rel", pattern="application/{op}/concepts/{sub}/{file}", captures=["op", "sub", "file"]);
+let valid-app-sub-roles = select path from app-sub-files where glob_any(file, "{interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs}");
+let app-sub-beneath = capture(from=all-src, path="rel", pattern="application/{op}/concepts/{sub}/{*rest}", captures=["op", "sub", "rest"]);
+let app-sub-dirs = project(from=app-sub-beneath, columns=["prefix", "op", "sub"]);
+let app-sub-shells = capture(from=all-src, path="rel", pattern="application/{op}/concepts/{sub}.rs", captures=["op", "sub"]);
+let valid-app-sub-shells = select l.path as path from app-sub-shells as l join app-sub-dirs as r on l.prefix = r.prefix and l.op = r.op and l.sub = r.sub;
+let app-sub-parents = project(from=app-sub-beneath, columns=["prefix", "op"]);
+let app-concepts-shells = capture(from=all-src, path="rel", pattern="application/{op}/concepts.rs", captures=["op"]);
+let valid-app-concepts-shells = select l.path as path from app-concepts-shells as l join app-sub-parents as r on l.prefix = r.prefix and l.op = r.op;
+
+let inb-beneath = capture(from=all-src, path="rel", pattern="inbound/{kind}/{name}/{*rest}", captures=["kind", "name", "rest"]);
+let inb-dirs = select prefix, kind, name from inb-beneath where glob_any(kind, "{use_cases,contracts}");
+let inb-shells = capture(from=all-src, path="rel", pattern="inbound/{kind}/{name}.rs", captures=["kind", "name"]);
+let valid-inb-shells = select l.path as path from inb-shells as l join inb-dirs as r on l.prefix = r.prefix and l.kind = r.kind and l.name = r.name;
+let inb-files = capture(from=all-src, path="rel", pattern="inbound/{kind}/{name}/{file}", captures=["kind", "name", "file"]);
+let valid-inb-roles = select path from inb-files where glob_any(kind, "{use_cases,contracts}") and glob_any(file, "{interface.rs,interface_test.rs,use_case.rs,use_case_test.rs,contract.rs,contract_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs,acceptance.rs,acceptance.feature,fixtures.rs}");
+let inb-fix = capture(from=all-src, path="rel", pattern="inbound/{kind}/{name}/fixtures/{*rest}", captures=["kind", "name", "rest"]);
+let valid-inb-fix = select path from inb-fix where glob_any(kind, "{use_cases,contracts}");
+
+let out-beneath = capture(from=all-src, path="rel", pattern="outbound/{port}/{*rest}", captures=["port", "rest"]);
+let out-dirs = project(from=out-beneath, columns=["prefix", "port"]);
+let out-shells = capture(from=all-src, path="rel", pattern="outbound/{port}.rs", captures=["port"]);
+let valid-out-shells = select l.path as path from out-shells as l join out-dirs as r on l.prefix = r.prefix and l.port = r.port;
+let out-files = capture(from=all-src, path="rel", pattern="outbound/{port}/{file}", captures=["port", "file"]);
+let valid-out-roles = select path from out-files where glob_any(file, "{interface.rs,interface_test.rs,types.rs,types_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs,factory.rs,factory_test.rs,schemas.rs,schemas_test.rs,adapters.rs,fixtures.rs}");
+let out-ad-beneath = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/{*rest}", captures=["port", "adapter", "rest"]);
+let out-ad-dirs = project(from=out-ad-beneath, columns=["prefix", "port", "adapter"]);
+let out-ad-shells = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}.rs", captures=["port", "adapter"]);
+let valid-out-ad-shells = select l.path as path from out-ad-shells as l join out-ad-dirs as r on l.prefix = r.prefix and l.port = r.port and l.adapter = r.adapter;
+let out-ad-files = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/{file}", captures=["port", "adapter", "file"]);
+let valid-out-ad-roles = select path from out-ad-files where glob_any(file, "{adapter.rs,adapter_test.rs,writer.rs,writer_test.rs,connection.rs,connection_test.rs,settings.rs,settings_test.rs,schemas.rs,schemas_test.rs,types.rs,types_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs,fixtures.rs}");
+let out-ad-fix = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/fixtures/{*rest}", captures=["port", "adapter", "rest"]);
+let valid-out-ad-fix = project(from=out-ad-fix, columns=["path"]);
+let out-ad-sub-files = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts/{sub}/{file}", captures=["port", "adapter", "sub", "file"]);
+let valid-out-ad-sub-roles = select path from out-ad-sub-files where glob_any(file, "{interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs}");
+let out-ad-sub-beneath = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts/{sub}/{*rest}", captures=["port", "adapter", "sub", "rest"]);
+let out-ad-sub-dirs = project(from=out-ad-sub-beneath, columns=["prefix", "port", "adapter", "sub"]);
+let out-ad-sub-shells = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts/{sub}.rs", captures=["port", "adapter", "sub"]);
+let valid-out-ad-sub-shells = select l.path as path from out-ad-sub-shells as l join out-ad-sub-dirs as r on l.prefix = r.prefix and l.port = r.port and l.adapter = r.adapter and l.sub = r.sub;
+let out-ad-sub-parents = project(from=out-ad-sub-beneath, columns=["prefix", "port", "adapter"]);
+let out-ad-concepts-shells = capture(from=all-src, path="rel", pattern="outbound/{port}/adapters/{adapter}/concepts.rs", captures=["port", "adapter"]);
+let valid-out-ad-concepts-shells = select l.path as path from out-ad-concepts-shells as l join out-ad-sub-parents as r on l.prefix = r.prefix and l.port = r.port and l.adapter = r.adapter;
+let out-fix = capture(from=all-src, path="rel", pattern="outbound/{port}/fixtures/{*rest}", captures=["port", "rest"]);
+let out-fix-paths = project(from=out-fix, columns=["path"]);
+let valid-out-fix = union(left=out-fix-paths, right=valid-out-ad-fix);
+
+let dom-tg = capture(from=all-src, path="rel", pattern="domain/{concept}/{role}_test/{*tail}", captures=["concept", "role", "tail"]);
+let valid-dom-tg = select path, prefix, rel from dom-tg where glob_any(role, "{interface,service,types,schema,errors,constants}");
+let dom-sub-tg = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/{role}_test/{*tail}", captures=["concept", "sub", "role", "tail"]);
+let valid-dom-sub-tg = select path, prefix, rel from dom-sub-tg where glob_any(role, "{interface,service,types,schema,errors,constants}");
+let inb-tg = capture(from=all-src, path="rel", pattern="inbound/{kind}/{name}/{role}_test/{*tail}", captures=["kind", "name", "role", "tail"]);
+let valid-inb-tg = select path, prefix, rel from inb-tg where glob_any(kind, "{use_cases,contracts}") and glob_any(role, "{use_case,contract,service}");
+let app-tg = capture(from=all-src, path="rel", pattern="application/{op}/{role}_test/{*tail}", captures=["op", "role", "tail"]);
+let valid-app-tg = select path, prefix, rel from app-tg where glob_any(role, "{service,types,schema,errors}");
+let tg-1 = union(left=valid-dom-tg, right=valid-dom-sub-tg);
+let tg-2 = union(left=tg-1, right=valid-inb-tg);
+let test-group-files = union(left=tg-2, right=valid-app-tg);
+
+let tg-leaf = capture(from=test-group-files, path="rel", pattern="{*dir}/{leaf}", captures=["dir", "leaf"]);
+let valid-tg-leaves = select path from tg-leaf where glob_any(leaf, "{test.rs,fixtures.rs}");
+let tg-beneath = capture(from=test-group-files, path="rel", pattern="{*dir}/{stem}/{*rest}", captures=["dir", "stem", "rest"]);
+let tg-dirs = project(from=tg-beneath, columns=["prefix", "dir", "stem"]);
+let tg-shells = capture(from=test-group-files, path="rel", pattern="{*dir}/{stem}.rs", captures=["dir", "stem"]);
+let valid-tg-shells = select l.path as path from tg-shells as l join tg-dirs as r on l.prefix = r.prefix and l.dir = r.dir and l.stem = r.stem;
+
+let u1 = union(left=roots, right=valid-dom-shells);
+let u2 = union(left=u1, right=valid-dom-roles);
+let u3 = union(left=u2, right=valid-dom-conv);
+let u4 = union(left=u3, right=valid-dom-sub-roles);
+let u5 = union(left=u4, right=valid-dom-sub-conv);
+let u6 = union(left=u5, right=valid-dom-sub-shells);
+let u7 = union(left=u6, right=valid-dom-concepts-shells);
+let u8 = union(left=u7, right=valid-dom-coll-items);
+let u9 = union(left=u8, right=valid-dom-coll-entry-shells);
+let u10 = union(left=u9, right=valid-dom-coll-ifaces);
+let u11 = union(left=u10, right=valid-dom-coll-fix);
+let u12 = union(left=u11, right=valid-dom-coll-fix-shell);
+let u13 = union(left=u12, right=valid-dom-coll-shells);
+let u14 = union(left=u13, right=valid-dom-collections-shells);
+let u15 = union(left=u14, right=valid-dom-fix);
+let u16 = union(left=u15, right=valid-app-shells);
+let u17 = union(left=u16, right=valid-app-roles);
+let u18 = union(left=u17, right=valid-app-sub-roles);
+let u19 = union(left=u18, right=valid-app-sub-shells);
+let u20 = union(left=u19, right=valid-app-concepts-shells);
+let u21 = union(left=u20, right=valid-inb-shells);
+let u22 = union(left=u21, right=valid-inb-roles);
+let u23 = union(left=u22, right=valid-inb-fix);
+let u24 = union(left=u23, right=valid-out-shells);
+let u25 = union(left=u24, right=valid-out-roles);
+let u26 = union(left=u25, right=valid-out-ad-shells);
+let u27 = union(left=u26, right=valid-out-ad-roles);
+let u28 = union(left=u27, right=valid-out-fix);
+let u29 = union(left=u28, right=valid-out-ad-sub-roles);
+let u30 = union(left=u29, right=valid-out-ad-sub-shells);
+let u31 = union(left=u30, right=valid-out-ad-concepts-shells);
+let u32 = union(left=u31, right=valid-tg-leaves);
+let allowed = union(left=u32, right=valid-tg-shells);
+
+let all-paths = project(from=all-src, columns=["path"]);
+let forbidden = antijoin(left=all-paths, right=allowed, left-on=["path"], right-on=["path"]);
+emit forbidden subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{path}` is not a nu-hex layer or role filename: domain concepts belong on directories (`src/domain/<concept>/` or `src/domain/<concept>/concepts/<subconcept>/`), not filenames"
+help = "Place sub-concepts under `src/domain/<concept>/concepts/<subconcept>/{service,types,service_test}.rs` instead of mixing `<value>/value.rs` or domain-named helper files beside role files."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "valid-nu-hex-roles-and-subconcepts"
+scenario = "Recognized layer shells, domain concepts, single-level sub-concepts under concepts/, ports, adapters and use cases all pass."
+given.files.'src/lib.rs' = ''
+given.files.'src/cases.rs' = ''
+given.files.'src/domain.rs' = ''
+given.files.'src/domain/tables.rs' = ''
+given.files.'src/domain/tables/service.rs' = ''
+given.files.'src/domain/tables/service_test.rs' = ''
+given.files.'src/domain/tables/types.rs' = ''
+given.files.'src/domain/tables/constants.rs' = ''
+given.files.'src/domain/tables/concepts.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/types.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/service.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/service_test.rs' = ''
+given.files.'src/outbound.rs' = ''
+given.files.'src/outbound/clock.rs' = ''
+given.files.'src/outbound/clock/interface.rs' = ''
+given.files.'src/outbound/clock/adapters.rs' = ''
+given.files.'src/outbound/clock/adapters/system.rs' = ''
+given.files.'src/outbound/clock/adapters/system/adapter.rs' = ''
+given.files.'src/outbound/clock/adapters/system/adapter_test.rs' = ''
+given.files.'src/outbound/clock/adapters/system/writer.rs' = ''
+given.files.'src/outbound/clock/adapters/system/connection.rs' = ''
+given.files.'src/outbound/clock/adapters/system/settings.rs' = ''
+given.files.'src/outbound/clock/adapters/system/fixtures.rs' = ''
+given.files.'src/outbound/clock/adapters/system/fixtures/sample.txt' = ''
+
+[[scenarios]]
+id = "rejects-mixed-tier-values-helpers-and-deep-nesting"
+scenario = "Legacy <value>/value.rs folders mixed beside role files, domain-named helpers, and 2nd-level concepts/ nesting are all rejected."
+given.files.'src/lib.rs' = ''
+given.files.'src/domain.rs' = ''
+given.files.'src/domain/tables.rs' = ''
+given.files.'src/domain/tables/service.rs' = ''
+given.files.'src/domain/tables/stores.rs' = ''
+given.files.'src/domain/tables/stores/value.rs' = ''
+given.files.'src/domain/tables/helper.rs' = ''
+given.files.'src/domain/tables/concepts.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/service.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/concepts.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/concepts/deep.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/concepts/deep/service.rs' = ''
+then.findings = [
+  { path = "src/domain/tables/stores.rs" },
+  { path = "src/domain/tables/stores/value.rs" },
+  { path = "src/domain/tables/helper.rs" },
+  { path = "src/domain/tables/concepts/packed_words/concepts.rs" },
+  { path = "src/domain/tables/concepts/packed_words/concepts/deep.rs" },
+  { path = "src/domain/tables/concepts/packed_words/concepts/deep/service.rs" },
+]

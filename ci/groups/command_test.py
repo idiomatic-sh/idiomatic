@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ci.groups import command, composition
 from ci.groups.use_case import RELEASE_ROWS
 from ci.groups.use_case_test import DECLARED, FakeManifest
@@ -38,8 +40,19 @@ def test_on_github_actions_the_release_rows_are_the_step_s_output(tmp_path, monk
     every = {row["group"] for row in RELEASE_ROWS if "root" not in row}
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    job = composition.compose(composition.Parts(manifest=FakeManifest({"ryo": every, "tastemaker": every, "asymptote": {"lint"}})))
-    assert command.run(["--product", "asymptote", "--rows"], job) == 0
+    composed = composition.compose(composition.Parts(manifest=FakeManifest({"ryo": every, "tastemaker": every, "asymptote": {"lint"}})))
+    assert command.run(["--product", "asymptote", "--rows"], composed) == 0
     assert output.read_text() == (
         'rows=[{"runner":"ubuntu-26.04","group":"repository","root":"."},{"runner":"ubuntu-26.04","group":"lint"}]\n'
     )
+
+
+def test_nightly_rows_prints_full_matrix(capsys, monkeypatch) -> None:
+    every = {row["group"] for row in RELEASE_ROWS if "root" not in row}
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    composed = composition.compose(composition.Parts(manifest=FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every})))
+    assert command.run(["--nightly-rows", "--product", "ryo"], composed) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows[0]["label"] == "root"
+    assert any(row["label"] == "ryo-bench" for row in rows)
+    assert not any(row["group"] == "api" for row in rows)
