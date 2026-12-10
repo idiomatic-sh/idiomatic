@@ -1,8 +1,10 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 
+#[cfg(test)]
+use super::types::BlockPresence;
 use super::types::{
-    BlockKey, BlockPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, OwnedCutFrontier,
-    PhaseInputs, PhaseRender, PhaseResources, ShardPaths,
+    BlockKey, FrontierSlotKey, InventoryPresence, JoinedHandovers, OwnedCutFrontier, PhaseInputs,
+    PhaseRender, PhaseResources, ShardPaths,
 };
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
@@ -93,20 +95,31 @@ where
 
     /// Inserts one cut frontier before shard execution begins.
     pub(crate) fn insert_frontier(&mut self, key: FrontierSlotKey, frontier: OwnedCutFrontier) {
+        self.insert_frontier_arc(key, Arc::new(frontier));
+    }
+
+    /// Inserts one pre-wrapped cut frontier handle before shard execution begins.
+    pub(crate) fn insert_frontier_arc(
+        &mut self,
+        key: FrontierSlotKey,
+        frontier: Arc<OwnedCutFrontier>,
+    ) {
         let guard = self
             .frontiers
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        let _prev = guard.insert(key, Arc::new(frontier));
+        let _prev = guard.insert(key, frontier);
     }
 
     /// Clones the shared handle to one packed carried block without holding the lock across work.
+    #[cfg(test)]
     pub(crate) fn get_block(&self, key: BlockKey) -> Option<Arc<S::Packed>> {
         let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
         guard.get(&key).map(Arc::clone)
     }
 
     /// Reports whether `key` is currently retained in `blocks`.
+    #[cfg(test)]
     pub(crate) fn contains_block(&self, key: BlockKey) -> BlockPresence {
         let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
         if guard.contains_key(&key) {
@@ -117,6 +130,7 @@ where
     }
 
     /// Clones the shared handle to one cut frontier without holding the lock across work.
+    #[cfg(test)]
     pub(crate) fn get_frontier(&self, key: &FrontierSlotKey) -> Option<Arc<OwnedCutFrontier>> {
         let guard = self
             .frontiers
@@ -125,19 +139,29 @@ where
         guard.get(key).map(Arc::clone)
     }
 
-    /// Releases one frontier slot immediately when its last reader finishes.
-    pub(crate) fn release_frontier(&self, key: FrontierSlotKey) {
+    /// Releases a batch of frontier slots under a single write lock.
+    pub(crate) fn release_frontiers_batch(&self, keys: &[FrontierSlotKey]) {
+        if keys.is_empty() {
+            return;
+        }
         let mut guard = self
             .frontiers
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let _removed = guard.remove(&key);
+        for &key in keys {
+            let _removed = guard.remove(&key);
+        }
     }
 
-    /// Releases one packed carried block immediately when its last reader finishes.
-    pub(crate) fn release_block(&self, key: BlockKey) {
+    /// Releases a batch of carried blocks under a single write lock.
+    pub(crate) fn release_blocks_batch(&self, keys: &[BlockKey]) {
+        if keys.is_empty() {
+            return;
+        }
         let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
-        let _removed = guard.remove(&key);
+        for &key in keys {
+            let _removed = guard.remove(&key);
+        }
     }
 
     /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
@@ -342,47 +366,60 @@ where
 {
     let crossing_count = cut.crossing.len();
     let mut per_crossing: Vec<Vec<Arc<S::Packed>>> = vec![Vec::new(); crossing_count];
+    let mut needed_blocks: Vec<(usize, BlockKey)> = Vec::new();
 
-    for &file in files {
-        let key = FrontierSlotKey {
-            file,
-            binding,
-            request,
-        };
-        let Some(frontier) = joined.get_frontier(&key) else {
-            return Err(FileRefusal::Project(ProjectRefusal::from(
-                MSG_MISSING_FRONTIER.to_owned(),
-            )));
-        };
-        match frontier.as_ref() {
-            OwnedCutFrontier::Rows { inputs, .. } => {
-                if inputs.len() != crossing_count {
-                    return Err(FileRefusal::Project(ProjectRefusal::from(
-                        MSG_INCOMPLETE_FRONTIER.to_owned(),
-                    )));
-                }
-                for (cross_idx, &carried) in inputs.iter().enumerate() {
-                    match carried {
-                        CarriedInput::Block(block_id) => {
-                            let block_key = BlockKey {
-                                file,
-                                block: block_id,
-                            };
-                            let Some(packed) = joined.get_block(block_key) else {
-                                return Err(FileRefusal::Project(ProjectRefusal::from(
-                                    MSG_SOURCE_FRONTIER_OPEN.to_owned(),
-                                )));
-                            };
-                            if let Some(bucket) = per_crossing.get_mut(cross_idx) {
-                                bucket.push(packed);
-                            }
+    {
+        let frontiers_guard = joined
+            .frontiers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        for &file in files {
+            let key = FrontierSlotKey {
+                file,
+                binding,
+                request,
+            };
+            let Some(frontier) = frontiers_guard.get(&key) else {
+                return Err(FileRefusal::Project(ProjectRefusal::from(
+                    MSG_MISSING_FRONTIER.to_owned(),
+                )));
+            };
+            match frontier.as_ref() {
+                OwnedCutFrontier::Rows { inputs, .. } => {
+                    if inputs.len() != crossing_count {
+                        return Err(FileRefusal::Project(ProjectRefusal::from(
+                            MSG_INCOMPLETE_FRONTIER.to_owned(),
+                        )));
+                    }
+                    for (cross_idx, &carried) in inputs.iter().enumerate() {
+                        if let CarriedInput::Block(block_id) = carried {
+                            needed_blocks.push((
+                                cross_idx,
+                                BlockKey {
+                                    file,
+                                    block: block_id,
+                                },
+                            ));
                         }
-                        CarriedInput::Empty => {}
                     }
                 }
+                OwnedCutFrontier::Empty { .. } | OwnedCutFrontier::SyntaxRejected => {}
+                OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
             }
-            OwnedCutFrontier::Empty { .. } | OwnedCutFrontier::SyntaxRejected => {}
-            OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
+        }
+    }
+
+    if !needed_blocks.is_empty() {
+        let blocks_guard = joined.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        for (cross_idx, block_key) in needed_blocks {
+            let Some(packed) = blocks_guard.get(&block_key) else {
+                return Err(FileRefusal::Project(ProjectRefusal::from(
+                    MSG_SOURCE_FRONTIER_OPEN.to_owned(),
+                )));
+            };
+            if let Some(bucket) = per_crossing.get_mut(cross_idx) {
+                bucket.push(Arc::clone(packed));
+            }
         }
     }
 
@@ -390,9 +427,14 @@ where
     for (cross_idx, (crossing, pieces)) in cut.crossing.iter().zip(per_crossing.iter()).enumerate()
     {
         let prepared = ryo_operators::run::service::prepare(buffers, &crossing.shape);
-        let piece_refs: Vec<&S::Packed> = pieces.iter().map(Arc::as_ref).collect();
-        let table = ryo_operators::run::service::population(buffers, &prepared, &piece_refs)
-            .map_err(FileRefusal::Table)?;
+        let table = if pieces.is_empty() {
+            ryo_operators::run::service::population(buffers, &prepared, &[])
+                .map_err(FileRefusal::Table)?
+        } else {
+            let piece_refs: Vec<&S::Packed> = pieces.iter().map(Arc::as_ref).collect();
+            ryo_operators::run::service::population(buffers, &prepared, &piece_refs)
+                .map_err(FileRefusal::Table)?
+        };
         let _prev = out.insert(InputNumber::from(cross_idx), table);
     }
     Ok(out)

@@ -550,6 +550,10 @@ fn merge_renumbered_records<S>(
 where
     S: Tables,
 {
+    let shared_empty = std::sync::Arc::new(OwnedCutFrontier::Empty {
+        partial: Box::new([]),
+    });
+    let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
     let mut joined_blocks = 0_u64;
     for (worker_idx, handover) in handed.0.into_iter().enumerate() {
         let f_slice = file_maps.get(worker_idx).map_or(&[][..], Vec::as_slice);
@@ -572,7 +576,17 @@ where
                     binding: frontier.binding,
                     request: frontier.request,
                 };
-                joined.insert_frontier(key, frontier.part);
+                match frontier.part {
+                    OwnedCutFrontier::Empty { partial } if partial.is_empty() => {
+                        joined.insert_frontier_arc(key, std::sync::Arc::clone(&shared_empty));
+                    }
+                    OwnedCutFrontier::SyntaxRejected => {
+                        joined.insert_frontier_arc(key, std::sync::Arc::clone(&shared_rejected));
+                    }
+                    other @ (OwnedCutFrontier::Rows { .. }
+                    | OwnedCutFrontier::Empty { .. }
+                    | OwnedCutFrontier::Refused(_)) => joined.insert_frontier(key, other),
+                }
             }
             if let Some(notes) = rec.notes {
                 let _prev = joined.notes.insert(rec.file, notes);

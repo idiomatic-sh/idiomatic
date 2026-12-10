@@ -452,51 +452,64 @@ where
         S: Tables,
     {
         let mut skipped: Vec<FilePath> = Vec::new();
-        for req_file in files {
-            let file_id = request_file_id(req_file);
-            let path = FilePath::from(request_file_path(req_file).as_ref().to_owned());
-            let key = FrontierSlotKey {
-                file: file_id,
-                binding,
-                request,
-            };
-            let Some(frontier) = joined.get_frontier(&key) else {
-                continue;
-            };
-            match frontier.as_ref() {
-                OwnedCutFrontier::Rows {
-                    partial: file_parts,
-                    ..
-                }
-                | OwnedCutFrontier::Empty {
-                    partial: file_parts,
-                } => {
-                    let scope = joined
-                        .path_ids
-                        .get(&path)
-                        .map_or(IncompleteScope::File(file_id), |&id| {
-                            IncompleteScope::File(id)
-                        });
-                    for part in file_parts {
-                        partial.push(CrossFilePartial {
-                            at: PartialPlace::File(path.clone()),
-                            read: part.clone(),
-                        });
-                        let rel_name = if let Some(rel) = part.catalog_relation() {
-                            RelationName::from(<&str>::from(self.catalog.name(rel)).to_owned())
-                        } else if let Some(name) = part.named_relation() {
-                            name.clone()
-                        } else {
-                            continue;
-                        };
-                        incomplete_names.push(IncompleteNamed {
-                            name: rel_name,
-                            scope,
-                        });
+        {
+            let frontiers_guard = joined
+                .frontiers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for req_file in files {
+                let file_id = request_file_id(req_file);
+                let key = FrontierSlotKey {
+                    file: file_id,
+                    binding,
+                    request,
+                };
+                let Some(frontier) = frontiers_guard.get(&key) else {
+                    continue;
+                };
+                match frontier.as_ref() {
+                    OwnedCutFrontier::Rows {
+                        partial: file_parts,
+                        ..
                     }
+                    | OwnedCutFrontier::Empty {
+                        partial: file_parts,
+                    } => {
+                        if file_parts.is_empty() {
+                            continue;
+                        }
+                        let path = FilePath::from(request_file_path(req_file).as_ref().to_owned());
+                        let scope = joined
+                            .path_ids
+                            .get(&path)
+                            .map_or(IncompleteScope::File(file_id), |&id| {
+                                IncompleteScope::File(id)
+                            });
+                        for part in file_parts {
+                            partial.push(CrossFilePartial {
+                                at: PartialPlace::File(path.clone()),
+                                read: part.clone(),
+                            });
+                            let rel_name = if let Some(rel) = part.catalog_relation() {
+                                RelationName::from(<&str>::from(self.catalog.name(rel)).to_owned())
+                            } else if let Some(name) = part.named_relation() {
+                                name.clone()
+                            } else {
+                                continue;
+                            };
+                            incomplete_names.push(IncompleteNamed {
+                                name: rel_name,
+                                scope,
+                            });
+                        }
+                    }
+                    OwnedCutFrontier::SyntaxRejected => {
+                        skipped.push(FilePath::from(
+                            request_file_path(req_file).as_ref().to_owned(),
+                        ));
+                    }
+                    OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
                 }
-                OwnedCutFrontier::SyntaxRejected => skipped.push(path),
-                OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
             }
         }
         skipped.sort_unstable();
