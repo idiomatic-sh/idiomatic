@@ -1,0 +1,94 @@
+description = "A Rust must_use attribute explains why the caller should retain the result."
+why = "The compiler displays the reason at the call site. Name the work or result the caller would lose by discarding it."
+
+query = '''
+let metas = select id, file, span from "syntax-tree" where glob_any(kind, "{path-meta,key-value-meta,token-tree-meta}");
+let children = select m.id as meta, m.file as file, m.span as span, c.child as child from metas as m join "syntax-child" as c on m.id = c.parent;
+let required = select c.meta as meta, c.file as file, c.span as span from children as c join "attribute-path" as p on c.child = p.id where glob_any(p.name, "{must_use,r#must_use}");
+let reasons = select c.meta as meta from children as c join "string-literal" as s on c.child = s.occurrence where matches(s.value, "\S");
+let missing = antijoin(left=required, right=reasons, left-on=["meta"], right-on=["meta"]);
+emit missing subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "must_use needs a nonblank reason"
+help = 'Write #[must_use = "…"] and explain what discarding this result would lose.'
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "direct"
+scenario = "Plain, raw and escaped strings are checked after Rust decodes them."
+given.files.'src/lib.rs' = '''
+#[must_use]
+fn a() {}
+#[must_use = ""]
+fn b() {}
+#[must_use = " \t\n\u{2003}"]
+fn c() {}
+#[must_use = r##"   "##]
+fn d() {}
+#[must_use = r#"Consume the iterator to apply the updates."#]
+fn e() {}
+#[must_use = "The result owns the opened file."]
+fn f() {}
+#[r#must_use]
+fn g() {}
+'''
+then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}, {path = 'src/lib.rs', line = 5}, {path = 'src/lib.rs', line = 7}, {path = 'src/lib.rs', line = 13}]
+
+[[scenarios]]
+id = "conditional"
+scenario = "Each conditional attribute is checked independently, including nested cfg_attr."
+given.files.'src/lib.rs' = '''
+#[cfg_attr(feature = "x", must_use)]
+fn a() {}
+#[cfg_attr(all(), allow(dead_code), cfg_attr(unix, must_use = "  "))]
+fn b() {}
+#[cfg_attr(must_use, inline)]
+fn c() {}
+#[cfg_attr(unix, must_use = r#"The guard releases the lock on drop."#)]
+fn d() {}
+'''
+then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}]
+
+[[scenarios]]
+id = "lookalikes"
+scenario = "Documentation, comments, ordinary strings and unrelated attribute paths are distinct from the built-in attribute."
+given.files.'src/lib.rs' = '''
+/// Example: `#[must_use]`.
+// #[must_use = ""]
+#[doc = "#[must_use]"]
+#[rustfmt::must_use]
+#[cfg_attr(unix, tool::must_use)]
+fn example() { let _ = r##"#[must_use = ""]"##; }
+'''
+
+[[scenarios]]
+id = "literal-reason"
+scenario = "A parenthesized argument or unevaluated macro expression cannot supply a literal reason at the declaration."
+given.files.'src/lib.rs' = '''
+#[must_use("Consumes the pending transaction.")]
+fn a() {}
+#[must_use = concat!("Keep ", "the guard.")]
+fn b() {}
+#[must_use = include_str!("reason.txt")]
+fn c() {}
+'''
+then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}, {path = 'src/lib.rs', line = 5}]
+
+[[scenarios]]
+id = "sibling-attributes"
+scenario = "A reason on a sibling attribute cannot satisfy an unexplained attribute."
+given.files.'src/lib.rs' = '''
+#[cfg_attr(unix,
+    must_use,
+    must_use = "Keep the pending result.")]
+fn a() {}
+#[must_use]
+#[doc = "Explains the function."]
+fn b() {}
+'''
+then.findings = [{path = 'src/lib.rs', line = 2}, {path = 'src/lib.rs', line = 5}]

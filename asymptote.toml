@@ -126,7 +126,9 @@ timeout-seconds = 1800
 [[tools]]
 id = "instrumentation-package"
 groups = ["repository-nightly"]
-run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py"]
+# Strictly nightly-only: uses Linux `bwrap` and upstream `cargo-public-api 0.52.0` ships no Linux prebuilt archive,
+# so `--allow-nightly-build` caches a locked build in `~/.cargo/bin` strictly outside PR CI.
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py", "--allow-nightly-build"]
 timeout-seconds = 1800
 
 [[tools]]

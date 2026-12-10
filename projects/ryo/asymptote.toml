@@ -47,45 +47,57 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-core"
-groups = ["check", "pr"]
-target = "Cargo.*"
+groups = ["check"]
 # The tests of every non-language, non-CLI package under crates/, every feature on.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-table) | package(=idiomatic-sh-ryo-store) | package(=idiomatic-sh-ryo-symbols) | package(=idiomatic-sh-ryo-tree) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-ryoql) | package(=idiomatic-sh-ryo-plan) | package(=idiomatic-sh-ryo-programs) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-engine) | package(=idiomatic-sh-ryo-validate) | package(=idiomatic-sh-ryo-query) | package(=idiomatic-sh-ryo-sdk)"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-manifest"
+groups = ["pr"]
+target = "Cargo.*"
+# Manifest or lockfile edits can affect any crate in the workspace.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-kernel"
 groups = ["pr"]
 target = "crates/kernel/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-table", "-p", "idiomatic-sh-ryo-store", "-p", "idiomatic-sh-ryo-symbols", "-p", "idiomatic-sh-ryo-tree", "-p", "idiomatic-sh-ryo-relations", "-p", "idiomatic-sh-ryo-operators", "-p", "idiomatic-sh-ryo-ryoql", "-p", "idiomatic-sh-ryo-plan", "-p", "idiomatic-sh-ryo-programs"]
-timeout-seconds = 3600
-
-[[tools]]
-id = "test-engine"
-groups = ["pr"]
-target = "crates/engine/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-engine"]
+# Kernel crates are upstream of every crate in the workspace; run the full workspace suite.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language-interface"
 groups = ["pr"]
 target = "crates/languages/interface/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-language"]
+# Language interface changes affect every language adapter, engine, workflows, SDK, and CLI.
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-language", "-p", "idiomatic-sh-ryo-engine", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo", "-p", "idiomatic-sh-ryo-css", "-p", "idiomatic-sh-ryo-go", "-p", "idiomatic-sh-ryo-html", "-p", "idiomatic-sh-ryo-json", "-p", "idiomatic-sh-ryo-markdown", "-p", "idiomatic-sh-ryo-python", "-p", "idiomatic-sh-ryo-rust", "-p", "idiomatic-sh-ryo-toml", "-p", "idiomatic-sh-ryo-typescript"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-engine"
+groups = ["pr"]
+target = "crates/engine/**"
+# Engine changes affect engine, workflows, SDK, and CLI (leaving language adapters untouched).
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-engine", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-workflows"
 groups = ["pr"]
 target = "crates/workflows/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate"]
+# Workflow changes affect workflows, SDK, and CLI.
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-sdk"
 groups = ["pr"]
 target = "crates/edges/sdk/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-sdk"]
+# SDK changes affect SDK and CLI.
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
 timeout-seconds = 3600
 
 [[tools]]

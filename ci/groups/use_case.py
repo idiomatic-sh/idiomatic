@@ -126,8 +126,15 @@ class UseCase:
                 "root": ".",
             }
         ]
+        extra_asked = tuple(dict.fromkeys(group for _, groups_csv, _ in NIGHTLY_EXTRA_ROWS for group in groups_csv.split(",")))
+        all_asked = tuple(dict.fromkeys((*NIGHTLY_LINUX_GROUPS, *extra_asked)))
         for each in targets:
-            linux = self.run(Request(each, NIGHTLY_LINUX_GROUPS))
+            # Validate every group referenced by NIGHTLY_LINUX_GROUPS and NIGHTLY_EXTRA_ROWS through `self.run()`,
+            # so a typo in either table raises `Refused` instead of silently dropping checks.
+            kept = set(self.run(Request(each, all_asked)))
+            linux = tuple(group for group in NIGHTLY_LINUX_GROUPS if group in kept)
+            if not linux:
+                raise Refused(f"{each} declares none of {', '.join(NIGHTLY_LINUX_GROUPS)}")
             result.append(
                 {
                     "label": f"{each}-linux",
@@ -137,13 +144,12 @@ class UseCase:
                     "root": f"projects/{each}",
                 }
             )
-            own = self.manifest.groups(each) or frozenset()
             has_api = self.manifest.has_api_package(each)
             for runner, groups_csv, label in NIGHTLY_EXTRA_ROWS:
                 requested = tuple(groups_csv.split(","))
                 if requested == ("api",) and not has_api:
                     continue
-                matched = tuple(group for group in requested if group in own)
+                matched = tuple(group for group in requested if group in kept)
                 if matched:
                     result.append(
                         {

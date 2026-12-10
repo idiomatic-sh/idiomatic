@@ -91,9 +91,9 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: cargo-bin-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml', 'tools/lints/Cargo.toml') }}
+          key: cargo-bin-release-pr-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py') }}
       - name: The tools the checks run, each at the version declared for it
-        run: uv run --script tools/install.py --profile full --no-build
+        run: uv run --script tools/install.py --profile release-pr --no-build
         env:
           GH_TOKEN: ${{ github.token }}
       - run: uv run ci/release_pr/command.py --product ${{ inputs.product }}

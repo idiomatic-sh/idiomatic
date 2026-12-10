@@ -1,0 +1,12 @@
+## 0.3.1
+
+- Replace RyoQL `in [...]` with `glob_any` and pin tm 0.1.4-compatible child versions.
+
+# domain-adapter 0.3.0
+
+- Remove Cargo.toml dependency-mirroring parameters (`normal-packages`, `dev-packages`, `internal-packages`) and redundant `internal-package-allowlist`; dependency direction and adapter isolation remain enforced by workspace `layer-order` and `no-adapter-dependencies@0.1.0`.
+- Pin `idiomatic.arch/concept@0.3.3`.
+
+# domain-adapter 0.2.1
+
+Pin `no-adapter-dependencies@0.1.0`, `replay-covers-interface-methods@0.1.0`, `types-shape@0.1.0`, `schema-shape@0.1.0`, `no-process-globals@0.2.0`.

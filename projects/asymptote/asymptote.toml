@@ -44,17 +44,16 @@ timeout-seconds = 3600
 [[tools]]
 id = "test-core"
 groups = ["check", "pr"]
-target = "crates/**"
-# The core crates' tests, every feature on. The BDD runners and the doctests,
-# which nextest cannot list, run in `test-bdd` and `test-doc`.
+# The core crates' tests, every feature on. Untargeted in `pr` because the workspace is small and fast,
+# so editing crates/**, cli/**, Cargo.*, or examples/** never skips downstream tests.
+# The BDD runners and the doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-asymptote-core) | package(=idiomatic-sh-asymptote-values)"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-cli"
 groups = ["check", "pr"]
-target = "cli/**"
-# The command line's tests: it links every crate of the product.
+# The command line's tests: it links every crate of the product. Untargeted in `pr` so core/manifest/example edits always test the CLI.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-asymptote)"]
 timeout-seconds = 3600
 

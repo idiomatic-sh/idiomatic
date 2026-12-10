@@ -47,3 +47,8 @@ Never wait for the user to ask "what's the pessimistic take?" or "are we confide
 - **Velocity & tooling drag:** where process, ceremony, noisy lint/rule baselines, or unmerged PR stack debt are actively slowing progress.
 - **Blind spots & ungated regressions:** what is *not* yet automatically enforced or measured end-to-end and could silently regress.
 - **Concrete mitigations baked into the plan:** whenever you identify a risk and its mitigation, bake the mitigation directly into the execution plan and deliverables upfront — never leave it as a passive footnote or afterthought.
+
+## Structured reporting
+
+- Present structured comparisons, repeatable points, inventories, scorecards, and review findings as clean Markdown tables whenever possible.
+- Keep units consistent across columns (for example, seconds vs seconds, MB vs MB) so rows can be scanned and compared directly without mental conversion.

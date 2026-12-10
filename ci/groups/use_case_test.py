@@ -97,3 +97,8 @@ def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> N
 def test_a_release_row_whose_group_no_product_declares_is_refused() -> None:
     with pytest.raises(Refused, match="^no product declares "):
         UseCase(FakeManifest(DECLARED)).rows("ryo")
+
+
+def test_a_nightly_extra_row_whose_group_no_product_declares_is_refused() -> None:
+    with pytest.raises(Refused, match="^no product declares "):
+        UseCase(FakeManifest(DECLARED)).nightly_rows("ryo")

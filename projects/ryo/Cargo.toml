@@ -297,9 +297,7 @@ unescaped_backticks = "deny"
 cargo-semver-checks = { version = "0.51.0", locked = true }
 cargo-public-api = { version = "0.52.0", locked = true, unavailable = { x86_64-unknown-linux-gnu = "no Linux prebuilt: the api group runs on macOS", aarch64-unknown-linux-gnu = "no Linux prebuilt: the api group runs on macOS" } }
 
-# The replay of the recorded rules over ruff runs in `cargo test`: a debug build of the engine would take
-# many minutes over its 10 million rows.
-# The release build the measurements use: one codegen unit, fat link-time optimisation.
+# The release build the measurements and e2e-gate replay use: one codegen unit, fat link-time optimisation.
 [profile.release]
 lto = "fat"
 codegen-units = 1
@@ -314,6 +312,8 @@ inherits = "release"
 [profile.gate]
 inherits = "dev"
 
+# Keep workspace crates at opt-level = 0 for fast incremental PR builds while keeping third-party dependencies at opt-level = 1
+# (the 267 engine + CLI tests complete in <1s under opt-level = 0; large corpus replays run in release via e2e-gate.py).
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"

@@ -394,10 +394,14 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         runs = [step.get("run", "") for step in jobs[light]["steps"]]
         assert not any(u.startswith(("rui314/setup-mold@", "actions/setup-node@", "actions/setup-go@")) for u in uses), light
         assert not any("rustup" in r for r in runs), light
-    # check-linux installs NO Node or Go and runs --profile pr-rust --no-build and --groups pr with --diff origin/main on PRs.
-    linux_uses = [step.get("uses", "") for step in jobs["check-linux"]["steps"]]
-    assert not any(u.startswith(("actions/setup-node@", "actions/setup-go@")) for u in linux_uses)
-    linux_runs = [step.get("run", "") for step in jobs["check-linux"]["steps"] if "run" in step]
+    # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
+    # and runs --profile pr-rust --no-build and --groups pr with --diff origin/main on PRs.
+    linux_steps = jobs["check-linux"]["steps"]
+    node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
+    go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
+    assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker'"
+    assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
+    linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
     assert "asymptote check --root projects/${{ matrix.product }} --groups pr${{ github.event_name == 'pull_request' && ' --diff origin/main' || '' }}" in linux_runs
 
@@ -611,12 +615,66 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert sorted(packages - filtered) == []
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
-    # All 9 language adapters are expanded as literal tools with matching target globs.
+    # All 9 language adapters are expanded as literal tools with valid Git :(glob) targets,
+    # and upstream tools (`test-manifest`, `test-kernel`, `test-language-interface`, `test-engine`, `test-workflows`, `test-sdk`)
+    # run all affected downstream crates so upstream edits never skip downstream tests.
     lang_dirs = sorted(p.name for p in (ROOT / "projects/ryo/crates/languages/adapters").iterdir() if p.is_dir())
     for lang in lang_dirs:
         tool = by_id[f"test-language/{lang}"]
         assert tool["target"] == f"crates/languages/adapters/{lang}/**"
         assert "pr" in tool["groups"] and "check" in tool["groups"]
+    assert by_id["test-manifest"]["target"] == "Cargo.*" and "--workspace" in by_id["test-manifest"]["run"]
+    assert by_id["test-kernel"]["target"] == "crates/kernel/**" and "--workspace" in by_id["test-kernel"]["run"]
+    assert by_id["test-language-interface"]["target"] == "crates/languages/interface/**"
+    assert {"idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo", "idiomatic-sh-ryo-python"} <= set(by_id["test-language-interface"]["run"])
+    assert by_id["test-engine"]["target"] == "crates/engine/**"
+    assert {"idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-engine"]["run"])
+    assert by_id["test-workflows"]["target"] == "crates/workflows/**"
+    assert {"idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-workflows"]["run"])
+    assert by_id["test-sdk"]["target"] == "crates/edges/sdk/**"
+    assert {"idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-sdk"]["run"])
+    # Small product workspaces keep test-core and test-cli untargeted in `pr` so upstream/manifest/example edits never skip tests.
+    for small in ("tastemaker", "asymptote"):
+        small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
+        assert "target" not in small_tools["test-core"], small
+        assert "target" not in small_tools["test-cli"], small
+
+
+def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
+    """Asymptote 0.2.0 evaluates `target` via Git `:(glob)` wildmatch, which does NOT expand `{a,b}` brace alternation."""
+    for manifest in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
+        for tool in tomllib.loads(read(manifest))["tools"]:
+            target = tool.get("target")
+            if target is None:
+                continue
+            assert "{" not in target and "}" not in target, f"{manifest}:{tool['id']} uses unsupported brace alternation in Git glob: {target}"
+            matched = subprocess.run(
+                ["git", "ls-files", "--", f":(glob){target}"],
+                cwd=manifest.parent,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            assert matched, f"{manifest}:{tool['id']} target `:(glob){target}` matches zero tracked files"
+
+
+def test_every_job_using_full_profile_sets_up_node_first() -> None:
+    """Any workflow job running `--profile full` installs NODE_TOOLS via npm and must set up Node.js first."""
+    for path in WORKFLOWS:
+        workflow = yaml.safe_load(read(path))
+        for name, defined in workflow["jobs"].items():
+            steps = defined.get("steps", [])
+            has_full = any("--profile full" in str(step.get("run", "")) for step in steps)
+            if has_full:
+                assert any(step.get("uses", "").startswith("actions/setup-node@") for step in steps), f"{path.name}:{name}"
+
+
+def test_instrumentation_package_nightly_build_is_strictly_outside_pr_groups() -> None:
+    """`isolated.py --allow-nightly-build` is strictly nightly-only (cargo-public-api 0.52.0 ships no Linux prebuilt); PR groups never invoke it."""
+    root_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"]}
+    pkg = root_tools["instrumentation-package"]
+    assert pkg["groups"] == ["repository-nightly"]
+    assert "--allow-nightly-build" in pkg["run"]
 
 
 def test_the_bench_lock_is_seeded_only_by_hand() -> None:

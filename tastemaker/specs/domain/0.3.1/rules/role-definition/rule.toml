@@ -1,0 +1,59 @@
+description = "A declaration role contains a definition of the advertised Rust kind."
+why = "A filename identifies what the reader can find inside it. An interface declares a trait, a constants file declares constants or statics, and data, schema and error files declare their types. A top-level macro invocation can supply a definition. Review decides whether the definition belongs to the concept and whether a data type describes a schema."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let roots = select * from nodes where kind = "source-file";
+let sources = capture(from=roots, path="file", pattern="{*dir}/{role}.rs", captures=["dir", "role"]);
+let roles = select * from sources where glob_any(role, "{interface,types,schema,errors,constants}");
+let children = select l.file as file, l.role as role, r.child as child from roles as l join "syntax-child" as r on l.id = r.parent;
+let items = select l.file as file, l.role as role, r.kind as kind from children as l join nodes as r on l.child = r.id;
+let schema-roots = select * from nodes where kind = "source-file" and glob_any(file,"{schema.rs,**/schema.rs}");
+let schema-top-edges = select r.child as id from schema-roots as l join "syntax-child" as r on l.id=r.parent;
+let macros = select r.id as id,r.file as file from schema-top-edges as l join nodes as r on l.id=r.id where r.kind="macro-rules";
+let declaration-keywords = select id from "syntax-tree" where glob_any(text, "{enum,struct,union,type}");
+let operations-in-declaration = select id from "syntax-tree" where glob_any(text, "{fn,impl,extern,static,mod,trait,unsafe}");
+let creates-types = axis(from=macros,relation="syntax-child",direction=descendant,domain=declaration-keywords);
+let creates-work = axis(from=macros,relation="syntax-child",direction=descendant,domain=operations-in-declaration);
+let data-macros = antijoin(left=creates-types,right=creates-work,left-on=["id"],right-on=["id"]);
+let ordinary-definitions = select * from items where kind = "macro-call" or (role = "interface" and kind = "trait") or (role = "constants" and glob_any(kind, "{const,static}")) or (glob_any(role, "{types,schema,errors}") and glob_any(kind, "{struct,enum,union,type-alias}"));
+let macro-files = project(from=data-macros,columns=["file"]);
+let ordinary-files = project(from=ordinary-definitions,columns=["file"]);
+let definitions = union(left=ordinary-files,right=macro-files);
+let missing = antijoin(left=roles, right=definitions, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{role}.rs` has no definition for its declared role"
+help = "Put a trait in interface.rs, named data in types.rs or schema.rs, a failure type in errors.rs, and constants or statics in constants.rs. Omit unused roles."
+
+[given]
+include = ["src/*/*.rs"]
+
+[[scenarios]]
+id = "declaration-kinds"
+scenario = "A trait, a type, a schema and a constant identify their roles in the syntax."
+given.files.'src/lookup/interface.rs' = 'pub trait Lookup { fn count(&self) -> usize; }'
+given.files.'src/lookup/types.rs' = 'pub struct Row(pub usize);'
+given.files.'src/lookup/schema.rs' = 'pub struct Schema(pub Vec<String>);'
+given.files.'src/lookup/constants.rs' = 'pub const MAX_ROWS: usize = 4;'
+
+[[scenarios]]
+id = "unrelated-definitions"
+scenario = "Re-labeling a free function as a schema or a data type as an interface fails."
+given.files.'src/lookup/schema.rs' = 'pub fn count() -> usize { 4 }'
+given.files.'src/lookup/interface.rs' = 'pub struct Lookup(pub usize);'
+then.findings = [{ path = "src/lookup/schema.rs", line = 1 }, { path = "src/lookup/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "declarative-schema"
+scenario = "A schema can declare data through a Rust macro."
+given.files.'src/fields/schema.rs' = 'macro_rules! define_fields { () => { pub enum Field { Key, Value } } }'
+
+[[scenarios]]
+id = "function-schema"
+scenario = "A function-generating macro does not declare the schema’s types."
+given.files.'src/fields/schema.rs' = 'macro_rules! dispatch { () => { fn scan() {} } }'
+then.findings = [{path = "src/fields/schema.rs", line = 1}]

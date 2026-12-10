@@ -10,7 +10,6 @@ A push to `main` checks every product; a `workflow_dispatch` checks the single n
 from __future__ import annotations
 
 import dataclasses
-import re
 import typing
 
 from ci.tag.use_case import PRODUCTS
@@ -54,6 +53,8 @@ ROOT_ONLY = (
     "cz.toml",
 )
 
+# Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
+ROOT_ONLY_DIRS = (".agents",)
 # Every job in check.yml decided by the changed products.
 DECIDED = ("check-linux",)
 
@@ -87,7 +88,7 @@ def place(path: str) -> str | None:
         if product in PRODUCTS and "/" in rest:
             return product
         raise Refused(f"{path} is in no product's directory: {', '.join(PRODUCTS)}")
-    if top in SHARED or (top in ROOT_ONLY and not rest):
+    if top in SHARED or top in ROOT_ONLY_DIRS or (top in ROOT_ONLY and not rest):
         return None
     raise Refused(f"{path} is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py")
 
@@ -108,7 +109,7 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         if request.event == "pull_request":
-            paths = tuple(path for path in self.diff.paths() if not re.fullmatch(r"\.agents/skills/[^/]+/SKILL\.md", path))
+            paths = self.diff.paths()
             places = [place(path) for path in paths]
             if any(shared(path) for path in paths):
                 touched = set(PRODUCTS)

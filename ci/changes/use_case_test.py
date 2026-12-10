@@ -76,13 +76,13 @@ def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
 
 def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alone() -> None:
     skill = ".agents/skills/asymptote/SKILL.md"
+    extra = ".agents/skills/asymptote/reference.md"
     plan = pull_request(skill)
     assert plan.products == ()
     assert plan.skips == ("check-linux",)
-    assert pull_request(skill, "README.md") == pull_request("README.md")
+    assert pull_request(extra) == plan
+    assert pull_request(skill, extra, "README.md") == pull_request("README.md")
     assert pull_request(skill, "ci/changes/use_case.py") == pull_request("ci/changes/use_case.py")
-    with pytest.raises(Refused):
-        pull_request(".agents/skills/asymptote/unregistered.md")
 
 
 def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None:

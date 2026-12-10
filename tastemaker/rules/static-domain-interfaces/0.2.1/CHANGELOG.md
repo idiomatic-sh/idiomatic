@@ -1,4 +1,0 @@
-# static-domain-interfaces 0.2.1
-
-- Recognize the 5-ring language contract and adapter paths (`**/languages/interface/src/**` and `**/languages/adapters/*/src/**`) alongside the legacy `idiomatic-sh-ryo-language` paths for borrowed `TableFill` (`&mut dyn TableFill` and `&mut [&mut dyn TableFill]`), `RowWriter`, and `ManifestReader::read` (`&mut dyn Rows`) crossings.
-- Scope the heterogeneous plugin-boundary trait exemptions (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject`, `IdentifierTest`) strictly to `**/languages/interface/src/**` and `**/languages/adapters/*/src/**` so no other domain crate may erase them behind `dyn`.

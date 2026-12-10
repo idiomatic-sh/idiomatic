@@ -53,6 +53,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -61,6 +62,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+USER_AGENT = "idiomatic-tools-install/1.0"
+RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+def open_url(url: str, *, attempts: int = 3):
+    """Opens `url` with an explicit User-Agent header, retrying transient HTTP 429/5xx and transport errors."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for attempt in range(1, attempts + 1):
+        try:
+            return urllib.request.urlopen(request)  # noqa: S310 - a fixed https URL
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRYABLE_STATUSES or attempt == attempts:
+                raise
+            time.sleep(float(attempt))
+        except urllib.error.URLError:
+            if attempt == attempts:
+                raise
+            time.sleep(float(attempt))
+    raise AssertionError("unreachable")
 
 # cargo-binstall, from its release archive for this machine, each archive's SHA-256 as downloaded from the release.
 BINSTALL = {
@@ -186,6 +206,14 @@ PROFILES: dict[str, Profile] = {
                 "clippy-sarif",
             }
         ),
+        archives=frozenset(),
+        python_tools=frozenset(),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "release-pr": Profile(
+        crates=frozenset({"release-plz"}),
         archives=frozenset(),
         python_tools=frozenset(),
         node_tools=False,
@@ -347,7 +375,7 @@ def own_bin_installed(crate: Crate, bin_dir: Path) -> bool:
         if answered.returncode != 0:
             return False
         tokens = answered.stdout.strip().split()
-        if not any(meets(token.lstrip("v"), crate.version) for token in tokens):
+        if len(tokens) < 2 or not meets(tokens[1].lstrip("v"), crate.version):
             return False
     return True
 
@@ -360,7 +388,7 @@ def install_own_release(crate: Crate, host: str, bin_dir: Path) -> str:
         return "installed"
     archive = f"{crate.name}-{host}" + (".zip" if host.endswith("-windows-msvc") else ".tar.gz")
     try:
-        with urllib.request.urlopen(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:  # noqa: S310 - a fixed https URL
+        with open_url(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:
             sums = {file: digest for digest, file in (line.split() for line in response.read().decode().splitlines() if line.strip())}
     except urllib.error.HTTPError as error:
         sys.exit(f"{crate.name} {crate.version} has no verified GitHub Release archive for {host}: HTTP {error.code}")
@@ -403,7 +431,7 @@ def published(name: str) -> set[str]:
     lowered = name.lower()
     path = {1: "1/{0}", 2: "2/{0}", 3: "3/{1}/{0}"}.get(len(lowered), "{2}/{3}/{0}").format(lowered, lowered[:1], lowered[:2], lowered[2:4])
     try:
-        with urllib.request.urlopen(INDEX_URL.format(path=path)) as response:  # noqa: S310 - a fixed https URL
+        with open_url(INDEX_URL.format(path=path)) as response:
             lines = response.read().decode().splitlines()
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -454,7 +482,7 @@ def verify_release(crate: Crate, host: str, bin_dir: Path) -> None:
     """Stops the install unless each command cargo-binstall wrote for `crate` is the one in the release archive for `host` whose
     SHA-256 the release's `SHA256SUMS` names."""
     archive = f"{crate.name}-{host}" + (".zip" if host.endswith("-windows-msvc") else ".tar.gz")
-    with urllib.request.urlopen(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:  # noqa: S310 - a fixed https URL
+    with open_url(RELEASE_URL.format(name=crate.name, version=crate.version, file="SHA256SUMS")) as response:
         sums = {file: digest for digest, file in (line.split() for line in response.read().decode().splitlines() if line.strip())}
     if archive not in sums:
         sys.exit(f"{crate.name} {crate.version}: its SHA256SUMS names no {archive}")
@@ -523,7 +551,7 @@ ARCHIVES = {
 def fetched(url: str, sha256: str) -> bytes:
     """The file at `url`, once its SHA-256 is `sha256`; the install stops on any other."""
     print("+ fetch", url, flush=True)
-    with urllib.request.urlopen(url) as response:  # noqa: S310 - a fixed https URL
+    with open_url(url) as response:
         data = response.read()
     digest = hashlib.sha256(data).hexdigest()
     if digest != sha256:
@@ -660,7 +688,8 @@ def main(argv: list[str]) -> int:
 
     host = host_target()
     bin_dir = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
-    # Ensure bin_dir is on PATH for subsequent GitHub Actions steps even on Rust-free jobs.
+    # Ensure bin_dir is on PATH for both this process (e.g. freshly installed cargo-binstall) and subsequent GitHub Actions steps.
+    os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
     github_path = os.environ.get("GITHUB_PATH")
     if github_path:
         with Path(github_path).open("a", encoding="utf-8") as handle:
