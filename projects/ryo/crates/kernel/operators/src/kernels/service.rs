@@ -335,21 +335,35 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let mut values = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
-                }
                 let item = scalar_function(*function);
                 match item.operation {
-                    FunctionOperation::MakeText(write) => make_text(write, &values, res)?,
+                    FunctionOperation::MakeText(write) => {
+                        let mut values = Vec::with_capacity(arguments.len());
+                        for argument in arguments {
+                            values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
+                        }
+                        make_text(write, &values, res)?
+                    }
                     FunctionOperation::Predicate(_) => {
-                        let [left, right] = values[..] else {
+                        let [left_arg, right_arg] = arguments.as_slice() else {
                             return Err(OperatorFault::WrongBinding);
                         };
+                        let left = self.evaluate_row(left_arg, columns, rows, answers, res)?;
+                        let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
                         if item.name == Function::FloatTextGreaterOrEqual
                             && spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
+                        }
+                        if matches!(item.name, Function::GlobAny | Function::Matches) {
+                            return crate::compare::service::evaluate_dynamic_pattern(
+                                &self.compare,
+                                item.name,
+                                left,
+                                right,
+                                answers,
+                                res,
+                            );
                         }
                         let test = self
                             .compare

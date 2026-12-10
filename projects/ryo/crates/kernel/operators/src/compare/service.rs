@@ -305,12 +305,26 @@ fn clear_slab(slab: &mut super::types::PageSlab) {
     }
 }
 
+/// Maximum number of dynamically compiled patterns cached per tier (`base` / `local`) in one worker.
+const DYNAMIC_PATTERN_CACHE_CAP: usize = 4096;
+
 /// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
 pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
     for slot in bank.dirty_local.drain(..) {
         if let Some(pages) = bank.matchers.get_mut(slot.0) {
             clear_slab(&mut pages.local);
             pages.last_file = None;
+        }
+    }
+    for key in bank.dirty_dynamic_base.drain(..) {
+        if let Some(entry) = bank.dynamic_base.get_mut(&key) {
+            entry.last_file = None;
+        }
+    }
+    if !bank.dynamic_local.is_empty() {
+        bank.dynamic_local.clear();
+        if bank.dynamic_local.capacity() > 64 {
+            bank.dynamic_local.shrink_to(64);
         }
     }
 }
@@ -329,6 +343,9 @@ fn sync_base(bank: &mut super::types::AnswerBank, dictionary: &ryo_symbols::Dict
         pages.last_file = None;
     }
     bank.dirty_local.clear();
+    bank.dynamic_base.clear();
+    bank.dynamic_local.clear();
+    bank.dirty_dynamic_base.clear();
     bank.base_count = super::types::BaseSymbolCount(
         u32::try_from(u64::from(current.count())).unwrap_or(u32::MAX),
     );
@@ -632,6 +649,87 @@ pub(crate) fn test_scalar(
         }
     }
     ScalarCell::from(matched(value, test, res))
+}
+
+/// Evaluate a dynamic `glob_any` or `matches` predicate using worker-local per-`TextId` pattern caching.
+pub(crate) fn evaluate_dynamic_pattern(
+    compare: &impl Compare,
+    function: Function,
+    left: ScalarCell,
+    right: ScalarCell,
+    answers: &mut super::types::AnswerBank,
+    res: &mut impl ScalarWords,
+) -> Result<ScalarCell, OperatorFault> {
+    let Some(symbol) = spelling_id(right) else {
+        let test = compare.bind(function, spelling(right, res).0.as_ref().into())?;
+        return Ok(ScalarCell::from(matched(left, &test, res)));
+    };
+    sync_base(answers, res.symbols());
+    let is_base = u32::from(symbol) < answers.base_count.0;
+    let key = super::types::DynamicPatternKey { function, symbol };
+    let compiled_missing = if is_base {
+        !answers.dynamic_base.contains_key(&key)
+    } else {
+        !answers.dynamic_local.contains_key(&key)
+    };
+    if compiled_missing {
+        let compiled = compare.bind(function, res.symbols().text(symbol))?;
+        #[cfg(test)]
+        {
+            answers.dynamic_compilations.0 += 1;
+        }
+        if is_base {
+            if answers.dynamic_base.len() >= DYNAMIC_PATTERN_CACHE_CAP {
+                answers.dynamic_base.clear();
+                answers.dirty_dynamic_base.clear();
+            }
+            let _prev = answers.dynamic_base.insert(
+                key,
+                super::types::CachedDynamicPattern {
+                    compiled,
+                    last_file: None,
+                },
+            );
+        } else {
+            if answers.dynamic_local.len() >= DYNAMIC_PATTERN_CACHE_CAP {
+                answers.dynamic_local.clear();
+            }
+            let _prev = answers.dynamic_local.insert(
+                key,
+                super::types::CachedDynamicPattern {
+                    compiled,
+                    last_file: None,
+                },
+            );
+        }
+    }
+    let entry = if is_base {
+        answers.dynamic_base.get_mut(&key)
+    } else {
+        answers.dynamic_local.get_mut(&key)
+    };
+    let Some(cached) = entry else {
+        let test = compare.bind(function, res.symbols().text(symbol))?;
+        return Ok(ScalarCell::from(matched(left, &test, res)));
+    };
+    if left.0 == CellKind::File {
+        if let Some(prev) = cached.last_file
+            && prev.file == left.1
+        {
+            return Ok(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
+        }
+        let was_clean = cached.last_file.is_none();
+        let outcome = holds(&cached.compiled, res.path(left.1));
+        cached.last_file = Some(super::types::FileVerdict {
+            file: left.1,
+            outcome,
+        });
+        if is_base && was_clean {
+            answers.dirty_dynamic_base.push(key);
+        }
+        return Ok(ScalarCell::from(outcome == PredicateOutcome::Holds));
+    }
+    Ok(ScalarCell::from(matched(left, &cached.compiled, res)))
 }
 
 /// Apply a text-producing scalar function after all operands have been evaluated.

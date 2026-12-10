@@ -374,6 +374,160 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     assert!(matches!(*right, Scalar::Test(..)));
 }
 
+struct DynamicTestWords {
+    dict: ryo_symbols::Dictionary,
+    path: Vec<u8>,
+}
+
+impl super::concepts::binding::interface::ScalarWords for DynamicTestWords {
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+        &mut self.dict
+    }
+    fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
+        self.path.as_slice().into()
+    }
+}
+
+#[test]
+fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
+    use super::schema::ScalarCell;
+    use super::service::{clear_local, evaluate_dynamic_pattern, verdict};
+    use super::types::{AnswerBank, PredicateOutcome};
+    use ryo_symbols::intern::service::{clear, freeze, layer};
+    use ryo_symbols::{FrozenDictionary, Intern as _};
+    use ryo_table::{CellKind, CellWord};
+
+    let compare = CompareService::new(Off);
+    let mut base_builder = layer(&FrozenDictionary::default());
+    let base_glob = base_builder.intern(b"crates/**/*.rs".as_slice().into());
+    let frozen = freeze(base_builder);
+
+    let mut words = DynamicTestWords {
+        dict: layer(&frozen),
+        path: b"crates/kernel/lib.rs".to_vec(),
+    };
+    let mut bank = AnswerBank::default();
+    let base_glob_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_glob)).into());
+    let file_zero = ScalarCell(CellKind::File, CellWord::from(0_u64));
+
+    for _ in 0_usize..5_usize {
+        let hit = evaluate_dynamic_pattern(
+            &compare,
+            Function::GlobAny,
+            file_zero,
+            base_glob_cell,
+            &mut bank,
+            &mut words,
+        )
+        .expect("glob matches");
+        assert_eq!(verdict(hit), PredicateOutcome::Holds);
+    }
+    assert_eq!(bank.dynamic_compilations.0, 1_usize);
+
+    let local_pat_a = words.dict.intern(b"*.rs".as_slice().into());
+    let local_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(local_pat_a)).into());
+    let rs_sym = words.dict.intern(b"main.rs".as_slice().into());
+    let rs_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(rs_sym)).into());
+    for _ in 0_usize..2_usize {
+        let ok = evaluate_dynamic_pattern(
+            &compare,
+            Function::GlobAny,
+            rs_cell,
+            local_cell,
+            &mut bank,
+            &mut words,
+        )
+        .expect("local glob a");
+        assert_eq!(verdict(ok), PredicateOutcome::Holds);
+    }
+    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+
+    clear(&mut words.dict);
+    clear_local(&mut bank);
+    words.path = b"docs/readme.md".to_vec();
+    let local_pat_b = words.dict.intern(b"*.py".as_slice().into());
+    assert_eq!(local_pat_a, local_pat_b);
+    let rs_sym_2 = words.dict.intern(b"main.rs".as_slice().into());
+    let rs_cell_2 = ScalarCell(CellKind::Symbol, u64::from(u32::from(rs_sym_2)).into());
+    let local_cell_b = ScalarCell(CellKind::Symbol, u64::from(u32::from(local_pat_b)).into());
+
+    let miss_file = evaluate_dynamic_pattern(
+        &compare,
+        Function::GlobAny,
+        file_zero,
+        base_glob_cell,
+        &mut bank,
+        &mut words,
+    )
+    .expect("base glob refreshed file");
+    assert_eq!(verdict(miss_file), PredicateOutcome::Fails);
+    assert_eq!(bank.dynamic_compilations.0, 2_usize);
+
+    let miss_local = evaluate_dynamic_pattern(
+        &compare,
+        Function::GlobAny,
+        rs_cell_2,
+        local_cell_b,
+        &mut bank,
+        &mut words,
+    )
+    .expect("local glob b");
+    assert_eq!(verdict(miss_local), PredicateOutcome::Fails);
+    assert_eq!(bank.dynamic_compilations.0, 3_usize);
+}
+
+#[test]
+fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
+    use super::schema::ScalarCell;
+    use super::service::{evaluate_dynamic_pattern, verdict};
+    use super::types::{AnswerBank, PredicateOutcome};
+    use ryo_symbols::intern::service::{freeze, layer};
+    use ryo_symbols::{FrozenDictionary, Intern as _};
+    use ryo_table::CellKind;
+
+    let compare = CompareService::new(Off);
+    let mut base_builder = layer(&FrozenDictionary::default());
+    let base_regex = base_builder.intern(b"^foo_[0-9]+$".as_slice().into());
+    let frozen = freeze(base_builder);
+
+    let mut words = DynamicTestWords {
+        dict: layer(&frozen),
+        path: Vec::new(),
+    };
+    let mut bank = AnswerBank::default();
+    let base_regex_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_regex)).into());
+    let foo_sym = words.dict.intern(b"foo_123".as_slice().into());
+    let foo_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(foo_sym)).into());
+    for _ in 0_usize..3_usize {
+        let matched_re = evaluate_dynamic_pattern(
+            &compare,
+            Function::Matches,
+            foo_cell,
+            base_regex_cell,
+            &mut bank,
+            &mut words,
+        )
+        .expect("dynamic regex");
+        assert_eq!(verdict(matched_re), PredicateOutcome::Holds);
+    }
+    assert_eq!(bank.dynamic_compilations.0, 1_usize);
+
+    let bad_re = words.dict.intern(b"[unclosed".as_slice().into());
+    let bad_re_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(bad_re)).into());
+    for _ in 0_usize..2_usize {
+        let err = evaluate_dynamic_pattern(
+            &compare,
+            Function::Matches,
+            foo_cell,
+            bad_re_cell,
+            &mut bank,
+            &mut words,
+        );
+        assert!(matches!(err, Err(OperatorFault::InvalidPattern(_))));
+    }
+    assert_eq!(bank.dynamic_compilations.0, 1_usize);
+}
+
 mod comparators;
 mod matching;
 mod numbers;
