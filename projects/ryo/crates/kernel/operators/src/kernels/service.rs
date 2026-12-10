@@ -459,7 +459,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
-        let unique = select_kernel::distinct_columns(select, inputs)?;
+        let unique = select_kernel::distinct_columns(
+            select,
+            inputs,
+            spec.phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
+        )?;
         crate::run::concepts::resources::service::clear(scratch.seen);
         let projections = compile_projections(&select.values, &columns);
         let mut fields = select
@@ -607,7 +611,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
-                crate::kernels::concepts::band::schema::PairPhase::SingleFile
+                if bound_node(run.program, run.node).is_ok_and(|bound| {
+                    bound.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean
+                }) {
+                    crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
+                } else {
+                    crate::kernels::concepts::band::schema::PairPhase::SingleFile
+                }
             }
             crate::run::types::RunPhase::AfterLastFile(_) => {
                 crate::kernels::concepts::band::schema::PairPhase::CrossFile

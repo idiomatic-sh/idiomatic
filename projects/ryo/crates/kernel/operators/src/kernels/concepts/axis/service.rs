@@ -182,6 +182,183 @@ pub(crate) enum Links<'a, P, R> {
     },
 }
 
+/// Resolve the underlying native `Tree` relation for an edge input (`ordinal` on `node`).
+fn edge_relation_input(
+    program: &PreparedProgram,
+    node: &BoundNode,
+) -> Option<crate::prepare::types::RelationInput> {
+    let producer = match node.sources.get(1) {
+        Some(BoundSource::Tree {
+            form: TreeForm::Edges,
+            ..
+        }) => node.producers.get(1),
+        Some(BoundSource::Node(id)) => {
+            let parent = program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)?;
+            if matches!(
+                (&parent.call, parent.sources.first()),
+                (
+                    Call::Base(_),
+                    Some(BoundSource::Tree {
+                        form: TreeForm::Edges,
+                        ..
+                    })
+                )
+            ) {
+                parent.producers.first()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    match producer {
+        Some(crate::prepare::types::Producer::Relation(id)) => Some(*id),
+        _ => None,
+    }
+}
+
+/// Resolve a direct `Tree` or single-hop `Base(Tree)` input at `ordinal` of `node`.
+fn direct_tree_input<'p>(
+    program: &'p PreparedProgram,
+    node: &'p BoundNode,
+    ordinal: usize,
+) -> Option<(
+    crate::prepare::types::RelationInput,
+    TreeForm,
+    &'p [ColumnNumber],
+)> {
+    use crate::prepare::types::{Producer, StepScope};
+    match (node.sources.get(ordinal), node.producers.get(ordinal)) {
+        (Some(BoundSource::Tree { form, columns, .. }), Some(Producer::Relation(rel))) => {
+            Some((*rel, *form, columns))
+        }
+        (Some(BoundSource::Node(id)), Some(Producer::Node(prod))) if id == prod => {
+            let up = program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)?;
+            if !matches!(up.call, Call::Base(_))
+                || up.fault.is_some()
+                || up.lifetime != StepScope::PerFile
+            {
+                return None;
+            }
+            let ([BoundSource::Tree { form, columns, .. }], [Producer::Relation(rel)]) =
+                (up.sources.as_slice(), up.producers.as_slice())
+            else {
+                return None;
+            };
+            Some((*rel, *form, columns))
+        }
+        _ => None,
+    }
+}
+
+/// Report whether `node`'s axis `domain` (input 2) is guaranteed to admit every node reached
+/// over the native tree extent, allowing the domain table to be skipped completely.
+pub(crate) fn is_universal_tree_domain<S, P>(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    args: &AxisArguments,
+    inputs: &P,
+    extent: NativeExtent,
+) -> bool
+where
+    S: Tables,
+    P: PlanInputs<S>,
+{
+    use crate::compare::types::Scalar;
+    use crate::kernels::concepts::recipe::types::BoundOperation;
+    use crate::operator_catalog::concepts::arguments::types::{ProbeMark, RowCondition};
+    use crate::prepare::types::{Producer, StepScope};
+    if !matches!(extent, NativeExtent::Own | NativeExtent::Whole)
+        || !matches!(inputs.phase(), RunPhase::File(_))
+    {
+        return false;
+    }
+    let Some(edge_rel) = edge_relation_input(program, node) else {
+        return false;
+    };
+    let Some(dom_shape) = node.source_shapes.get(2) else {
+        return false;
+    };
+    if borrowed_ordinal(dom_shape, AXIS_ID).is_err() {
+        return false;
+    }
+    let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
+        return false;
+    };
+    let Some(dom_node) = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(*dom_id).0)
+    else {
+        return false;
+    };
+    if dom_node.fault.is_some() || dom_node.lifetime != StepScope::PerFile {
+        return false;
+    }
+    // Unwrap a single-hop unfiltered Select projecting `id` from `Edges.child` or `Elements.id`.
+    let Call::Select(sel) = &dom_node.call else {
+        return false;
+    };
+    if sel.sources.len() != 1
+        || !matches!(sel.condition, RowCondition::Every)
+        || !matches!(sel.probe, ProbeMark::Unmarked)
+    {
+        return false;
+    }
+    let Some(step) = dom_node.binding.as_deref() else {
+        return false;
+    };
+    let BoundOperation::Select(selection) = &step.as_ref().data else {
+        return false;
+    };
+    let Ok(id_pos) = borrowed_ordinal(&dom_node.shape, AXIS_ID) else {
+        return false;
+    };
+    let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
+        .values
+        .get(usize::try_from(u32::from(id_pos)).unwrap_or(usize::MAX))
+    else {
+        return false;
+    };
+    if usize::from(*src) != 0 {
+        return false;
+    }
+    let Some((dom_rel, form, columns)) = direct_tree_input(program, dom_node, 0) else {
+        return false;
+    };
+    let physical = if columns.is_empty() {
+        *logical_col
+    } else {
+        let Ok(idx) = usize::try_from(u32::from(*logical_col)) else {
+            return false;
+        };
+        let Some(&col) = columns.get(idx) else {
+            return false;
+        };
+        col
+    };
+    match (form, u32::from(physical)) {
+        (TreeForm::Edges, 1) => {
+            dom_rel == edge_rel
+                && matches!(
+                    args.direction,
+                    Direction::Child | Direction::Descendant | Direction::Deep
+                )
+        }
+        (TreeForm::Elements, 0) => matches!(
+            (inputs.native_extent(dom_rel), extent),
+            (NativeExtent::Own, NativeExtent::Own) | (NativeExtent::Whole, NativeExtent::Whole)
+        ),
+        _ => false,
+    }
+}
+
 /// Determine whether the axis edge input can read directly from the native tree or must read rows.
 pub(crate) fn axis_extent<S, P>(
     program: &PreparedProgram,
@@ -419,13 +596,31 @@ where
     P: PlanInputs<S>,
     R: TableRead,
 {
-    let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
     let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
     if usize::from(domain.rows()) == 0 {
         return Ok(());
     }
+    axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
+        admitted(domain, domain_id, node)
+    })
+}
+
+/// Emit axis matches filtered by `allowed`, supporting both indexed domains and universal tree walks.
+fn axis_run_filtered<S, P, R>(
+    args: &AxisArguments,
+    input: &impl TableColumns,
+    shape: &Shape,
+    links: &Links<'_, P, R>,
+    writer: &mut impl TableWrite,
+    allowed: impl Fn(NodeId) -> Option<NodeId>,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+    P: PlanInputs<S>,
+    R: TableRead,
+{
+    let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
     let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
-    let allowed = |node: NodeId| admitted(domain, domain_id, node);
     let mut seen = visited_new();
     let mut stack = Vec::new();
     let mut queue = VecDeque::new();
@@ -453,7 +648,7 @@ where
                 }
             }
             Direction::NearestAncestor => {
-                nearest::<S, P, R>(links, start, &mut seen, &mut queue, allowed, &mut emit);
+                nearest::<S, P, R>(links, start, &mut seen, &mut queue, &allowed, &mut emit);
             }
             Direction::Deep => {
                 let Links::Tree(inputs, _) = links else {
@@ -548,4 +743,22 @@ where
     let s2 = shapes.get(2).ok_or(OperatorFault::MissingInput)?;
     let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
     axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
+}
+
+/// Execute an axis kernel over the native syntax tree when the domain admits every reached node.
+pub(crate) fn run_tree_universal<S, P>(
+    args: &AxisArguments,
+    shapes: &[Shape],
+    source: &S::Reader<'_>,
+    inputs: &P,
+    extent: NativeExtent,
+    out: &mut S::Writer,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+    P: PlanInputs<S>,
+{
+    let s0 = shapes.first().ok_or(OperatorFault::MissingInput)?;
+    let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
+    axis_run_filtered::<S, P, _>(args, source, s0, &links, out, Some)
 }

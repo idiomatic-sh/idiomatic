@@ -78,7 +78,9 @@ pub(crate) struct BandShape<'a> {
 /// Whether a two-source select executes within a single file or across multiple files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PairPhase {
-    /// Per-file execution where every row in native file tables shares the same file word.
+    /// Per-file execution where every `CellKind::File` cell is guaranteed to equal the open file.
+    SingleFileClean,
+    /// Per-file execution where inputs may carry synthetic or project-scoped file values.
     SingleFile,
     /// Cross-file execution where rows may originate from different files.
     CrossFile,

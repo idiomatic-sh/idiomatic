@@ -171,7 +171,14 @@ where
                 position(&args.written_inputs, args.from)?,
             ],
         ),
-        Call::Axis(_) if primary_nonempty => missing_node(run, owner, 2.into()),
+        Call::Axis(args) if primary_nonempty => {
+            let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+            if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent) {
+                Ok(None)
+            } else {
+                missing_node(run, owner, 2.into())
+            }
+        }
         Call::Base(_)
         | Call::Rows(_)
         | Call::Select(_)
@@ -305,6 +312,7 @@ fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
 fn next_axis_pull<D, S, P, R>(
     run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
+    args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
     primary: Option<&S::Reader<'_>>,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
@@ -318,6 +326,10 @@ where
         .is_some_and(|reader| usize::from(reader.rows()) > 0);
     let count = usize::from(extra_count(extras));
     if primary_nonempty && count == 0 {
+        let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+        if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent) {
+            return Ok(None);
+        }
         Ok(Some(pull_request(2.into(), PullKind::Standard)))
     } else if primary_nonempty
         && extra_nonempty
@@ -405,11 +417,11 @@ where
             None
         }),
         Call::Worklist(args) => next_worklist_pull::<S>(args, extras),
-        Call::Axis(_) => {
+        Call::Axis(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(0.into(), PullKind::Primary)))
             } else {
-                next_axis_pull(run, node, primary, extras)
+                next_axis_pull(run, node, args, primary, extras)
             }
         }
         Call::Capture(_)
@@ -628,31 +640,50 @@ where
 {
     let result = {
         let mut out = writer(run.buffers, run.node, source.rows())?;
-        if let Some(domain) = domain
-            && usize::from(source.rows()) > 0
-            && usize::from(domain.rows()) > 0
-        {
-            let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-            if let NativeExtent::Filled = extent {
-                let edge_rows = edge_rows.ok_or(OperatorFault::MissingInput)?;
-                axis_kernel::run_filled::<S, P>(
-                    args,
-                    &node.source_shapes,
-                    source,
-                    &domain,
-                    edge_rows,
-                    &mut out,
-                )?;
+        if usize::from(source.rows()) > 0 {
+            if let Some(domain) = domain {
+                if usize::from(domain.rows()) > 0 {
+                    let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                    if let NativeExtent::Filled = extent {
+                        let edge_rows = edge_rows.ok_or(OperatorFault::MissingInput)?;
+                        axis_kernel::run_filled::<S, P>(
+                            args,
+                            &node.source_shapes,
+                            source,
+                            &domain,
+                            edge_rows,
+                            &mut out,
+                        )?;
+                    } else {
+                        axis_kernel::run_tree::<S, P>(
+                            args,
+                            &node.source_shapes,
+                            source,
+                            &domain,
+                            run.inputs,
+                            extent,
+                            &mut out,
+                        )?;
+                    }
+                }
             } else {
-                axis_kernel::run_tree::<S, P>(
+                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                if axis_kernel::is_universal_tree_domain(
+                    run.program,
+                    node,
                     args,
-                    &node.source_shapes,
-                    source,
-                    &domain,
                     run.inputs,
                     extent,
-                    &mut out,
-                )?;
+                ) {
+                    axis_kernel::run_tree_universal::<S, P>(
+                        args,
+                        &node.source_shapes,
+                        source,
+                        run.inputs,
+                        extent,
+                        &mut out,
+                    )?;
+                }
             }
         }
         out.finish()

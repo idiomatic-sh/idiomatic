@@ -2,7 +2,7 @@
 
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::passes::concepts::axis_marks::service::mark_axes;
+use crate::passes::concepts::axis_marks::service::{mark_axes, pushdown_axis_domains};
 use crate::passes::concepts::expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::service::{
     flatten_unions, mark_counts, mark_pushdowns, mark_semijoins,
@@ -45,7 +45,9 @@ impl<I: Instruments> Passes for PassesService<I> {
             .leave(count_start, &[mark_measurement(counted)]);
 
         let axis_start = self.instruments.enter(PlanPoint::PassAxes.into());
-        let marked_axes = MarkCount(mark_axes(steps).0 + mark_pushdowns(steps).0);
+        let marked_axes = MarkCount(
+            pushdown_axis_domains(steps).0 + mark_axes(steps).0 + mark_pushdowns(steps).0,
+        );
         self.instruments
             .leave(axis_start, &[mark_measurement(marked_axes)]);
     }

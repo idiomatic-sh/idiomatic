@@ -178,6 +178,7 @@ where
 pub(crate) fn distinct_columns<'a, S>(
     select: &Selection,
     inputs: &'a [S],
+    single_file_clean: bool,
 ) -> Result<Option<Vec<<S as ryo_table::TableColumns>::Cursor<'a>>>, OperatorFault>
 where
     S: ryo_table::TableRead,
@@ -187,10 +188,21 @@ where
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
+            let has_non_file = single_file_clean
+                && select.values.iter().any(|expr| {
+                    matches!(
+                        expr,
+                        crate::compare::types::Scalar::Column(_, _, kind)
+                            if *kind != ryo_table::CellKind::File
+                    )
+                });
             let mut cursors = Vec::with_capacity(select.values.len());
             for expr in &select.values {
                 match expr {
-                    crate::compare::types::Scalar::Column(_, column, _) => {
+                    crate::compare::types::Scalar::Column(_, column, kind) => {
+                        if has_non_file && *kind == ryo_table::CellKind::File {
+                            continue;
+                        }
                         cursors.push(source.column(*column));
                     }
                     crate::compare::types::Scalar::Value(..)
@@ -305,6 +317,7 @@ fn producer_profile(
                     heavy_traversal: false,
                     unfiltered_scan: false,
                     subgraph_may_fault: true,
+                    file_domain: crate::prepare::types::FileDomain::General,
                 },
                 |up| up.profile,
             ),
@@ -312,11 +325,13 @@ fn producer_profile(
             heavy_traversal: false,
             unfiltered_scan: true,
             subgraph_may_fault: false,
+            file_domain: crate::prepare::types::FileDomain::General,
         },
         Some(Producer::Hosted(_)) => NodeProfile {
             heavy_traversal: false,
             unfiltered_scan: false,
             subgraph_may_fault: true,
+            file_domain: crate::prepare::types::FileDomain::General,
         },
         _ => NodeProfile::default(),
     }

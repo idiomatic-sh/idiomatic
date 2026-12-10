@@ -68,6 +68,18 @@ where
     Ok(())
 }
 
+/// Report whether `run` is executing a single-file-clean node in per-file phase.
+fn is_single_file_clean<D, S, P, R>(run: &crate::kernels::types::Evaluation<'_, D, S, P, R>) -> bool
+where
+    S: Tables,
+    P: PlanInputs<S>,
+{
+    matches!(run.inputs.phase(), RunPhase::File(_))
+        && crate::run::concepts::evaluate::service::bound_node(run.program, run.node).is_ok_and(
+            |bound| bound.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean,
+        )
+}
+
 /// Evaluate any single-input operation other than `RenderSyntax` into `out`.
 pub(crate) fn execute_unary<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -119,9 +131,13 @@ where
             out,
         )
         .map_err(graph::graph_fault),
-        Call::GroupCount(arguments) => {
-            operators::group_count::item::run(source, shape, arguments, out)
-        }
+        Call::GroupCount(arguments) => operators::group_count::item::run(
+            source,
+            shape,
+            arguments,
+            is_single_file_clean(run),
+            out,
+        ),
         Call::GroupMin(arguments) | Call::GroupMax(arguments) => operators::group_min::item::run(
             source,
             shape,
@@ -131,6 +147,7 @@ where
             } else {
                 SortDirection::Ascending
             },
+            is_single_file_clean(run),
             out,
         ),
         Call::GroupOrdinal(arguments) => {

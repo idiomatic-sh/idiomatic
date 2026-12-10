@@ -345,7 +345,17 @@ pub(crate) struct BoundGraph {
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
 }
 
-/// Static evaluation profile used to order binary short-circuiting safely.
+/// Whether every `CellKind::File` cell in a per-file node is guaranteed to hold the open file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FileDomain {
+    /// Synthetic, hosted, or project-scoped inputs may carry foreign or absent file words.
+    #[default]
+    General,
+    /// Strictly per-file tree/catalog inputs where every `File` cell equals the open file.
+    SingleFileClean,
+}
+
+/// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
     /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
@@ -354,6 +364,8 @@ pub(crate) struct NodeProfile {
     pub unfiltered_scan: bool,
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
     pub subgraph_may_fault: bool,
+    /// Single-file cleanliness guarantee for `CellKind::File` key elision.
+    pub file_domain: FileDomain,
 }
 
 /// Metadata for one numbered operator with resolved producer references.

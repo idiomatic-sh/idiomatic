@@ -71,32 +71,13 @@ fn source_shape<'a>(
         .ok_or(OperatorFault::MissingInput)
 }
 
-/// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
-fn compute_node_profile(
+/// Whether `call` passes through an unfiltered base/tree scan without selective filtering.
+fn is_unfiltered_scan(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
-    fault: Option<&OperatorFault>,
-    fails: &RowFailure,
     graph: &PreparedProgram,
-) -> NodeProfile {
+) -> bool {
     use crate::operator_catalog::concepts::arguments::types::RowCondition;
-    let is_heavy_op = matches!(
-        call,
-        OperatorCall::Closure(_)
-            | OperatorCall::Cycles(_)
-            | OperatorCall::Worklist(_)
-            | OperatorCall::OrderedDfs(_)
-            | OperatorCall::SubtreeClass(_)
-            | OperatorCall::Axis(_)
-    );
-    let upstream_heavy = inputs.iter().any(|input| {
-        matches!(input, PlanInput::Node(id)
-            if graph
-                .as_ref()
-                .nodes
-                .get(plan_index(*id).0)
-                .is_some_and(|up| up.profile.heavy_traversal))
-    });
     let input_is_unfiltered = |input: PlanInput<'_>| match input {
         PlanInput::Tree(_) | PlanInput::Catalog { .. } | PlanInput::Relation(_) => true,
         PlanInput::Node(id) => graph
@@ -109,7 +90,7 @@ fn compute_node_profile(
         | PlanInput::Supplied(_)
         | PlanInput::Observation(_) => false,
     };
-    let unfiltered_scan = match call {
+    match call {
         OperatorCall::Base(_)
         | OperatorCall::Project(_)
         | OperatorCall::Order(_)
@@ -149,7 +130,38 @@ fn compute_node_profile(
         | OperatorCall::Union(_)
         | OperatorCall::Words(_)
         | OperatorCall::Worklist(_) => false,
-    };
+    }
+}
+
+/// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
+fn compute_node_profile(
+    call: &OperatorCall,
+    inputs: &[PlanInput<'_>],
+    scope: crate::prepare::types::StepScope,
+    fault: Option<&OperatorFault>,
+    fails: &RowFailure,
+    graph: &PreparedProgram,
+) -> NodeProfile {
+    use crate::prepare::types::FileDomain;
+    use ryo_relations::Catalog as _;
+    let is_heavy_op = matches!(
+        call,
+        OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Worklist(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Axis(_)
+    );
+    let upstream_heavy = inputs.iter().any(|input| {
+        matches!(input, PlanInput::Node(id)
+            if graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .is_some_and(|up| up.profile.heavy_traversal))
+    });
+    let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
     let subgraph_may_fault = fault.is_some()
         || !matches!(fails, RowFailure::Never)
         || inputs.iter().any(|input| match input {
@@ -166,10 +178,33 @@ fn compute_node_profile(
             | PlanInput::Supplied(_)
             | PlanInput::Observation(_) => false,
         });
+    let is_clean = scope == crate::prepare::types::StepScope::PerFile
+        && !inputs.is_empty()
+        && inputs.iter().all(|input| match input {
+            PlanInput::Tree(_) => true,
+            PlanInput::Catalog { relation, .. } => {
+                ryo_relations::CatalogService.scope_of(*relation) == ryo_relations::RowScope::File
+            }
+            PlanInput::Node(id) => graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .is_some_and(|up| up.profile.file_domain == FileDomain::SingleFileClean),
+            PlanInput::Relation(_)
+            | PlanInput::Frontier(_)
+            | PlanInput::Hosted(_)
+            | PlanInput::Supplied(_)
+            | PlanInput::Observation(_) => false,
+        });
     NodeProfile {
         heavy_traversal: is_heavy_op || upstream_heavy,
         unfiltered_scan,
         subgraph_may_fault,
+        file_domain: if is_clean {
+            FileDomain::SingleFileClean
+        } else {
+            FileDomain::General
+        },
     }
 }
 
@@ -217,6 +252,7 @@ pub(in crate::prepare) fn build_graph(
         let profile = compute_node_profile(
             node.call,
             node.inputs.0,
+            node.scope,
             fault.as_ref(),
             &summary.fails,
             &graph,

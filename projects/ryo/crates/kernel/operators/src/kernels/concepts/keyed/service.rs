@@ -437,6 +437,7 @@ pub(crate) fn finish_anti_owned<D, S, P, R>(
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
+    P: crate::run::interface::PlanInputs<S>,
 {
     let outcome = {
         let right = run.buffers.as_ref().store.read(&owned);

@@ -189,15 +189,19 @@ pub(crate) fn finish_antijoin<D, S, P, R>(
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
+    P: crate::run::interface::PlanInputs<S>,
 {
     let shapes = &node.source_shapes;
+    let single_file_clean = matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
+        && node.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean;
     let mut out = writer(run.buffers, run.node, left.rows())?;
-    let answer = operators::antijoin::item::run(
+    let answer = operators::antijoin::item::run_with_elision(
         arguments,
         left,
         right,
         shapes.first().ok_or(OperatorFault::MissingInput)?,
         shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+        single_file_clean,
         &mut out,
     );
     let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
