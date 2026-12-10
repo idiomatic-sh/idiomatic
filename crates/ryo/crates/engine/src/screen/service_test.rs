@@ -941,7 +941,7 @@ impl ParityFile {
                 );
             }
             w.leave_node(Offset::from(u32::try_from(source.len()).unwrap_or(0_u32)));
-            let _ = ryo_tree::tree_write::service::finished(&mut w);
+            let _finished = ryo_tree::tree_write::service::finished(&mut w);
         }
         let mut words = vec![dict.intern(TextBytes::from(b"".as_slice()))];
         for &(_, start, end) in tokens {

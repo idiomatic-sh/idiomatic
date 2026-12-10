@@ -22,6 +22,19 @@ use ryo_table::{Count, ReservedWords, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
+/// One 64-bit word inside an [`AskedFirstIndex`] bitmask.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AskedMaskWord(pub u64);
+
+/// Precomputed per-binding bitmask over `Screens::asked_first()` for zero-allocation upfront relation collection.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AskedFirstIndex {
+    /// Number of [`AskedMaskWord`] entries per dense binding ordinal (`0` when `asked_first` is empty).
+    pub words_per_binding: Count,
+    /// Flat row-major bitmask table indexed by `binding * words_per_binding + word_idx`.
+    pub bits: Box<[AskedMaskWord]>,
+}
+
 /// Key identifying one compatible `(load, target)` group prepared during `share`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct GroupKey {
@@ -76,6 +89,8 @@ pub(crate) struct PreparedGroup {
     pub cut_places: FxHashSet<BindingPlace>,
     /// Deduplicated crossing output registry for unrestricted crossings in this group.
     pub crossings: CrossingRegistry,
+    /// Per-binding bitmask over `screens.asked_first()` precomputed once during `share`.
+    pub asked_first_index: AskedFirstIndex,
     /// Number of requirement bindings prepared in this group.
     pub requirement_bindings: Count,
     /// Number of requirement programs inserted in this group.
@@ -198,10 +213,15 @@ where
     pub reader_store: S,
     /// Dedicated buffers holding job-referenced host tables populated at `open`.
     pub host_buffers: FileBuffers<S>,
-    /// Filled host tables keyed by [`HostSource`], retaining per-source refusals.
+    /// Ungrouped filled host tables and per-source refusals for demand-time refusal lookup.
     pub host_tables: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
-    /// Per-source hosted lookup adapted by [`HostedNumber`] for the active binding.
-    pub host_by_number: FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Per-group owned host tables interned into each group's base dictionary.
+    pub group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
+    /// Per-group hosted lookup adapted by [`HostedNumber`] for screening and rule dispatch.
+    pub group_host_by_number:
+        BTreeMap<GroupKey, FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>>,
+    /// Shared empty host-table map borrowed when a group references no host tables.
+    pub empty_hosts: FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
     /// Per-group mutable worker states.
     pub groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.

@@ -1,7 +1,8 @@
 //! Fact existence probes, lazy column value-to-position indexing, and cached pattern tests.
 
 use crate::screen::concepts::compile::types::{
-    FactColumnFilter, FactSlot, PatternSlot, Polarity, ScreenDomain, WitnessProgram,
+    FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
+    WitnessProgram,
 };
 use crate::screen::concepts::evaluate::constants::{BITS_PER_WORD, MAX_FACT_BITMASK_KEY};
 use crate::screen::concepts::evaluate::types::{
@@ -15,10 +16,13 @@ use crate::screen::types::{
     Facts, PositionWords, ProjectionCoverage, RowsKnown, ScreenWord, WordMatch, WordScan,
 };
 use rustc_hash::FxHashMap;
+use ryo_operators::Comparator;
 use ryo_symbols::TextId;
 use ryo_table::{
-    ColumnNumber, ColumnRead as _, Count, Position, RowNumber, StoredRead as _, TableColumns as _,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowNumber, StoredRead as _,
+    TableColumns as _,
 };
+use ryo_tree::Presence;
 use std::collections::hash_map::Entry;
 
 /// Converts a row index `Count` into `RowNumber` when representable.
@@ -257,7 +261,124 @@ where
     DomainMemoAnswer::exact(mask)
 }
 
-/// Evaluates a `ScreenDomain::Fact` or `ScreenDomain::FactMatching` over a lent reader.
+/// Evaluates a raw numeric or boolean flag cell against `test`, rejecting `u64::MAX` NULLs.
+fn fact_scalar_holds(cell: CellWord, test: FactScalarTest) -> Presence {
+    let raw = u64::from(cell);
+    if raw == u64::MAX {
+        return Presence::Absent;
+    }
+    let matched = match test {
+        FactScalarTest::Number { comparator, value } => {
+            let lhs = raw.cast_signed();
+            let rhs = i64::from(value);
+            match comparator {
+                Comparator::Equal => lhs == rhs,
+                Comparator::NotEqual => lhs != rhs,
+                Comparator::Less => lhs < rhs,
+                Comparator::LessOrEqual => lhs <= rhs,
+                Comparator::Greater => lhs > rhs,
+                Comparator::GreaterOrEqual => lhs >= rhs,
+            }
+        }
+        FactScalarTest::Flag(FlagTarget::True) => raw == 1_u64,
+        FactScalarTest::Flag(FlagTarget::False) => raw == 0_u64,
+    };
+    if matched {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Reports whether `kind` matches the cell kind expected by `test`.
+const fn scalar_kind_matches(kind: CellKind, test: FactScalarTest) -> Presence {
+    let matched = match test {
+        FactScalarTest::Number { .. } => matches!(kind, CellKind::Number),
+        FactScalarTest::Flag(_) => matches!(kind, CellKind::Flag),
+    };
+    if matched {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Evaluates `ScreenDomain::FactScalar` over a lent reader with kind and huge-key guards.
+fn fact_scalar_nodes<F>(
+    program: &WitnessProgram,
+    slot: FactSlot,
+    column: ColumnNumber,
+    test: FactScalarTest,
+    file: &F,
+) -> DomainMemoAnswer
+where
+    F: ScreenFile,
+{
+    let Some(FactKeyColumn { relation, key_col }) = fact_relation_key(program, slot, file) else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    let Facts::Rows(reader) = file.facts(relation) else {
+        return DomainMemoAnswer::Unconstrained;
+    };
+    if scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
+        return DomainMemoAnswer::Unconstrained;
+    }
+    let (key_cur, val_cur) = (reader.column(key_col), reader.column(column));
+    let mut mask = WitnessBitMask::default();
+    for row_idx in 0_usize..usize::from(reader.rows()) {
+        let Some(row) = row_number(Count::from(row_idx)) else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        if fact_scalar_holds(val_cur.at(row), test) == Presence::Present {
+            let Ok(pos_u32) = u32::try_from(u64::from(key_cur.at(row))) else {
+                return DomainMemoAnswer::Unconstrained;
+            };
+            if pos_u32 >= MAX_FACT_BITMASK_KEY {
+                return DomainMemoAnswer::Unconstrained;
+            }
+            mask.insert_position(Position::from(pos_u32));
+        }
+    }
+    DomainMemoAnswer::exact(mask)
+}
+
+/// Evaluates `ScreenNeed::FactColumnScalar` directly against a lent reader's numeric or flag column.
+#[must_use = "Inspect NeedMemoAnswer to decide whether any fact column cell satisfies the scalar test."]
+pub(crate) fn eval_fact_column_scalar<F>(
+    program: &WitnessProgram,
+    slot: FactSlot,
+    column: ColumnNumber,
+    test: FactScalarTest,
+    file: &F,
+) -> NeedMemoAnswer
+where
+    F: ScreenFile,
+{
+    let Some(fact) = program.facts.get(slot.0) else {
+        return NeedMemoAnswer::MayHold;
+    };
+    if file.read_in_part().contains(&fact.relation) {
+        return NeedMemoAnswer::MayHold;
+    }
+    let Facts::Rows(reader) = file.facts(fact.relation) else {
+        return NeedMemoAnswer::MayHold;
+    };
+    if scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
+        return NeedMemoAnswer::MayHold;
+    }
+    let cursor = reader.column(column);
+    for row_idx in 0_usize..usize::from(reader.rows()) {
+        let Some(row) = row_number(Count::from(row_idx)) else {
+            return NeedMemoAnswer::MayHold;
+        };
+        if fact_scalar_holds(cursor.at(row), test) == Presence::Present {
+            return NeedMemoAnswer::MayHold;
+        }
+    }
+    NeedMemoAnswer::Empty
+}
+
+/// Evaluates a `ScreenDomain::Fact`, `FactMatching`, or `FactScalar` over a lent reader.
 #[must_use = "Use the evaluated fact domain to compute node witnesses."]
 pub(crate) fn eval_fact_domain<F>(
     program: &WitnessProgram,
@@ -303,6 +424,9 @@ where
             pattern,
             polarity,
         } => fact_matching_nodes(program, *slot, *column, *pattern, *polarity, file, eval),
+        ScreenDomain::FactScalar { slot, column, test } => {
+            fact_scalar_nodes(program, *slot, *column, *test, file)
+        }
         ScreenDomain::Any
         | ScreenDomain::Empty
         | ScreenDomain::HasParent

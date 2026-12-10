@@ -286,10 +286,11 @@ where
     assert_eq!(rows.rows(), RowCount::from(expected), "{label}");
 }
 
-/// Recording `CrossFileSink` counting carried tables, frontiers, notes, and manifests.
+/// Recording `CrossFileSink` counting carried tables, carried rows, frontiers, notes, and manifests.
 #[derive(Default)]
 pub(crate) struct RecordingSink {
     pub carried_blocks: usize,
+    pub carried_rows: usize,
     pub frontiers: usize,
     pub notes: usize,
     pub manifests: usize,
@@ -302,11 +303,15 @@ where
     fn carry<'t>(
         &mut self,
         _source: CarrySource<'_>,
-        _buffers: &mut FileBuffers<Store<C>>,
+        buffers: &mut FileBuffers<Store<C>>,
         _file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, TestTable<C>>>,
     ) -> Result<(), TableError> {
-        self.carried_blocks += tables.into_iter().count();
+        for item in tables {
+            self.carried_blocks += 1_usize;
+            let reader = ryo_operators::run::service::read(buffers, item.table);
+            self.carried_rows += usize::from(reader.rows());
+        }
         Ok(())
     }
     fn frontier(

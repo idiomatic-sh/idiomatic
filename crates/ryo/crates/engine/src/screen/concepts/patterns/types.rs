@@ -2,20 +2,27 @@
 
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
-use ryo_operators::{BoundComparison, LiteralText};
+use ryo_operators::{BoundComparison, Function, LiteralText};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Owned text of a regular expression pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PatternText(pub Box<str>);
 
-/// Key identifying a distinct compiled regex or ordered glob disjunction.
+/// Key identifying a distinct compiled regex, ordered glob disjunction, or bound text predicate.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PatternKey {
     /// A single regular expression pattern.
     Regex(PatternText),
     /// An ordered list of glob patterns bound once through `Compare::bind_globs`.
     Globs(Box<[LiteralText]>),
+    /// A scalar text predicate bound through `Compare::bind` (`StartsWith`, `EndsWith`, `NumericGreaterOrEqual`, etc.).
+    Bound {
+        /// Predicate function bound by `Compare::bind`.
+        function: Function,
+        /// Right-hand literal text operand.
+        literal: PatternText,
+    },
 }
 
 /// A compiled pattern matcher ready for repeated byte-slice checks.

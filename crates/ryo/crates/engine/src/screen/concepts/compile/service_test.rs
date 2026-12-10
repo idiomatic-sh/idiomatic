@@ -757,3 +757,253 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositions"
     );
 }
+
+struct JoinAndScalarPlan {
+    programs: ryo_programs::Programs,
+    plan: PreparedProgram,
+    n_join: ryo_operators::PlanNodeId,
+    n_lines_gte: ryo_operators::PlanNodeId,
+    n_exec_true: ryo_operators::PlanNodeId,
+}
+
+fn join_and_scalar_operators() -> (OperatorCall, OperatorCall, OperatorCall) {
+    use ryo_operators::{AliasName, Comparator, PlanNumber, RowComparison, WholeNumber};
+    let join_eq_id = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(0_usize),
+                alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+            },
+            SelectSource {
+                step: StepNumber::from(1_usize),
+                alias: SourceAlias::Written(AliasName::from("r".to_owned())),
+            },
+        ],
+        columns: SelectedColumns::Items(ryo_operators::SharedItems::from(vec![SelectItem {
+            name: col("id"),
+            value: PlanExpression::Column(ExpressionColumn {
+                column: col("id"),
+                alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+            }),
+        }])),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("id"),
+                    alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+                })),
+                right: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("id"),
+                    alias: SourceAlias::Written(AliasName::from("r".to_owned())),
+                })),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let sel_lines_gte = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::GreaterOrEqual,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("lines"),
+                    alias: SourceAlias::Unwritten,
+                })),
+                right: Box::new(PlanExpression::Number(PlanNumber::Whole(
+                    WholeNumber::from(100_i64),
+                ))),
+            })
+            .into(),
+        ),
+    );
+    let sel_exec_true = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("executable"),
+                    alias: SourceAlias::Unwritten,
+                })),
+                right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+                    LiteralText::from("true".to_owned()),
+                ))),
+            })
+            .into(),
+        ),
+    );
+    (join_eq_id, sel_lines_gte, sel_exec_true)
+}
+
+fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
+    let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
+    let tree_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: &cols,
+    });
+    let line_count_in = PlanInput::Catalog {
+        input: RelationInput::from(1_u32),
+        relation: Relation::FilesystemLineCount,
+        slot: Count::from(1_usize),
+    };
+    let exec_in = PlanInput::Catalog {
+        input: RelationInput::from(2_u32),
+        relation: Relation::FilesystemExecutable,
+        slot: Count::from(2_usize),
+    };
+    let line_count_shape = Shape::from(vec![
+        ShapeColumn {
+            name: col("path"),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: col("lines"),
+            kind: CellKind::Number,
+        },
+    ]);
+    let exec_shape = Shape::from(vec![
+        ShapeColumn {
+            name: col("path"),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: col("executable"),
+            kind: CellKind::Flag,
+        },
+    ]);
+    let (base_tree, base_lines, base_exec) = (
+        OperatorCall::Base(RelationInput::from(0_u32)),
+        OperatorCall::Base(RelationInput::from(1_u32)),
+        OperatorCall::Base(RelationInput::from(2_u32)),
+    );
+    let sel_kind = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("kind", &["fn_def"]).into()),
+    );
+    let sel_text = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("text", &["target"]).into()),
+    );
+    let (join_eq_id, sel_lines_gte, sel_exec_true) = join_and_scalar_operators();
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
+    ryo_operators::prepare::service::input(&mut logical, line_count_in, line_count_shape);
+    ryo_operators::prepare::service::input(&mut logical, exec_in, exec_shape);
+    let (tree_inputs, lines_inputs, exec_inputs) = ([tree_in], [line_count_in], [exec_in]);
+    let n_tree = add_per_file_node(&mut logical, &base_tree, &tree_inputs);
+    let n_lines = add_per_file_node(&mut logical, &base_lines, &lines_inputs);
+    let n_exec = add_per_file_node(&mut logical, &base_exec, &exec_inputs);
+    let (from_tree, from_lines, from_exec) = (
+        [PlanInput::Node(n_tree)],
+        [PlanInput::Node(n_lines)],
+        [PlanInput::Node(n_exec)],
+    );
+    let n_kind = add_per_file_node(&mut logical, &sel_kind, &from_tree);
+    let n_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
+    let join_inputs = [PlanInput::Node(n_kind), PlanInput::Node(n_text)];
+    let n_join = add_per_file_node(&mut logical, &join_eq_id, &join_inputs);
+    let n_lines_gte = add_per_file_node(&mut logical, &sel_lines_gte, &from_lines);
+    let n_exec_true = add_per_file_node(&mut logical, &sel_exec_true, &from_exec);
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
+    let programs = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::<LoadEntry>::new(),
+    );
+    JoinAndScalarPlan {
+        programs,
+        plan,
+        n_join,
+        n_lines_gte,
+        n_exec_true,
+    }
+}
+
+#[test]
+fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed_needs() {
+    use super::types::{FactScalarTest, FlagTarget};
+    use crate::screen::concepts::patterns::types::PatternText;
+    use ryo_operators::Comparator;
+
+    let fixture = build_join_and_scalar_plan();
+    let mut kinds = FxHashMap::default();
+    let _k = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
+    let target = CompileTarget {
+        offers: FxHashMap::default(),
+        kinds,
+        fields: FxHashMap::default(),
+    };
+    let compiler = WitnessCompiler::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
+    let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));
+    let input = CompileInput {
+        loaded: &fixture.programs,
+        plan: &fixture.plan,
+        target: &target,
+    };
+
+    let w_join = compiler.compile_node(&mut state, input, fixture.n_join);
+    assert!(
+        matches!(
+            state.program.domains.get(w_join.domain.0),
+            Some(ScreenDomain::Both { .. })
+        ),
+        "2-source Select joining l.id = r.id must intersect input domains with ScreenDomain::Both, got {:?}",
+        state.program.domains.get(w_join.domain.0)
+    );
+
+    let _w_lines = compiler.compile_node(&mut state, input, fixture.n_lines_gte);
+    assert!(
+        state.program.needs.iter().any(|need| matches!(
+            need,
+            ScreenNeed::FactColumnScalar {
+                column,
+                test: FactScalarTest::Number {
+                    comparator: Comparator::GreaterOrEqual,
+                    value,
+                },
+                ..
+            } if *column == ColumnNumber::from(1_u32) && i64::from(*value) == 100_i64
+        )),
+        "numeric fact comparison must emit FactColumnScalar(Number {{ GreaterOrEqual, 100 }})"
+    );
+
+    let _w_exec = compiler.compile_node(&mut state, input, fixture.n_exec_true);
+    assert!(
+        state.program.needs.iter().any(|need| matches!(
+            need,
+            ScreenNeed::FactColumnScalar {
+                column,
+                test: FactScalarTest::Flag(FlagTarget::True),
+                ..
+            } if *column == ColumnNumber::from(1_u32)
+        )),
+        "flag fact equality must emit FactColumnScalar(Flag(True)) without touching Symbol pattern matching"
+    );
+    assert!(
+        !state
+            .program
+            .needs
+            .iter()
+            .any(|need| matches!(need, ScreenNeed::FactColumnMatches { .. })),
+        "flag fact equality must NEVER emit FactColumnMatches (Bug #4 invariant)"
+    );
+}

@@ -4,7 +4,7 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternText};
 use rustc_hash::FxHashMap;
-use ryo_operators::{InputNumber, PlanNodeId, RuleOrdinal};
+use ryo_operators::{Comparator, InputNumber, PlanNodeId, RuleOrdinal, WholeNumber};
 use ryo_plan::BindingNumber;
 use ryo_relations::Relation;
 use ryo_symbols::TextId;
@@ -107,6 +107,29 @@ pub(crate) enum SyntaxOnlyFlag {
     ReadsFacts,
 }
 
+/// Boolean target value for a `CellKind::Flag` fact column test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FlagTarget {
+    /// Matches raw flag cell `0` (`false`).
+    False,
+    /// Matches raw flag cell `1` (`true`).
+    True,
+}
+
+/// Scalar value test evaluated directly on raw `CellKind::Number` or `CellKind::Flag` fact cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FactScalarTest {
+    /// Signed 64-bit integer comparison (`cell.cast_signed() <comparator> value`), excluding `u64::MAX` NULLs.
+    Number {
+        /// Comparison operator (`=`, `!=`, `<`, `<=`, `>`, `>=`).
+        comparator: Comparator,
+        /// Right-hand signed integer constant.
+        value: WholeNumber,
+    },
+    /// Exact boolean flag comparison (`1` for `True`, `0` for `False`), excluding `u64::MAX` NULLs.
+    Flag(FlagTarget),
+}
+
 /// Literal equality filter applied to one column of a filled fact relation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FactColumnFilter {
@@ -155,6 +178,15 @@ pub(crate) enum ScreenDomain {
         pattern: PatternSlot,
         /// Whether the pattern must match.
         polarity: Polarity,
+    },
+    /// Nodes in a filled fact relation whose numeric or flag column satisfies `test`.
+    FactScalar {
+        /// Fact slot in `WitnessProgram`.
+        slot: FactSlot,
+        /// Column tested directly on raw numeric or flag cell words.
+        column: ColumnNumber,
+        /// Scalar numeric or boolean flag predicate.
+        test: FactScalarTest,
     },
     /// Intersection of two node domains.
     Both {
@@ -232,6 +264,15 @@ pub(crate) enum ScreenNeed {
         pattern: PatternSlot,
         /// Whether the pattern must match.
         polarity: Polarity,
+    },
+    /// At least one row in a filled fact relation's numeric or flag column satisfies `test`.
+    FactColumnScalar {
+        /// Fact slot in `WitnessProgram`.
+        slot: FactSlot,
+        /// Column ordinal read directly from the lent reader.
+        column: ColumnNumber,
+        /// Scalar numeric or boolean flag predicate.
+        test: FactScalarTest,
     },
     /// Sentinel recording a pattern slot whose bind validity is resolved during compaction.
     InvalidPattern(PatternSlot),
@@ -377,11 +418,24 @@ pub(crate) struct ExactRowState {
     pub derivation: RowDerivation,
 }
 
+/// Output column pair `(parent, child)` carried by an own-tree `syntax-child` edge node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EdgeColumns {
+    /// Column holding the parent node position.
+    pub parent: ColumnNumber,
+    /// Column holding the child node position.
+    pub child: ColumnNumber,
+}
+
 /// Compiled node summary combining its node domain, file need, and optional exact row.
 #[derive(Clone, Debug)]
 pub(crate) struct NodeWitness {
     /// Node domain characterizing surviving tree anchors.
     pub domain: DomainId,
+    /// Output column described by `domain`, when known.
+    pub domain_column: Option<ColumnNumber>,
+    /// Own-tree `(parent, child)` column pair when this node carries direct `syntax-child` edges.
+    pub edge_columns: Option<EdgeColumns>,
     /// File need that must hold for this step to emit any row.
     pub need: NeedId,
     /// Optional exact row provenance for certificate generation.

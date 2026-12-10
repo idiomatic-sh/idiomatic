@@ -368,3 +368,142 @@ pub(crate) fn build_mixed_programs(
     let frozen = ryo_symbols::intern::service::freeze(dict);
     ryo_programs::load::service::programs(frozen, absent, vec![plan], entries)
 }
+
+/// Builds a file-local program joining `SyntaxTree.text` against hosted relation 0 column `entry`.
+pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -> Programs {
+    use crate::program_builder::{base, build_programs, catalog_plan_relation, local_planned_rule};
+    use ryo_operators::{
+        AliasName, CountMark, HostedNumber, ProbeMark, RowCondition, SelectArguments, SelectItem,
+        SelectSource, SelectedColumns, SharedItems,
+    };
+    use ryo_plan::RelationSource;
+    use ryo_relations::{Relation, RelationName};
+
+    let relations = [
+        catalog_plan_relation(Relation::SyntaxTree),
+        PlanRelation {
+            name: RelationName::from("host_entries".to_owned()),
+            source: RelationSource::Hosted(HostedNumber::from(0_u32)),
+            shape: host_shape,
+        },
+    ];
+    let join_step = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(0_usize),
+                alias: SourceAlias::Written(AliasName::from("s".to_owned())),
+            },
+            SelectSource {
+                step: StepNumber::from(1_usize),
+                alias: SourceAlias::Written(AliasName::from("h".to_owned())),
+            },
+        ],
+        columns: SelectedColumns::Items(SharedItems::from(vec![
+            SelectItem {
+                name: ColumnName::from("file".to_owned()),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from("file".to_owned()),
+                    alias: SourceAlias::Written(AliasName::from("s".to_owned())),
+                }),
+            },
+            SelectItem {
+                name: ColumnName::from("span".to_owned()),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from("span".to_owned()),
+                    alias: SourceAlias::Written(AliasName::from("s".to_owned())),
+                }),
+            },
+            SelectItem {
+                name: ColumnName::from("text".to_owned()),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from("text".to_owned()),
+                    alias: SourceAlias::Written(AliasName::from("s".to_owned())),
+                }),
+            },
+        ])),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from("text".to_owned()),
+                    alias: SourceAlias::Written(AliasName::from("s".to_owned())),
+                })),
+                right: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: ColumnName::from("entry".to_owned()),
+                    alias: SourceAlias::Written(AliasName::from("h".to_owned())),
+                })),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let rule = local_planned_rule(
+        0_u32,
+        vec![base(0_u32), base(1_u32), join_step],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    build_programs(&relations, &[rule], kind_names)
+}
+
+/// Builds a split rule whose crossing 0 (`SyntaxTree`) is bounded by `KeyedBy` from step 1 (`text = "target_fn"`).
+pub(crate) fn build_bounded_split_rule() -> PlannedRule {
+    use crate::program_builder::{base, catalog_shape, col_glob_any, select_where};
+    use ryo_relations::Relation;
+
+    let tree_shape = catalog_shape(Relation::SyntaxTree);
+    let width = ryo_table::table::service::columns(&tree_shape).len();
+    let all_cols: Box<[ColumnNumber]> = (0..width)
+        .map(|col_idx| ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX)))
+        .collect();
+    let steps = vec![
+        base(0_u32),
+        select_where(0_usize, col_glob_any("text", "target_fn")),
+        project_cols(0_usize, &["file", "span"]),
+    ];
+    let scopes = vec![StepScope::PerFile, StepScope::PerFile, StepScope::CrossFile];
+    PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps,
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(2_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: Vec::new(),
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::Split(Cut {
+            steps: scopes.clone(),
+            crossing: vec![
+                Crossing {
+                    step: StepNumber::from(0_usize),
+                    columns: ColumnSet(all_cols.clone()),
+                    keys: Vec::new(),
+                    bound: CrossingBound::KeyedBy {
+                        column: ColumnNumber::from(0_u32),
+                        nodes: NodeDemand::Column {
+                            step: StepNumber::from(1_usize),
+                            column: ColumnNumber::from(0_u32),
+                            keys: Vec::new(),
+                        },
+                    },
+                    subject: SubjectScope::AllRows,
+                    shape: tree_shape.clone(),
+                },
+                Crossing {
+                    step: StepNumber::from(1_usize),
+                    columns: ColumnSet(all_cols),
+                    keys: Vec::new(),
+                    bound: CrossingBound::All,
+                    subject: SubjectScope::AllRows,
+                    shape: tree_shape,
+                },
+            ],
+            emit: StepScope::CrossFile,
+        }),
+        slice: RuleSlice::Unsliced,
+        scopes,
+    }
+}

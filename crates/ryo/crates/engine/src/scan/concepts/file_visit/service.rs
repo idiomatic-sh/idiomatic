@@ -16,6 +16,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
+use crate::scan::concepts::upfront_fill::service::build_asked_first_index;
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };
@@ -148,6 +149,13 @@ where
             for (_, entry) in core.host_tables {
                 if let Ok(table) = entry {
                     ryo_operators::run::service::release(&mut core.host_buffers, table);
+                }
+            }
+            for (_, group_tables) in core.group_host_tables {
+                for (_, entry) in group_tables {
+                    if let Ok(table) = entry {
+                        ryo_operators::run::service::release(&mut core.host_buffers, table);
+                    }
                 }
             }
         }
@@ -373,6 +381,8 @@ where
                 }
             }
         }
+        let asked_first_index =
+            build_asked_first_index(&bound, Count::from(places.len()), screens.asked_first());
         let requirement_programs = screens.requirement_programs();
         let frozen_dict = ryo_symbols::intern::service::freeze(dict);
         self.instruments.leave(bind_start, &[]);
@@ -390,6 +400,7 @@ where
             refusals,
             cut_places,
             crossings,
+            asked_first_index,
             requirement_bindings: Count::from(requirement_bindings),
             requirement_programs,
         })
@@ -566,52 +577,25 @@ where
         H: HostTables,
     {
         let seed_start = self.instruments.enter(ScanPoint::OpenSeeded.into());
-        let mut groups: BTreeMap<GroupKey, GroupWorkerState<St::Store>> = BTreeMap::new();
         let rel_count = Count::from(shared.state().catalog.all.len());
+        let mut seeded_groups = Vec::with_capacity(shared.state().groups.len());
         for (&key, group) in &shared.state().groups {
             let buffers = ryo_operators::run::service::open(&self.stores, share);
             let mut base_dict = ryo_symbols::intern::service::seeded(&group.dictionary);
             let reserved = self.build_reserved_words(group, &mut base_dict);
-            let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
-            let dictionary = ryo_symbols::intern::service::layer(&base_frozen);
-            let _old = groups.insert(
+            seeded_groups.push(SeededGroup {
                 key,
-                GroupWorkerState {
-                    buffers,
-                    dictionary,
-                    fact_cache: FileFactCache::new(rel_count, FillCompleteness::Complete),
-                    file_word_cache: WordTranslationCache::default(),
-                    named_word_cache: WordTranslationCache::default(),
-                    reserved,
-                    answer_words: AnswerWords::new(),
-                    screen_scratch: ScreenScratch::default(),
-                    lines_interned: Presence::Absent,
-                },
-            );
+                buffers,
+                base_dict,
+                reserved,
+            });
         }
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
         let mut host_buffers = ryo_operators::run::service::open(&self.stores, share);
-        let mut host_sources: Vec<HostSource> = Vec::new();
-        for &place in rules.0 {
-            let idx = usize::from(place.0);
-            if let Some(binding) = shared.state().bindings.get(idx) {
-                host_sources.extend(binding.hosted.iter().copied());
-            }
-        }
-        let mut host_dict =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-        let host_tables = fill_job_host_tables(
-            &host_sources,
-            shared.state().hosted,
-            &mut host_buffers,
-            &mut host_dict,
-        );
-        let mut host_by_number = FxHashMap::default();
-        for (&src, res) in &host_tables {
-            let _old = host_by_number.insert(src.table, res.clone());
-        }
+        let opened_hosts =
+            open_worker_host_tables(shared, rules, rel_count, seeded_groups, &mut host_buffers);
         self.instruments.leave(host_start, &[]);
 
         let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
@@ -625,9 +609,11 @@ where
             locator: WorkerLocator::new(self.locate.clone()),
             reader_store,
             host_buffers,
-            host_tables,
-            host_by_number,
-            groups,
+            host_tables: opened_hosts.host_tables,
+            group_host_tables: opened_hosts.group_host_tables,
+            group_host_by_number: opened_hosts.group_host_by_number,
+            empty_hosts: FxHashMap::default(),
+            groups: opened_hosts.groups,
             empty_tree,
             visit_tree,
             visit_symbols: ryo_language::Symbols::default(),
@@ -637,6 +623,137 @@ where
             last_literal_positions: Count::from(0_usize),
             open_counters: shared.state().open_counters,
         }
+    }
+}
+
+/// Seeded per-group buffers and unfrozen dictionary assembled before filling group host tables.
+struct SeededGroup<S>
+where
+    S: Tables,
+{
+    /// Target group key.
+    key: GroupKey,
+    /// Opened operator buffers for this group.
+    buffers: ryo_operators::FileBuffers<S>,
+    /// Mutable base dictionary ready to intern host table text cells before freezing.
+    base_dict: ryo_symbols::Dictionary,
+    /// Reserved symbol translations built against `base_dict`.
+    reserved: ReservedWords,
+}
+
+/// Completed per-group worker states and aligned host tables returned by [`open_worker_host_tables`].
+struct OpenedWorkerHosts<S>
+where
+    S: Tables,
+{
+    /// Finalized per-group worker states with host text cells frozen in each group's base dictionary.
+    groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
+    /// Ungrouped host tables plus per-source refusal entries for demand resolution.
+    host_tables: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    /// Owned per-group host tables released back to `host_buffers` on worker close.
+    group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
+    /// Per-group host lookup maps indexed by [`ryo_operators::HostedNumber`].
+    group_host_by_number:
+        BTreeMap<GroupKey, FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>>,
+}
+
+/// Fills job-referenced host tables into each prepared group's base dictionary before freezing it,
+/// guaranteeing exact `TextId` alignment across all files scanned by this worker.
+fn open_worker_host_tables<S, H>(
+    shared: &FrozenScan<'_, H>,
+    rules: JobRules<'_>,
+    rel_count: Count,
+    seeded_groups: Vec<SeededGroup<S>>,
+    host_buffers: &mut ryo_operators::FileBuffers<S>,
+) -> OpenedWorkerHosts<S>
+where
+    S: Tables,
+    H: HostTables,
+{
+    let mut host_sources_by_load: BTreeMap<Count, Vec<HostSource>> = BTreeMap::new();
+    let mut all_host_sources: Vec<HostSource> = Vec::new();
+    for &place in rules.0 {
+        let idx = usize::from(place.0);
+        if let Some(binding) = shared.state().bindings.get(idx)
+            && !binding.hosted.is_empty()
+        {
+            host_sources_by_load
+                .entry(binding.load)
+                .or_default()
+                .extend(binding.hosted.iter().copied());
+            all_host_sources.extend(binding.hosted.iter().copied());
+        }
+    }
+    let mut groups: BTreeMap<GroupKey, GroupWorkerState<S>> = BTreeMap::new();
+    let mut host_tables = BTreeMap::new();
+    let mut group_host_tables = BTreeMap::new();
+    let mut group_host_by_number = BTreeMap::new();
+    let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
+    for SeededGroup {
+        key,
+        buffers,
+        mut base_dict,
+        reserved,
+    } in seeded_groups
+    {
+        let group_sources = host_sources_by_load
+            .get(&key.load)
+            .map_or(&[][..], Vec::as_slice);
+        if !group_sources.is_empty() {
+            let tables = fill_job_host_tables(
+                group_sources,
+                shared.state().hosted,
+                host_buffers,
+                &mut base_dict,
+            );
+            let mut by_number = FxHashMap::default();
+            for (&src, res) in &tables {
+                let _inserted = filled_sources.insert(src);
+                let _old = by_number.insert(src.table, res.clone());
+                if let Err(err) = res {
+                    let _entry = host_tables.entry(src).or_insert_with(|| Err(err.clone()));
+                }
+            }
+            let _old_tables = group_host_tables.insert(key, tables);
+            let _old_by_num = group_host_by_number.insert(key, by_number);
+        }
+        let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
+        let dictionary = ryo_symbols::intern::service::layer(&base_frozen);
+        let _old = groups.insert(
+            key,
+            GroupWorkerState {
+                buffers,
+                dictionary,
+                fact_cache: FileFactCache::new(rel_count, FillCompleteness::Complete),
+                file_word_cache: WordTranslationCache::default(),
+                named_word_cache: WordTranslationCache::default(),
+                reserved,
+                answer_words: AnswerWords::new(),
+                screen_scratch: ScreenScratch::default(),
+                lines_interned: Presence::Absent,
+            },
+        );
+    }
+    let ungrouped_sources: Vec<HostSource> = all_host_sources
+        .into_iter()
+        .filter(|src| !filled_sources.contains(src))
+        .collect();
+    if !ungrouped_sources.is_empty() {
+        let mut host_dict =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let extra = fill_job_host_tables(
+            &ungrouped_sources,
+            shared.state().hosted,
+            host_buffers,
+            &mut host_dict,
+        );
+        host_tables.extend(extra);
+    }
+    OpenedWorkerHosts {
+        groups,
+        host_tables,
+        group_host_tables,
+        group_host_by_number,
     }
 }
 

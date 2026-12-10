@@ -95,7 +95,9 @@ pub(crate) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> Wit
         ScreenDomain::Text(_) | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
         ScreenDomain::Parents(_) => WitnessFamily::Parent,
         ScreenDomain::Children(_) => WitnessFamily::Child,
-        ScreenDomain::Fact { slot, .. } | ScreenDomain::FactMatching { slot, .. } => facts
+        ScreenDomain::Fact { slot, .. }
+        | ScreenDomain::FactMatching { slot, .. }
+        | ScreenDomain::FactScalar { slot, .. } => facts
             .get(slot.0)
             .map_or(WitnessFamily::Fact, |fact| fact.family),
     }
@@ -111,7 +113,9 @@ pub(crate) fn need_family(
     match *need {
         ScreenNeed::PathMatches { .. } => WitnessFamily::Filename,
         ScreenNeed::SyntaxMatches { .. } => WitnessFamily::Text,
-        ScreenNeed::RowExists(slot) | ScreenNeed::FactColumnMatches { slot, .. } => facts
+        ScreenNeed::RowExists(slot)
+        | ScreenNeed::FactColumnMatches { slot, .. }
+        | ScreenNeed::FactColumnScalar { slot, .. } => facts
             .get(slot.0)
             .map_or(WitnessFamily::Fact, |fact| fact.family),
         ScreenNeed::Some(domain) => domains
@@ -196,6 +200,7 @@ where
             | ScreenNeed::SyntaxMatches { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::FactColumnScalar { .. }
             | ScreenNeed::InvalidPattern(_) => {}
         }
         if let Some(slot) = self.need_prices.get_mut(id.0) {
@@ -245,7 +250,8 @@ where
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
-            | ScreenDomain::FactMatching { .. } => {}
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. } => {}
         }
         if let Some(slot) = self.domain_prices.get_mut(id.0) {
             *slot = Some(total);

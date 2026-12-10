@@ -26,7 +26,7 @@ use ryo_operators::{
     PlanInputs, RelationInput, RenderOutcome, RenderRefusal, RenderRequest, RenderRows, Resources,
     RunPhase, TextCarriage,
 };
-use ryo_plan::BindingNumber;
+use ryo_plan::{BindingNumber, CrossingBound, RuleCut};
 use ryo_programs::InputSource;
 use ryo_relations::{
     AbsenceCause, Expansions, FactForm, Missing, NodeExtent, Relation, RelationName, TreeReading,
@@ -474,8 +474,20 @@ where
         }
     }
 
-    fn projection_domain(&self, _binding: BindingNumber, _place: FrontierPlace) -> DomainDemand {
-        DomainDemand::Unneeded
+    fn projection_domain(&self, binding: BindingNumber, place: FrontierPlace) -> DomainDemand {
+        if let RuleCut::Split(cut) = ryo_programs::bound_cut(self.bound, binding)
+            && let Some(crossing) = cut.crossing.get(usize::from(place.input))
+            && matches!(
+                crossing.bound,
+                CrossingBound::KeyedBy { .. }
+                    | CrossingBound::Reachable(_)
+                    | CrossingBound::BelowAncestorDomain(_)
+            )
+        {
+            DomainDemand::Needed
+        } else {
+            DomainDemand::Unneeded
+        }
     }
 }
 

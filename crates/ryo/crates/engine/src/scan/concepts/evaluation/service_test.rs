@@ -313,6 +313,7 @@ fn empty_group() -> PreparedGroup {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
+        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -400,6 +401,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
+        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
         requirement_bindings: Count::from(places.len()),
         requirement_programs: Count::from(0_usize),
     }
@@ -625,12 +627,15 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
             let mut w =
                 ryo_operators::run::service::write(&mut wg.buffers, &prep, RowCount::from(1_usize));
             w.row(&[CellWord::from(1_u64)]);
-            batches.entry(key).or_default().stage(
-                None,
-                CarryRestriction::Restricted,
-                w.finish(),
-                RowCount::from(1_usize),
-                &[ColumnNumber::from(0_u32)],
+            batches.entry(key).or_default().stage_entry(
+                crate::scan::concepts::crossing_origins::types::StageCarry {
+                    output: None,
+                    restriction: CarryRestriction::Restricted,
+                    table: w.finish(),
+                    row_count: RowCount::from(1_usize),
+                    retained: &[ColumnNumber::from(0_u32)],
+                    ownership: crate::scan::concepts::crossing_origins::types::CarryTableOwnership::Borrowed,
+                },
                 &mut next_block,
             )
         })

@@ -91,6 +91,21 @@ fn release_populated_tables<S, L, H>(
     }
 }
 
+/// Releases every newly materialized (`Owned`) carried table in `group_batches` back to its
+/// owning group buffers after `flush_carried_frontiers` has streamed all blocks.
+fn release_carried_tables<S, L, H>(
+    group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (key, batch) in group_batches {
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            batch.release_owned(&mut worker_group.buffers);
+        }
+    }
+}
+
 /// Releases named relation tables back to their owning group buffers.
 fn release_named_tables<S, L, H>(
     group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
@@ -794,6 +809,7 @@ where
             core,
             sink,
         );
+        release_carried_tables(dispatched.group_batches, core);
         release_populated_tables(populated.tables, core);
         release_named_tables(group_named, core);
         let failed_by_group = reset_group_file_state(core, counters);
@@ -833,7 +849,8 @@ where
             groups: &mut core.groups,
             empty_tree: &core.empty_tree,
             reader_store: &core.reader_store,
-            host_by_number: &core.host_by_number,
+            group_host_by_number: &core.group_host_by_number,
+            empty_hosts: &core.empty_hosts,
             group_batches: &mut group_batches,
             next_block: &mut next_block,
             queued_frontiers: &mut queued_frontiers,

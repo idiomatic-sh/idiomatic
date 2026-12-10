@@ -12,8 +12,8 @@ use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
 use crate::screen::concepts::evaluate::types::BitHit;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    Availability, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage, ScreenOutcome,
-    ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
+    Availability, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage,
+    ScreenOutcome, ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -282,10 +282,7 @@ pub(crate) fn bind_clause_atoms(
         } else {
             Presence::Absent
         };
-        let early_retire = if cut == CutStatus::FileLocal
-            && reads.filled.is_empty()
-            && has_late_reads == Presence::Absent
-        {
+        let early_retire = if cut == CutStatus::FileLocal && has_late_reads == Presence::Absent {
             EarlyRetireEligibility::Eligible
         } else {
             EarlyRetireEligibility::Deferred
@@ -466,12 +463,16 @@ fn record_binding_verdict(
     binding: BindingNumber,
     plan: &BindingClausePlan,
     excluded: Presence,
+    parse: ParseRecovery,
     partials: &[Relation],
     scratch: &mut ScreenScratch,
     verdict: &mut Verdict,
 ) -> Presence {
     if excluded == Presence::Present {
-        if plan.early_retire == EarlyRetireEligibility::Eligible && partials.is_empty() {
+        if plan.early_retire == EarlyRetireEligibility::Eligible
+            && partials.is_empty()
+            && parse == ParseRecovery::Whole
+        {
             *verdict = Verdict::Skip;
             Presence::Absent
         } else {
@@ -528,7 +529,15 @@ pub(crate) fn run_contents_pass_unmeasured<F>(
         } else {
             Presence::Absent
         };
-        let _survived = record_binding_verdict(binding, plan, excluded, partials, scratch, verdict);
+        let _survived = record_binding_verdict(
+            binding,
+            plan,
+            excluded,
+            file.parse(),
+            partials,
+            scratch,
+            verdict,
+        );
     }
 }
 
@@ -613,8 +622,15 @@ where
             } else {
                 Presence::Absent
             };
-            if record_binding_verdict(binding, plan, excluded, partials, scratch, verdict)
-                == Presence::Present
+            if record_binding_verdict(
+                binding,
+                plan,
+                excluded,
+                file.parse(),
+                partials,
+                scratch,
+                verdict,
+            ) == Presence::Present
             {
                 survivors = survivors.saturating_add(1_usize);
             }

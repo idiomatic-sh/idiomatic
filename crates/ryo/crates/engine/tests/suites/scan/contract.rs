@@ -1,3 +1,4 @@
+// ignore: idiomatic.arch/file-length - Cohesive ScanService contract test suite covering local answers, exact fast path, syntax gate, host tables, faults, carry bounds, and partials.
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 
 use crate::fake_store::Store;
@@ -937,6 +938,313 @@ fn scan_project_only_rule_never_returns_missing_input() {
             ),
             "RuleCut::ProjectOnly on Claimed file must return Empty instead of MissingInput, got {:?}",
             claimed_ans.rules[0].answer
+        );
+    });
+    log.assert_all_balanced();
+}
+
+#[derive(Clone, Copy)]
+struct HostJoinCase<'a> {
+    file_id: FileId,
+    path: SourcePath<'a>,
+    bytes: &'a [u8],
+    expected_rows: usize,
+    msg: &'a str,
+}
+
+fn assert_host_join_case<'a>(
+    service: &'a crate::subject::ScanService<crate::scan_harness::HostScanEnv>,
+    scratch: &mut <crate::subject::ScanService<crate::scan_harness::HostScanEnv> as ScanWorkers>::Scratch<'a>,
+    sink: &mut RecordingSink,
+    place: BindingPlace,
+    case: HostJoinCase<'_>,
+) {
+    let observe = DemoFileProject(ProjectSearchScope::Undeclared);
+    let projects: [DemoProjectTables; 0] = [];
+    let root = RootPath::from("/repo".to_owned());
+    let enabled = [enabled_rule(
+        place,
+        SyntaxGate::AcceptedOnly,
+        RowKeeping::EveryRow,
+        0_u32,
+    )];
+    let perm = ExecutablePermission::NotExecutable;
+    let mut ans = FileAnswers::default();
+    let scan_out = service.scan(
+        make_scan_file(
+            case.file_id,
+            case.path,
+            FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+            FileRead::Available {
+                bytes: FileBytes::from(case.bytes),
+                executable: perm,
+            },
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled,
+            },
+            &observe,
+            &projects,
+            ProjectNotes::Unwanted,
+            Ok(perm),
+            &root,
+        ),
+        scratch,
+        &mut ans,
+        sink,
+    );
+    scan_out.status.expect("host join scan ok");
+    if case.expected_rows == 0_usize {
+        assert!(
+            matches!(&ans.rules[0].answer, RuleAnswer::Empty { partial } if partial.is_empty()),
+            "{}, got {:?}",
+            case.msg,
+            ans.rules[0].answer
+        );
+    } else {
+        assert_rows(&ans.rules[0].answer, case.expected_rows, case.msg);
+    }
+}
+
+#[test]
+fn host_table_text_interning_matches_low_and_high_text_ids_with_zero_false_collisions() {
+    use crate::rule_builder::build_host_join_programs;
+    use crate::scan_harness::{
+        build_host_scan_service, build_large_text_host, make_hosted_scan_binding,
+    };
+
+    let (host_shape, host) = build_large_text_host();
+    let programs = build_host_join_programs(host_shape, &KIND_NAMES);
+    let service = build_host_scan_service();
+    let reqs = ScreenRequirements::for_programs(&programs);
+    let conn = demo_connection("alpha");
+    let linked = linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
+    let offers = [available_offer(Relation::SyntaxTree)];
+    let (kinds, fields) = (demo_kinds(), demo_fields());
+    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let languages = [ScanLanguage {
+        connection: &conn,
+        linked: &linked,
+        screen: &screen_lang,
+    }];
+    let loads = [ScanLoad {
+        programs: &programs,
+        requirements: &reqs,
+    }];
+    let bindings = [make_hosted_scan_binding(0_usize, 0_u32)];
+    let places = [BindingPlace(Count::from(0_usize))];
+    let claimed = FileLanguage::Claimed(LanguageNumber::from(0_u32));
+    let targets = [ScanTarget {
+        language: claimed,
+        bindings: &places,
+    }];
+    let paths = [
+        SourcePath::from("src/low_id.ext"),
+        SourcePath::from("src/high_id.ext"),
+        SourcePath::from("src/collision_check.ext"),
+    ];
+    let hosts = [host];
+    let shared = service.share(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &languages,
+        targets: &targets,
+        paths: &paths,
+        hosted: &hosts,
+    });
+    let mut scratch = service.open(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+    );
+    let mut sink = RecordingSink::default();
+    let cases: [(&[u8], usize, &str); 3] = [
+        (
+            b"host_entry_005",
+            1_usize,
+            "host text entry with TextId < 300 must match",
+        ),
+        (
+            b"host_entry_310",
+            1_usize,
+            "host text entry with TextId >= 300 must match",
+        ),
+        (
+            b"blank root function call",
+            0_usize,
+            "tokens with low group TextIds not in host table must produce ZERO false collisions",
+        ),
+    ];
+    for (idx, (bytes, expected_rows, msg)) in cases.into_iter().enumerate() {
+        let file_id = FileId::from(u32::try_from(idx).unwrap_or(0_u32));
+        assert_host_join_case(
+            &service,
+            &mut scratch,
+            &mut sink,
+            places[0],
+            HostJoinCase {
+                file_id,
+                path: paths[idx],
+                bytes,
+                expected_rows,
+                msg,
+            },
+        );
+    }
+    scratch.close();
+}
+
+#[test]
+fn split_rule_absent_crossings_skip_carry_gather_and_pack_zero_rows() {
+    let log = PointLog::default();
+    let tree_shape = catalog_shape(Relation::SyntaxTree);
+    let rule = split_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_glob_any("text", "target_fn")),
+            select_where(0_usize, col_glob_any("text", "call_x")),
+            project_cols(1_usize, &["file", "span"]),
+        ],
+        &[0_usize, 1_usize, 2_usize],
+        &[1_usize, 2_usize],
+        &tree_shape,
+        3_usize,
+        "file",
+        0_u32,
+        &[],
+    );
+    let programs = build_mixed_programs(
+        &[catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let paths = [
+        SourcePath::from("src/all_absent.ext"),
+        SourcePath::from("src/one_absent.ext"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 1_usize,
+        unclaimed_count: 0_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        let enabled = [enabled_rule(
+            session.places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        )];
+        let perm = ExecutablePermission::NotExecutable;
+
+        // File 0: neither `target_fn` nor `call_x` exists -> all crossings absent -> 0 carry gathers, 0 carried blocks/rows.
+        let (res0, _) = session.scan_claimed(
+            0_u32,
+            b"other_one other_two",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res0.status.expect("all-absent split scan ok");
+        assert_eq!(
+            log.pair("execute.carry.gather").0,
+            0_usize,
+            "all-absent split rule must invoke execute.carry.gather 0 times"
+        );
+        assert_eq!(session.sink.carried_blocks, 0_usize);
+        assert_eq!(session.sink.carried_rows, 0_usize);
+
+        // File 1: `target_fn` exists, `call_x` absent -> Verdict::Absent -> gathers ONLY crossing 0 (1 gather, NOT 2!).
+        let (res1, _) = session.scan_claimed(
+            1_u32,
+            b"target_fn helper_fn",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res1.status.expect("partial-absent split scan ok");
+        assert_eq!(
+            log.pair("execute.carry.gather").0,
+            1_usize,
+            "Verdict::Absent split rule must skip absent crossing and gather only the 1 present crossing"
+        );
+        assert_eq!(session.sink.carried_blocks, 1_usize);
+        assert_eq!(session.sink.carried_rows, 1_usize);
+    });
+    log.assert_all_balanced();
+}
+
+#[test]
+fn split_rule_crossing_bound_filters_carried_rows_strictly_below_unfiltered_table() {
+    let log = PointLog::default();
+    let rule = crate::rule_builder::build_bounded_split_rule();
+    let programs = build_mixed_programs(
+        &[catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let paths = [
+        SourcePath::from("src/many_nodes.ext"),
+        SourcePath::from("src/no_target.ext"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 1_usize,
+        unclaimed_count: 0_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        let enabled = [enabled_rule(
+            session.places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        )];
+        let perm = ExecutablePermission::NotExecutable;
+
+        // File 0 has 10 tokens (11 syntax tree rows including root), only 1 matches `target_fn`.
+        // Unfiltered crossing 0 would pack 11 rows; bounded crossing 0 must pack ONLY 1 row (+ 1 row for crossing 1 = 2 total).
+        let (res0, _) = session.scan_claimed(
+            0_u32,
+            b"target_fn a1 a2 a3 a4 a5 a6 a7 a8 a9",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res0.status.expect("bounded split scan ok");
+        assert_eq!(
+            session.sink.carried_rows, 2_usize,
+            "bounded crossing must pack strictly 1 matching node row (2 total across both crossings), not all 11 unfiltered AST rows"
+        );
+
+        // File 1 has 10 tokens, 0 match `target_fn` -> projection_domain marks crossing 0 absent too -> 0 carried rows!
+        let rows_before = session.sink.carried_rows;
+        let gathers_before = log.pair("execute.carry.gather").0;
+        let (res1, _) = session.scan_claimed(
+            1_u32,
+            b"other_0 other_1 other_2 other_3 other_4 other_5 other_6 other_7 other_8 other_9",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res1.status.expect("empty-demand bounded split scan ok");
+        assert_eq!(
+            session.sink.carried_rows, rows_before,
+            "empty demand domain must pack 0 additional rows"
+        );
+        assert_eq!(
+            log.pair("execute.carry.gather").0,
+            gathers_before,
+            "empty demand domain with projection_domain=Needed must skip execute.carry.gather completely"
         );
     });
     log.assert_all_balanced();

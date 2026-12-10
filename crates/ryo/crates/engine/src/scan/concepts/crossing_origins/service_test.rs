@@ -1,7 +1,10 @@
 //! Unit tests for `CrossingRegistry` and `CarryBatch`.
 
 use super::service::table_row_count;
-use super::types::{BatchPopulation, CarryBatch, CarryRestriction, CrossingRegistry, CrossingSlot};
+use super::types::{
+    BatchPopulation, CarryBatch, CarryRestriction, CarryTableOwnership, CrossingRegistry,
+    CrossingSlot, StageCarry,
+};
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
@@ -65,8 +68,11 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
         step_nodes,
         Vec::new(),
         vec![
-            make_entry(binding_a, vec![shared_crossing.clone(), demanded_crossing]),
-            make_entry(binding_b, vec![shared_crossing]),
+            make_entry(
+                binding_a,
+                vec![shared_crossing.clone(), demanded_crossing.clone()],
+            ),
+            make_entry(binding_b, vec![shared_crossing, demanded_crossing]),
         ],
     );
 
@@ -81,15 +87,19 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
         binding: binding_b,
         index: Count::from(0_usize),
     });
+    let demanded_a = registry.output_of(CrossingSlot {
+        binding: binding_a,
+        index: Count::from(1_usize),
+    });
+    let demanded_b = registry.output_of(CrossingSlot {
+        binding: binding_b,
+        index: Count::from(1_usize),
+    });
     assert_eq!(out_a, Some(CrossingOutput(0_u32)));
     assert_eq!(out_a, out_b);
-    assert_eq!(
-        registry.output_of(CrossingSlot {
-            binding: binding_a,
-            index: Count::from(1_usize),
-        }),
-        None
-    );
+    assert_eq!(demanded_a, Some(CrossingOutput(1_u32)));
+    assert_eq!(demanded_a, demanded_b);
+    assert_ne!(out_a, demanded_a);
 }
 
 #[test]
@@ -114,36 +124,48 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     let mut batch = CarryBatch::<TestStore>::default();
     let mut next_block = CarriedBlock::from(0_u32);
     assert_eq!(batch.population(), BatchPopulation::Empty);
-    let first = batch.stage(
-        Some(CrossingOutput(0_u32)),
-        CarryRestriction::Unrestricted,
-        table.clone(),
-        rows,
-        &cols,
+    let first = batch.stage_entry(
+        StageCarry {
+            output: Some(CrossingOutput(0_u32)),
+            restriction: CarryRestriction::Unrestricted,
+            table: table.clone(),
+            row_count: rows,
+            retained: &cols,
+            ownership: CarryTableOwnership::Borrowed,
+        },
         &mut next_block,
     );
-    let second = batch.stage(
-        Some(CrossingOutput(0_u32)),
-        CarryRestriction::Unrestricted,
-        table.clone(),
-        rows,
-        &cols,
+    let second = batch.stage_entry(
+        StageCarry {
+            output: Some(CrossingOutput(0_u32)),
+            restriction: CarryRestriction::Unrestricted,
+            table: table.clone(),
+            row_count: rows,
+            retained: &cols,
+            ownership: CarryTableOwnership::Borrowed,
+        },
         &mut next_block,
     );
-    let restricted = batch.stage(
-        Some(CrossingOutput(0_u32)),
-        CarryRestriction::Restricted,
-        table.clone(),
-        rows,
-        &cols,
+    let restricted = batch.stage_entry(
+        StageCarry {
+            output: Some(CrossingOutput(0_u32)),
+            restriction: CarryRestriction::Restricted,
+            table: table.clone(),
+            row_count: rows,
+            retained: &cols,
+            ownership: CarryTableOwnership::Borrowed,
+        },
         &mut next_block,
     );
-    let empty = batch.stage(
-        None,
-        CarryRestriction::Unrestricted,
-        table,
-        RowCount::from(0_usize),
-        &cols,
+    let empty = batch.stage_entry(
+        StageCarry {
+            output: None,
+            restriction: CarryRestriction::Unrestricted,
+            table,
+            row_count: RowCount::from(0_usize),
+            retained: &cols,
+            ownership: CarryTableOwnership::Borrowed,
+        },
         &mut next_block,
     );
 
@@ -161,12 +183,15 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
         second_writer.row(&[CellWord::from(9_u64)]);
         second_writer.finish()
     };
-    let group2_block = second_group_batch.stage(
-        None,
-        CarryRestriction::Restricted,
-        table2,
-        RowCount::from(1_usize),
-        &cols,
+    let group2_block = second_group_batch.stage_entry(
+        StageCarry {
+            output: None,
+            restriction: CarryRestriction::Restricted,
+            table: table2,
+            row_count: RowCount::from(1_usize),
+            retained: &cols,
+            ownership: CarryTableOwnership::Owned,
+        },
         &mut next_block,
     );
     assert_eq!(
