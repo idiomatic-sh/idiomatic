@@ -72,7 +72,7 @@ fn succeeds() {
         fed.push(after.0 - before.0);
         match i {
             16 => assert!(
-                matches!(&got,Err(crate::OperatorFault::NoColumnNamed(d)) if d.name.as_ref()=="parent")
+                matches!(&got,Err(crate::OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()=="parent")
             ),
             18 | 23 => assert!(matches!(got, Err(crate::OperatorFault::ShapeMismatch))),
             21 => assert!(matches!(got, Err(crate::OperatorFault::Unbound))),

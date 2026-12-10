@@ -12,6 +12,7 @@ pub trait ColumnPool: Clone + Send + Sync {
     fn share(&self, share: WorkerShare) -> Self::Share;
 
     /// Returns a worker-bound pool handle associated with `share`, avoiding shared registry lookups.
+    #[must_use = "use the returned worker-bound pool handle for subsequent pool operations"]
     fn for_share(&self, _share: &Self::Share) -> Self {
         self.clone()
     }

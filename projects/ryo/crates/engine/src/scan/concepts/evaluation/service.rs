@@ -954,7 +954,10 @@ fn is_canonical_binding_order<H>(
             continue;
         };
         let turn = usize::from(binding_num.0);
-        if let Some((_, prev)) = last_by_group.iter_mut().find(|(k, _)| *k == key) {
+        if let Some((_, prev)) = last_by_group
+            .iter_mut()
+            .find(|(group_key, _)| *group_key == key)
+        {
             if turn <= *prev {
                 return false;
             }
@@ -979,7 +982,9 @@ fn release_turns_through<S>(
     if schedule.offsets.is_empty() {
         return;
     }
-    let start_turn = if let Some((_, cursor)) = next_unreleased.iter_mut().find(|(k, _)| *k == key)
+    let start_turn = if let Some((_, cursor)) = next_unreleased
+        .iter_mut()
+        .find(|(group_key, _)| *group_key == key)
     {
         let prev = *cursor;
         if turn < prev {

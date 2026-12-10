@@ -144,12 +144,16 @@ where
     let known_epoch = state.known_epoch;
     state.known_epoch = 1;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
-    let state = buffers.as_mut();
-    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
-    state.frame = original;
-    state.frame_dirty = original_dirty;
-    state.known = known;
-    state.known_epoch = known_epoch;
+    let restored = buffers.as_mut();
+    clear_dirty(
+        &mut restored.store,
+        &mut restored.frame,
+        &mut restored.frame_dirty,
+    );
+    restored.frame = original;
+    restored.frame_dirty = original_dirty;
+    restored.known = known;
+    restored.known_epoch = known_epoch;
     match result {
         Ok(answer) => answer,
         Err(panic) => std::panic::resume_unwind(panic),

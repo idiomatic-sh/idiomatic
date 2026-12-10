@@ -985,6 +985,15 @@ fn build_release_schedule(
         }
     }
 
+    pack_release_schedule(plan, &last_turn, count)
+}
+
+/// Packs per-node final consumer turns into a compact CSR [`ReleaseSchedule`].
+fn pack_release_schedule(
+    plan: &ryo_operators::PreparedProgram,
+    last_turn: &[Option<usize>],
+    count: usize,
+) -> ReleaseSchedule {
     let mut counts = vec![0_usize; count];
     let mut scheduled_total = 0_usize;
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
@@ -1010,7 +1019,7 @@ fn build_release_schedule(
         acc += *bucket;
         offsets.push(acc);
     }
-    let mut cursor = offsets[..count].to_vec();
+    let mut cursor = offsets.get(..count).unwrap_or_default().to_vec();
     let mut nodes = vec![PlanNodeId::from(0_u32); scheduled_total];
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
         if let Some(turn) = maybe_turn

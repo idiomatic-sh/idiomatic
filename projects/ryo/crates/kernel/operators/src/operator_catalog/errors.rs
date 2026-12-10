@@ -109,13 +109,13 @@ pub struct NoColumnNamedFault {
 }
 
 impl core::fmt::Display for NoColumnNamedFault {
-    fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Display::fmt(
             &ryo_table::TableError::NoSuchColumn {
                 name: self.name.clone(),
                 shape: self.shape.clone(),
             },
-            output,
+            f,
         )
     }
 }
@@ -138,43 +138,51 @@ pub struct UnsupportedRenderFault {
     pub reason: RenderReason,
 }
 
+/// Heap-boxed string backing [`RenderRefusal`] so [`OperatorFault`] stays <= 16 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct RenderRefusalText(String);
+
 /// A refused batch of renderings as the engine recorded it, by its place among the open file's
 /// refusals: carried by the fault of the node that rendered and of every node that reads it, so each
 /// reader answers the refusal of the node it reads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RenderRefusal(Box<String>);
+pub struct RenderRefusal(Box<RenderRefusalText>);
 impl From<String> for RenderRefusal {
     fn from(value: String) -> Self {
-        Self(Box::new(value))
+        Self(Box::new(RenderRefusalText(value)))
     }
 }
 impl From<RenderRefusal> for String {
     fn from(value: RenderRefusal) -> Self {
-        *value.0
+        value.0.0
     }
 }
 impl AsRef<str> for RenderRefusal {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
+        self.0.0.as_str()
     }
 }
 
+/// Heap-boxed string backing [`FillMessage`] so [`OperatorFault`] stays <= 16 bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FillMessageText(String);
+
 /// Diagnostic provided when a relation fill fails.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FillMessage(Box<String>);
+pub struct FillMessage(Box<FillMessageText>);
 impl From<String> for FillMessage {
     fn from(value: String) -> Self {
-        Self(Box::new(value))
+        Self(Box::new(FillMessageText(value)))
     }
 }
 impl From<FillMessage> for String {
     fn from(value: FillMessage) -> Self {
-        *value.0
+        value.0.0
     }
 }
 impl AsRef<str> for FillMessage {
     fn as_ref(&self) -> &str {
-        self.0.as_str()
+        self.0.0.as_str()
     }
 }
 

@@ -62,7 +62,7 @@ fn refused_filter_has_no_partial_answer() {
         let error = output(&mut w, tail).unwrap_err();
         assert!(matches!(rows(&w.worker, tail.into()), NodeRows::Absent));
         assert!(
-            matches!(&error,OperatorFault::InvalidPattern(d) if d.pattern.as_ref()=="[" && d.reason.as_ref().contains("unclosed character class")),
+            matches!(&error,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="[" && detail.reason.as_ref().contains("unclosed character class")),
             "{error:?}"
         );
         let source = output(&mut w, 0).unwrap();
@@ -135,7 +135,7 @@ fn malformed_join_precedes_later_work() {
         assert_eq!(selected_rows.len(), if middle_fault { 124 } else { 2 });
         let join_fault = output(&mut work, 1).unwrap_err();
         assert!(
-            matches!(&join_fault, OperatorFault::NoColumnNamed(d) if d.name.as_ref()=="missing99"),
+            matches!(&join_fault, OperatorFault::NoColumnNamed(join_detail) if join_detail.name.as_ref()=="missing99"),
             "{join_fault:?}"
         );
         assert!(matches!(rows(&work.worker, 1.into()), NodeRows::Absent));
@@ -184,7 +184,7 @@ fn upstream_probe_visits_all_pairs() {
     .unwrap();
     let refused = output(&mut w, 2).unwrap_err();
     assert!(
-        matches!(&refused,OperatorFault::InvalidPattern(d) if d.pattern.as_ref()=="["),
+        matches!(&refused,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="["),
         "{refused:?}"
     );
     let pairs = output(&mut w, 1).unwrap();

@@ -253,14 +253,15 @@ fn rowsets_refuses() {
         } else {
             inputs
         };
-        let OperatorFault::NoColumnNamed(detail) = hosted_rowset(&operation, used).unwrap_err()
+        let OperatorFault::NoColumnNamed(hosted_detail) =
+            hosted_rowset(&operation, used).unwrap_err()
         else {
             panic!("wrong missing-column fault")
         };
         let crate::NoColumnNamedFault {
             name: missing,
             shape: actual,
-        } = *detail;
+        } = *hosted_detail;
         assert_eq!(actual, numeric_shape(2));
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }

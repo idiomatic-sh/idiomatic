@@ -250,7 +250,7 @@ fn missing_projections() {
         (bad_domain, 6, "missing98"),
     ] {
         assert!(
-            matches!(output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed(d)) if d.name.as_ref()==missing)
+            matches!(output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()==missing)
         );
     }
 }

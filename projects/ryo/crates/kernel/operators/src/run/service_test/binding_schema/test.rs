@@ -177,5 +177,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
     assert_eq!(pattern_detail.pattern.as_ref(), "[");
     let (rule, worker) = first_fault(missing(), invalid());
     assert_eq!(rule, None);
-    assert!(matches!(worker,OperatorFault::NoColumnNamed(d) if d.name.as_ref()=="missing"));
+    assert!(
+        matches!(worker,OperatorFault::NoColumnNamed(detail) if detail.name.as_ref()=="missing")
+    );
 }

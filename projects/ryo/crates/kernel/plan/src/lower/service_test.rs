@@ -100,6 +100,10 @@ emit n subject \"file\" key(\"span\");";
         node(&constructed, b0, StepNumber::from(0_usize)),
         custom_node
     );
+    assert_eq!(
+        super::service::binding_nodes(&constructed, b0),
+        Some([custom_node].as_slice())
+    );
 }
 
 #[test]

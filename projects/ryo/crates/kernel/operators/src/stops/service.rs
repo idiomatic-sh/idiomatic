@@ -98,22 +98,22 @@ impl<I: Instruments> StopsService<I> {
         } else {
             StopAnswer::Proceed
         };
-        let state = buffers.as_mut();
+        let writable = buffers.as_mut();
         let entry = crate::run::types::KnownStop {
-            epoch: state.known_epoch,
+            epoch: writable.known_epoch,
             answer: decision,
         };
-        if let Some(slot) = state.known.get_mut(index) {
+        if let Some(slot) = writable.known.get_mut(index) {
             *slot = entry;
         } else {
-            state.known.resize(
+            writable.known.resize(
                 index,
                 crate::run::types::KnownStop {
                     epoch: 0,
                     answer: StopAnswer::Proceed,
                 },
             );
-            state.known.push(entry);
+            writable.known.push(entry);
         }
         decision
     }

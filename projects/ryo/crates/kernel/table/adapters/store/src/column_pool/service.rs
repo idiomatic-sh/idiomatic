@@ -307,6 +307,8 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
                         None => break,
                     }
                 }
+            } else {
+                // No pooled slot exists for this thread yet; fall through to allocate requested columns.
             }
         }
         if requested_rows > 0

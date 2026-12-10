@@ -248,6 +248,8 @@ fn view_lent_unmade_then_made_once() {
         panic!("no projected result");
     };
     assert_eq!(result.rows_as_words(), [vec![9], vec![8]]);
+    super::service::release_frame_nodes(&mut work.worker, &[1.into()]);
+    assert!(matches!(rows(&work.worker, 1.into()), NodeRows::Absent));
     assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
     assert_eq!(u64::from(counts(&work.worker).step_runs), 1);
     for _ in 0_i32..2_i32 {

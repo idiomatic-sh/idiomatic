@@ -387,7 +387,7 @@ fn first_fault() {
         &[("const", span(0, 5))],
     );
     assert!(
-        matches!(rows(&mut valid_source),Err(OperatorFault::InvalidPattern(d)) if d.pattern.as_ref() == "[" && d.reason.as_ref().contains("unclosed character class"))
+        matches!(rows(&mut valid_source),Err(OperatorFault::InvalidPattern(detail)) if detail.pattern.as_ref() == "[" && detail.reason.as_ref().contains("unclosed character class"))
     );
     let result = rows(&mut w);
     check(
