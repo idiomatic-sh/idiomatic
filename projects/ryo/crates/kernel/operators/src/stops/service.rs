@@ -109,7 +109,7 @@ impl<I: Instruments> StopsService<I> {
             writable.known.resize(
                 index,
                 crate::run::types::KnownStop {
-                    epoch: 0,
+                    epoch: crate::run::types::StopEpoch(0),
                     answer: StopAnswer::Proceed,
                 },
             );

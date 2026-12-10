@@ -3,7 +3,7 @@
 use super::super::constants::MAX_KEPT_SCOPES;
 use super::super::errors::CacheError;
 use super::super::interface::CachePort;
-use super::super::types::Kept;
+use super::super::types::{CachePersistence, Kept};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -85,6 +85,10 @@ impl CacheFake {
 }
 
 impl CachePort for CacheFake {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         if let Fault::OnRead(err) = &self.fault {
             return Err(err.clone());

@@ -2,7 +2,7 @@
 
 use super::super::constants::MAX_KEPT_SCOPES;
 use super::super::interface::CachePort;
-use super::super::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
+use super::super::types::{CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 
 /// Verifies the baseline `CachePort` contract honored by every store (retaining or discard).
 pub(crate) fn check(adapter: &impl CachePort) {
@@ -23,13 +23,18 @@ pub(crate) fn check(adapter: &impl CachePort) {
     };
     adapter.keep(&updates).expect("keep succeeds");
 
+    let persistence = adapter.persistence();
     let after = adapter.read().expect("read after keep succeeds");
     assert!(
         after.scopes.len() <= MAX_KEPT_SCOPES,
         "retained scopes must never exceed MAX_KEPT_SCOPES"
     );
-    if !after.scopes.is_empty() {
-        assert_eq!(after.scopes, vec![entry]);
+    match persistence {
+        CachePersistence::Active => assert_eq!(after.scopes, vec![entry]),
+        CachePersistence::Discard => assert!(
+            after.scopes.is_empty(),
+            "discard store must read empty after keep"
+        ),
     }
 
     adapter

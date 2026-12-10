@@ -142,7 +142,7 @@ where
     let original_dirty = std::mem::take(&mut state.frame_dirty);
     let known = std::mem::take(&mut state.known);
     let known_epoch = state.known_epoch;
-    state.known_epoch = 1;
+    state.known_epoch = super::types::StopEpoch(1);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let restored = buffers.as_mut();
     clear_dirty(
@@ -369,7 +369,7 @@ where
         frame_dirty: Vec::new(),
         fills: rustc_hash::FxHashSet::default(),
         known: Vec::new(),
-        known_epoch: 1,
+        known_epoch: super::types::StopEpoch(1),
         constants: Vec::new(),
         protected: Vec::new(),
         made: Vec::new(),
@@ -395,15 +395,15 @@ where
 }
 
 /// Advance the `known` epoch in O(1), zeroing stored epochs only on 32-bit wraparound.
-fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut u32) {
-    let next = epoch.wrapping_add(1);
+fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut super::types::StopEpoch) {
+    let next = epoch.0.wrapping_add(1);
     if next == 0 {
         for entry in known {
-            entry.epoch = 0;
+            entry.epoch = super::types::StopEpoch(0);
         }
-        *epoch = 1;
+        *epoch = super::types::StopEpoch(1);
     } else {
-        *epoch = next;
+        *epoch = super::types::StopEpoch(next);
     }
 }
 
@@ -412,13 +412,13 @@ fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut u32) {
 fn clear_dirty<S>(
     store: &mut S,
     frame: &mut [NodeTable<TableHandle<S::Table>>],
-    dirty: &mut Vec<u32>,
+    dirty: &mut Vec<PlanNodeId>,
 ) where
     S: Tables,
 {
-    for raw in dirty.drain(..) {
-        if let Ok(ordinal) = usize::try_from(raw)
-            && let Some(slot) = frame.get_mut(ordinal)
+    for node in dirty.drain(..) {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        if let Some(slot) = frame.get_mut(ordinal)
             && let NodeTable::Materialized(TableHandle::Owned(value)) =
                 std::mem::replace(slot, NodeTable::Absent)
         {
@@ -461,11 +461,11 @@ pub(crate) fn install<S>(
     }
 }
 
-/// Replace one file-local frame entry and record its ordinal in `dirty` when first populated.
+/// Replace one file-local frame entry and record its node in `dirty` when first populated.
 fn replace_frame<S>(
     store: &mut S,
     frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
-    dirty: &mut Vec<u32>,
+    dirty: &mut Vec<PlanNodeId>,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
 ) where
@@ -478,17 +478,14 @@ fn replace_frame<S>(
         if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
             store.release(old);
         }
-        if was_absent
-            && is_present
-            && let Ok(raw) = u32::try_from(ordinal)
-        {
-            dirty.push(raw);
+        if was_absent && is_present {
+            dirty.push(node);
         }
     } else {
         frame.resize_with(ordinal, || NodeTable::Absent);
         frame.push(value);
-        if is_present && let Ok(raw) = u32::try_from(ordinal) {
-            dirty.push(raw);
+        if is_present {
+            dirty.push(node);
         }
     }
 }

@@ -250,6 +250,15 @@ pub struct Programs(SharedPrograms);
 #[derive(Clone, Debug)]
 pub(crate) struct SharedPrograms(pub Arc<ProgramsState>);
 
+/// Load-time merged binding and dense rule ordinal for one original rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadedRuleBinding {
+    /// Load-time dense binding number in the shared prepared graph.
+    pub binding: BindingNumber,
+    /// Load-time dense rule ordinal in the shared prepared graph.
+    pub dense: RuleOrdinal,
+}
+
 /// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
 #[derive(Debug)]
 pub(crate) struct SharedLoadedPlan {
@@ -257,8 +266,8 @@ pub(crate) struct SharedLoadedPlan {
     pub plan: Arc<PreparedProgram>,
     /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
     pub nodes: StepNodes,
-    /// Mapping from original `RuleOrdinal` to load-time `(BindingNumber, dense RuleOrdinal)`.
-    pub rule_bindings: HashMap<RuleOrdinal, (BindingNumber, RuleOrdinal)>,
+    /// Mapping from original `RuleOrdinal` to its load-time binding and dense ordinal.
+    pub rule_bindings: HashMap<RuleOrdinal, LoadedRuleBinding>,
 }
 
 /// Private backing storage shared across clones of [`Programs`].

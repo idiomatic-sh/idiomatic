@@ -375,25 +375,34 @@ impl<E: BindEnv> Bind for BindService<E> {
     }
 }
 
+/// Whether a worker dictionary preserves the load-time seed prefix.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeedMatch {
+    /// All load-time seed words match in place.
+    Matches,
+    /// The worker dictionary diverges from the load-time seed.
+    Differs,
+}
+
 /// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
-fn words_match_seed(seed: &FrozenDictionary, words: &impl Lookup) -> bool {
+fn words_match_seed(seed: &FrozenDictionary, words: &impl Lookup) -> SeedMatch {
     let seed_count = u64::from(seed.count());
     if seed_count == 0_u64 {
-        return true;
+        return SeedMatch::Matches;
     }
     if u64::from(words.count()) < seed_count {
-        return false;
+        return SeedMatch::Differs;
     }
     let Ok(last) = u32::try_from(seed_count - 1_u64) else {
-        return false;
+        return SeedMatch::Differs;
     };
     for raw in [0_u32, last] {
         let id = TextId::from(raw);
         if seed.text(id) != words.text(id) {
-            return false;
+            return SeedMatch::Differs;
         }
     }
-    true
+    SeedMatch::Matches
 }
 
 /// Reuses `LoadService`'s shared `PreparedProgram` via `Arc::clone` when every surviving binding
@@ -407,10 +416,10 @@ fn try_reuse_shared_plan(
         return None;
     }
     let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
-    if ryo_operators::prepare::service::node_count(&shared.plan) == 0_usize {
+    if usize::from(ryo_operators::prepare::service::node_count(&shared.plan)) == 0_usize {
         return None;
     }
-    if !words_match_seed(&programs.as_ref().symbols, words) {
+    if words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches {
         return None;
     }
     let mut seen_rules = HashSet::with_capacity(merge_rules.len());
@@ -423,10 +432,14 @@ fn try_reuse_shared_plan(
         {
             return None;
         }
-        let &(load_binding, load_dense) = shared.rule_bindings.get(&worker.rule)?;
-        let steps = ryo_plan::lower::service::binding_nodes(&shared.nodes, load_binding)?;
+        let loaded = shared.rule_bindings.get(&worker.rule)?;
+        let ryo_plan::lower::types::BindingNodes::Present(steps) =
+            ryo_plan::lower::service::binding_nodes(&shared.nodes, loaded.binding)
+        else {
+            return None;
+        };
         let _prev = remapped.insert(worker.binding, steps.to_vec());
-        dense_ordinals.push(load_dense);
+        dense_ordinals.push(loaded.dense);
     }
     Some(MergedBuild {
         prepared: Ok(Arc::clone(&shared.plan)),

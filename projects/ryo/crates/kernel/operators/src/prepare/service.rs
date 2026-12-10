@@ -92,8 +92,8 @@ pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
 }
 /// Number of bound nodes in `program`.
 #[must_use = "the node count bounds valid plan node ordinals"]
-pub fn node_count(program: &PreparedProgram) -> usize {
-    program.as_ref().nodes.len()
+pub fn node_count(program: &PreparedProgram) -> ryo_table::Count {
+    ryo_table::Count::from(program.as_ref().nodes.len())
 }
 /// Storage scope of `node` (`PerFile` vs `CrossFile`).
 ///
@@ -126,12 +126,7 @@ pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
 pub fn relation_inputs(
     program: &PreparedProgram,
     node: PlanNodeId,
-) -> impl Iterator<
-    Item = (
-        crate::prepare::types::RelationInput,
-        ryo_relations::Relation,
-    ),
-> + '_ {
+) -> impl Iterator<Item = crate::prepare::types::DirectRelationInput> + '_ {
     let bound = bound_node(program, node);
     bound
         .producers
@@ -141,7 +136,10 @@ pub fn relation_inputs(
             (
                 crate::prepare::types::Producer::Relation(rel_input),
                 BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
-            ) => Some((*rel_input, *relation)),
+            ) => Some(crate::prepare::types::DirectRelationInput {
+                input: *rel_input,
+                relation: *relation,
+            }),
             _ => None,
         })
 }

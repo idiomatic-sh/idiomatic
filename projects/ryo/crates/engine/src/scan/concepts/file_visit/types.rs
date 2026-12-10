@@ -60,6 +60,14 @@ pub(crate) struct WorkerLocator<L> {
     pub locator: L,
 }
 
+/// CSR slice offset into [`ReleaseSchedule::nodes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReleaseOffset(pub usize);
+
+/// Dense binding turn index within a [`ReleaseSchedule`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReleaseTurn(pub usize);
+
 /// Precomputed static last-rule-turn node release schedule for one [`PreparedGroup`].
 /// Maps each dense `BindingNumber` turn to the per-file `PlanNodeId`s whose final consumer is that turn.
 #[derive(Clone, Debug, Default)]
@@ -67,7 +75,7 @@ pub(crate) struct ReleaseSchedule {
     /// Flat list of per-file `PlanNodeId`s grouped by final consumer turn.
     pub nodes: Box<[PlanNodeId]>,
     /// CSR offsets of length `binding_count + 1` slicing `nodes` for each dense binding turn.
-    pub offsets: Box<[usize]>,
+    pub offsets: Box<[ReleaseOffset]>,
 }
 
 /// Immutable prepared state for one `(load, target)` group shared across all workers.

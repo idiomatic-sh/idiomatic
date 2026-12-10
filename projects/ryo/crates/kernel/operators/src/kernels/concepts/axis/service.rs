@@ -24,11 +24,36 @@ const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;
 /// Initial power-of-two slot count when allocating `VisitedNodes`.
 const INITIAL_VISITED_SLOTS: usize = 16;
 
+/// Generation stamp invalidating `VisitedNodes` entries in O(1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct VisitEpoch(u32);
+
+/// Count of nodes marked visited in the active epoch.
+#[derive(Clone, Copy)]
+struct VisitedCount(usize);
+
+/// Power-of-two bitmask for open-addressed `VisitedNodes` slots.
+#[derive(Clone, Copy)]
+struct VisitedMask(usize);
+
+/// Slot offset within a `VisitedNodes` buffer.
+#[derive(Clone, Copy)]
+struct VisitedIndex(usize);
+
+/// Whether a node had already been visited during the current walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NodeEncounter {
+    /// First time visiting this node in the active epoch.
+    FirstVisit,
+    /// Node was already marked in the active epoch.
+    AlreadyVisited,
+}
+
 /// One slot in the generation-stamped visited-node set.
 #[derive(Clone, Copy)]
 struct VisitedSlot {
-    /// Generation stamp matching `VisitedNodes::epoch` when occupied.
-    epoch: u32,
+    /// Generation stamp matching `VisitedNodes::visit_epoch` when occupied.
+    visit_epoch: VisitEpoch,
     /// Node identity visited in that epoch.
     node: NodeId,
 }
@@ -36,104 +61,110 @@ struct VisitedSlot {
 /// Generation-stamped open-addressed visited set that resets in O(1) without memsetting high-water tables.
 struct VisitedNodes {
     /// Power-of-two slot buffer.
-    slots: Vec<VisitedSlot>,
+    node_slots: Vec<VisitedSlot>,
     /// Number of nodes inserted in the active epoch.
-    len: usize,
+    visited_count: VisitedCount,
     /// Active epoch stamp (always >= 1 when live).
-    epoch: u32,
+    visit_epoch: VisitEpoch,
 }
 
 /// Create an empty generation-stamped visited set.
 fn visited_new() -> VisitedNodes {
     VisitedNodes {
-        slots: Vec::new(),
-        len: 0,
-        epoch: 1,
+        node_slots: Vec::new(),
+        visited_count: VisitedCount(0),
+        visit_epoch: VisitEpoch(1),
     }
 }
 
 /// Hash a `NodeId` into a power-of-two slot index without lossy casts.
 #[inline]
-fn visited_index(node: NodeId, mask: usize) -> usize {
+fn visited_index(node: NodeId, mask: VisitedMask) -> VisitedIndex {
     let mut hasher = rustc_hash::FxHasher::default();
     hasher.write_u64(u64::from(node));
-    let mask_u64 = u64::try_from(mask).unwrap_or(0);
-    usize::try_from(hasher.finish() & mask_u64).unwrap_or(0)
+    let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
+    VisitedIndex(usize::try_from(hasher.finish() & mask_u64).unwrap_or(0))
 }
 
 /// Reset the visited set in O(1) by advancing its epoch, shrinking only after oversized walks.
 fn visited_clear(seen: &mut VisitedNodes) {
-    if seen.len == 0 {
+    if seen.visited_count.0 == 0 {
         return;
     }
-    seen.len = 0;
-    if seen.slots.len() > MAX_RETAINED_VISITED_SLOTS {
-        seen.slots = Vec::new();
-        seen.epoch = 1;
+    seen.visited_count = VisitedCount(0);
+    if seen.node_slots.len() > MAX_RETAINED_VISITED_SLOTS {
+        seen.node_slots = Vec::new();
+        seen.visit_epoch = VisitEpoch(1);
         return;
     }
-    seen.epoch = seen.epoch.wrapping_add(1);
-    if seen.epoch == 0 {
-        for slot in &mut seen.slots {
-            slot.epoch = 0;
+    let next = seen.visit_epoch.0.wrapping_add(1);
+    if next == 0 {
+        for slot in &mut seen.node_slots {
+            slot.visit_epoch = VisitEpoch(0);
         }
-        seen.epoch = 1;
+        seen.visit_epoch = VisitEpoch(1);
+    } else {
+        seen.visit_epoch = VisitEpoch(next);
     }
 }
 
-/// Grow `seen.slots` to the next power of two, reinserting only active-epoch nodes.
+/// Grow `seen.node_slots` to the next power of two, reinserting only active-epoch nodes.
 fn visited_grow(seen: &mut VisitedNodes) {
-    let next_len = if seen.slots.is_empty() {
+    let next_len = if seen.node_slots.is_empty() {
         INITIAL_VISITED_SLOTS
     } else {
-        seen.slots.len().saturating_mul(2)
+        seen.node_slots.len().saturating_mul(2)
     };
     let empty = VisitedSlot {
-        epoch: 0,
+        visit_epoch: VisitEpoch(0),
         node: NodeId::from(0_u64),
     };
     let mut next = vec![empty; next_len];
     let mask = next_len - 1;
-    let epoch = seen.epoch;
-    for slot in &seen.slots {
-        if slot.epoch != epoch {
+    let epoch = seen.visit_epoch;
+    for slot in &seen.node_slots {
+        if slot.visit_epoch != epoch {
             continue;
         }
-        let mut idx = visited_index(slot.node, mask);
+        let mut idx = visited_index(slot.node, VisitedMask(mask)).0;
         while let Some(target) = next.get_mut(idx) {
-            if target.epoch != epoch {
+            if target.visit_epoch != epoch {
                 *target = *slot;
                 break;
             }
             idx = (idx + 1) & mask;
         }
     }
-    seen.slots = next;
+    seen.node_slots = next;
 }
 
-/// Record `node` as visited in the active epoch, returning `true` only on first encounter.
+/// Record `node` as visited in the active epoch, returning `FirstVisit` only on first encounter.
 #[inline]
-fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> bool {
-    if seen.slots.is_empty()
-        || seen.len.saturating_add(1).saturating_mul(4) > seen.slots.len().saturating_mul(3)
+fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> NodeEncounter {
+    if seen.node_slots.is_empty()
+        || seen.visited_count.0.saturating_add(1).saturating_mul(4)
+            > seen.node_slots.len().saturating_mul(3)
     {
         visited_grow(seen);
     }
-    let mask = seen.slots.len() - 1;
-    let epoch = seen.epoch;
-    let mut idx = visited_index(node, mask);
-    while let Some(slot) = seen.slots.get_mut(idx) {
-        if slot.epoch != epoch {
-            *slot = VisitedSlot { epoch, node };
-            seen.len += 1;
-            return true;
+    let mask = seen.node_slots.len() - 1;
+    let epoch = seen.visit_epoch;
+    let mut idx = visited_index(node, VisitedMask(mask)).0;
+    while let Some(slot) = seen.node_slots.get_mut(idx) {
+        if slot.visit_epoch != epoch {
+            *slot = VisitedSlot {
+                visit_epoch: epoch,
+                node,
+            };
+            seen.visited_count = VisitedCount(seen.visited_count.0 + 1);
+            return NodeEncounter::FirstVisit;
         }
         if slot.node == node {
-            return false;
+            return NodeEncounter::AlreadyVisited;
         }
         idx = (idx + 1) & mask;
     }
-    false
+    NodeEncounter::AlreadyVisited
 }
 
 /// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
@@ -310,7 +341,7 @@ fn nearest<S, P, R>(
     queue.push_back(start);
     while let Some(candidate) = queue.pop_front() {
         if neighbors::<S, P, R>(links, candidate, Direction::Parent, |neighbor| {
-            if visited_insert(seen, neighbor) {
+            if visited_insert(seen, neighbor) == NodeEncounter::FirstVisit {
                 if allowed(neighbor).is_some() {
                     emit(neighbor);
                     return ControlFlow::Break(());
@@ -455,7 +486,7 @@ where
                 let transitive = matches!(direction, Direction::Ancestor | Direction::Descendant);
                 while let Some(candidate) = stack.pop() {
                     let visit = |neighbor| {
-                        if !visited_insert(&mut seen, neighbor) {
+                        if visited_insert(&mut seen, neighbor) == NodeEncounter::AlreadyVisited {
                             return ControlFlow::Continue(());
                         }
                         if let Some(reached) = allowed(neighbor) {

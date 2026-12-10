@@ -234,8 +234,13 @@ impl<E: LoadEnv> LoadService<E> {
             let mut rule_bindings = HashMap::with_capacity(workers.len());
             for (dense_idx, worker) in workers.iter().enumerate() {
                 if let Ok(dense_raw) = u32::try_from(dense_idx) {
-                    let _prev = rule_bindings
-                        .insert(worker.rule, (worker.binding, RuleOrdinal::from(dense_raw)));
+                    let _prev = rule_bindings.insert(
+                        worker.rule,
+                        crate::load::types::LoadedRuleBinding {
+                            binding: worker.binding,
+                            dense: RuleOrdinal::from(dense_raw),
+                        },
+                    );
                 }
             }
             Some(SharedLoadedPlan {

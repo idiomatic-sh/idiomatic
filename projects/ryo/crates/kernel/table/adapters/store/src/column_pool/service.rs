@@ -350,7 +350,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         }
         let count = list.len();
         let start = self.kit.enter(StorePoint::PoolGive.into());
-        let mut retained_cells = 0_usize;
+        let mut retained_cells = CellBudget(0_usize);
         let dropped_list = if let Some(slot) = &self.bound_slot {
             let mut guard = lock_slot(slot);
             if guard.active_shares.0 == 0 {
@@ -373,7 +373,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
                 },
                 MeasurementCount {
                     name: StoreCount::RowsOut.into(),
-                    value: u64::try_from(retained_cells).unwrap_or(u64::MAX).into(),
+                    value: u64::try_from(retained_cells.0).unwrap_or(u64::MAX).into(),
                 },
             ],
         );
@@ -479,7 +479,7 @@ fn give_list(pool: &mut ThreadPool, list: Vec<Vec<CellWord>>) -> Option<Vec<Vec<
 fn give_into_pool(
     pool: &mut ThreadPool,
     mut list: Vec<Vec<CellWord>>,
-    retained_cells: &mut usize,
+    retained_cells: &mut CellBudget,
 ) -> Option<Vec<Vec<CellWord>>> {
     let limit = pool.limit.0;
     let mut any_rejected = false;
@@ -497,7 +497,7 @@ fn give_into_pool(
             let mut column = core::mem::take(entry);
             column.clear();
             pool.cells = CellBudget(pool.cells.0 + capacity);
-            *retained_cells += capacity;
+            *retained_cells = CellBudget(retained_cells.0 + capacity);
             bucket.push(column);
         } else {
             any_rejected = true;

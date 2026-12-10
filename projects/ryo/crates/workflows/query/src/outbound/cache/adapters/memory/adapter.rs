@@ -4,7 +4,7 @@ use super::constants::KEPT_SCOPES;
 use super::types::KeptScopes;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CachePort;
-use crate::outbound::cache::types::{CacheCount, CacheOutcome, CachePoint, Kept};
+use crate::outbound::cache::types::{CacheCount, CacheOutcome, CachePersistence, CachePoint, Kept};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -31,6 +31,10 @@ impl<I> CacheMemoryAdapter<I> {
 }
 
 impl<I: Instruments> CachePort for CacheMemoryAdapter<I> {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         let point = PointName::from(CachePoint::Read);
         let start = self.instruments.enter(point);

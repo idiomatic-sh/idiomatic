@@ -3,6 +3,15 @@
 mod conversions;
 pub use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput, StepNumber};
 
+/// Direct relation producer paired with its catalog relation identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectRelationInput {
+    /// Producer input ordinal within the node.
+    pub input: RelationInput,
+    /// Catalog relation identity read by this input.
+    pub relation: ryo_relations::Relation,
+}
+
 /// Where a step runs: in the worker that has the file, or once after the workers on the rows they
 /// handed over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

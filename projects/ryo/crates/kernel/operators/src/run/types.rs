@@ -158,11 +158,15 @@ pub(crate) enum WriterSlot {
     Source(SourceSlot),
 }
 
+/// Generation stamp invalidating worker stop-answer entries in O(1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StopEpoch(pub u32);
+
 /// Stamped row-free stop answer cached for one plan node in the current file epoch.
 #[derive(Clone, Copy)]
 pub(crate) struct KnownStop {
     /// Epoch matching `WorkerStorage::known_epoch` when valid.
-    pub epoch: u32,
+    pub epoch: StopEpoch,
     /// Cached stop decision for this node.
     pub answer: crate::stops::types::StopAnswer,
 }
@@ -173,12 +177,12 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub store: S,
     /// Published tables for the open file.
     pub frame: Vec<NodeTable<TableHandle<S::Table>>>,
-    /// Plan-node ordinals written into `frame` during the current file for sparse reset.
-    pub frame_dirty: Vec<u32>,
+    /// Plan nodes written into `frame` during the current file for sparse reset.
+    pub frame_dirty: Vec<crate::prepare::concepts::steps::types::PlanNodeId>,
     /// Epoch-stamped row-free stop answers by plan node.
     pub known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
-    pub known_epoch: u32,
+    pub known_epoch: StopEpoch,
     /// Relations populated for this file.
     pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
     /// Request-lifetime results kept across file transitions.

@@ -162,11 +162,19 @@ pub(crate) fn clear(keys: &mut DistinctRows) {
     }
 }
 
+/// Bitmask for a power-of-two open-addressed distinct-row table.
+#[derive(Clone, Copy)]
+struct DistinctMask(usize);
+
+/// Slot offset within an open-addressed distinct-row table.
+#[derive(Clone, Copy)]
+struct DistinctIndex(usize);
+
 /// Mask a 64-bit hash into a power-of-two slot index without lossy casts.
 #[inline]
-fn slot_index(hash: GroupHash, mask: usize) -> usize {
-    let mask_u64 = u64::try_from(mask).unwrap_or(0);
-    usize::try_from(hash.0 & mask_u64).unwrap_or(0)
+fn slot_index(hash: GroupHash, mask: DistinctMask) -> DistinctIndex {
+    let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
+    DistinctIndex(usize::try_from(hash.0 & mask_u64).unwrap_or(0))
 }
 
 /// Grow `keys.slots` to the next power of two and reinsert only entries from the current epoch.
@@ -188,7 +196,7 @@ fn grow_distinct(keys: &mut DistinctRows) {
         if slot.epoch != epoch {
             continue;
         }
-        let mut idx = slot_index(slot.hash, mask);
+        let mut idx = slot_index(slot.hash, DistinctMask(mask)).0;
         while let Some(target) = next.get_mut(idx) {
             if target.epoch != epoch {
                 *target = *slot;
@@ -213,7 +221,7 @@ pub(crate) fn membership(
     let hash = row_hash(probe, row);
     let mask = keys.slots.len() - 1;
     let epoch = keys.epoch;
-    let mut idx = slot_index(hash, mask);
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
     while let Some(slot) = keys.slots.get(idx) {
         if slot.epoch != epoch {
             return ryo_table::RowHit::Miss;
@@ -245,7 +253,7 @@ pub(crate) fn first(
     let hash = row_hash(columns, row);
     let mask = keys.slots.len() - 1;
     let epoch = keys.epoch;
-    let mut idx = slot_index(hash, mask);
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
     while let Some(slot) = keys.slots.get_mut(idx) {
         if slot.epoch != epoch {
             *slot = DistinctSlot { epoch, row, hash };

@@ -450,11 +450,10 @@ where
                 if !visited.insert(node_id) {
                     continue;
                 }
-                for (rel_input, relation) in
-                    ryo_operators::prepare::service::relation_inputs(bound_plan, node_id)
+                for direct in ryo_operators::prepare::service::relation_inputs(bound_plan, node_id)
                 {
-                    if absent_inputs.contains(&rel_input) {
-                        let _prev = walk.input_relations.insert(rel_input, relation);
+                    if absent_inputs.contains(&direct.input) {
+                        let _prev = walk.input_relations.insert(direct.input, direct.relation);
                     }
                 }
                 for source in ryo_operators::prepare::service::sources(bound_plan, node_id) {
@@ -923,12 +922,12 @@ fn build_release_schedule(
 ) -> ReleaseSchedule {
     let count = usize::from(binding_count);
     let plan = ryo_programs::bound_plan(bound);
-    let total_nodes = ryo_operators::prepare::service::node_count(plan);
+    let total_nodes = usize::from(ryo_operators::prepare::service::node_count(plan));
     if count <= 1_usize || total_nodes == 0_usize {
         return ReleaseSchedule::default();
     }
 
-    let mut last_turn: Vec<Option<usize>> = vec![None; total_nodes];
+    let mut last_turn: Vec<Option<super::types::ReleaseTurn>> = vec![None; total_nodes];
     let mut visited_turn: Vec<usize> = vec![usize::MAX; total_nodes];
     let mut stack: Vec<PlanNodeId> = Vec::new();
 
@@ -972,7 +971,7 @@ fn build_release_schedule(
                 continue;
             }
             if let Some(slot) = last_turn.get_mut(idx) {
-                *slot = Some(turn);
+                *slot = Some(super::types::ReleaseTurn(turn));
             }
             for &src in ryo_operators::prepare::service::inputs(plan, nid) {
                 stack.push(src);
@@ -985,19 +984,20 @@ fn build_release_schedule(
         }
     }
 
-    pack_release_schedule(plan, &last_turn, count)
+    pack_release_schedule(plan, &last_turn, binding_count)
 }
 
 /// Packs per-node final consumer turns into a compact CSR [`ReleaseSchedule`].
 fn pack_release_schedule(
     plan: &ryo_operators::PreparedProgram,
-    last_turn: &[Option<usize>],
-    count: usize,
+    last_turn: &[Option<super::types::ReleaseTurn>],
+    binding_count: Count,
 ) -> ReleaseSchedule {
+    let count = usize::from(binding_count);
     let mut counts = vec![0_usize; count];
     let mut scheduled_total = 0_usize;
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
-        if let Some(turn) = maybe_turn
+        if let Some(super::types::ReleaseTurn(turn)) = maybe_turn
             && turn + 1_usize < count
             && let Ok(raw) = u32::try_from(idx)
             && ryo_operators::prepare::service::scope(plan, PlanNodeId::from(raw))
@@ -1014,15 +1014,20 @@ fn pack_release_schedule(
 
     let mut offsets = Vec::with_capacity(count + 1_usize);
     let mut acc = 0_usize;
-    offsets.push(0_usize);
+    offsets.push(super::types::ReleaseOffset(0_usize));
     for bucket in &counts {
         acc += *bucket;
-        offsets.push(acc);
+        offsets.push(super::types::ReleaseOffset(acc));
     }
-    let mut cursor = offsets.get(..count).unwrap_or_default().to_vec();
+    let mut cursor: Vec<usize> = offsets
+        .get(..count)
+        .unwrap_or_default()
+        .iter()
+        .map(|offset| offset.0)
+        .collect();
     let mut nodes = vec![PlanNodeId::from(0_u32); scheduled_total];
     for (idx, &maybe_turn) in last_turn.iter().enumerate() {
-        if let Some(turn) = maybe_turn
+        if let Some(super::types::ReleaseTurn(turn)) = maybe_turn
             && turn + 1_usize < count
             && let Ok(raw) = u32::try_from(idx)
         {

@@ -870,7 +870,7 @@ where
             loop_ctx.file.language,
             state.shared,
         );
-        let mut next_unreleased: Vec<(GroupKey, usize)> = Vec::new();
+        let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
             if multi_load
@@ -898,7 +898,7 @@ where
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
-            if canonical_order
+            if canonical_order == BindingOrder::Canonical
                 && let Some(spec) = state
                     .shared
                     .state()
@@ -918,7 +918,9 @@ where
                         &group.release_schedule,
                         &mut worker_group.buffers,
                         key,
-                        usize::from(binding_num.0),
+                        crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(
+                            binding_num.0,
+                        )),
                         &mut next_unreleased,
                     );
                 }
@@ -932,13 +934,31 @@ where
     }
 }
 
+/// Whether enabled rules visit each prepared group's bindings in strictly ascending order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BindingOrder {
+    /// Every group's bindings appear in strictly ascending dense order.
+    Canonical,
+    /// At least one group's bindings repeat or appear out of dense order.
+    NonCanonical,
+}
+
+/// Per-group dense release-turn cursor.
+#[derive(Clone, Copy)]
+struct GroupTurnCursor {
+    /// Target group tracked by this cursor.
+    group: GroupKey,
+    /// Next unreleased or last observed turn for `group`.
+    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+}
+
 /// Checks whether `rules` visits each prepared group's dense `BindingNumber`s in strictly ascending order.
 fn is_canonical_binding_order<H>(
     rules: &[EnabledRule],
     language: FileLanguage,
     shared: &FrozenScan<'_, H>,
-) -> bool {
-    let mut last_by_group: Vec<(GroupKey, usize)> = Vec::new();
+) -> BindingOrder {
+    let mut last_by_group: Vec<GroupTurnCursor> = Vec::new();
     for enabled in rules {
         let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
             continue;
@@ -953,20 +973,18 @@ fn is_canonical_binding_order<H>(
         let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
             continue;
         };
-        let turn = usize::from(binding_num.0);
-        if let Some((_, prev)) = last_by_group
-            .iter_mut()
-            .find(|(group_key, _)| *group_key == key)
-        {
-            if turn <= *prev {
-                return false;
+        let turn =
+            crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(binding_num.0));
+        if let Some(entry) = last_by_group.iter_mut().find(|cursor| cursor.group == key) {
+            if turn <= entry.turn {
+                return BindingOrder::NonCanonical;
             }
-            *prev = turn;
+            entry.turn = turn;
         } else {
-            last_by_group.push((key, turn));
+            last_by_group.push(GroupTurnCursor { group: key, turn });
         }
     }
-    true
+    BindingOrder::Canonical
 }
 
 /// Releases all materialized per-file plan nodes scheduled up through `turn` for `key`.
@@ -974,36 +992,39 @@ fn release_turns_through<S>(
     schedule: &ReleaseSchedule,
     buffers: &mut FileBuffers<S>,
     key: GroupKey,
-    turn: usize,
-    next_unreleased: &mut Vec<(GroupKey, usize)>,
+    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+    next_unreleased: &mut Vec<GroupTurnCursor>,
 ) where
     S: Tables,
 {
     if schedule.offsets.is_empty() {
         return;
     }
-    let start_turn = if let Some((_, cursor)) = next_unreleased
+    let start_turn = if let Some(entry) = next_unreleased
         .iter_mut()
-        .find(|(group_key, _)| *group_key == key)
+        .find(|cursor| cursor.group == key)
     {
-        let prev = *cursor;
-        if turn < prev {
+        let prev = entry.turn.0;
+        if turn.0 < prev {
             return;
         }
-        *cursor = turn + 1_usize;
+        entry.turn = crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize);
         prev
     } else {
-        next_unreleased.push((key, turn + 1_usize));
+        next_unreleased.push(GroupTurnCursor {
+            group: key,
+            turn: crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize),
+        });
         0_usize
     };
     let Some(&lo) = schedule.offsets.get(start_turn) else {
         return;
     };
-    let Some(&hi) = schedule.offsets.get(turn + 1_usize) else {
+    let Some(&hi) = schedule.offsets.get(turn.0 + 1_usize) else {
         return;
     };
     if lo < hi
-        && let Some(slice) = schedule.nodes.get(lo..hi)
+        && let Some(slice) = schedule.nodes.get(lo.0..hi.0)
     {
         ryo_operators::run::service::release_frame_nodes(buffers, slice);
     }

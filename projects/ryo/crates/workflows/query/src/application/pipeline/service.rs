@@ -1517,9 +1517,9 @@ impl<E: PipelineEnv> PipelineService<E> {
     }
 
     /// Digests `bytes` when caching is active, or returns the zero sentinel when disabled.
-    fn maybe_digest(bytes: &[u8], persistence: CachePersistence) -> ContentDigest {
+    fn maybe_digest(bytes: EncodedSlice<'_>, persistence: CachePersistence) -> ContentDigest {
         if persistence == CachePersistence::Active {
-            digest_bytes(EncodedSlice(bytes))
+            digest_bytes(bytes)
         } else {
             ContentDigest::default()
         }
@@ -1535,7 +1535,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     ) -> HeldFile {
         if let Some(overlay) = listed.overlays.get(path) {
             let bytes = overlay.source.as_ref().as_bytes().to_vec();
-            let content = Self::maybe_digest(&bytes, persistence);
+            let content = Self::maybe_digest(EncodedSlice(&bytes), persistence);
             let exec_tag = match overlay.permission {
                 EngineExecutable::Executable => ExecutableFlagTag(1_u8),
                 EngineExecutable::NotExecutable => ExecutableFlagTag(0_u8),
@@ -1561,7 +1561,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable: EngineExecutable::NotExecutable,
                 mode_bits: FileModeBits(0_u32),
                 executable_tag: ExecutableFlagTag(2_u8),
-                content: Self::maybe_digest(&[], persistence),
+                content: Self::maybe_digest(EncodedSlice(&[]), persistence),
             };
         }
         let read_start = self
@@ -1578,7 +1578,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         match read_res {
             Ok(version) => {
                 let bytes = version.bytes.as_ref().to_vec();
-                let content = Self::maybe_digest(&bytes, persistence);
+                let content = Self::maybe_digest(EncodedSlice(&bytes), persistence);
                 let mode_bits = match version.stamp.origin {
                     FileOrigin::Disk {
                         mode: DiskMode::Posix(bits),
@@ -1625,7 +1625,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                     executable: EngineExecutable::NotExecutable,
                     mode_bits: FileModeBits(0_u32),
                     executable_tag: ExecutableFlagTag(2_u8),
-                    content: Self::maybe_digest(&[], persistence),
+                    content: Self::maybe_digest(EncodedSlice(&[]), persistence),
                 }
             }
         }

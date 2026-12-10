@@ -102,7 +102,7 @@ emit n subject \"file\" key(\"span\");";
     );
     assert_eq!(
         super::service::binding_nodes(&constructed, b0),
-        Some([custom_node].as_slice())
+        super::types::BindingNodes::Present([custom_node].as_slice())
     );
 }
 
