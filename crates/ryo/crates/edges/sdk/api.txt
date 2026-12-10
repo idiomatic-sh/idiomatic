@@ -1,0 +1,630 @@
+pub mod ryo
+pub mod ryo::query
+pub use ryo::query::Attribution
+pub use ryo::query::BoundObservationInput
+pub use ryo::query::ByteOffset
+pub use ryo::query::ByteSpan
+pub use ryo::query::CacheError
+pub use ryo::query::CaseSource
+pub use ryo::query::CatalogContent
+pub use ryo::query::Cell
+pub use ryo::query::CellKind
+pub use ryo::query::ClosedInventory
+pub use ryo::query::ColumnName
+pub use ryo::query::Corpus
+pub use ryo::query::CorpusListing
+pub use ryo::query::Count
+pub use ryo::query::EmittedColumn
+pub use ryo::query::EmittedRow
+pub use ryo::query::EntryObservation
+pub use ryo::query::ExecutablePermission
+pub use ryo::query::FilePath
+pub use ryo::query::FileSize
+pub use ryo::query::FixedNamesError
+pub use ryo::query::FlagState
+pub use ryo::query::GivenProjectInventory
+pub use ryo::query::Glob
+pub use ryo::query::GlobRefusal
+pub use ryo::query::GlobSchema
+pub use ryo::query::Heading
+pub use ryo::query::HostColumnName
+pub use ryo::query::HostKind
+pub use ryo::query::HostNumber
+pub use ryo::query::HostRelation
+pub use ryo::query::HostRelationName
+pub use ryo::query::HostRow
+pub use ryo::query::HostRowNumber
+pub use ryo::query::HostText
+pub use ryo::query::HostedColumn
+pub use ryo::query::HostedRelation
+pub use ryo::query::InstrumentsOff
+pub use ryo::query::LanguageConnection
+pub use ryo::query::LanguageName
+pub use ryo::query::Line
+pub use ryo::query::LineColumn
+pub use ryo::query::MemoryBudget
+pub use ryo::query::MemoryBytes
+pub use ryo::query::Message
+pub use ryo::query::NamedQuery
+pub use ryo::query::NamedRelationSchema
+pub use ryo::query::ObservationBinding
+pub use ryo::query::ObservationBindingName
+pub use ryo::query::ObservationColumn
+pub use ryo::query::ObservationName
+pub use ryo::query::ObservedEntryState
+pub use ryo::query::Offset
+pub use ryo::query::OperatorName
+pub use ryo::query::OperatorWord
+pub use ryo::query::ParameterCell
+pub use ryo::query::ParameterName
+pub use ryo::query::ParameterNumber
+pub use ryo::query::ParameterNumbers
+pub use ryo::query::ParameterTable
+pub use ryo::query::ParameterText
+pub use ryo::query::ParameterValue
+pub use ryo::query::PathGlobsError
+pub use ryo::query::Place
+pub use ryo::query::Port
+pub use ryo::query::PrimaryFileRole
+pub use ryo::query::ProducerSelection
+pub use ryo::query::ProjectAuthorityInputs
+pub use ryo::query::ProjectInventoryCompleteness
+pub use ryo::query::ProjectSearchScope
+pub use ryo::query::ProviderFault
+pub use ryo::query::QueryApplicability
+pub use ryo::query::QueryBundleError
+pub use ryo::query::QueryError
+pub use ryo::query::QueryModuleCatalog
+pub use ryo::query::QueryModuleSource
+pub use ryo::query::QueryOrigin
+pub use ryo::query::QueryReport
+pub use ryo::query::QueryRequest
+pub use ryo::query::QuerySpan
+pub use ryo::query::QueryText
+pub use ryo::query::QueryView
+pub use ryo::query::ReadFailure
+pub use ryo::query::Recognition
+pub use ryo::query::RefusalMessage
+pub use ryo::query::RefusedKind
+pub use ryo::query::RefusedQuery
+pub use ryo::query::RelationName
+pub use ryo::query::RepositorySource
+pub use ryo::query::RowCount
+pub use ryo::query::RowKey
+pub use ryo::query::RowLimit
+pub use ryo::query::RowsError
+pub use ryo::query::RuleId
+pub use ryo::query::RuleIdSchemaError
+pub use ryo::query::RunReport
+pub use ryo::query::RunRequest
+pub use ryo::query::RyoQlQuery
+pub use ryo::query::SchedulerError
+pub use ryo::query::SchedulerPort
+pub use ryo::query::ShapeColumn
+pub use ryo::query::SkipReason
+pub use ryo::query::Skipped
+pub use ryo::query::Slot
+pub use ryo::query::SourceLanguage
+pub use ryo::query::SourcePath
+pub use ryo::query::SourceText
+pub use ryo::query::StepCount
+pub use ryo::query::StepScope
+pub use ryo::query::TabularRow
+pub use ryo::query::Unknown
+pub use ryo::query::Unread
+pub use ryo::query::Unreadable
+pub use ryo::query::ValidateError
+pub use ryo::query::ValidateReport
+pub use ryo::query::ValidateRequest
+pub use ryo::query::WorkerCount
+pub use ryo::query::WrittenText
+pub mod ryo::query::cache
+pub mod ryo::query::cache::entry
+pub fn ryo::query::cache::entry::at(std::path::PathBuf) -> impl ryo::query::cache::KeptRun
+pub fn ryo::query::cache::entry::at_with<I>(std::path::PathBuf, I) -> impl ryo::query::cache::KeptRun where I: instrumentation::interface::Instruments
+pub fn ryo::query::cache::entry::memory() -> impl ryo::query::cache::KeptRun
+pub fn ryo::query::cache::entry::memory_with<I>(I) -> impl ryo::query::cache::KeptRun where I: instrumentation::interface::Instruments
+pub fn ryo::query::cache::entry::off() -> impl ryo::query::cache::KeptRun
+pub trait ryo::query::cache::KeptRun: ryo_query::outbound::cache::interface::CachePort
+pub fn ryo::query::cache::KeptRun::closed_workers(&self, ryo_query::outbound::scheduler::types::WorkerCount) -> ryo_query::outbound::scheduler::types::WorkerCount
+pub fn ryo::query::cache::KeptRun::skipped(&self, &ryo_language::author::types::RootPath) -> ryo_query::outbound::corpus::types::SkippedDirectories
+pub fn ryo::query::cache::at(std::path::PathBuf) -> impl ryo::query::cache::KeptRun
+pub fn ryo::query::cache::at_with<I>(std::path::PathBuf, I) -> impl ryo::query::cache::KeptRun where I: instrumentation::interface::Instruments
+pub fn ryo::query::cache::memory() -> impl ryo::query::cache::KeptRun
+pub fn ryo::query::cache::memory_with<I>(I) -> impl ryo::query::cache::KeptRun where I: instrumentation::interface::Instruments
+pub fn ryo::query::cache::off() -> impl ryo::query::cache::KeptRun
+pub mod ryo::query::report
+pub use ryo::query::report::RoundTally
+pub use ryo::query::report::SessionReportPort
+pub mod ryo::query::report::entry
+pub fn ryo::query::report::entry::check_session_line() -> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, instrumentation::service::Off>
+pub fn ryo::query::report::entry::check_session_line_with<I>(I) -> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I> where I: instrumentation::interface::Instruments
+pub fn ryo::query::report::entry::node_counters_event() -> impl ryo_query::outbound::session_report::interface::SessionReportPort
+pub fn ryo::query::report::entry::node_counters_event_with<I>(I) -> impl ryo_query::outbound::session_report::interface::SessionReportPort where I: instrumentation::interface::Instruments
+pub fn ryo::query::report::entry::off() -> impl ryo_query::outbound::session_report::interface::SessionReportPort
+pub mod ryo::query::report::types
+pub struct ryo::query::report::types::CheckSessionLineReport<C, I: instrumentation::interface::Instruments>
+impl<I: instrumentation::interface::Instruments> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>
+pub fn ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>::write<W>(&self, &mut W) -> core::io::error::Result<()> where W: core::io::write::Write
+impl<C: core::clone::Clone, I: core::clone::Clone + instrumentation::interface::Instruments> core::clone::Clone for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::clone(&self) -> Self
+impl<C: core::fmt::Debug, I: core::fmt::Debug + instrumentation::interface::Instruments> core::fmt::Debug for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<I: instrumentation::interface::Instruments> ryo_query::outbound::session_report::interface::SessionReportPort for ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>
+pub fn ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>::round(&self, &ryo_query::outbound::session_report::types::RoundTally)
+impl<C, I> core::marker::Forget for ryo::query::report::CheckSessionLineReport<C, I>
+impl<C, I> core::marker::Freeze for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Freeze, I: core::marker::Freeze
+impl<C, I> core::marker::Send for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Send
+impl<C, I> core::marker::Sync for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Sync
+impl<C, I> core::marker::Unpin for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Unpin, I: core::marker::Unpin
+impl<C, I> core::marker::UnsafeUnpin for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::UnsafeUnpin, I: core::marker::UnsafeUnpin
+impl<C, I> core::panic::unwind_safe::RefUnwindSafe for ryo::query::report::CheckSessionLineReport<C, I> where C: core::panic::unwind_safe::RefUnwindSafe, I: core::panic::unwind_safe::RefUnwindSafe
+impl<C, I> core::panic::unwind_safe::UnwindSafe for ryo::query::report::CheckSessionLineReport<C, I> where C: core::panic::unwind_safe::UnwindSafe, I: core::panic::unwind_safe::UnwindSafe
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::report::CheckSessionLineReport<C, I> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::report::CheckSessionLineReport<C, I> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::From<T>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::Into<T>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Error = never
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::TryFrom<T>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::report::CheckSessionLineReport<C, I> where T: core::clone::Clone
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Owned = T
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::clone_into(&self, &mut T)
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::report::CheckSessionLineReport<C, I> where T: 'static + ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::report::CheckSessionLineReport<C, I> where T: core::clone::Clone
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::report::CheckSessionLineReport<C, I>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Init = T
+pub const ryo::query::report::CheckSessionLineReport<C, I>::ALIGN: usize
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::drop(usize)
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> tracing::instrument::Instrument for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> tracing::instrument::WithSubscriber for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub struct ryo::query::report::CheckSessionLineReport<C, I: instrumentation::interface::Instruments>
+impl<I: instrumentation::interface::Instruments> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>
+pub fn ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>::write<W>(&self, &mut W) -> core::io::error::Result<()> where W: core::io::write::Write
+impl<C: core::clone::Clone, I: core::clone::Clone + instrumentation::interface::Instruments> core::clone::Clone for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::clone(&self) -> Self
+impl<C: core::fmt::Debug, I: core::fmt::Debug + instrumentation::interface::Instruments> core::fmt::Debug for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<I: instrumentation::interface::Instruments> ryo_query::outbound::session_report::interface::SessionReportPort for ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>
+pub fn ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I>::round(&self, &ryo_query::outbound::session_report::types::RoundTally)
+impl<C, I> core::marker::Forget for ryo::query::report::CheckSessionLineReport<C, I>
+impl<C, I> core::marker::Freeze for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Freeze, I: core::marker::Freeze
+impl<C, I> core::marker::Send for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Send
+impl<C, I> core::marker::Sync for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Sync
+impl<C, I> core::marker::Unpin for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::Unpin, I: core::marker::Unpin
+impl<C, I> core::marker::UnsafeUnpin for ryo::query::report::CheckSessionLineReport<C, I> where C: core::marker::UnsafeUnpin, I: core::marker::UnsafeUnpin
+impl<C, I> core::panic::unwind_safe::RefUnwindSafe for ryo::query::report::CheckSessionLineReport<C, I> where C: core::panic::unwind_safe::RefUnwindSafe, I: core::panic::unwind_safe::RefUnwindSafe
+impl<C, I> core::panic::unwind_safe::UnwindSafe for ryo::query::report::CheckSessionLineReport<C, I> where C: core::panic::unwind_safe::UnwindSafe, I: core::panic::unwind_safe::UnwindSafe
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::report::CheckSessionLineReport<C, I> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::report::CheckSessionLineReport<C, I> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::From<T>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::Into<T>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Error = never
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::report::CheckSessionLineReport<C, I> where U: core::convert::TryFrom<T>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::report::CheckSessionLineReport<C, I> where T: core::clone::Clone
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Owned = T
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::clone_into(&self, &mut T)
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::report::CheckSessionLineReport<C, I> where T: 'static + ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::report::CheckSessionLineReport<C, I> where T: core::clone::Clone
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::report::CheckSessionLineReport<C, I>
+pub fn ryo::query::report::CheckSessionLineReport<C, I>::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::report::CheckSessionLineReport<C, I>
+pub type ryo::query::report::CheckSessionLineReport<C, I>::Init = T
+pub const ryo::query::report::CheckSessionLineReport<C, I>::ALIGN: usize
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::drop(usize)
+pub unsafe fn ryo::query::report::CheckSessionLineReport<C, I>::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> tracing::instrument::Instrument for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> tracing::instrument::WithSubscriber for ryo::query::report::CheckSessionLineReport<C, I>
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::report::CheckSessionLineReport<C, I> where T: ?core::marker::Sized
+pub fn ryo::query::report::check_session_line() -> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, instrumentation::service::Off>
+pub fn ryo::query::report::check_session_line_with<I>(I) -> ryo::query::report::CheckSessionLineReport<ryo_query::outbound::session_report::adapters::check_session_line::connection::CheckSessionLineConnection, I> where I: instrumentation::interface::Instruments
+pub fn ryo::query::report::node_counters_event() -> impl ryo_query::outbound::session_report::interface::SessionReportPort
+pub fn ryo::query::report::node_counters_event_with<I>(I) -> impl ryo_query::outbound::session_report::interface::SessionReportPort where I: instrumentation::interface::Instruments
+pub fn ryo::query::report::off() -> impl ryo_query::outbound::session_report::interface::SessionReportPort
+pub mod ryo::query::run
+pub mod ryo::query::run::entry
+pub fn ryo::query::run::entry::run<S>(ryo::query::LanguageRegistrations<instrumentation::service::Off>, &ryo::query::WorkerPool<S>, ryo_query::outbound::memory::types::MemoryBudget, ryo_query::inbound::use_cases::rows::types::RunRequest) -> core::result::Result<ryo_query::inbound::use_cases::rows::types::RunReport, ryo_query::inbound::use_cases::rows::errors::RowsError> where S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub mod ryo::query::run::types
+pub struct ryo::query::run::types::Linter
+impl ryo::query::Linter
+pub fn ryo::query::Linter::instrumented<C, K, R, S>(ryo::query::LanguageRegistrations<K>, ryo::query::WorkerPool<S>, C, K, R) -> Self where C: ryo::query::cache::KeptRun + 'static, K: instrumentation::interface::Instruments, R: ryo_query::outbound::session_report::interface::SessionReportPort + 'static, S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub fn ryo::query::Linter::lint(&self, alloc::vec::Vec<ryo_query::application::pipeline::types::CorpusQueryRequest>) -> alloc::vec::Vec<core::result::Result<ryo_query::application::pipeline::types::QueryReport, ryo_query::inbound::use_cases::query::errors::QueryError>>
+pub fn ryo::query::Linter::new<C, S>(ryo::query::LanguageRegistrations<instrumentation::service::Off>, ryo::query::WorkerPool<S>, C) -> Self where C: ryo::query::cache::KeptRun + 'static, S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+impl core::fmt::Debug for ryo::query::Linter
+pub fn ryo::query::Linter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for ryo::query::Linter
+impl core::marker::Freeze for ryo::query::Linter
+impl core::marker::Send for ryo::query::Linter
+impl core::marker::Sync for ryo::query::Linter
+impl core::marker::Unpin for ryo::query::Linter
+impl core::marker::UnsafeUnpin for ryo::query::Linter
+impl !core::panic::unwind_safe::RefUnwindSafe for ryo::query::Linter
+impl !core::panic::unwind_safe::UnwindSafe for ryo::query::Linter
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::Linter where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::Linter where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::Linter where U: core::convert::From<T>
+pub fn ryo::query::Linter::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::Linter where U: core::convert::Into<T>
+pub type ryo::query::Linter::Error = never
+pub fn ryo::query::Linter::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::Linter where U: core::convert::TryFrom<T>
+pub type ryo::query::Linter::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::Linter::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for ryo::query::Linter where T: 'static + ?core::marker::Sized
+pub fn ryo::query::Linter::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::Linter where T: ?core::marker::Sized
+pub fn ryo::query::Linter::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::Linter where T: ?core::marker::Sized
+pub fn ryo::query::Linter::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for ryo::query::Linter
+pub fn ryo::query::Linter::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::Linter
+pub type ryo::query::Linter::Init = T
+pub const ryo::query::Linter::ALIGN: usize
+pub unsafe fn ryo::query::Linter::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::Linter::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::Linter::drop(usize)
+pub unsafe fn ryo::query::Linter::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::Linter
+impl<T> tracing::instrument::Instrument for ryo::query::Linter
+impl<T> tracing::instrument::WithSubscriber for ryo::query::Linter
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::Linter where T: ?core::marker::Sized
+pub struct ryo::query::run::types::WorkerPool<S>
+impl ryo::query::WorkerPool
+pub fn ryo::query::WorkerPool::current_thread<I>(I) -> ryo::query::WorkerPool<impl ryo_query::outbound::scheduler::interface::SchedulerPort> where I: instrumentation::interface::Instruments
+pub fn ryo::query::WorkerPool::over<S>(S, ryo_query::outbound::scheduler::types::WorkerCount) -> ryo::query::WorkerPool<S> where S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub fn ryo::query::WorkerPool::try_default<I>(I) -> core::result::Result<ryo::query::WorkerPool<impl ryo_query::outbound::scheduler::interface::SchedulerPort>, ryo_query::outbound::scheduler::errors::SchedulerError> where I: instrumentation::interface::Instruments
+impl core::convert::From<ryo::query::Workers> for ryo::query::WorkerPool
+pub fn ryo::query::WorkerPool::from(ryo::query::Workers) -> Self
+impl<S> core::clone::Clone for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::clone(&self) -> Self
+impl<S> core::fmt::Debug for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<S> core::marker::Forget for ryo::query::WorkerPool<S>
+impl<S> core::marker::Freeze for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Freeze
+impl<S> core::marker::Send for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Send
+impl<S> core::marker::Sync for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Sync
+impl<S> core::marker::Unpin for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Unpin
+impl<S> core::marker::UnsafeUnpin for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::UnsafeUnpin
+impl<S> core::panic::unwind_safe::RefUnwindSafe for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::panic::unwind_safe::RefUnwindSafe
+impl<S> core::panic::unwind_safe::UnwindSafe for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::panic::unwind_safe::UnwindSafe
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::WorkerPool<S> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::WorkerPool<S> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::WorkerPool<S> where U: core::convert::From<T>
+pub fn ryo::query::WorkerPool<S>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::WorkerPool<S> where U: core::convert::Into<T>
+pub type ryo::query::WorkerPool<S>::Error = never
+pub fn ryo::query::WorkerPool<S>::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::WorkerPool<S> where U: core::convert::TryFrom<T>
+pub type ryo::query::WorkerPool<S>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::WorkerPool<S>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::WorkerPool<S> where T: core::clone::Clone
+pub type ryo::query::WorkerPool<S>::Owned = T
+pub fn ryo::query::WorkerPool<S>::clone_into(&self, &mut T)
+pub fn ryo::query::WorkerPool<S>::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::WorkerPool<S> where T: 'static + ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::WorkerPool<S> where T: core::clone::Clone
+pub unsafe fn ryo::query::WorkerPool<S>::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::WorkerPool<S>
+pub type ryo::query::WorkerPool<S>::Init = T
+pub const ryo::query::WorkerPool<S>::ALIGN: usize
+pub unsafe fn ryo::query::WorkerPool<S>::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::WorkerPool<S>::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::WorkerPool<S>::drop(usize)
+pub unsafe fn ryo::query::WorkerPool<S>::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::WorkerPool<S>
+impl<T> tracing::instrument::Instrument for ryo::query::WorkerPool<S>
+impl<T> tracing::instrument::WithSubscriber for ryo::query::WorkerPool<S>
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub mod ryo::query::validate
+pub mod ryo::query::validate::entry
+pub fn ryo::query::validate::entry::operator_word(ryo_operators::operator_catalog::concepts::name::types::OperatorName) -> ryo_operators::operator_catalog::types::OperatorWord<'static>
+pub fn ryo::query::validate::entry::validate(&ryo::query::LanguageRegistrations<instrumentation::service::Off>, ryo_validate::inbound::use_cases::validate::types::ValidateRequest) -> core::result::Result<ryo_validate::inbound::use_cases::validate::types::ValidateReport, ryo_validate::inbound::use_cases::validate::errors::ValidateError>
+pub struct ryo::query::DefaultScheduler
+impl core::clone::Clone for ryo::query::DefaultScheduler
+pub fn ryo::query::DefaultScheduler::clone(&self) -> Self
+impl core::fmt::Debug for ryo::query::DefaultScheduler
+pub fn ryo::query::DefaultScheduler::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl ryo_query::outbound::scheduler::interface::SchedulerPort for ryo::query::DefaultScheduler
+pub fn ryo::query::DefaultScheduler::on_owner<T, F>(&self, F) -> core::result::Result<T, ryo_query::outbound::scheduler::errors::SchedulerError> where T: core::marker::Send, F: core::ops::function::FnOnce() -> T + core::marker::Send
+pub fn ryo::query::DefaultScheduler::spread<J, T, F>(&self, alloc::vec::Vec<J>, F) -> core::result::Result<ryo_query::outbound::scheduler::types::Spread<T>, ryo_query::outbound::scheduler::errors::SchedulerError> where J: core::marker::Send, T: core::marker::Send, F: core::ops::function::Fn(ryo_query::outbound::scheduler::types::JobNumber, J) -> T + core::marker::Sync
+impl core::marker::Forget for ryo::query::DefaultScheduler
+impl core::marker::Freeze for ryo::query::DefaultScheduler
+impl core::marker::Send for ryo::query::DefaultScheduler
+impl core::marker::Sync for ryo::query::DefaultScheduler
+impl core::marker::Unpin for ryo::query::DefaultScheduler
+impl core::marker::UnsafeUnpin for ryo::query::DefaultScheduler
+impl !core::panic::unwind_safe::RefUnwindSafe for ryo::query::DefaultScheduler
+impl !core::panic::unwind_safe::UnwindSafe for ryo::query::DefaultScheduler
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::DefaultScheduler where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::DefaultScheduler where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::DefaultScheduler where U: core::convert::From<T>
+pub fn ryo::query::DefaultScheduler::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::DefaultScheduler where U: core::convert::Into<T>
+pub type ryo::query::DefaultScheduler::Error = never
+pub fn ryo::query::DefaultScheduler::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::DefaultScheduler where U: core::convert::TryFrom<T>
+pub type ryo::query::DefaultScheduler::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::DefaultScheduler::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::DefaultScheduler where T: core::clone::Clone
+pub type ryo::query::DefaultScheduler::Owned = T
+pub fn ryo::query::DefaultScheduler::clone_into(&self, &mut T)
+pub fn ryo::query::DefaultScheduler::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::DefaultScheduler where T: 'static + ?core::marker::Sized
+pub fn ryo::query::DefaultScheduler::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::DefaultScheduler where T: ?core::marker::Sized
+pub fn ryo::query::DefaultScheduler::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::DefaultScheduler where T: ?core::marker::Sized
+pub fn ryo::query::DefaultScheduler::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::DefaultScheduler where T: core::clone::Clone
+pub unsafe fn ryo::query::DefaultScheduler::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::DefaultScheduler
+pub fn ryo::query::DefaultScheduler::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::DefaultScheduler
+pub type ryo::query::DefaultScheduler::Init = T
+pub const ryo::query::DefaultScheduler::ALIGN: usize
+pub unsafe fn ryo::query::DefaultScheduler::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::DefaultScheduler::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::DefaultScheduler::drop(usize)
+pub unsafe fn ryo::query::DefaultScheduler::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::DefaultScheduler
+impl<T> tracing::instrument::Instrument for ryo::query::DefaultScheduler
+impl<T> tracing::instrument::WithSubscriber for ryo::query::DefaultScheduler
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::DefaultScheduler where T: ?core::marker::Sized
+pub struct ryo::query::LanguageRegistrations<K: instrumentation::interface::Instruments>
+impl<K: instrumentation::interface::Instruments> core::clone::Clone for ryo::query::LanguageRegistrations<K>
+pub fn ryo::query::LanguageRegistrations<K>::clone(&self) -> Self
+impl<K: instrumentation::interface::Instruments> core::default::Default for ryo::query::LanguageRegistrations<K>
+pub fn ryo::query::LanguageRegistrations<K>::default() -> Self
+impl<K: instrumentation::interface::Instruments> core::fmt::Debug for ryo::query::LanguageRegistrations<K>
+pub fn ryo::query::LanguageRegistrations<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<K: instrumentation::interface::Instruments> ryo_language::walk::concepts::numbered::interface::LanguageRegistration for ryo::query::LanguageRegistrations<K>
+pub type ryo::query::LanguageRegistrations<K>::Registered = ryo_language::connection::concepts::language_port::types::LanguageNumber
+pub fn ryo::query::LanguageRegistrations<K>::register<W, I, P>(&mut self, ryo_relations::description::types::LanguageName, ryo_language::connection::concepts::vocabulary::types::LanguageBuild, ryo_language::walk::concepts::numbered::types::NumberedWalk<W, I>, P) -> Self::Registered where W: ryo_language::walk::interface::WalkUseCase, I: instrumentation::interface::Instruments, P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static
+impl<K> core::marker::Forget for ryo::query::LanguageRegistrations<K>
+impl<K> core::marker::Freeze for ryo::query::LanguageRegistrations<K> where core::marker::PhantomData<K>: core::marker::Freeze
+impl<K> core::marker::Send for ryo::query::LanguageRegistrations<K> where core::marker::PhantomData<K>: core::marker::Send
+impl<K> core::marker::Sync for ryo::query::LanguageRegistrations<K> where core::marker::PhantomData<K>: core::marker::Sync
+impl<K> core::marker::Unpin for ryo::query::LanguageRegistrations<K> where core::marker::PhantomData<K>: core::marker::Unpin
+impl<K> core::marker::UnsafeUnpin for ryo::query::LanguageRegistrations<K> where core::marker::PhantomData<K>: core::marker::UnsafeUnpin
+impl<K> !core::panic::unwind_safe::RefUnwindSafe for ryo::query::LanguageRegistrations<K>
+impl<K> !core::panic::unwind_safe::UnwindSafe for ryo::query::LanguageRegistrations<K>
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::LanguageRegistrations<K> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::LanguageRegistrations<K> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::LanguageRegistrations<K> where U: core::convert::From<T>
+pub fn ryo::query::LanguageRegistrations<K>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::LanguageRegistrations<K> where U: core::convert::Into<T>
+pub type ryo::query::LanguageRegistrations<K>::Error = never
+pub fn ryo::query::LanguageRegistrations<K>::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::LanguageRegistrations<K> where U: core::convert::TryFrom<T>
+pub type ryo::query::LanguageRegistrations<K>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::LanguageRegistrations<K>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::LanguageRegistrations<K> where T: core::clone::Clone
+pub type ryo::query::LanguageRegistrations<K>::Owned = T
+pub fn ryo::query::LanguageRegistrations<K>::clone_into(&self, &mut T)
+pub fn ryo::query::LanguageRegistrations<K>::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::LanguageRegistrations<K> where T: 'static + ?core::marker::Sized
+pub fn ryo::query::LanguageRegistrations<K>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::LanguageRegistrations<K> where T: ?core::marker::Sized
+pub fn ryo::query::LanguageRegistrations<K>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::LanguageRegistrations<K> where T: ?core::marker::Sized
+pub fn ryo::query::LanguageRegistrations<K>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::LanguageRegistrations<K> where T: core::clone::Clone
+pub unsafe fn ryo::query::LanguageRegistrations<K>::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::LanguageRegistrations<K>
+pub fn ryo::query::LanguageRegistrations<K>::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::LanguageRegistrations<K>
+pub type ryo::query::LanguageRegistrations<K>::Init = T
+pub const ryo::query::LanguageRegistrations<K>::ALIGN: usize
+pub unsafe fn ryo::query::LanguageRegistrations<K>::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::LanguageRegistrations<K>::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::LanguageRegistrations<K>::drop(usize)
+pub unsafe fn ryo::query::LanguageRegistrations<K>::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::LanguageRegistrations<K>
+impl<T> tracing::instrument::Instrument for ryo::query::LanguageRegistrations<K>
+impl<T> tracing::instrument::WithSubscriber for ryo::query::LanguageRegistrations<K>
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::LanguageRegistrations<K> where T: ?core::marker::Sized
+pub struct ryo::query::Linter
+impl ryo::query::Linter
+pub fn ryo::query::Linter::instrumented<C, K, R, S>(ryo::query::LanguageRegistrations<K>, ryo::query::WorkerPool<S>, C, K, R) -> Self where C: ryo::query::cache::KeptRun + 'static, K: instrumentation::interface::Instruments, R: ryo_query::outbound::session_report::interface::SessionReportPort + 'static, S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub fn ryo::query::Linter::lint(&self, alloc::vec::Vec<ryo_query::application::pipeline::types::CorpusQueryRequest>) -> alloc::vec::Vec<core::result::Result<ryo_query::application::pipeline::types::QueryReport, ryo_query::inbound::use_cases::query::errors::QueryError>>
+pub fn ryo::query::Linter::new<C, S>(ryo::query::LanguageRegistrations<instrumentation::service::Off>, ryo::query::WorkerPool<S>, C) -> Self where C: ryo::query::cache::KeptRun + 'static, S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+impl core::fmt::Debug for ryo::query::Linter
+pub fn ryo::query::Linter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for ryo::query::Linter
+impl core::marker::Freeze for ryo::query::Linter
+impl core::marker::Send for ryo::query::Linter
+impl core::marker::Sync for ryo::query::Linter
+impl core::marker::Unpin for ryo::query::Linter
+impl core::marker::UnsafeUnpin for ryo::query::Linter
+impl !core::panic::unwind_safe::RefUnwindSafe for ryo::query::Linter
+impl !core::panic::unwind_safe::UnwindSafe for ryo::query::Linter
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::Linter where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::Linter where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::Linter where U: core::convert::From<T>
+pub fn ryo::query::Linter::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::Linter where U: core::convert::Into<T>
+pub type ryo::query::Linter::Error = never
+pub fn ryo::query::Linter::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::Linter where U: core::convert::TryFrom<T>
+pub type ryo::query::Linter::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::Linter::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for ryo::query::Linter where T: 'static + ?core::marker::Sized
+pub fn ryo::query::Linter::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::Linter where T: ?core::marker::Sized
+pub fn ryo::query::Linter::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::Linter where T: ?core::marker::Sized
+pub fn ryo::query::Linter::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for ryo::query::Linter
+pub fn ryo::query::Linter::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::Linter
+pub type ryo::query::Linter::Init = T
+pub const ryo::query::Linter::ALIGN: usize
+pub unsafe fn ryo::query::Linter::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::Linter::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::Linter::drop(usize)
+pub unsafe fn ryo::query::Linter::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::Linter
+impl<T> tracing::instrument::Instrument for ryo::query::Linter
+impl<T> tracing::instrument::WithSubscriber for ryo::query::Linter
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::Linter where T: ?core::marker::Sized
+pub struct ryo::query::WorkerPool<S>
+impl ryo::query::WorkerPool
+pub fn ryo::query::WorkerPool::current_thread<I>(I) -> ryo::query::WorkerPool<impl ryo_query::outbound::scheduler::interface::SchedulerPort> where I: instrumentation::interface::Instruments
+pub fn ryo::query::WorkerPool::over<S>(S, ryo_query::outbound::scheduler::types::WorkerCount) -> ryo::query::WorkerPool<S> where S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub fn ryo::query::WorkerPool::try_default<I>(I) -> core::result::Result<ryo::query::WorkerPool<impl ryo_query::outbound::scheduler::interface::SchedulerPort>, ryo_query::outbound::scheduler::errors::SchedulerError> where I: instrumentation::interface::Instruments
+impl core::convert::From<ryo::query::Workers> for ryo::query::WorkerPool
+pub fn ryo::query::WorkerPool::from(ryo::query::Workers) -> Self
+impl<S> core::clone::Clone for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::clone(&self) -> Self
+impl<S> core::fmt::Debug for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<S> core::marker::Forget for ryo::query::WorkerPool<S>
+impl<S> core::marker::Freeze for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Freeze
+impl<S> core::marker::Send for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Send
+impl<S> core::marker::Sync for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Sync
+impl<S> core::marker::Unpin for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::Unpin
+impl<S> core::marker::UnsafeUnpin for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::marker::UnsafeUnpin
+impl<S> core::panic::unwind_safe::RefUnwindSafe for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::panic::unwind_safe::RefUnwindSafe
+impl<S> core::panic::unwind_safe::UnwindSafe for ryo::query::WorkerPool<S> where alloc::rcs::arc::Arc<S>: core::panic::unwind_safe::UnwindSafe
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::WorkerPool<S> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::WorkerPool<S> where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::WorkerPool<S> where U: core::convert::From<T>
+pub fn ryo::query::WorkerPool<S>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::WorkerPool<S> where U: core::convert::Into<T>
+pub type ryo::query::WorkerPool<S>::Error = never
+pub fn ryo::query::WorkerPool<S>::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::WorkerPool<S> where U: core::convert::TryFrom<T>
+pub type ryo::query::WorkerPool<S>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::WorkerPool<S>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::WorkerPool<S> where T: core::clone::Clone
+pub type ryo::query::WorkerPool<S>::Owned = T
+pub fn ryo::query::WorkerPool<S>::clone_into(&self, &mut T)
+pub fn ryo::query::WorkerPool<S>::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::WorkerPool<S> where T: 'static + ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub fn ryo::query::WorkerPool<S>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::WorkerPool<S> where T: core::clone::Clone
+pub unsafe fn ryo::query::WorkerPool<S>::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::WorkerPool<S>
+pub fn ryo::query::WorkerPool<S>::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::WorkerPool<S>
+pub type ryo::query::WorkerPool<S>::Init = T
+pub const ryo::query::WorkerPool<S>::ALIGN: usize
+pub unsafe fn ryo::query::WorkerPool<S>::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::WorkerPool<S>::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::WorkerPool<S>::drop(usize)
+pub unsafe fn ryo::query::WorkerPool<S>::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::WorkerPool<S>
+impl<T> tracing::instrument::Instrument for ryo::query::WorkerPool<S>
+impl<T> tracing::instrument::WithSubscriber for ryo::query::WorkerPool<S>
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::WorkerPool<S> where T: ?core::marker::Sized
+pub struct ryo::query::Workers(pub core::num::nonzero::NonZeroUsize)
+impl core::clone::Clone for ryo::query::Workers
+pub fn ryo::query::Workers::clone(&self) -> Self
+impl core::cmp::Eq for ryo::query::Workers
+impl core::cmp::Ord for ryo::query::Workers
+pub fn ryo::query::Workers::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Workers
+pub fn ryo::query::Workers::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ryo::query::Workers
+pub fn ryo::query::Workers::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<ryo::query::Workers> for ryo::query::WorkerPool
+pub fn ryo::query::WorkerPool::from(ryo::query::Workers) -> Self
+impl core::fmt::Debug for ryo::query::Workers
+pub fn ryo::query::Workers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Workers
+pub fn ryo::query::Workers::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::Workers
+impl core::marker::StructuralPartialEq for ryo::query::Workers
+impl core::marker::Forget for ryo::query::Workers
+impl core::marker::Freeze for ryo::query::Workers
+impl core::marker::Send for ryo::query::Workers
+impl core::marker::Sync for ryo::query::Workers
+impl core::marker::Unpin for ryo::query::Workers
+impl core::marker::UnsafeUnpin for ryo::query::Workers
+impl core::panic::unwind_safe::RefUnwindSafe for ryo::query::Workers
+impl core::panic::unwind_safe::UnwindSafe for ryo::query::Workers
+impl<Q, K> equivalent::Comparable<K> for ryo::query::Workers where Q: core::cmp::Ord + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn ryo::query::Workers::compare(&self, &K) -> core::cmp::Ordering
+impl<Q, K> equivalent::Equivalent<K> for ryo::query::Workers where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn ryo::query::Workers::equivalent(&self, &K) -> bool
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Initialized, zerocopy::pointer::invariant::Initialized> for ryo::query::Workers where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<ST, DT> zerocopy::pointer::invariant::CastableFrom<ST, zerocopy::pointer::invariant::Uninit, zerocopy::pointer::invariant::Uninit> for ryo::query::Workers where ST: ?core::marker::Sized, DT: ?core::marker::Sized
+impl<T, U> core::convert::Into<U> for ryo::query::Workers where U: core::convert::From<T>
+pub fn ryo::query::Workers::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for ryo::query::Workers where U: core::convert::Into<T>
+pub type ryo::query::Workers::Error = never
+pub fn ryo::query::Workers::try_from(U) -> core::result::Result<T, never>
+impl<T, U> core::convert::TryInto<U> for ryo::query::Workers where U: core::convert::TryFrom<T>
+pub type ryo::query::Workers::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn ryo::query::Workers::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for ryo::query::Workers where T: core::clone::Clone
+pub type ryo::query::Workers::Owned = T
+pub fn ryo::query::Workers::clone_into(&self, &mut T)
+pub fn ryo::query::Workers::to_owned(&self) -> T
+impl<T> core::any::Any for ryo::query::Workers where T: 'static + ?core::marker::Sized
+pub fn ryo::query::Workers::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for ryo::query::Workers where T: ?core::marker::Sized
+pub fn ryo::query::Workers::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for ryo::query::Workers where T: ?core::marker::Sized
+pub fn ryo::query::Workers::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for ryo::query::Workers where T: core::clone::Clone
+pub unsafe fn ryo::query::Workers::clone_to_uninit(&self, *mut u8)
+impl<T> core::convert::From<T> for ryo::query::Workers
+pub fn ryo::query::Workers::from(T) -> T
+impl<T> crossbeam_epoch::atomic::Pointable for ryo::query::Workers
+pub type ryo::query::Workers::Init = T
+pub const ryo::query::Workers::ALIGN: usize
+pub unsafe fn ryo::query::Workers::deref<'a>(usize) -> &'a T
+pub unsafe fn ryo::query::Workers::deref_mut<'a>(usize) -> &'a mut T
+pub unsafe fn ryo::query::Workers::drop(usize)
+pub unsafe fn ryo::query::Workers::init(<T as crossbeam_epoch::atomic::Pointable>::Init) -> usize
+impl<T> either::into_either::IntoEither for ryo::query::Workers
+impl<T> tracing::instrument::Instrument for ryo::query::Workers
+impl<T> tracing::instrument::WithSubscriber for ryo::query::Workers
+impl<T> zerocopy::pointer::invariant::Read<zerocopy::pointer::invariant::Exclusive, zerocopy::pointer::invariant::BecauseExclusive> for ryo::query::Workers where T: ?core::marker::Sized
+pub fn ryo::query::operator_word(ryo_operators::operator_catalog::concepts::name::types::OperatorName) -> ryo_operators::operator_catalog::types::OperatorWord<'static>
+pub fn ryo::query::run<S>(ryo::query::LanguageRegistrations<instrumentation::service::Off>, &ryo::query::WorkerPool<S>, ryo_query::outbound::memory::types::MemoryBudget, ryo_query::inbound::use_cases::rows::types::RunRequest) -> core::result::Result<ryo_query::inbound::use_cases::rows::types::RunReport, ryo_query::inbound::use_cases::rows::errors::RowsError> where S: ryo_query::outbound::scheduler::interface::SchedulerPort + 'static
+pub fn ryo::query::validate(&ryo::query::LanguageRegistrations<instrumentation::service::Off>, ryo_validate::inbound::use_cases::validate::types::ValidateRequest) -> core::result::Result<ryo_validate::inbound::use_cases::validate::types::ValidateReport, ryo_validate::inbound::use_cases::validate::errors::ValidateError>

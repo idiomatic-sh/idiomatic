@@ -1309,6 +1309,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-sdk"
+version = "0.2.0"
+dependencies = [
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-engine",
+ "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-plan",
+ "idiomatic-sh-ryo-programs",
+ "idiomatic-sh-ryo-query",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-ryoql",
+ "idiomatic-sh-ryo-store",
+ "idiomatic-sh-ryo-table",
+ "idiomatic-sh-ryo-tree",
+ "idiomatic-sh-ryo-validate",
+ "tempfile",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-store"
 version = "0.2.0"
 dependencies = [

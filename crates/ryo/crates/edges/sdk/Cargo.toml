@@ -1,0 +1,50 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Public Rust SDK composing Ryo query execution, table runs, and query validation."
+keywords = ["static-analysis", "query", "sdk", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo"
+
+[[test]]
+name = "contracts"
+path = "tests/contracts/main.rs"
+
+[[test]]
+name = "points"
+path = "tests/points/main.rs"
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.2.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.2.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.2.0" }
+ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.2.0" }
+ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../workflows/query", version = "0.2.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
+ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/adapters/store", version = "0.2.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
+ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
