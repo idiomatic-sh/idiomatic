@@ -173,6 +173,14 @@ run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail
 timeout-seconds = 3600
 
 [[tools]]
+id = "check-e2e-gate"
+groups = ["pr", "pr-test"]
+target = "../../tools/perf/e2e-gate/**"
+# Fast compile and syntax check for the Ryo-owned E2E gate runner and script (without compiling jemalloc C sources or running corpora).
+run = ["bash", "-c", "set -euo pipefail; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo check --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets; python3 -B -c \"import pathlib; p = pathlib.Path('../../tools/perf/e2e-gate/e2e-gate.py'); compile(p.read_text(encoding='utf-8'), str(p), 'exec')\""]
+timeout-seconds = 1800
+
+[[tools]]
 id = "test-bdd"
 groups = ["check"]
 # The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.

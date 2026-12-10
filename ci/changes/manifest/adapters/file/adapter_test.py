@@ -28,3 +28,10 @@ def test_a_product_whose_targets_stay_home_names_none(tmp_path) -> None:
     manifest.parent.mkdir(parents=True)
     manifest.write_text('[[tools]]\nid = "fmt"\ngroups = ["lint"]\ntarget = "crates/**"\n')
     assert FileManifest(tmp_path).named("ryo") == frozenset()
+
+
+def test_a_product_targeting_a_repo_tool_outside_projects_names_no_other_product(tmp_path) -> None:
+    manifest = tmp_path / "projects" / "ryo" / "asymptote.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('[[tools]]\nid = "check-e2e-gate"\ngroups = ["pr", "pr-test"]\ntarget = "../../tools/perf/e2e-gate/**"\n')
+    assert FileManifest(tmp_path).named("ryo") == frozenset()

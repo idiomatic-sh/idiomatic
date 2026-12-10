@@ -68,6 +68,13 @@ def test_a_change_inside_ryo_runs_only_ryo() -> None:
     assert plan.skips == ()
 
 
+def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
+    plan = pull_request("tools/perf/e2e-gate/e2e-gate.py", "tools/perf/e2e-gate/runner/src/main.rs")
+    assert plan.products == ("ryo",)
+    assert plan.skips == ()
+    assert pull_request("tools/perf/e2e-gate/e2e-gate.py", built={"tastemaker": {"ryo"}}).products == ("ryo", "tastemaker")
+
+
 def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
     plan = pull_request("projects/asymptote/tastemaker.lock")
     assert plan.products == ("asymptote",)
@@ -99,6 +106,9 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
         ".github/workflows/check.yml",
         "ci/changes/use_case.py",
         "tools/install.py",
+        "tools/lints/src/lib.rs",
+        "tools/perf/instrumentation/interface/src/lib.rs",
+        "tools/perf/runners/replay/src/lib.rs",
         "rust-toolchain.toml",
         ".cargo/config.toml",
         "tastemaker/rules.toml",
