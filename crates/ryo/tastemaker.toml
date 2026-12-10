@@ -1485,9 +1485,11 @@ apart = "crates/languages/adapters"
 allowed-paths = [
   "**/constants.rs",
   "**/src/cases.rs",
+  "**/fixtures.rs",
   "**/fixtures/**",
   "crates/kernel/operators/src/operator_catalog/schema.rs",
   "**/*_test.rs",
+  "**/*_test/**",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
   "**/benches/**",
