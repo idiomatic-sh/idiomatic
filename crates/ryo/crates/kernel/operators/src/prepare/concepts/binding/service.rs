@@ -78,6 +78,11 @@ pub(in crate::prepare) fn build_graph(
 ) -> Result<PreparedProgram, OperatorFault> {
     validate_ordinals(logical)?;
     let mut graph = PreparedProgram::default();
+    graph.as_mut().emission = if logical.as_ref().emits.is_empty() {
+        crate::prepare::types::EmissionMode::AdHoc
+    } else {
+        crate::prepare::types::EmissionMode::Declared
+    };
     for (node, scope) in logical
         .as_ref()
         .nodes

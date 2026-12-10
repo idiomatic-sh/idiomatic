@@ -1,3 +1,4 @@
+// ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
@@ -73,6 +74,51 @@ pub(crate) fn literal(symbols: &mut impl Intern, text: ryo_symbols::TextBytes<'_
         CellKind::Symbol,
         u64::from(u32::from(symbols.intern(text))).into(),
     )
+}
+
+/// Compile a membership predicate into a `SymbolSet` bitset when all items are homogeneous literals.
+fn build_member(
+    left: Scalar,
+    items: Vec<Scalar>,
+    membership: crate::compare::types::Membership,
+) -> Scalar {
+    if items.is_empty() {
+        return Scalar::MemberSet(
+            Box::new(left),
+            CellKind::Symbol,
+            crate::compare::service::build_symbol_set(&[]),
+            membership,
+        );
+    }
+    let homogeneous = match items.first() {
+        Some(Scalar::Value(kind @ (CellKind::Symbol | CellKind::Number), _)) => {
+            let expected = *kind;
+            let mut words = Vec::with_capacity(items.len());
+            let mut all_match = true;
+            for item in &items {
+                if let Scalar::Value(item_kind, word) = item
+                    && *item_kind == expected
+                {
+                    words.push(*word);
+                } else {
+                    all_match = false;
+                    break;
+                }
+            }
+            all_match.then_some((expected, words))
+        }
+        _ => None,
+    };
+    if let Some((kind, words)) = homogeneous {
+        Scalar::MemberSet(
+            Box::new(left),
+            kind,
+            crate::compare::service::build_symbol_set(&words),
+            membership,
+        )
+    } else {
+        Scalar::Member(Box::new(left), items, membership)
+    }
 }
 
 /// Transition `binder` to its post-condition columns stage.
@@ -196,6 +242,99 @@ fn resume_compiled(
     }
 }
 
+/// Descend a function call expression, hoisting constant predicate right-hand operands to `Test`.
+fn descend_call<'a>(
+    binder: &mut super::schema::SelectBinder<'a>,
+    expression: &'a crate::compare::types::FunctionCall,
+    shapes: &[&Shape],
+    symbols: &mut impl Intern,
+) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
+    use super::schema::{BindFrame, SelectBindStep};
+    use crate::compare::collections::functions::interface::FunctionOperation;
+    use crate::compare::types::{Function, PlanNumber};
+    let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
+    if expression.function == Function::GlobAny
+        && let [left, PlanExpression::List(items)] = &*expression.arguments
+    {
+        let patterns = glob_patterns(items)?;
+        binder.frames.push(BindFrame::AwaitGlobs { target: left });
+        return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
+    }
+    if matches!(
+        crate::compare::service::scalar_function(expression.function).operation,
+        FunctionOperation::Predicate(_)
+    ) && let [left, right] = &*expression.arguments
+    {
+        match right {
+            PlanExpression::Literal(PlanConstant::Text(text)) => {
+                binder.frames.push(BindFrame::AwaitLiteral {
+                    function: expression.function,
+                    target: left,
+                    arguments: &expression.arguments,
+                });
+                return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                    expression.function,
+                    text.clone(),
+                ))));
+            }
+            PlanExpression::Number(PlanNumber::Whole(number))
+            | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
+                if expression.function == Function::FloatTextGreaterOrEqual {
+                    return Ok(Some(Ok(Scalar::Value(CellKind::Flag, 0.into()))));
+                }
+                binder.frames.push(BindFrame::AwaitLiteral {
+                    function: expression.function,
+                    target: left,
+                    arguments: &expression.arguments,
+                });
+                return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                    expression.function,
+                    i64::from(*number).to_string().into(),
+                ))));
+            }
+            PlanExpression::Column(reference)
+                if matches!(reference.alias, SourceAlias::Unwritten)
+                    && matches!(
+                        column(reference, shapes, aliases, symbols),
+                        Ok(Scalar::Value(CellKind::Symbol, _))
+                    ) =>
+            {
+                binder.frames.push(BindFrame::AwaitLiteral {
+                    function: expression.function,
+                    target: left,
+                    arguments: &expression.arguments,
+                });
+                return Ok(Some(Err(SelectBindStep::NeedLiteral(
+                    expression.function,
+                    reference.column.as_ref().to_owned().into(),
+                ))));
+            }
+            PlanExpression::And(_)
+            | PlanExpression::Call(_)
+            | PlanExpression::Column(_)
+            | PlanExpression::Compare(_)
+            | PlanExpression::In(_)
+            | PlanExpression::List(_)
+            | PlanExpression::Literal(_)
+            | PlanExpression::Not(_)
+            | PlanExpression::NotIn(_)
+            | PlanExpression::Number(_)
+            | PlanExpression::Or(_) => {}
+        }
+    }
+    if let Some((first, rest)) = expression.arguments.split_first() {
+        binder.frames.push(BindFrame::CallArgs {
+            function: expression.function,
+            remaining: rest,
+            bound: Vec::with_capacity(expression.arguments.len()),
+        });
+        binder.pending = Some(first);
+        Ok(None)
+    } else {
+        Ok(Some(Ok(Scalar::Call(expression.function, Vec::new()))))
+    }
+}
+
 /// Descend one `PlanExpression` node, returning either a ready leaf `Scalar`, a `Compare` request,
 /// or `None` after pushing a frame and setting `binder.pending`.
 fn descend_expression<'a>(
@@ -204,9 +343,8 @@ fn descend_expression<'a>(
     shapes: &[&Shape],
     symbols: &mut impl Intern,
 ) -> Result<Option<Result<Scalar, super::schema::SelectBindStep>>, OperatorFault> {
-    use super::schema::{BindFrame, SelectBindStep};
-    use crate::compare::collections::functions::interface::FunctionOperation;
-    use crate::compare::types::{Function, Membership, PlanNumber};
+    use super::schema::BindFrame;
+    use crate::compare::types::{Membership, PlanNumber};
     let aliases = binder.arguments.sources.iter().map(|source| &source.alias);
     match expr {
         PlanExpression::Column(reference) => {
@@ -257,42 +395,7 @@ fn descend_expression<'a>(
             binder.pending = Some(&pair.left);
             Ok(None)
         }
-        PlanExpression::Call(expression) => {
-            if expression.function == Function::GlobAny
-                && let [left, PlanExpression::List(items)] = &*expression.arguments
-            {
-                let patterns = glob_patterns(items)?;
-                binder.frames.push(BindFrame::AwaitGlobs { target: left });
-                return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
-            }
-            if matches!(
-                crate::compare::service::scalar_function(expression.function).operation,
-                FunctionOperation::Predicate(_)
-            ) && let [left, PlanExpression::Literal(PlanConstant::Text(right))] =
-                &*expression.arguments
-            {
-                binder.frames.push(BindFrame::AwaitLiteral {
-                    function: expression.function,
-                    target: left,
-                    arguments: &expression.arguments,
-                });
-                return Ok(Some(Err(SelectBindStep::NeedLiteral(
-                    expression.function,
-                    right.clone(),
-                ))));
-            }
-            if let Some((first, rest)) = expression.arguments.split_first() {
-                binder.frames.push(BindFrame::CallArgs {
-                    function: expression.function,
-                    remaining: rest,
-                    bound: Vec::with_capacity(expression.arguments.len()),
-                });
-                binder.pending = Some(first);
-                Ok(None)
-            } else {
-                Ok(Some(Ok(Scalar::Call(expression.function, Vec::new()))))
-            }
-        }
+        PlanExpression::Call(expression) => descend_call(binder, expression, shapes, symbols),
         PlanExpression::List(_)
         | PlanExpression::Literal(_)
         | PlanExpression::Number(PlanNumber::Fraction(_)) => Err(OperatorFault::WrongBinding),
@@ -350,7 +453,7 @@ fn reduce_scalar(
                     binder.pending = Some(first);
                     return Ok(None);
                 }
-                value = Scalar::Member(Box::new(value), Vec::new(), membership);
+                value = build_member(value, Vec::new(), membership);
             }
             BindFrame::TestTarget(test) => {
                 value = Scalar::Test(test, Box::new(value), AnswerScope::Shared);
@@ -396,7 +499,7 @@ fn reduce_list_frame<'a>(
                 binder.pending = Some(next);
                 Ok(None)
             } else {
-                Ok(Some(Scalar::Member(Box::new(left), bound, membership)))
+                Ok(Some(build_member(left, bound, membership)))
             }
         }
         BindFrame::CallArgs {
@@ -706,8 +809,8 @@ pub(crate) fn bind_pure<'a>(
                     admission,
                 )?);
             }
-            Scalar::Member(
-                Box::new(left),
+            build_member(
+                left,
                 bound_items,
                 if matches!(expr, PlanExpression::NotIn(_)) {
                     Membership::Outside

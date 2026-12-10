@@ -114,10 +114,12 @@ pub(in super::super) fn measured(worker: &Work<Off>) -> usize {
     } else {
         condition(selection)
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(answers)) = predicate else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = predicate else {
         panic!("expected worker matcher")
     };
-    answers.lock().expect("unpoisoned worker").evaluations.0
+    worker.worker.as_ref().answers.matchers[slot.0]
+        .evaluations
+        .0
 }
 /// Return only the retained text IDs, in original row order.
 pub(in super::super) fn kept(worker: &mut Work<Off>) -> Vec<Vec<u64>> {
@@ -143,23 +145,104 @@ fn decides_once_for_each_distinct_name() {
     );
 }
 #[test]
-fn caches_by_spelling_when_another_dictionary_reuses_the_ids() {
-    let mut work = worker(&["skip", "main"], "{main,other}");
-    let first_main = u64::from(u32::from(
-        work.context.symbols().intern(b"main".as_slice().into()),
-    ));
-    assert_eq!(kept(&mut work), vec![vec![first_main]]);
-    assert_eq!(measured(&work), 2);
+fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() {
+    let mut base_builder = layer(&FrozenDictionary::default());
+    let base_skip = u64::from(u32::from(base_builder.intern(b"skip".as_slice().into())));
+    let base_main = u64::from(u32::from(base_builder.intern(b"main".as_slice().into())));
+    let frozen_base = ryo_symbols::intern::service::freeze(base_builder);
+
+    let mut file_one = layer(&frozen_base);
+    let local_one = u64::from(u32::from(file_one.intern(b"other".as_slice().into())));
+    let text = String::from("text");
+    let source = Shape::from(vec![ShapeColumn {
+        name: text.clone().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let table_one = TestTable::from_rows(&source, &[&[base_skip], &[base_main], &[local_one]]);
+    let call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            alias: SourceAlias::Unwritten,
+            step: 0.into(),
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        alias: SourceAlias::Unwritten,
+                        column: text.into(),
+                    }),
+                    PlanExpression::Literal(PlanConstant::Text("{main,other}".to_owned().into())),
+                ],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let mut work = test_worker::using_dictionary(
+        &[(&call, &[PlanInput::Relation(0.into())])],
+        std::slice::from_ref(&source),
+        vec![table_one],
+        Off,
+        file_one,
+    )
+    .expect("valid one-column select");
+    assert_eq!(kept(&mut work), vec![vec![base_main], vec![local_one]]);
+    assert_eq!(measured(&work), 3);
+
     crate::run::service::ended(&mut work.worker);
-    let (second, ids) = dictionary(&["main", "skip"]);
-    assert_ne!(ids[0], first_main);
-    *work.context.symbols() = second;
-    assert_eq!(kept(&mut work), vec![vec![ids[0]]]);
+    // File-local pages are cleared at `ended()`, while base pages remain populated.
+    let step = work.worker.as_ref().steps[0].as_ref().unwrap();
+    let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
+        panic!("expected select")
+    };
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = condition(select) else {
+        panic!("expected worker slot")
+    };
+    assert_eq!(
+        work.worker.as_ref().answers.matchers[slot.0]
+            .local
+            .slots
+            .len(),
+        0
+    );
+    assert_eq!(
+        work.worker.as_ref().answers.matchers[slot.0]
+            .local
+            .tested
+            .len(),
+        0
+    );
+    assert_ne!(
+        work.worker.as_ref().answers.matchers[slot.0]
+            .base
+            .slots
+            .len(),
+        0
+    );
+
+    // File 2 reuses the same base IDs (0 evaluations) and assigns a different spelling to the local ID.
+    let mut file_two = layer(&frozen_base);
+    let local_two = u64::from(u32::from(file_two.intern(b"stranger".as_slice().into())));
+    assert_eq!(local_two, local_one);
+    *work.context.symbols() = file_two;
+    work.input.tables = vec![TestTable::from_rows(&source, &[&[base_skip], &[base_main]])];
+    assert_eq!(kept(&mut work), vec![vec![base_main]]);
     crate::cases::check(
         ORIGINAL,
         "a_text_decided_in_one_file_is_not_decided_again_in_the_next",
-        &2_usize,
+        &3_usize,
         &measured(&work),
+    );
+    crate::run::service::ended(&mut work.worker);
+    work.input.tables = vec![TestTable::from_rows(&source, &[&[base_main], &[local_two]])];
+    assert_eq!(kept(&mut work), vec![vec![base_main]]);
+    assert_eq!(
+        measured(&work),
+        4,
+        "file-local ID was truncated at ended() and re-tested for its new spelling"
     );
 }
 
@@ -183,39 +266,25 @@ fn a_second_worker_keeps_its_own_verdicts() {
 }
 
 #[test]
-fn worker_indexes_share_the_spelling_bytes_and_scale_with_distinct_inputs() {
-    use std::sync::Arc;
+fn answer_pages_store_compact_2bit_verdicts_without_copying_spellings() {
     let mut work = worker(&["frog", "frog", "toad"], "*o*");
     let _rows = kept(&mut work);
     let step = work.worker.as_ref().steps[0].as_ref().unwrap();
     let BoundOperation::Select(select) = &step.as_ref().as_ref().data else {
         panic!("expected an actual select")
     };
-    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = condition(select) else {
+    let Scalar::Test(_, _, AnswerScope::Worker(slot)) = *condition(select) else {
         panic!("expected retained literal")
     };
-    let answers = slot.lock().unwrap();
-    assert_eq!(answers.ids.len(), 2);
-    assert_eq!(answers.spellings.len(), 2);
-    assert_eq!(
-        answers
-            .spellings
-            .keys()
-            .map(|key| key.0.len())
-            .sum::<usize>(),
-        8
-    );
-    for id in [b"frog".as_slice(), b"toad".as_slice()]
-        .map(|word| work.context.symbols().intern(word.into()))
-    {
-        let answer = answers.ids.get(&id).expect("selected symbol has a verdict");
-        let (key, verdict) = answers.spellings.get_key_value(&answer.spelling).unwrap();
-        assert!(
-            Arc::ptr_eq(&key.0, &answer.spelling.0),
-            "the two indexes refer to the same allocation"
-        );
-        assert_eq!(verdict, &answer.verdict);
-    }
+    let pages = &work.worker.as_ref().answers.matchers[slot.0];
+    // Both symbols fall in one 512-symbol page with uniform Holds outcome -> 0 exception bitmaps.
+    assert_eq!(pages.local.tested.len(), 1);
+    assert_eq!(pages.local.exceptions.len(), 0);
+    assert_eq!(pages.evaluations.0, 2);
+    crate::run::service::ended(&mut work.worker);
+    let cleared = &work.worker.as_ref().answers.matchers[slot.0];
+    assert_eq!(cleared.local.slots.len(), 0);
+    assert_eq!(cleared.local.tested.len(), 0);
 }
 
 #[test]
@@ -236,7 +305,7 @@ fn negated_regex_keeps_its_raw_verdict_when_file_symbols_are_renumbered() {
     assert_eq!(kept(&mut work), vec![vec![ids[0]]]);
     assert_eq!(
         measured(&work),
-        2,
-        "both spellings have already been tested"
+        4,
+        "file-local IDs are truncated across ended() so renumbered spellings are never stale"
     );
 }

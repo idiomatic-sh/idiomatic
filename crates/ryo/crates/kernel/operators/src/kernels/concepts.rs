@@ -1,4 +1,5 @@
 pub(crate) mod axis;
+pub(crate) mod band;
 pub(crate) mod binding;
 pub(crate) mod columns;
 pub(crate) mod execute;

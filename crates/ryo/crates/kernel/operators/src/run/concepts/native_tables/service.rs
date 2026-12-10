@@ -65,6 +65,198 @@ pub(crate) struct Projection<'a> {
     pub columns: &'a [ColumnNumber],
 }
 
+/// Slice sorted tree positions to the visible file extent.
+fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &[Position] {
+    match extent {
+        NativeExtent::Whole => slice,
+        NativeExtent::Own => {
+            let end = slice.partition_point(|pos| *pos < limit);
+            slice.get(..end).unwrap_or(slice)
+        }
+        NativeExtent::Filled => &[],
+    }
+}
+
+/// Parameters for a kind/field bucket scan over a native syntax tree relation.
+#[derive(Clone, Copy)]
+pub(crate) struct BucketScan<'a> {
+    /// Physical projection descriptor.
+    pub projection: Projection<'a>,
+    /// Visible tree extent (`Own` or `Whole`).
+    pub extent: NativeExtent,
+    /// Open file word written into file columns.
+    pub file: CellWord,
+    /// Source ordinal within the select predicate.
+    pub source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    /// Bound select condition to inspect for kind/field literal constraints.
+    pub condition: &'a crate::compare::types::Scalar,
+}
+
+/// Collect the matching ordered tree position slices for a kind or field bucket scan.
+fn bucket_slices<'a, S, P>(
+    inputs: &'a P,
+    resources: &mut impl Resources,
+    form: TreeForm,
+    extent: NativeExtent,
+    required: &[crate::compare::types::LiteralWord],
+) -> Result<Option<Vec<&'a [Position]>>, OperatorFault>
+where
+    S: Tables,
+    P: PlanInputs<S>,
+    P::Tree: 'a,
+{
+    use ryo_symbols::Lookup as _;
+    let tree = inputs.tree();
+    let limit = match extent {
+        NativeExtent::Own => tree.own_end(),
+        NativeExtent::Whole => Position::from(
+            u32::try_from(usize::from(tree.element_count()))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        ),
+        NativeExtent::Filled => return Ok(None),
+    };
+    let mut slices = Vec::new();
+    match form {
+        TreeForm::Elements => {
+            let kind_words = inputs.kind_words();
+            if ryo_tree::tree_read::service::kinds(tree.kinds_present())
+                .any(|code| usize::from(u16::from(code)) >= kind_words.len())
+            {
+                return Err(OperatorFault::Unbound);
+            }
+            for (code, word) in kind_words.iter().enumerate() {
+                let target = crate::compare::types::LiteralWord(u64::from(*word));
+                if required.binary_search(&target).is_ok()
+                    && let Ok(code) = u16::try_from(code)
+                {
+                    let slice = cut_positions(tree.ids_of_kind(code.into()), extent, limit);
+                    if !slice.is_empty() {
+                        slices.push(slice);
+                    }
+                }
+            }
+        }
+        TreeForm::Edges => {
+            if let ryo_symbols::TextLookup::Found(empty_id) =
+                resources.symbols().find([].as_slice().into())
+            {
+                let empty_word = crate::compare::types::LiteralWord(u64::from(u32::from(empty_id)));
+                if required.binary_search(&empty_word).is_ok() {
+                    return Ok(None);
+                }
+            }
+            let field_words = match inputs.field_words() {
+                FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            };
+            for (code, word) in field_words.iter().enumerate() {
+                let target = crate::compare::types::LiteralWord(u64::from(*word));
+                if required.binary_search(&target).is_ok()
+                    && let Ok(code) = u16::try_from(code)
+                {
+                    let slice = cut_positions(tree.ids_of_field(code.into()), extent, limit);
+                    if !slice.is_empty() {
+                        slices.push(slice);
+                    }
+                }
+            }
+        }
+        TreeForm::Places | TreeForm::TokenLinks => return Ok(None),
+    }
+    Ok(Some(slices))
+}
+
+/// Materialize only the matching kind or field buckets of a native tree relation when `condition`
+/// constrains `syntax-tree.kind` or `syntax-child.field` to a finite set of literal spellings.
+pub(crate) fn materialize_bucket<S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    resources: &mut impl Resources,
+    scan: BucketScan<'_>,
+) -> Result<Option<S::Table>, OperatorFault>
+where
+    S: Tables,
+{
+    use crate::operator_catalog::concepts::select_execution::service::{
+        Fallibility, flatten_conjuncts, has_fallible, required_column_words,
+    };
+    let BucketScan {
+        projection,
+        extent,
+        file,
+        source_ordinal,
+        condition,
+    } = scan;
+    if has_fallible(condition) == Fallibility::Fallible {
+        return Ok(None);
+    }
+    let target_physical: ColumnNumber = match projection.form {
+        TreeForm::Elements => 1_u32.into(),
+        TreeForm::Edges => 3_u32.into(),
+        TreeForm::Places | TreeForm::TokenLinks => return Ok(None),
+    };
+    let width = ryo_table::table::service::columns(projection.shape).len();
+    let logical_column = if projection.columns.is_empty() {
+        let idx = usize::try_from(u32::from(target_physical)).unwrap_or(usize::MAX);
+        (idx < width).then_some(target_physical)
+    } else if let Some(pos) = projection
+        .columns
+        .iter()
+        .position(|&col| col == target_physical)
+        && let Ok(col) = u32::try_from(pos)
+    {
+        Some(ColumnNumber::from(col))
+    } else {
+        None
+    };
+    let Some(logical_column) = logical_column else {
+        return Ok(None);
+    };
+    let mut conjuncts = Vec::new();
+    flatten_conjuncts(condition, &mut conjuncts);
+    let Some(required) = required_column_words(&conjuncts, source_ordinal, logical_column) else {
+        return Ok(None);
+    };
+    let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {
+        return Ok(None);
+    };
+    let table = match slices.as_slice() {
+        [] => project(
+            buffers,
+            inputs,
+            resources,
+            projection,
+            file,
+            std::iter::empty(),
+        )?,
+        [only] => project(
+            buffers,
+            inputs,
+            resources,
+            projection,
+            file,
+            only.iter().copied().map(Ok),
+        )?,
+        many => {
+            let total: usize = many.iter().map(|slice| slice.len()).sum();
+            let mut merged = Vec::with_capacity(total);
+            for slice in many {
+                merged.extend_from_slice(slice);
+            }
+            merged.sort_unstable();
+            merged.dedup();
+            project(
+                buffers,
+                inputs,
+                resources,
+                projection,
+                file,
+                merged.into_iter().map(Ok),
+            )?
+        }
+    };
+    Ok(Some(table))
+}
+
 /// Project only the requested physical columns. Text interning can borrow a decoded spelling from
 /// the tree. A source spelling crosses the two different borrows of Resources in reusable scratch.
 pub(crate) fn materialize<S>(

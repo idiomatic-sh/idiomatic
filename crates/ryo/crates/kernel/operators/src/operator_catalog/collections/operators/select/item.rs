@@ -33,20 +33,23 @@ pub(crate) fn matcher(selection: &Selection) -> Option<&crate::compare::types::B
     })
 }
 
-/// Give only the retained worker step a private result cache for its literal matchers.
-pub(crate) fn retain_answers(selection: &mut Selection) {
-    crate::compare::service::retain(&mut selection.condition);
+/// Give only the retained worker step private 2-bit answer pages for its literal matchers.
+pub(crate) fn retain_answers(
+    selection: &mut Selection,
+    bank: &mut crate::compare::types::AnswerBank,
+) {
+    crate::compare::service::retain(&mut selection.condition, bank);
     selection
         .values
         .iter_mut()
-        .for_each(crate::compare::service::retain);
+        .for_each(|value| crate::compare::service::retain(value, bank));
 }
 
 /// Fork the regex engines and retain the owner's exact resolved columns and literal IDs.
 pub(crate) fn fork(selection: &Selection) -> Selection {
     Selection {
         admission: selection.admission.clone(),
-        candidates: selection.candidates,
+        candidates: selection.candidates.clone(),
         multiplicity: selection.multiplicity,
         condition: crate::compare::service::fork(&selection.condition),
         values: selection

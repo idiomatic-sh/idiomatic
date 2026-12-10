@@ -190,39 +190,45 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     where
         Sym: Intern,
     {
+        graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
         let mut faults = rustc_hash::FxHashMap::default();
-        for index in 0..graph.as_ref().nodes.len() {
-            let node = graph
-                .as_ref()
-                .nodes
-                .get(index)
-                .ok_or(OperatorFault::MissingInput)?;
-            let id = u32::try_from(index)
-                .map_err(|_overflow| OperatorFault::WrongOperation)?
-                .into();
-            if !faults.is_empty()
-                && let Some(fault) =
-                    crate::prepare::concepts::binding::service::inherited_schema_fault(
-                        node, &faults,
-                    )
-                    .cloned()
-            {
-                let _prior = faults.insert(id, fault);
+        let outcome = (|| -> Result<(), OperatorFault> {
+            for index in 0..graph.as_ref().nodes.len() {
+                let node = graph
+                    .as_ref()
+                    .nodes
+                    .get(index)
+                    .ok_or(OperatorFault::MissingInput)?;
+                let id = u32::try_from(index)
+                    .map_err(|_overflow| OperatorFault::WrongOperation)?
+                    .into();
+                if !faults.is_empty()
+                    && let Some(fault) =
+                        crate::prepare::concepts::binding::service::inherited_schema_fault(
+                            node, &faults,
+                        )
+                        .cloned()
+                {
+                    let _prior = faults.insert(id, fault);
+                }
+                if node.fault.is_some() {
+                    continue;
+                }
+                let shapes = node.source_shapes.iter().collect::<Vec<_>>();
+                let result = self
+                    .kernels
+                    .prepare(graph, id, &shapes, kind_words, symbols);
+                crate::prepare::concepts::binding::service::record_step_result(
+                    graph,
+                    id,
+                    result,
+                    &mut faults,
+                )?;
             }
-            if node.fault.is_some() {
-                continue;
-            }
-            let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-            let result = self
-                .kernels
-                .prepare(graph, id, &shapes, kind_words, symbols);
-            crate::prepare::concepts::binding::service::record_step_result(
-                graph,
-                id,
-                result,
-                &mut faults,
-            )?;
-        }
+            Ok(())
+        })();
+        graph.as_mut().compile_cache = None;
+        outcome?;
         Ok(faults)
     }
 }

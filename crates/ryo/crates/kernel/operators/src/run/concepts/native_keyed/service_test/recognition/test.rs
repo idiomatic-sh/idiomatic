@@ -78,7 +78,7 @@ fn domain_native_service_test_succeeds() {
     check(
         OWNER,
         "an_unsupported_shape_declines_without_a_fault",
-        &None,
+        &Some(Probe::Element(1.into())),
         &lookup(TreeForm::Edges, &ordinary, 1_usize.into(), &[]),
     );
 }
@@ -95,7 +95,7 @@ fn original_unsupported_compound_edge_key() {
         lookup(TreeForm::Edges, &control, 1_usize.into(), &[]),
         Some(Probe::Parent(0.into()))
     );
-    for (label, tail) in [
+    for (label, tail, expected) in [
         (
             "an_ordered_probe_keeps_its_index",
             Scalar::Compare(
@@ -103,6 +103,7 @@ fn original_unsupported_compound_edge_key() {
                 Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
                 Box::new(Scalar::Column(1.into(), 2.into(), CellKind::Number)),
             ),
+            Some(Probe::Parent(0.into())),
         ),
         (
             "a_fallible_right_filter_keeps_its_index",
@@ -113,13 +114,14 @@ fn original_unsupported_compound_edge_key() {
                     Scalar::Value(CellKind::Symbol, 1.into()),
                 ],
             ),
+            None,
         ),
     ] {
         let condition = Scalar::And(Box::new(equal(0, 0, CellKind::Node)), Box::new(tail));
         crate::cases::check(
             TREE_PROBE,
             label,
-            &None,
+            &expected,
             &lookup(TreeForm::Edges, &condition, 1_usize.into(), &[]),
         );
     }

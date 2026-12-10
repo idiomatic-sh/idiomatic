@@ -96,7 +96,7 @@ pub(crate) struct TextGlobProgram {
     /// Alternatives representable by one regex set.
     pub compiled: regex::bytes::RegexSet,
     /// Remaining patterns evaluated by the glob interpreter.
-    pub interpreted: Vec<OwnedGlobText>,
+    pub interpreted: std::sync::Arc<[OwnedGlobText]>,
 }
 
 /// Whether a character belongs to a class.

@@ -114,8 +114,49 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
 
 #[test]
 fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
-    let mut regex = prepared_select(&["é\u{2003}雪", "a.rs"], r"\s+", Function::Matches, false);
-    let mut glob = worker(&["é\u{2003}雪", "a.rs"], "*.rs");
+    let build = |function: Function, pattern: &str| {
+        let (words, ids) = dictionary(&["é\u{2003}雪", "a.rs"]);
+        let base = ryo_symbols::intern::service::freeze(words);
+        let layered = ryo_symbols::intern::service::layer(&base);
+        let shape = Shape::from(vec![ShapeColumn {
+            name: String::from("text").into(),
+            kind: CellKind::Symbol,
+        }]);
+        let rows = ids.iter().map(std::slice::from_ref).collect::<Vec<_>>();
+        let table = TestTable::from_rows(&shape, &rows);
+        let call = OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                alias: SourceAlias::Unwritten,
+                step: 0.into(),
+            }],
+            columns: SelectedColumns::All,
+            condition: RowCondition::Tested(
+                PlanExpression::Call(FunctionCall {
+                    function,
+                    arguments: vec![
+                        PlanExpression::Column(ExpressionColumn {
+                            alias: SourceAlias::Unwritten,
+                            column: String::from("text").into(),
+                        }),
+                        PlanExpression::Literal(PlanConstant::Text(pattern.to_owned().into())),
+                    ],
+                })
+                .into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        });
+        test_worker::using_dictionary(
+            &[(&call, &[PlanInput::Relation(0.into())])],
+            &[shape],
+            vec![table],
+            Off,
+            layered,
+        )
+        .expect("valid base-dictionary select")
+    };
+    let mut regex = build(Function::Matches, r"\s+");
+    let mut glob = build(Function::GlobAny, "*.rs");
     let unicode = u64::from(u32::from(
         regex
             .context

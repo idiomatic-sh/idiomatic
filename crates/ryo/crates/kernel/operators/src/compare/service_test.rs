@@ -123,6 +123,257 @@ fn domain_patterns_service_test_refuses() {
     );
 }
 
+#[derive(Clone)]
+struct CountingCompare {
+    inner: CompareService<Off>,
+    bind_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    glob_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl crate::compare::interface::Compare for CountingCompare {
+    fn bind(
+        &self,
+        function: Function,
+        right: ryo_symbols::TextBytes<'_>,
+    ) -> Result<super::types::BoundComparison, OperatorFault> {
+        let _prev = self
+            .bind_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.bind(function, right)
+    }
+
+    fn bind_globs(
+        &self,
+        patterns: &[crate::compare::types::LiteralText],
+    ) -> Result<super::types::BoundComparison, OperatorFault> {
+        let _prev = self
+            .glob_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.bind_globs(patterns)
+    }
+}
+
+#[test]
+fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
+    use crate::compare::types::{
+        ExpressionColumn, FunctionCall, PlanConstant, PlanExpression, SourceAlias,
+    };
+    use crate::kernels::service::KernelsService;
+    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
+    use crate::operator_catalog::concepts::arguments::types::{
+        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+    };
+    use crate::operator_catalog::types::OperatorCall;
+    use crate::prepare::interface::Prepare as _;
+    use crate::prepare::service::{input, logical_program, node};
+    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let bind_calls = Arc::new(AtomicUsize::new(0));
+    let glob_calls = Arc::new(AtomicUsize::new(0));
+    let counting = CountingCompare {
+        inner: CompareService::new(Off),
+        bind_calls: Arc::clone(&bind_calls),
+        glob_calls: Arc::clone(&glob_calls),
+    };
+    let prepare =
+        crate::prepare::service::PrepareService::new(KernelsService::new(counting, Off), Off);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "text".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let mut logical = logical_program();
+    let rel = PlanInput::Relation(0.into());
+    let inputs = [rel];
+    input(&mut logical, rel, shape);
+    let regex_call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::Matches,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        column: "text".to_owned().into(),
+                        alias: SourceAlias::Unwritten,
+                    }),
+                    PlanExpression::Literal(PlanConstant::Text("^foo_[0-9]+$".to_owned().into())),
+                ],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let glob_call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        column: "text".to_owned().into(),
+                        alias: SourceAlias::Unwritten,
+                    }),
+                    PlanExpression::List(vec![
+                        PlanExpression::Literal(PlanConstant::Text(
+                            "src/**/*.rs".to_owned().into(),
+                        )),
+                        PlanExpression::Literal(PlanConstant::Text("lib/*.rs".to_owned().into())),
+                    ]),
+                ],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    for _ in 0_usize..4_usize {
+        let _regex_id = node(
+            &mut logical,
+            LogicalNode {
+                call: &regex_call,
+                inputs: PlanInputList(&inputs),
+                scope: StepScope::PerFile,
+            },
+        );
+        let _glob_id = node(
+            &mut logical,
+            LogicalNode {
+                call: &glob_call,
+                inputs: PlanInputList(&inputs),
+                scope: StepScope::PerFile,
+            },
+        );
+    }
+    let mut symbols = layer(&FrozenDictionary::default());
+    let prepared = prepare
+        .prepare(&logical, &[], &mut symbols)
+        .expect("prepare with duplicate patterns succeeds");
+    assert_eq!(
+        bind_calls.load(Ordering::Relaxed),
+        1,
+        "duplicate regex across 4 nodes must compile exactly once"
+    );
+    assert_eq!(
+        glob_calls.load(Ordering::Relaxed),
+        1,
+        "duplicate glob list across 4 nodes must compile exactly once"
+    );
+    assert!(
+        prepared.as_ref().compile_cache.is_none(),
+        "per-prepare compile cache must be dropped after prepare()"
+    );
+}
+
+#[test]
+fn symbol_set_and_hoisted_constant_predicate_binding() {
+    use super::service::{MembershipHit, build_symbol_set, symbol_set_contains};
+    use crate::compare::concepts::binding::service::{begin_select, step_select};
+    use crate::compare::types::{
+        ExpressionColumn, ExpressionPair, FunctionCall, PlanConstant, PlanExpression, PlanNumber,
+        Scalar, SourceAlias, WholeNumber,
+    };
+    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
+    use crate::operator_catalog::concepts::arguments::types::{
+        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+    };
+    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+
+    let set = build_symbol_set(&[0.into(), 63.into(), 64.into(), 1000.into(), u64::MAX.into()]);
+    assert_eq!(symbol_set_contains(&set, 0.into()), MembershipHit::Present);
+    assert_eq!(symbol_set_contains(&set, 63.into()), MembershipHit::Present);
+    assert_eq!(symbol_set_contains(&set, 64.into()), MembershipHit::Present);
+    assert_eq!(
+        symbol_set_contains(&set, 1000.into()),
+        MembershipHit::Present
+    );
+    assert_eq!(symbol_set_contains(&set, 1.into()), MembershipHit::Absent);
+    assert_eq!(
+        symbol_set_contains(&set, u64::MAX.into()),
+        MembershipHit::Absent
+    );
+
+    // Verify PlanExpression::In binds to Scalar::MemberSet and numeric_gte(col, 42) hoists to Scalar::Test.
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "v".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let args = SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::And(ExpressionPair {
+                left: Box::new(PlanExpression::In(ExpressionPair {
+                    left: Box::new(PlanExpression::Column(ExpressionColumn {
+                        column: "v".to_owned().into(),
+                        alias: SourceAlias::Unwritten,
+                    })),
+                    right: Box::new(PlanExpression::List(vec![
+                        PlanExpression::Literal(PlanConstant::Text("a".to_owned().into())),
+                        PlanExpression::Literal(PlanConstant::Text("b".to_owned().into())),
+                    ])),
+                })),
+                right: Box::new(PlanExpression::Call(FunctionCall {
+                    function: Function::NumericGreaterOrEqual,
+                    arguments: vec![
+                        PlanExpression::Column(ExpressionColumn {
+                            column: "v".to_owned().into(),
+                            alias: SourceAlias::Unwritten,
+                        }),
+                        PlanExpression::Number(PlanNumber::Whole(WholeNumber::from(42))),
+                    ],
+                })),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    let compare = CompareService::new(Off);
+    let mut symbols = layer(&FrozenDictionary::default());
+    let mut binder = begin_select(&args);
+    let mut compiled = None;
+    let bound = loop {
+        match step_select(&mut binder, compiled.take(), &[&shape], &mut symbols).expect("bind") {
+            crate::compare::concepts::binding::schema::SelectBindStep::Done(done) => break done,
+            crate::compare::concepts::binding::schema::SelectBindStep::NeedGlobs(patterns) => {
+                compiled = Some(compare.bind_globs(&patterns));
+            }
+            crate::compare::concepts::binding::schema::SelectBindStep::NeedLiteral(
+                func,
+                pattern,
+            ) => {
+                compiled = Some(compare.bind(func, pattern.as_ref().as_bytes().into()));
+            }
+        }
+    };
+    let Scalar::And(left, right) = bound.condition else {
+        panic!("expected And")
+    };
+    assert!(matches!(
+        *left,
+        Scalar::MemberSet(_, CellKind::Symbol, _, _)
+    ));
+    assert!(matches!(*right, Scalar::Test(..)));
+}
+
 mod comparators;
 mod matching;
 mod numbers;

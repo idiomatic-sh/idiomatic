@@ -117,7 +117,7 @@ pub(crate) fn bind<'a>(patterns: impl IntoIterator<Item = GlobText<'a>>) -> Text
     });
     TextGlobProgram {
         compiled,
-        interpreted,
+        interpreted: interpreted.into(),
     }
 }
 /// Retain the mandatory literal to cheaply reject misses in the interpreter.

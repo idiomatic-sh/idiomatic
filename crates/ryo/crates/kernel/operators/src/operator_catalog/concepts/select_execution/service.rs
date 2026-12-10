@@ -1,3 +1,4 @@
+// ignore: idiomatic.arch/file-length - select_execution::service holds candidate planning, postings/pair/cartesian scanners, and projection shape binding as one cohesive select-planning module
 //! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
 use crate::compare::types::{
     Comparator, ExpressionColumn, Function, PlanConstant, PlanExpression, PlanNumber, Scalar,
@@ -15,7 +16,7 @@ use ryo_table::{
 };
 
 /// Whether a two-source indexed equijoin drives from source 0 or source 1.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PairDirection {
     /// Source 0 drives source 1.
     Forward,
@@ -49,6 +50,15 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
     Literal {
         /// Matching row ordinals from the postings index.
         rows: &'a [RowNumber],
+        /// Next unread position in `rows`.
+        index: Count,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Merged postings from a multi-key literal membership lookup on a single source.
+    OwnedLiteral {
+        /// Sorted, deduplicated matching row ordinals.
+        rows: Vec<RowNumber>,
         /// Next unread position in `rows`.
         index: Count,
         /// One-element row tuple yielded by reference.
@@ -92,9 +102,53 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
     },
 }
 
+/// Open a single-source multi-key postings scan, borrowing directly when at most one key hits.
+fn open_member<'a, S>(
+    source: &'a S,
+    column: ColumnNumber,
+    keys: &[crate::compare::types::LiteralWord],
+) -> CandidateScan<'a, S>
+where
+    S: TableRead,
+{
+    let mut single: Option<&'a [RowNumber]> = None;
+    let mut merged: Option<Vec<RowNumber>> = None;
+    for &key in keys {
+        let slice = source.rows_of(column, key.0.into()).0;
+        if slice.is_empty() {
+            continue;
+        }
+        if let Some(buf) = &mut merged {
+            buf.extend_from_slice(slice);
+        } else if let Some(first) = single {
+            let mut buf = Vec::with_capacity(first.len() + slice.len());
+            buf.extend_from_slice(first);
+            buf.extend_from_slice(slice);
+            merged = Some(buf);
+        } else {
+            single = Some(slice);
+        }
+    }
+    if let Some(mut rows) = merged {
+        rows.sort_unstable();
+        rows.dedup();
+        CandidateScan::OwnedLiteral {
+            rows,
+            index: Count::from(0),
+            current: [RowNumber::from(0)],
+        }
+    } else {
+        CandidateScan::Literal {
+            rows: single.unwrap_or(&[]),
+            index: Count::from(0),
+            current: [RowNumber::from(0)],
+        }
+    }
+}
+
 /// Open a candidate scanner for the bound predicate and probe policy.
 pub(crate) fn open_candidates<'a, S>(
-    candidates: Candidates,
+    candidates: &Candidates,
     probe: &ProbeMark,
     inputs: &'a [S],
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
@@ -121,24 +175,36 @@ where
                 return Err(OperatorFault::ShapeMismatch);
             };
             Ok(CandidateScan::Literal {
-                rows: source.rows_of(column, key).0,
+                rows: source.rows_of(*column, *key).0,
                 index: Count::from(0),
                 current: [RowNumber::from(0)],
             })
+        }
+        Candidates::Member { column, keys } => {
+            let [source] = inputs else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
+            Ok(open_member(source, *column, keys))
         }
         Candidates::Pair { left, right } => {
             let [lhs, rhs] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let direction = if matches!(order.as_slice(), [first, second] if usize::from(*first) == 1 && usize::from(*second) == 0)
-            {
+            let direction = if probe_mode == ProbeMode::StopOnFirst {
+                if matches!(order.as_slice(), [first, second] if usize::from(*first) == 1 && usize::from(*second) == 0)
+                {
+                    PairDirection::Reversed
+                } else {
+                    PairDirection::Forward
+                }
+            } else if usize::from(rhs.rows()) < usize::from(lhs.rows()) {
                 PairDirection::Reversed
             } else {
                 PairDirection::Forward
             };
             let (driver, partner, driving_column, partner_column) = match direction {
-                PairDirection::Reversed => (rhs, lhs, right, left),
-                PairDirection::Forward => (lhs, rhs, left, right),
+                PairDirection::Reversed => (rhs, lhs, *right, *left),
+                PairDirection::Forward => (lhs, rhs, *left, *right),
             };
             let _checked = u32::try_from(usize::from(driver.rows()))
                 .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
@@ -165,6 +231,20 @@ where
     }
 }
 
+/// Report the driving direction of a `CandidateScan::Pair`, if applicable.
+#[cfg(test)]
+pub(crate) fn pair_direction<S>(scan: &CandidateScan<'_, S>) -> Option<PairDirection>
+where
+    S: TableRead,
+{
+    match scan {
+        CandidateScan::Pair { direction, .. } => Some(*direction),
+        CandidateScan::Literal { .. }
+        | CandidateScan::OwnedLiteral { .. }
+        | CandidateScan::All { .. } => None,
+    }
+}
+
 /// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
 pub(crate) fn next_candidate<'s, S>(
     scan: &'s mut CandidateScan<'_, S>,
@@ -175,6 +255,19 @@ where
 {
     match scan {
         CandidateScan::Literal {
+            rows,
+            index,
+            current,
+        } => {
+            let offset = usize::from(*index);
+            let Some(&at) = rows.get(offset) else {
+                return Ok(None);
+            };
+            *index = Count::from(offset + 1);
+            current[0] = at;
+            Ok(Some(current.as_slice()))
+        }
+        CandidateScan::OwnedLiteral {
             rows,
             index,
             current,
@@ -370,7 +463,7 @@ fn equality_columns(predicate: &Scalar) -> Option<SeedEquality> {
             driver: left,
             closure: right,
         }),
-        Candidates::All | Candidates::Literal { .. } => None,
+        Candidates::All | Candidates::Literal { .. } | Candidates::Member { .. } => None,
     }
 }
 
@@ -469,43 +562,396 @@ pub(crate) fn projected(
     Ok(Shape::from(projection))
 }
 
-/// Choose a row source from the bound predicate.
-pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
-    let mut first = condition;
-    while let Scalar::And(left, _) = first {
-        first = left;
+/// Flatten all top-level `Scalar::And` conjuncts left-to-right.
+pub(crate) fn flatten_conjuncts<'a>(expr: &'a Scalar, out: &mut Vec<&'a Scalar>) {
+    match expr {
+        Scalar::And(left, right) => {
+            flatten_conjuncts(left, out);
+            flatten_conjuncts(right, out);
+        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::Or(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => out.push(expr),
     }
-    let Scalar::Compare(Comparator::Equal, lhs, rhs) = first else {
-        return Candidates::All;
-    };
-    for (first_operand, second_operand) in
-        [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
-    {
-        match (usize::from(sources), first_operand, second_operand) {
-            (
-                1,
-                Scalar::Column(source, column, CellKind::Symbol),
-                Scalar::Value(CellKind::Symbol, key),
-            ) if usize::from(*source) == 0 => {
-                return Candidates::Literal {
-                    column: *column,
-                    key: *key,
-                };
+}
+
+/// Bitmask of source ordinals referenced by a scalar expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceMask(pub u64);
+
+/// Whether a scalar expression contains a fallible pattern term whose lazy error order must hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fallibility {
+    /// No fallible pattern terms occur in the expression.
+    Pure,
+    /// Expression contains at least one fallible pattern term.
+    Fallible,
+}
+
+/// Relative selectivity priority of a cell domain for equality and join keys (`File` is lowest).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct KeyPriority(pub u8);
+
+/// Whether a conjunct yielded a finite literal symbol constraint for a target column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColumnWordsMatch {
+    /// Conjunct constrained the column to literal symbol words appended to the buffer.
+    Matched,
+    /// Conjunct did not constrain the column to finite literal symbols.
+    Unmatched,
+}
+
+/// Single-source candidate paired with its cell-domain selectivity priority.
+pub(crate) struct ScoredCandidate {
+    /// Selectivity priority of the constrained column's domain.
+    pub priority: KeyPriority,
+    /// Indexable candidate scan.
+    pub candidate: Candidates,
+}
+
+/// Bitmask of source ordinals referenced by `expr` (`None` if any ordinal exceeds 63).
+pub(crate) fn source_mask(expr: &Scalar) -> Option<SourceMask> {
+    match expr {
+        Scalar::Column(source, _, _) => {
+            let idx = usize::from(*source);
+            (idx < 64).then(|| SourceMask(1_u64 << idx))
+        }
+        Scalar::Value(..) => Some(SourceMask(0)),
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
+            Some(SourceMask(source_mask(left)?.0 | source_mask(right)?.0))
+        }
+        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+            source_mask(inner)
+        }
+        Scalar::Member(inner, items, _) => {
+            let mut mask = source_mask(inner)?.0;
+            for item in items {
+                mask |= source_mask(item)?.0;
             }
-            (2, Scalar::Column(lsrc, left, left_term), Scalar::Column(rsrc, right, right_term))
-                if usize::from(*lsrc) == 0
-                    && usize::from(*rsrc) == 1
-                    && left_term == right_term =>
-            {
-                return Candidates::Pair {
-                    left: *left,
-                    right: *right,
-                };
+            Some(SourceMask(mask))
+        }
+        Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
+            let mut mask = 0_u64;
+            for item in items {
+                mask |= source_mask(item)?.0;
             }
-            _ => {}
+            Some(SourceMask(mask))
         }
     }
-    Candidates::All
+}
+
+/// Check whether `expr` contains a fallible pattern term whose lazy error order must be preserved.
+pub(crate) fn has_fallible(expr: &Scalar) -> Fallibility {
+    let fallible = match expr {
+        Scalar::RejectedPattern(..) => true,
+        Scalar::Call(function, items) => {
+            *function == Function::Matches
+                || items
+                    .iter()
+                    .any(|item| has_fallible(item) == Fallibility::Fallible)
+        }
+        Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
+            has_fallible(left) == Fallibility::Fallible
+                || has_fallible(right) == Fallibility::Fallible
+        }
+        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+            has_fallible(inner) == Fallibility::Fallible
+        }
+        Scalar::Member(inner, items, _) => {
+            has_fallible(inner) == Fallibility::Fallible
+                || items
+                    .iter()
+                    .any(|item| has_fallible(item) == Fallibility::Fallible)
+        }
+        Scalar::Column(..) | Scalar::Value(..) => false,
+    };
+    if fallible {
+        Fallibility::Fallible
+    } else {
+        Fallibility::Pure
+    }
+}
+
+/// Relative selectivity priority of a cell domain for equality and join keys (`File` is lowest).
+pub(crate) const fn key_priority(kind: CellKind) -> KeyPriority {
+    KeyPriority(match kind {
+        CellKind::Node => 5,
+        CellKind::Span => 4,
+        CellKind::Symbol => 3,
+        CellKind::Number => 2,
+        CellKind::Flag => 1,
+        CellKind::File => 0,
+    })
+}
+
+/// Extract the exact allowed literal words if `expr` constrains `(source, column)` to literal symbols.
+fn column_member_words(
+    expr: &Scalar,
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    column: ColumnNumber,
+    out: &mut Vec<crate::compare::types::LiteralWord>,
+) -> ColumnWordsMatch {
+    match expr {
+        Scalar::Or(left, right) => {
+            if column_member_words(left, source_ordinal, column, out) == ColumnWordsMatch::Matched
+                && column_member_words(right, source_ordinal, column, out)
+                    == ColumnWordsMatch::Matched
+            {
+                ColumnWordsMatch::Matched
+            } else {
+                ColumnWordsMatch::Unmatched
+            }
+        }
+        Scalar::Compare(Comparator::Equal, lhs, rhs) => {
+            for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+                if let (
+                    Scalar::Column(src, col, CellKind::Symbol),
+                    Scalar::Value(CellKind::Symbol, key),
+                ) = (first, second)
+                    && *src == source_ordinal
+                    && *col == column
+                    && u64::from(*key) != u64::MAX
+                {
+                    out.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                    return ColumnWordsMatch::Matched;
+                }
+            }
+            ColumnWordsMatch::Unmatched
+        }
+        Scalar::MemberSet(
+            left,
+            CellKind::Symbol,
+            set,
+            crate::compare::types::Membership::Inside,
+        ) => {
+            if let Scalar::Column(src, col, CellKind::Symbol) = left.as_ref()
+                && *src == source_ordinal
+                && *col == column
+            {
+                out.extend_from_slice(&set.words);
+                return ColumnWordsMatch::Matched;
+            }
+            ColumnWordsMatch::Unmatched
+        }
+        Scalar::Member(left, items, crate::compare::types::Membership::Inside) => {
+            if let Scalar::Column(src, col, CellKind::Symbol) = left.as_ref()
+                && *src == source_ordinal
+                && *col == column
+            {
+                for item in items {
+                    let Scalar::Value(CellKind::Symbol, key) = item else {
+                        return ColumnWordsMatch::Unmatched;
+                    };
+                    if u64::from(*key) != u64::MAX {
+                        out.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                    }
+                }
+                return ColumnWordsMatch::Matched;
+            }
+            ColumnWordsMatch::Unmatched
+        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::And(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => ColumnWordsMatch::Unmatched,
+    }
+}
+
+/// Intersect all positive symbol-literal constraints on `(source_ordinal, column)` across `conjuncts`.
+pub(crate) fn required_column_words(
+    conjuncts: &[&Scalar],
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    column: ColumnNumber,
+) -> Option<Vec<crate::compare::types::LiteralWord>> {
+    let mut allowed: Option<Vec<crate::compare::types::LiteralWord>> = None;
+    let mut scratch = Vec::new();
+    for conjunct in conjuncts {
+        scratch.clear();
+        if column_member_words(conjunct, source_ordinal, column, &mut scratch)
+            != ColumnWordsMatch::Matched
+        {
+            continue;
+        }
+        scratch.sort_unstable();
+        scratch.dedup();
+        if let Some(current) = &mut allowed {
+            current.retain(|word| scratch.binary_search(word).is_ok());
+        } else {
+            allowed = Some(scratch.clone());
+        }
+    }
+    allowed
+}
+
+/// Extract a single-source indexable literal or membership candidate from one conjunct.
+pub(crate) fn single_source_candidate(
+    conjunct: &Scalar,
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+) -> Option<ScoredCandidate> {
+    match conjunct {
+        Scalar::Compare(Comparator::Equal, lhs, rhs) => {
+            for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+                if let (Scalar::Column(src, column, col_kind), Scalar::Value(val_kind, key)) =
+                    (first, second)
+                    && *src == source_ordinal
+                    && col_kind == val_kind
+                    && u64::from(*key) != u64::MAX
+                {
+                    return Some(ScoredCandidate {
+                        priority: key_priority(*col_kind),
+                        candidate: Candidates::Literal {
+                            column: *column,
+                            key: *key,
+                        },
+                    });
+                }
+            }
+            None
+        }
+        Scalar::MemberSet(left, val_kind, set, crate::compare::types::Membership::Inside) => {
+            if let Scalar::Column(src, column, col_kind) = left.as_ref()
+                && *src == source_ordinal
+                && col_kind == val_kind
+            {
+                let priority = key_priority(*col_kind);
+                return Some(ScoredCandidate {
+                    priority,
+                    candidate: match set.words.as_ref() {
+                        [only] => Candidates::Literal {
+                            column: *column,
+                            key: only.0.into(),
+                        },
+                        _ => Candidates::Member {
+                            column: *column,
+                            keys: std::sync::Arc::clone(&set.words),
+                        },
+                    },
+                });
+            }
+            None
+        }
+        Scalar::Member(left, items, crate::compare::types::Membership::Inside) => {
+            if let Scalar::Column(src, column, col_kind) = left.as_ref()
+                && *src == source_ordinal
+            {
+                let mut words = Vec::with_capacity(items.len());
+                for item in items {
+                    let Scalar::Value(val_kind, key) = item else {
+                        return None;
+                    };
+                    if val_kind != col_kind {
+                        return None;
+                    }
+                    if u64::from(*key) != u64::MAX {
+                        words.push(crate::compare::types::LiteralWord(u64::from(*key)));
+                    }
+                }
+                words.sort_unstable();
+                words.dedup();
+                let priority = key_priority(*col_kind);
+                return Some(ScoredCandidate {
+                    priority,
+                    candidate: match words.as_slice() {
+                        [only] => Candidates::Literal {
+                            column: *column,
+                            key: only.0.into(),
+                        },
+                        _ => Candidates::Member {
+                            column: *column,
+                            keys: words.into(),
+                        },
+                    },
+                });
+            }
+            None
+        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::And(..)
+        | Scalar::Or(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => None,
+    }
+}
+
+/// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
+pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
+    let mut conjuncts = Vec::new();
+    flatten_conjuncts(condition, &mut conjuncts);
+    match usize::from(sources) {
+        1 => {
+            let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
+            for conjunct in conjuncts {
+                let Some(scored) = single_source_candidate(conjunct, 0.into()) else {
+                    continue;
+                };
+                // Prefer non-File keys first, then Literal over Member, then higher CellKind priority, then fewer Member keys.
+                let (non_file, is_literal, inv_len) = match &scored.candidate {
+                    Candidates::Literal { .. } => {
+                        (u8::from(scored.priority.0 > 0), 1_u8, usize::MAX)
+                    }
+                    Candidates::Member { keys, .. } => (
+                        u8::from(scored.priority.0 > 0),
+                        0_u8,
+                        usize::MAX - keys.len(),
+                    ),
+                    Candidates::All | Candidates::Pair { .. } => continue,
+                };
+                let score = (non_file, is_literal, scored.priority.0, inv_len);
+                if best.as_ref().is_none_or(|(prev, _)| score > *prev) {
+                    best = Some((score, scored.candidate));
+                }
+            }
+            best.map_or(Candidates::All, |(_, candidate)| candidate)
+        }
+        2 => {
+            let mut best: Option<(KeyPriority, ColumnNumber, ColumnNumber)> = None;
+            for conjunct in conjuncts {
+                let Scalar::Compare(Comparator::Equal, lhs, rhs) = conjunct else {
+                    continue;
+                };
+                for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())]
+                {
+                    if let (
+                        Scalar::Column(lsrc, left, left_kind),
+                        Scalar::Column(rsrc, right, right_kind),
+                    ) = (first, second)
+                        && usize::from(*lsrc) == 0
+                        && usize::from(*rsrc) == 1
+                        && left_kind == right_kind
+                    {
+                        let priority = key_priority(*left_kind);
+                        if best.is_none_or(|(prev, _, _)| priority > prev) {
+                            best = Some((priority, *left, *right));
+                        }
+                    }
+                }
+            }
+            best.map_or(Candidates::All, |(_, left, right)| Candidates::Pair {
+                left,
+                right,
+            })
+        }
+        _ => Candidates::All,
+    }
 }
 
 /// Source and column ordinals of a direct projection term.

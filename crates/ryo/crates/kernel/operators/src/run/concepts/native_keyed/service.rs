@@ -21,6 +21,8 @@ struct JoinedColumn {
     driver: ColumnNumber,
     /// Ordinal in the original native relation.
     native: ColumnNumber,
+    /// Shared cell kind of both columns.
+    kind: ryo_table::CellKind,
 }
 
 /// Resolve one equality between the two sources, including projected native column order.
@@ -53,6 +55,7 @@ fn column(
             return Some(JoinedColumn {
                 driver: *from,
                 native: physical,
+                kind: *kind,
             });
         }
     }
@@ -75,42 +78,58 @@ pub(crate) enum Probe {
     },
 }
 
-/// Choose a native read when every operand identifies one of the supported keys.
+/// Choose the highest-selectivity native probe across ALL top-level `Scalar::And` conjuncts.
 pub(crate) fn lookup(
     form: TreeForm,
     condition: &Scalar,
     partner: SourceOrdinal,
     projection: &[ColumnNumber],
 ) -> Option<Probe> {
-    if let Scalar::And(first, second) = condition {
-        let first_key = column(first, partner, projection)?;
-        let second_key = column(second, partner, projection)?;
-        return match (
-            form,
-            u32::from(first_key.native),
-            u32::from(second_key.native),
-        ) {
-            (TreeForm::Elements, 3, 4) => Some(Probe::Span {
-                span: second_key.driver,
-                file: Some(first_key.driver),
-            }),
-            (TreeForm::Elements, 4, 3) => Some(Probe::Span {
-                span: first_key.driver,
-                file: Some(second_key.driver),
-            }),
-            _ => None,
+    use crate::operator_catalog::concepts::select_execution::service::{
+        Fallibility, flatten_conjuncts, has_fallible,
+    };
+    use ryo_table::CellKind;
+    if has_fallible(condition) == Fallibility::Fallible {
+        return None;
+    }
+    let mut conjuncts = Vec::new();
+    flatten_conjuncts(condition, &mut conjuncts);
+    let mut element = None;
+    let mut parent = None;
+    let mut span = None;
+    let mut file = None;
+    for conjunct in conjuncts {
+        let Some(key) = column(conjunct, partner, projection) else {
+            continue;
         };
+        match (form, u32::from(key.native), key.kind) {
+            (TreeForm::Elements, 0, CellKind::Node) | (TreeForm::Edges, 1, CellKind::Node)
+                if element.is_none() =>
+            {
+                element = Some(key.driver);
+            }
+            (TreeForm::Edges, 0, CellKind::Node) if parent.is_none() => {
+                parent = Some(key.driver);
+            }
+            (TreeForm::Elements, 4, CellKind::Span) if span.is_none() => {
+                span = Some(key.driver);
+            }
+            (TreeForm::Elements, 3, CellKind::File) if file.is_none() => {
+                file = Some(key.driver);
+            }
+            _ => {}
+        }
     }
-    let key = column(condition, partner, projection)?;
-    match (form, u32::from(key.native)) {
-        (TreeForm::Elements, 0) | (TreeForm::Edges, 1) => Some(Probe::Element(key.driver)),
-        (TreeForm::Edges, 0) => Some(Probe::Parent(key.driver)),
-        (TreeForm::Elements, 4) => Some(Probe::Span {
-            span: key.driver,
-            file: None,
-        }),
-        _ => None,
+    if let Some(driver) = element {
+        return Some(Probe::Element(driver));
     }
+    if let Some(span_driver) = span {
+        return Some(Probe::Span {
+            span: span_driver,
+            file,
+        });
+    }
+    parent.map(Probe::Parent)
 }
 
 /// Produce the union of matching right rows once. The standard select still consumes each left
@@ -220,8 +239,9 @@ where
         .source_shapes
         .get(usize::from(partner))
         .ok_or(OperatorFault::ShapeMismatch)?;
-    // Kind lookup can refuse an unbound grammar code. Text and edge-field projections
-    // can intern a new spelling; preserve their original file-order evaluation.
+    // Text projection can intern new spellings in file order; decline keyed reads for `text`.
+    // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
+    // once all present grammar kind codes are validated in-bounds.
     let width = ryo_table::table::service::columns(shape).len();
     let projects = |physical: ColumnNumber| {
         if columns.is_empty() {
@@ -230,14 +250,17 @@ where
             columns.contains(&physical)
         }
     };
-    if match form {
-        TreeForm::Elements => projects(1.into()) || projects(2.into()),
-        TreeForm::Edges => projects(3.into()),
-        TreeForm::Places | TreeForm::TokenLinks => false,
-    } {
+    if *form == TreeForm::Elements && projects(2.into()) {
         return Ok(None);
     }
     let tree = run.inputs.tree();
+    if *form == TreeForm::Elements
+        && projects(1.into())
+        && ryo_tree::tree_read::service::kinds(tree.kinds_present())
+            .any(|code| usize::from(u16::from(code)) >= run.inputs.kind_words().len())
+    {
+        return Err(OperatorFault::Unbound);
+    }
     let limit = match run.inputs.native_extent(*relation) {
         NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
             .map(ryo_table::Count::from)
@@ -267,6 +290,73 @@ where
         slot,
         result,
     )?;
+    crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
+    Ok(Some(reader))
+}
+
+/// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
+pub(crate) fn select_bucket<'t, D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    ordinal: SourceOrdinal,
+    condition: &Scalar,
+    slot: &'t std::cell::OnceCell<S::Table>,
+) -> Result<Option<S::Reader<'t>>, OperatorFault>
+where
+    S: Tables + 't,
+    P: PlanInputs<S>,
+    R: Resources,
+{
+    let node = run
+        .program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
+        .ok_or(OperatorFault::NotRun)?;
+    let (
+        Some(BoundSource::Tree { form, columns, .. }),
+        Some(Producer::Relation(relation)),
+        RunPhase::File(file),
+    ) = (
+        node.sources.get(usize::from(ordinal)),
+        node.producers.get(usize::from(ordinal)),
+        run.inputs.phase(),
+    )
+    else {
+        return Ok(None);
+    };
+    let extent = run.inputs.native_extent(*relation);
+    if !matches!(extent, NativeExtent::Own | NativeExtent::Whole) {
+        return Ok(None);
+    }
+    let shape = node
+        .source_shapes
+        .get(usize::from(ordinal))
+        .ok_or(OperatorFault::ShapeMismatch)?;
+    let Some(table) = crate::run::concepts::native_tables::service::materialize_bucket(
+        run.buffers,
+        run.inputs,
+        run.resources,
+        crate::run::concepts::native_tables::service::BucketScan {
+            projection: crate::run::concepts::native_tables::service::Projection {
+                writer: crate::run::types::WriterSlot::Source(crate::run::types::SourceSlot {
+                    node: run.node,
+                    input: ordinal,
+                }),
+                shape,
+                form: *form,
+                columns,
+            },
+            extent,
+            file,
+            source_ordinal: ordinal,
+            condition,
+        },
+    )?
+    else {
+        return Ok(None);
+    };
+    let reader =
+        crate::run::concepts::inputs::service::read_held(&run.buffers.as_ref().store, slot, table)?;
     crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
     Ok(Some(reader))
 }

@@ -1,3 +1,4 @@
+// ignore: idiomatic.arch/file-length - compare::service owns CompareService, scalar evaluation, SymbolSet, and lock-free 2-bit AnswerPages as one cohesive scalar-evaluation module
 //! Borrow the scalar expression shared by prepared comparisons.
 use super::types::{AliasName, AliasSpelling, ExpressionTree, PlanExpression, SharedExpression};
 impl From<String> for AliasName {
@@ -8,11 +9,6 @@ impl From<String> for AliasName {
 impl From<AliasName> for String {
     fn from(value: AliasName) -> Self {
         AliasSpelling::from(value).0.into_string()
-    }
-}
-impl std::borrow::Borrow<[u8]> for super::types::ComparedSpelling {
-    fn borrow(&self) -> &[u8] {
-        &self.0
     }
 }
 impl From<PlanExpression> for SharedExpression {
@@ -51,7 +47,7 @@ pub struct CompareService<I> {
 }
 impl<I: Instruments> CompareService<I> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
-    pub fn new(instruments: I) -> Self {
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -112,11 +108,11 @@ impl<I: Instruments> Compare for CompareService<I> {
         let start = self
             .instruments
             .enter(glob_any::item::GlobAnyItem::POINT.into());
-        let program = crate::compare::concepts::glob_matching::service::bind(patterns.iter().map(
+        let bound = crate::compare::concepts::glob_matching::service::bind(patterns.iter().map(
             |pattern| crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref()),
         ));
         self.instruments.leave(start, &[]);
-        Ok(BoundComparison::from(BoundPredicate::Globs(program)))
+        Ok(BoundComparison::from(BoundPredicate::Globs(bound)))
     }
 }
 /// Compile a scalar comparison with a right operand already resolved to bytes.
@@ -167,71 +163,207 @@ pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutc
     }
 }
 
-/// Index by the file's current symbol ID; reuse a previously encountered spelling across renumbering.
-pub(super) fn symbol(
-    results: &std::sync::Mutex<super::types::SymbolAnswers>,
-    id: ryo_symbols::TextId,
-    word: TextBytes<'_>,
-    test: impl FnOnce() -> PredicateOutcome,
-) -> PredicateOutcome {
-    let spelling = <&[u8]>::from(word);
-    let mut answers = results
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(known) = answers.ids.get(&id)
-        && known.spelling.0.as_ref() == spelling
-    {
-        return known.verdict;
+/// Invert a cached predicate outcome when a page exception bit is set.
+fn flip_outcome(outcome: PredicateOutcome) -> PredicateOutcome {
+    match outcome {
+        PredicateOutcome::Holds => PredicateOutcome::Fails,
+        PredicateOutcome::Fails => PredicateOutcome::Holds,
     }
-    let (known, answer) = if let Some((known, answer)) = answers.spellings.get_key_value(spelling) {
-        (known.clone(), *answer)
-    } else {
-        let answer = test();
-        #[cfg(test)]
-        {
-            answers.evaluations.0 += 1;
-        }
-        let known = super::types::ComparedSpelling(std::sync::Arc::from(spelling));
-        let previous = answers.spellings.insert(known.clone(), answer);
-        debug_assert!(
-            previous.is_none(),
-            "spelling was absent in this locked table"
-        );
-        (known, answer)
-    };
-    drop(answers.ids.insert(
-        id,
-        super::types::SymbolAnswer {
-            spelling: known,
-            verdict: answer,
-        },
-    ));
-    answer
 }
 
-/// Allocate result tables for the regex/glob predicates in one worker’s private expression.
-pub(crate) fn retain(expr: &mut Scalar) {
+/// Symbol offset indexed inside a [`super::types::PageSlab`].
+#[derive(Clone, Copy)]
+struct SymbolOffset(usize);
+
+/// Whether a [`super::types::PageSlab`] lookup served a cached verdict or evaluated the matcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheFill {
+    /// Verdict was already stored in the 2-bit page slab.
+    Hit,
+    /// Matcher ran for an unseen symbol and populated the 2-bit slot.
+    Evaluated,
+}
+
+/// Outcome and cache status returned by [`lookup_slab`].
+#[derive(Clone, Copy)]
+struct LookupVerdict {
+    /// Predicate verdict for the queried symbol.
+    outcome: PredicateOutcome,
+    /// Whether the underlying matcher ran on this lookup.
+    fill: CacheFill,
+}
+
+/// Look up or populate one 2-bit verdict in a sparse 512-symbol `PageSlab`.
+fn lookup_slab(
+    slab: &mut super::types::PageSlab,
+    id: SymbolOffset,
+    test: impl FnOnce() -> PredicateOutcome,
+) -> LookupVerdict {
+    let page = id.0 / 512;
+    let word = (id.0 % 512) / 64;
+    let bit = 1_u64 << (id.0 % 64);
+    if slab.slots.len() <= page {
+        slab.slots.resize(page + 1, super::types::PageSlot(0));
+    }
+    let slot = slab.slots.get(page).copied().unwrap_or_default().0;
+    if slot == 0 {
+        let answer = test();
+        let mut seen = super::types::PageBits::default();
+        if let Some(slot_word) = seen.0.get_mut(word) {
+            slot_word.0 = bit;
+        }
+        slab.tested.push(super::types::TestedPage {
+            seen,
+            default: answer,
+            exceptions: None,
+        });
+        if let Ok(encoded) = u32::try_from(slab.tested.len())
+            && let Some(dest) = slab.slots.get_mut(page)
+        {
+            *dest = super::types::PageSlot(encoded);
+        }
+        return LookupVerdict {
+            outcome: answer,
+            fill: CacheFill::Evaluated,
+        };
+    }
+    let slot_idx = usize::try_from(slot).unwrap_or(1).saturating_sub(1);
+    let Some(entry) = slab.tested.get(slot_idx) else {
+        return LookupVerdict {
+            outcome: test(),
+            fill: CacheFill::Evaluated,
+        };
+    };
+    if entry.seen.0.get(word).is_some_and(|bits| bits.0 & bit != 0) {
+        let opposite = entry.exceptions.is_some_and(|index| {
+            let exc_idx = usize::try_from(index.get()).unwrap_or(1).saturating_sub(1);
+            slab.exceptions
+                .get(exc_idx)
+                .and_then(|bits| bits.0.get(word))
+                .is_some_and(|bits| bits.0 & bit != 0)
+        });
+        let outcome = if opposite {
+            flip_outcome(entry.default)
+        } else {
+            entry.default
+        };
+        return LookupVerdict {
+            outcome,
+            fill: CacheFill::Hit,
+        };
+    }
+    let default = entry.default;
+    let exceptions = entry.exceptions;
+    let answer = test();
+    if answer != default {
+        let exc_idx = if let Some(index) = exceptions {
+            usize::try_from(index.get()).unwrap_or(1).saturating_sub(1)
+        } else {
+            let next_idx = slab.exceptions.len();
+            slab.exceptions.push(super::types::PageBits::default());
+            if let Ok(encoded) = u32::try_from(next_idx + 1)
+                && let Some(page_entry) = slab.tested.get_mut(slot_idx)
+            {
+                page_entry.exceptions = std::num::NonZeroU32::new(encoded);
+            }
+            next_idx
+        };
+        if let Some(bits) = slab
+            .exceptions
+            .get_mut(exc_idx)
+            .and_then(|arr| arr.0.get_mut(word))
+        {
+            bits.0 |= bit;
+        }
+    }
+    if let Some(slot_word) = slab
+        .tested
+        .get_mut(slot_idx)
+        .and_then(|page_entry| page_entry.seen.0.get_mut(word))
+    {
+        slot_word.0 |= bit;
+    }
+    LookupVerdict {
+        outcome: answer,
+        fill: CacheFill::Evaluated,
+    }
+}
+
+/// Clear a page slab, shrinking outlier allocations so peak file sizes do not pin RSS.
+fn clear_slab(slab: &mut super::types::PageSlab) {
+    slab.slots.clear();
+    slab.tested.clear();
+    slab.exceptions.clear();
+    if slab.slots.capacity() > 32 {
+        slab.slots.shrink_to(32);
+    }
+    if slab.tested.capacity() > 16 {
+        slab.tested.shrink_to(16);
+    }
+    if slab.exceptions.capacity() > 8 {
+        slab.exceptions.shrink_to(8);
+    }
+}
+
+/// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
+pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
+    for slot in bank.dirty_local.drain(..) {
+        if let Some(pages) = bank.matchers.get_mut(slot.0) {
+            clear_slab(&mut pages.local);
+            pages.last_file = None;
+        }
+    }
+}
+
+/// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
+fn sync_base(bank: &mut super::types::AnswerBank, dictionary: &ryo_symbols::Dictionary) {
+    let current = ryo_symbols::intern::service::base(dictionary);
+    if bank.base.as_ref().is_some_and(|prev| {
+        ryo_symbols::lookup::service::same(prev, current) == ryo_symbols::BodyMatch::Shared
+    }) {
+        return;
+    }
+    for pages in &mut bank.matchers {
+        clear_slab(&mut pages.base);
+        clear_slab(&mut pages.local);
+        pages.last_file = None;
+    }
+    bank.dirty_local.clear();
+    bank.base_count = super::types::BaseSymbolCount(
+        u32::try_from(u64::from(current.count())).unwrap_or(u32::MAX),
+    );
+    bank.base = Some(current.clone());
+}
+
+/// Allocate lock-free answer page slots for the regex/glob predicates in one worker’s private expression.
+pub(crate) fn retain(expr: &mut Scalar, bank: &mut super::types::AnswerBank) {
     match expr {
         Scalar::Test(test, subject, scope) => {
             if matches!(
                 test.as_ref(),
                 BoundPredicate::Regex(_) | BoundPredicate::Globs(_)
             ) {
-                *scope = AnswerScope::Worker(Box::default());
+                let slot = super::types::AnswerSlot(bank.matchers.len());
+                bank.matchers.push(super::types::AnswerPages::default());
+                *scope = AnswerScope::Worker(slot);
             }
-            retain(subject);
+            retain(subject, bank);
         }
         Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            retain(left);
-            retain(right);
+            retain(left, bank);
+            retain(right, bank);
         }
         Scalar::Member(left, items, _) => {
-            retain(left);
-            items.iter_mut().for_each(retain);
+            retain(left, bank);
+            for item in items {
+                retain(item, bank);
+            }
         }
-        Scalar::Not(operand) => retain(operand),
+        Scalar::MemberSet(left, ..) | Scalar::Not(left) => retain(left, bank),
         Scalar::Call(_, operands) | Scalar::RejectedPattern(_, _, operands) => {
-            operands.iter_mut().for_each(retain);
+            for item in operands {
+                retain(item, bank);
+            }
         }
         Scalar::Column(..) | Scalar::Value(..) => {}
     }
@@ -297,23 +429,157 @@ pub(crate) fn compare_cells(
     ScalarCell::from(result)
 }
 
+/// Whether a queried word was found in a [`super::types::SymbolSet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MembershipHit {
+    /// Word belongs to the set.
+    Present,
+    /// Word is absent from the set.
+    Absent,
+}
+
+/// Build a sparse 64-bit word bitmask set from a list of homogeneous constant words.
+pub(crate) fn build_symbol_set(words: &[CellWord]) -> super::types::SymbolSet {
+    let mut sorted = words
+        .iter()
+        .map(|word| u64::from(*word))
+        .filter(|&word| word != u64::MAX)
+        .collect::<Vec<_>>();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut blocks = Vec::new();
+    for group in sorted.chunk_by(|left, right| left / 64 == right / 64) {
+        if let Some(&first) = group.first() {
+            let block = super::types::BlockIndex(first / 64);
+            let bits = super::types::BitMask(
+                group
+                    .iter()
+                    .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
+            );
+            blocks.push(super::types::WordBlock { block, bits });
+        }
+    }
+    let dedup_words = sorted
+        .into_iter()
+        .map(super::types::LiteralWord)
+        .collect::<Vec<_>>();
+    super::types::SymbolSet {
+        blocks: blocks.into(),
+        words: dedup_words.into(),
+    }
+}
+
+/// Test whether `word` is present in a sparse `SymbolSet` bitmask.
+#[inline]
+pub(crate) fn symbol_set_contains(set: &super::types::SymbolSet, word: CellWord) -> MembershipHit {
+    let raw = u64::from(word);
+    let block = super::types::BlockIndex(raw / 64);
+    let bit = 1_u64 << (raw % 64);
+    let found = match set.blocks.as_ref() {
+        [] => false,
+        [only] => only.block == block && (only.bits.0 & bit) != 0,
+        blocks => blocks
+            .binary_search_by_key(&block, |entry| entry.block)
+            .is_ok_and(|idx| {
+                blocks
+                    .get(idx)
+                    .is_some_and(|entry| (entry.bits.0 & bit) != 0)
+            }),
+    };
+    if found {
+        MembershipHit::Present
+    } else {
+        MembershipHit::Absent
+    }
+}
+
+/// Evaluate `Scalar::MemberSet` using the O(1)/O(log B) bitset on matching kinds and exact fallback otherwise.
+pub(crate) fn evaluate_member_set(
+    subject: ScalarCell,
+    set_kind: CellKind,
+    set: &super::types::SymbolSet,
+    membership: super::types::Membership,
+    res: &mut impl ScalarWords,
+) -> ScalarCell {
+    let hit = if u64::from(subject.1) == u64::MAX {
+        false
+    } else if subject.0 == set_kind {
+        symbol_set_contains(set, subject.1) == MembershipHit::Present
+    } else {
+        set.words.iter().any(|&word| {
+            compare(subject, ScalarCell(set_kind, word.0.into()), res)
+                == Some(std::cmp::Ordering::Equal)
+        })
+    };
+    ScalarCell::from(hit == (membership == super::types::Membership::Inside))
+}
+
 /// Evaluate a pre-bound predicate test against an already evaluated cell.
 pub(crate) fn test_scalar(
     test: &BoundComparison,
     value: ScalarCell,
-    scope: &AnswerScope,
+    scope: AnswerScope,
+    answers: Option<&mut super::types::AnswerBank>,
     res: &mut impl ScalarWords,
 ) -> ScalarCell {
-    if let AnswerScope::Worker(results) = scope
-        && let Some(id) = spelling_id(value)
-    {
-        let spelling = res.symbols().text(id);
-        ScalarCell::from(
-            symbol(results, id, spelling, || holds(test, spelling)) == PredicateOutcome::Holds,
-        )
-    } else {
-        ScalarCell::from(matched(value, test, res))
+    if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
+        if let Some(id) = spelling_id(value) {
+            sync_base(bank, res.symbols());
+            let raw_id = u32::from(id);
+            let base_count = bank.base_count.0;
+            let Some(pages) = bank.matchers.get_mut(slot.0) else {
+                return ScalarCell::from(matched(value, test, res));
+            };
+            let lookup = if raw_id < base_count {
+                let offset = SymbolOffset(usize::try_from(raw_id).unwrap_or(usize::MAX));
+                lookup_slab(&mut pages.base, offset, || {
+                    holds(test, res.symbols().text(id))
+                })
+            } else {
+                let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
+                let offset =
+                    SymbolOffset(usize::try_from(raw_id - base_count).unwrap_or(usize::MAX));
+                let result = lookup_slab(&mut pages.local, offset, || {
+                    holds(test, res.symbols().text(id))
+                });
+                if was_clean {
+                    bank.dirty_local.push(slot);
+                }
+                result
+            };
+            if lookup.fill == CacheFill::Evaluated {
+                #[cfg(test)]
+                {
+                    pages.evaluations.0 += 1;
+                }
+            }
+            return ScalarCell::from(lookup.outcome == PredicateOutcome::Holds);
+        }
+        if value.0 == CellKind::File
+            && let Some(pages) = bank.matchers.get_mut(slot.0)
+        {
+            if let Some(prev) = pages.last_file
+                && prev.file == value.1
+            {
+                return ScalarCell::from(prev.outcome == PredicateOutcome::Holds);
+            }
+            let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
+            let outcome = holds(test, res.path(value.1));
+            pages.last_file = Some(super::types::FileVerdict {
+                file: value.1,
+                outcome,
+            });
+            if was_clean {
+                bank.dirty_local.push(slot);
+            }
+            #[cfg(test)]
+            {
+                pages.evaluations.0 += 1;
+            }
+            return ScalarCell::from(outcome == PredicateOutcome::Holds);
+        }
     }
+    ScalarCell::from(matched(value, test, res))
 }
 
 /// Apply a text-producing scalar function after all operands have been evaluated.
@@ -379,9 +645,13 @@ fn evaluate_file(
             }
             ScalarCell::from(hit == (*neg == super::types::Membership::Inside))
         }
+        Scalar::MemberSet(left, kind, set, neg) => {
+            let subject = evaluate_file(left, file, res)?;
+            evaluate_member_set(subject, *kind, set, *neg, res)
+        }
         Scalar::Test(test, left, scope) => {
             let value = evaluate_file(left, file, res)?;
-            test_scalar(test, value, scope, res)
+            test_scalar(test, value, *scope, None, res)
         }
         Scalar::RejectedPattern(pattern, reason, arguments) => {
             for argument in arguments {
@@ -441,6 +711,7 @@ pub(crate) fn file_rejection<'a>(
         | Scalar::Or(..)
         | Scalar::Not(..)
         | Scalar::Member(..)
+        | Scalar::MemberSet(..)
         | Scalar::Test(..)
         | Scalar::RejectedPattern(..)
         | Scalar::Call(..) => None,
@@ -455,7 +726,9 @@ fn row_column(term: &Scalar) -> Option<ColumnNumber> {
         Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
             row_column(left).or_else(|| row_column(right))
         }
-        Scalar::Not(inner) | Scalar::Test(_, inner, _) => row_column(inner),
+        Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
+            row_column(inner)
+        }
         Scalar::Member(inner, items, _) => {
             row_column(inner).or_else(|| items.iter().find_map(row_column))
         }
@@ -511,9 +784,13 @@ where
             }
             ScalarCell::from(hit == (*neg == super::types::Membership::Inside))
         }
+        Scalar::MemberSet(left, kind, set, neg) => {
+            let subject = evaluate_row_pure(left, columns, rows, res)?;
+            evaluate_member_set(subject, *kind, set, *neg, res)
+        }
         Scalar::Test(test, left, scope) => {
             let value = evaluate_row_pure(left, columns, rows, res)?;
-            test_scalar(test, value, scope, res)
+            test_scalar(test, value, *scope, None, res)
         }
         Scalar::RejectedPattern(pattern, reason, arguments) => {
             for argument in arguments {
@@ -595,7 +872,7 @@ pub(crate) fn matcher(term: &Scalar) -> Option<&BoundComparison> {
         Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
             matcher(left).or_else(|| matcher(right))
         }
-        Scalar::Not(value) => matcher(value),
+        Scalar::Not(value) | Scalar::MemberSet(value, ..) => matcher(value),
         Scalar::Member(value, list, _) => matcher(value).or_else(|| list.iter().find_map(matcher)),
         Scalar::Call(_, list) | Scalar::RejectedPattern(_, _, list) => {
             list.iter().find_map(matcher)
@@ -621,6 +898,9 @@ pub(crate) fn fork(term: &Scalar) -> Scalar {
         Scalar::Not(inner) => Scalar::Not(boxed(inner)),
         Scalar::Member(inner, list, negated) => {
             Scalar::Member(boxed(inner), list.iter().map(fork).collect(), *negated)
+        }
+        Scalar::MemberSet(inner, kind, set, negated) => {
+            Scalar::MemberSet(boxed(inner), *kind, set.clone(), *negated)
         }
         Scalar::RejectedPattern(pattern, reason, arguments) => Scalar::RejectedPattern(
             pattern.clone(),

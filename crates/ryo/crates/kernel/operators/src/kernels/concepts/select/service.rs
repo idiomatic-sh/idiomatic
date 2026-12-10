@@ -199,6 +199,7 @@ where
                     | crate::compare::types::Scalar::Or(..)
                     | crate::compare::types::Scalar::Not(_)
                     | crate::compare::types::Scalar::Member(..)
+                    | crate::compare::types::Scalar::MemberSet(..)
                     | crate::compare::types::Scalar::Test(..)
                     | crate::compare::types::Scalar::RejectedPattern(..)
                     | crate::compare::types::Scalar::Call(..) => {

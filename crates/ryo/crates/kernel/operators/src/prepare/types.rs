@@ -307,6 +307,17 @@ pub(crate) struct LogicalGraph<'p> {
 #[derive(Default, Debug)]
 pub struct PreparedProgram(BoundGraph);
 
+/// Whether the logical program declared explicit rule emissions (`emit()`), making
+/// `Consumers::Single` safe to release immediately after its sole consumer finishes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EmissionMode {
+    /// Ad-hoc graph without declared emissions; retain intermediate tables in the file frame.
+    #[default]
+    AdHoc,
+    /// Program declared explicit rule outputs; release single-consumer intermediates once read.
+    Declared,
+}
+
 /// Resolved node records and demand indexes shared by workers.
 #[derive(Default, Debug)]
 pub(crate) struct BoundGraph {
@@ -318,6 +329,11 @@ pub(crate) struct BoundGraph {
     pub rule_demands: rustc_hash::FxHashMap<RuleOrdinal, Vec<InputDemand>>,
     /// Rules whose output cannot be bound.
     pub refused: Vec<RuleFault>,
+    /// Emission declaration mode governing single-consumer intermediate table release.
+    pub emission: EmissionMode,
+    /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
+    /// cleared to `None` before preparation returns.
+    pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
 }
 
 /// Metadata for one numbered operator with resolved producer references.
