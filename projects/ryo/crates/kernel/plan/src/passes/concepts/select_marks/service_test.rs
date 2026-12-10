@@ -31,3 +31,26 @@ fn select_marks_marks_semijoin_and_pushdown() {
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(_))
     )));
 }
+
+#[test]
+fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
+    let query = "let a = select id, file, span from \"syntax-tree\";\n\
+                 let b = select id, file, kind from \"syntax-tree\";\n\
+                 let j = select a.id as aid, b.id as bid, a.file as file, a.span as span, b.kind as kind \
+                         from a as a join b as b on a.file = b.file;\n\
+                 let f = select aid as id, file, span from j where aid = bid and kind = \"call\";\n\
+                 emit f subject \"file\" key(\"span\");";
+    let pack = single_pack("r0", query);
+    let ops = OperatorCatalogService::new(Off);
+    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert_eq!(mark_pushdowns(&mut expanded.steps).0, 1);
+    assert!(calls(&expanded.steps).iter().any(|call| matches!(
+        call,
+        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Filtered(_))
+    )));
+}

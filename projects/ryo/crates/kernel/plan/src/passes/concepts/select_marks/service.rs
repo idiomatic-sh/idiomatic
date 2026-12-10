@@ -128,7 +128,24 @@ pub(crate) fn mark_pushdowns(steps: &mut Steps) -> MarkCount {
     for patch in &patches {
         if let Some(OperatorCall::Select(join)) = calls(steps).get(usize::from(patch.step)) {
             let mut next = join.clone();
-            next.probe = ProbeMark::Filtered(Box::new(patch.condition.clone()));
+            match next.probe {
+                ProbeMark::Unmarked => {
+                    next.probe = ProbeMark::Filtered(Box::new(patch.condition.clone()));
+                }
+                ProbeMark::Probed(_) => {
+                    next.condition = match next.condition {
+                        RowCondition::Every => RowCondition::Tested(patch.condition.clone().into()),
+                        RowCondition::Tested(existing) => RowCondition::Tested(
+                            PlanExpression::And(ExpressionPair {
+                                left: Box::new(expression(&existing).clone()),
+                                right: Box::new(patch.condition.clone()),
+                            })
+                            .into(),
+                        ),
+                    };
+                }
+                ProbeMark::Filtered(_) => continue,
+            }
             let call = OperatorCall::Select(next);
             let next_inputs = step_inputs(steps, patch.step);
             replace(steps, patch.step, call, next_inputs);
@@ -137,7 +154,61 @@ pub(crate) fn mark_pushdowns(steps: &mut Steps) -> MarkCount {
     MarkCount(patches.len())
 }
 
-/// Extract a single-source necessary predicate from `filter` across direct equijoin `join`.
+/// Resolve a consumer column reference back to its direct source column in `join`.
+fn resolve_join_column<'a>(
+    read: &ExpressionColumn,
+    outer_alias: &SourceAlias,
+    left_alias: &'a SourceAlias,
+    right_alias: &'a SourceAlias,
+    projected: &'a [ryo_operators::SelectItem],
+) -> Option<&'a ExpressionColumn> {
+    if read.alias != SourceAlias::Unwritten && read.alias != *outer_alias {
+        return None;
+    }
+    let mut origins = projected.iter().filter(|item| item.name == read.column);
+    let PlanExpression::Column(origin) = &origins.next()?.value else {
+        return None;
+    };
+    if origins.next().is_some() || (origin.alias != *left_alias && origin.alias != *right_alias) {
+        return None;
+    }
+    Some(origin)
+}
+
+/// Translate a consumer cross-source equality `a = b` into an equijoin key over `join`'s sides.
+fn translate_cross_equality(
+    conjunct: &PlanExpression,
+    outer_alias: &SourceAlias,
+    left_alias: &SourceAlias,
+    right_alias: &SourceAlias,
+    projected: &[ryo_operators::SelectItem],
+) -> Option<PlanExpression> {
+    let PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left,
+        right,
+    }) = conjunct
+    else {
+        return None;
+    };
+    let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
+        (left.as_ref(), right.as_ref())
+    else {
+        return None;
+    };
+    let origin_l = resolve_join_column(lhs, outer_alias, left_alias, right_alias, projected)?;
+    let origin_r = resolve_join_column(rhs, outer_alias, left_alias, right_alias, projected)?;
+    if origin_l.alias == origin_r.alias {
+        return None;
+    }
+    Some(PlanExpression::Compare(RowComparison {
+        comparator: Comparator::Equal,
+        left: Box::new(PlanExpression::Column(origin_l.clone())),
+        right: Box::new(PlanExpression::Column(origin_r.clone())),
+    }))
+}
+
+/// Extract total single-source filters and cross-source equijoin keys from `filter` across `join`.
 fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Option<PlanExpression> {
     let [left, right] = join.sources.as_slice() else {
         return None;
@@ -145,7 +216,7 @@ fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Optio
     let [outer] = filter.sources.as_slice() else {
         return None;
     };
-    if join.probe != ProbeMark::Unmarked || join.count != CountMark::Unmarked {
+    if matches!(join.probe, ProbeMark::Filtered(_)) || join.count != CountMark::Unmarked {
         return None;
     }
     let (SourceAlias::Written(_), SourceAlias::Written(_)) = (&left.alias, &right.alias) else {
@@ -154,27 +225,14 @@ fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Optio
     if left.alias == right.alias {
         return None;
     }
-    let (RowCondition::Tested(keys), RowCondition::Tested(test), SelectedColumns::Items(items)) =
-        (&join.condition, &filter.condition, &join.columns)
+    let (RowCondition::Tested(test), SelectedColumns::Items(items)) =
+        (&filter.condition, &join.columns)
     else {
         return None;
     };
-    let PlanExpression::Compare(RowComparison {
-        comparator: Comparator::Equal,
-        left: left_key,
-        right: right_key,
-    }) = expression(keys)
-    else {
-        return None;
-    };
-    let (PlanExpression::Column(first_col), PlanExpression::Column(second_col)) =
-        (left_key.as_ref(), right_key.as_ref())
-    else {
-        return None;
-    };
-    let crosses_both = (first_col.alias == left.alias && second_col.alias == right.alias)
-        || (first_col.alias == right.alias && second_col.alias == left.alias);
-    if !crosses_both {
+    if let RowCondition::Tested(keys) = &join.condition
+        && expression_totality(expression(keys)) != PushdownTotality::Total
+    {
         return None;
     }
     let filter_expr = expression(test);
@@ -182,34 +240,40 @@ fn necessary_pushdown(join: &SelectArguments, filter: &SelectArguments) -> Optio
         return None;
     }
     let projected = select_items(items);
+    let mut pushed: Option<PlanExpression> = None;
     for conjunct in conjuncts(filter_expr) {
         let mut source_alias: Option<&SourceAlias> = None;
         let mut resolve = |read: &ExpressionColumn| {
-            if read.alias != SourceAlias::Unwritten && read.alias != outer.alias {
-                return None;
-            }
-            let mut origins = projected.iter().filter(|item| item.name == read.column);
-            let PlanExpression::Column(origin) = &origins.next()?.value else {
-                return None;
-            };
-            if origins.next().is_some()
-                || (origin.alias != left.alias && origin.alias != right.alias)
-            {
-                return None;
-            }
+            let origin =
+                resolve_join_column(read, &outer.alias, &left.alias, &right.alias, projected)?;
             if source_alias.is_some_and(|alias| alias != &origin.alias) {
                 return None;
             }
             source_alias = Some(&origin.alias);
             Some(PlanExpression::Column(origin.clone()))
         };
-        if let Some(rewritten) = translate_expression(conjunct, &mut resolve)
-            && source_alias.is_some()
-        {
-            return Some(rewritten);
+        let translated = translate_expression(conjunct, &mut resolve)
+            .filter(|_| source_alias.is_some())
+            .or_else(|| {
+                translate_cross_equality(
+                    conjunct,
+                    &outer.alias,
+                    &left.alias,
+                    &right.alias,
+                    projected,
+                )
+            });
+        if let Some(rewritten) = translated {
+            pushed = Some(match pushed {
+                None => rewritten,
+                Some(prev) => PlanExpression::And(ExpressionPair {
+                    left: Box::new(prev),
+                    right: Box::new(rewritten),
+                }),
+            });
         }
     }
-    None
+    pushed
 }
 
 /// Classify whether `expr` is total (cannot fail with a runtime call or dynamic error).
