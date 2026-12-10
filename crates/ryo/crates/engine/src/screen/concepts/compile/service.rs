@@ -383,8 +383,6 @@ where
 
     /// Builds the [`WitnessFact`] descriptor for `relation` using owned catalog and description collaborators.
     fn build_fact_entry(&self, relation: Relation, offer: Option<TargetOffer>) -> WitnessFact {
-        let available = offer.map_or(FactAvailability::Available, |item| item.available);
-        let absent = offer.map_or(Presence::Present, |item| item.absent);
         let scope = self.exact.scope_of(relation);
         let family = if scope == RowScope::Project {
             WitnessFamily::Project
@@ -392,6 +390,13 @@ where
             WitnessFamily::Row
         } else {
             WitnessFamily::Fact
+        };
+        let (available, absent) = match offer {
+            Some(item) => (item.available, item.absent),
+            None if family == WitnessFamily::Fact => {
+                (FactAvailability::Unavailable, Presence::Absent)
+            }
+            None => (FactAvailability::Available, Presence::Present),
         };
         let form = self.exact.fact_form(relation);
         let key_column = self.exact.key_column_for(relation, form);

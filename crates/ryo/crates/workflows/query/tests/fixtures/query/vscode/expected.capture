@@ -1,8 +1,8 @@
-query.query	run	rows=5	items=vscode_cross:Value(Number(CellNumber(4))):1,vscode_cross:Value(Number(CellNumber(7))):1,vscode_cross:Value(Number(CellNumber(8))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
+query.query	run	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
 query.query	scans=3
 query.rows	rows=2	columns=3
 query.budget	bytes=556	within_ok=true	exceeded_err=true
-query.pipeline	ok	rows=5	items=vscode_cross:Value(Number(CellNumber(4))):1,vscode_cross:Value(Number(CellNumber(7))):1,vscode_cross:Value(Number(CellNumber(8))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
+query.pipeline	ok	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
 query.spread	files=3	answers=2	order=0:0,1:1
 query.admit	hosted=1	groups=1	lang=Recognized	ordinals=2	const=Number(Whole(WholeNumber(3)))	disp=ConsultRefusalPort { fallback: DiagnosticText("no reader declares file relation broken") }
 query.answer_codec	bytes=333	roundtrip=true	key_head=7bc1	fk=15

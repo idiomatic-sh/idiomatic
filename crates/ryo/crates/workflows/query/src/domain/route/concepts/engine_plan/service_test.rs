@@ -1,0 +1,1001 @@
+//! Unit tests for `engine_plan::service` verifying `RuleCut::ProjectOnly` routing behavior, plus
+//! shared real-engine test helpers used across `pipeline`, `query`, and `rows` regression proofs.
+
+use super::service::{build_routed_shards, build_slot_plan};
+use super::types::{RouteFileLength, SelectedRuleFiles};
+use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
+use crate::domain::route::service_test::fake_store::{
+    Store as FakeStore, TestTable as FakeAnswers,
+};
+use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
+use instrumentation::Off;
+use ryo_engine::{
+    BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService,
+    MissingContribution, PriceService, ProjectPopulation, Scan as _, ScanEnv, ScanParts,
+    ScanResult, ScanService, ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv,
+    ScreeningPassService, SerialSpread, UnboundedBudget, WholeFileOpeners, WholeFileWorker,
+    WitnessRunService, WorkerFile,
+};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
+    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
+    FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
+    LanguageBuild, LanguageConnection, LanguageError, LanguageNaming, LanguageNumber, LanguagePort,
+    LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest,
+    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
+    Position, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse, Recognition, RelationNeeds,
+    RenderOutcome, RenderRequest, Resolved, RootPath, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, SymbolTableService, SyntaxCompleteness, TableFill, TextBytes,
+    TextCarriage, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+};
+use ryo_operators::{
+    ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
+    OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
+    RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
+    WrittenText,
+};
+use ryo_programs::{
+    Admission, AdmittedRule, Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule,
+    FilledRead, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, Load, LoadEntry,
+    LoadRequest, LoadedRules, ProgramBase, Programs, RuleCoverage, RuleReads, bound_programs,
+    program_cut, program_emit, programs,
+};
+use ryo_relations::{
+    Catalog as _, CatalogService, Description as _, DescriptionService, FileId, KindVocabularies,
+    LanguageName, Provenance, Relation, RelationName, RowWriter, TermsService,
+};
+use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use ryo_tree::{FieldCode, LocateService};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::Arc;
+
+const FULL_KIND_ROOT: u16 = 1;
+const FULL_KIND_FUNC: u16 = 2;
+const FULL_FIELD_NAME: u16 = 1;
+
+fn catalog_shape(relation: Relation) -> Shape {
+    Shape::from(
+        CatalogService
+            .columns(relation)
+            .iter()
+            .map(|&column| ShapeColumn {
+                name: ColumnName::from(<&str>::from(CatalogService.column_name(column)).to_owned()),
+                kind: CatalogService.kind(column),
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn make_spec(name: &str, query_text: &str) -> AdmittedRuleSpec {
+    AdmittedRuleSpec {
+        id: RuleId::try_from(WrittenText::from(name.to_owned())).expect("valid rule id"),
+        query: RyoQlQuery::try_from(QueryView::from(query_text)).expect("valid query"),
+        applicability: QueryApplicability::Always,
+        parameters: BTreeMap::new(),
+        include_patterns: Vec::new(),
+        exclude_patterns: Vec::new(),
+        observations: Vec::new(),
+    }
+}
+
+fn make_entry(ord: u32, emit: StepScope) -> LoadEntry {
+    LoadEntry {
+        rule: RuleOrdinal::from(ord),
+        result: Ok(AdmittedRule {
+            plan: ryo_operators::PreparedProgram::default(),
+            bases: Box::new([]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Unproved,
+            },
+            coverage: vec![(
+                BindingSlice::Ordinary,
+                RuleCoverage {
+                    emit,
+                    frontiers: Box::new([]),
+                    reads: Box::new([]),
+                    negative_file: Box::new([]),
+                    negative_project: Box::new([]),
+                },
+            )],
+        }),
+    }
+}
+
+fn build_mixed_cut_programs() -> Programs {
+    let local_rule = PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: vec![ColumnName::from("span".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::FileLocal,
+        slice: RuleSlice::Unsliced,
+        scopes: vec![StepScope::PerFile],
+    };
+    let project_rule = PlannedRule {
+        rule: RuleOrdinal::from(1_u32),
+        steps: vec![OperatorCall::Base(RelationInput::from(1_u32))],
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("path".to_owned()),
+            key: vec![ColumnName::from("path".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::ProjectOnly,
+        slice: RuleSlice::Unsliced,
+        scopes: vec![StepScope::CrossFile],
+    };
+    let plan = Plan {
+        indices: HashMap::from([
+            (RuleOrdinal::from(0_u32), Count::from(0_usize)),
+            (RuleOrdinal::from(1_u32), Count::from(1_usize)),
+        ]),
+        relations: vec![
+            PlanRelation {
+                name: RelationName::from("filesystem.line".to_owned()),
+                source: RelationSource::Catalog(Relation::FilesystemLine),
+                shape: catalog_shape(Relation::FilesystemLine),
+            },
+            PlanRelation {
+                name: RelationName::from("filesystem.file".to_owned()),
+                source: RelationSource::Catalog(Relation::FilesystemFile),
+                shape: catalog_shape(Relation::FilesystemFile),
+            },
+        ],
+        rules: vec![local_rule, project_rule],
+        unplanned: Vec::new(),
+    };
+    programs(
+        FrozenDictionary::default(),
+        TextId::from(0_u32),
+        vec![plan],
+        vec![
+            make_entry(0_u32, StepScope::PerFile),
+            make_entry(1_u32, StepScope::CrossFile),
+        ],
+    )
+}
+
+#[test]
+fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rules() {
+    let loaded = build_mixed_cut_programs();
+    let paths = [
+        FilePath::from("README.md".to_owned()),
+        FilePath::from("src/lib.ext".to_owned()),
+    ];
+    let slot_plan = build_slot_plan(&paths, Vec::new(), Count::from(2_usize), &loaded);
+    assert_eq!(
+        slot_plan.closed_rules.len(),
+        1_usize,
+        "ProjectOnly rule must be scheduled in closed_rules for CrossFileService"
+    );
+    assert_eq!(slot_plan.closed_rules[0].rule, RuleOrdinal::from(1_u32));
+
+    let specs = [
+        make_spec(
+            "local_lines",
+            "let rows = select * from \"filesystem.line\";\nemit rows subject file key(span);",
+        ),
+        make_spec(
+            "project_files",
+            "let rows = select path from \"filesystem.file\";\nemit rows subject path key(path);",
+        ),
+    ];
+    let selected = [
+        SelectedRuleFiles {
+            files: BTreeSet::from([FileIndex::from(0_usize), FileIndex::from(1_usize)]),
+        },
+        SelectedRuleFiles {
+            files: BTreeSet::from([FileIndex::from(0_usize), FileIndex::from(1_usize)]),
+        },
+    ];
+    let routed = build_routed_shards(
+        &[
+            RouteFileLength(ByteLength::from(10_u64)),
+            RouteFileLength(ByteLength::from(20_u64)),
+        ],
+        &specs,
+        &selected,
+        &loaded,
+        ShardBudget::from(2_usize),
+    );
+    assert_eq!(routed.enabled_per_file.len(), 2_usize);
+    for enabled in &routed.enabled_per_file {
+        let bindings: Vec<BindingPlace> = enabled.iter().map(|rule| rule.binding).collect();
+        assert_eq!(
+            bindings,
+            vec![BindingPlace(Count::from(0_usize))],
+            "enabled_per_file must contain only FileLocal bindings, never RuleCut::ProjectOnly"
+        );
+    }
+}
+
+/// Minimal test language recognizing `*.ext` files and declining unclaimed files (`README.md`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExtWalk;
+
+pub(crate) struct ExtFileState<'f> {
+    tree: &'f FileTree,
+    file: FileId,
+    source: &'f [u8],
+}
+
+struct ExtFunctionItem;
+
+ryo_language::fills! {
+    ExtFunctionItem => Function, walk(ExtWalk) |file, words, rows| {
+        for idx in 0_usize..usize::from(file.tree.element_count()) {
+            let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            if file.tree.form_of(at) == ElementForm::Token
+                && file.tree.kind_of(at) == KindBits::from(FULL_KIND_FUNC)
+            {
+                let span = file.tree.span_of(at);
+                let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
+                let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
+                let text = file.source.get(start..end).unwrap_or(&[]);
+                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(text))));
+                rows.write(FunctionRow {
+                    id: CellsService.node_id(file.file, at),
+                    name: sym,
+                    file: file.file,
+                    span,
+                });
+            }
+        }
+    }
+}
+
+macro_rules! all_but_function_entry {
+    (function $row:ident) => {};
+    ($module:ident $row:ident) => {
+        ryo_language::no_fillers!(@entry $module $row);
+    };
+}
+macro_rules! all_but_function {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( all_but_function_entry!($module $row); )* )*
+    };
+}
+
+impl Fillers for ExtWalk {
+    type File<'f> = ExtFileState<'f>;
+    ryo_language::each_relation!(all_but_function);
+
+    fn function(
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<FunctionRow>,
+    ) -> Fill {
+        ConnectionService.filled::<ExtFunctionItem>(file, words, demand, rows)
+    }
+
+    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn coverage(relation: Relation) -> Coverage {
+        if relation == Relation::Function
+            || DescriptionService.provenance_of(relation) == Provenance::Engine
+        {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named(
+        _file: &mut Self::File<'_>,
+        request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        request
+            .relations
+            .iter()
+            .map(|_| Err(WalkError::Unsupported))
+            .collect()
+    }
+
+    fn notes(
+        _file: &mut Self::File<'_>,
+        _tree: &FileTree,
+        _source: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
+
+    fn render(
+        _file: &mut Self::File<'_>,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+
+    fn spells(kind: KindBits) -> TextCarriage {
+        if kind == KindBits::from(FULL_KIND_FUNC) {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
+    }
+
+    fn vocabulary() -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(vec![
+                NameText::from("blank"),
+                NameText::from("root"),
+                NameText::from("function"),
+            ]),
+            fields: FieldNames(vec![NameText::from(""), NameText::from("name")]),
+            fixed: FixedNames(vec![NameText::from("fn")]),
+        }
+    }
+}
+
+impl WalkUseCase for ExtWalk {
+    type Scratch = ();
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::literal(b"ext-walk-v1")
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        if Path::new(path.as_ref())
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ext"))
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        let raw: &[u8] = request.source.into();
+        let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
+        tree.enter_node(
+            KindBits::from(FULL_KIND_ROOT),
+            NO_FIELD,
+            Offset::from(0_u32),
+        );
+        let mut idx = 0_usize;
+        while idx < raw.len() {
+            while raw.get(idx).is_some_and(u8::is_ascii_whitespace) {
+                idx += 1_usize;
+            }
+            let start = idx;
+            while raw.get(idx).is_some_and(|byte| !byte.is_ascii_whitespace()) {
+                idx += 1_usize;
+            }
+            if start < idx {
+                tree.token(
+                    KindBits::from(FULL_KIND_FUNC),
+                    FieldCode::from(FULL_FIELD_NAME),
+                    Offset::from(u32::try_from(start).unwrap_or(u32::MAX)),
+                    Offset::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                );
+            }
+        }
+        tree.leave_node(end);
+        let finished = ryo_tree::tree_write::service::finished(tree);
+        let mut state = ExtFileState {
+            tree: finished,
+            file: request.file,
+            source: raw,
+        };
+        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            file: request.file,
+            path: request.path,
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+        });
+        Ok(())
+    }
+}
+
+struct NoopProjectEngine;
+
+impl ProjectEngine for NoopProjectEngine {
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ProjectRequest,
+        _symbols: &mut ryo_language::Symbols,
+        _out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+}
+
+pub(crate) struct ExtLanguagePort {
+    connections: Vec<LanguageConnection>,
+}
+
+impl ExtLanguagePort {
+    pub(crate) fn new() -> Self {
+        let walk = NumberedWalk::new(ExtWalk, Off).expect("ext walk links");
+        let conn = LanguageConnection::new(
+            LanguageName::from("ext".to_owned()),
+            LanguageBuild::from("ext-test-1".to_owned()),
+            walk,
+            NoopProjectEngine,
+        );
+        Self {
+            connections: vec![conn],
+        }
+    }
+}
+
+impl LanguagePort for ExtLanguagePort {
+    fn connections(&self) -> &[LanguageConnection] {
+        &self.connections
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(vec![LinkedName::from("ext".to_owned())])
+    }
+
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NoopMissing;
+
+impl MissingContribution for NoopMissing {
+    fn missing_contribution(&self, _root: &RootPath, path: &FilePath) -> ToolMessage {
+        ToolMessage::from(format!("missing: {}", path.as_ref()))
+    }
+}
+
+pub(crate) struct FullLowerEnv;
+
+impl LowerEnv for FullLowerEnv {
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Passes = PassesService<Off>;
+    type Partition = PartitionService<Off>;
+    type Instruments = Off;
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FullBind;
+
+impl Bind for FullBind {
+    fn bind(
+        &self,
+        programs: &Programs,
+        request: BindRequest<'_>,
+        words: &mut impl ryo_symbols::Intern,
+    ) -> BoundPrograms {
+        let mut entries = Vec::with_capacity(request.bindings.len());
+        let mut logical = LogicalProgram::default();
+        let mut steps = BTreeMap::new();
+        let mut has_local = false;
+        let rel_in = RelationInput::from(1_u32);
+        let base_call = OperatorCall::Base(rel_in);
+        let base_inputs = [PlanInput::Relation(rel_in)];
+        let inputs = vec![InputSource::Absent, InputSource::Filled(Relation::Function)];
+        for worker in request.bindings {
+            let cut = program_cut(programs, worker.rule).clone();
+            let emit = program_emit(programs, worker.rule);
+            let is_project = matches!(cut, RuleCut::ProjectOnly);
+            let (node, filled): (PlanNodeId, Box<[FilledRead]>) = if is_project {
+                (PlanNodeId::from(0_u32), Box::new([]))
+            } else {
+                if !has_local {
+                    ryo_operators::prepare::service::input(
+                        &mut logical,
+                        PlanInput::Relation(rel_in),
+                        catalog_shape(Relation::Function),
+                    );
+                    has_local = true;
+                }
+                let node_id = ryo_operators::prepare::service::node(
+                    &mut logical,
+                    LogicalNode {
+                        scope: StepScope::PerFile,
+                        call: &base_call,
+                        inputs: PlanInputList(&base_inputs),
+                    },
+                );
+                let _prev = steps.insert(worker.binding, vec![node_id]);
+                let cols = ColumnSet(Box::new([
+                    ColumnNumber::from(0_u32),
+                    ColumnNumber::from(1_u32),
+                    ColumnNumber::from(2_u32),
+                    ColumnNumber::from(3_u32),
+                ]));
+                (
+                    node_id,
+                    Box::new([FilledRead {
+                        relation: Relation::Function,
+                        demand: Demand::Columns(cols),
+                    }]),
+                )
+            };
+            entries.push(BindEntry {
+                rule: worker.rule,
+                binding: worker.binding,
+                result: Ok(BoundRule {
+                    cut,
+                    emit: BoundEmit {
+                        node,
+                        subject: emit.subject_column,
+                        key: Box::new([ColumnNumber::from(3_u32)]),
+                    },
+                    reads: RuleReads {
+                        filled,
+                        declared: Box::new([]),
+                        tree: Box::new([]),
+                        hosted: Box::new([]),
+                    },
+                    crossings: Box::new([]),
+                }),
+            });
+        }
+        let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+        let prepared = if has_local {
+            prepare
+                .prepare(&logical, request.kind_words, words)
+                .expect("prepare bound local program")
+        } else {
+            ryo_operators::PreparedProgram::default()
+        };
+        bound_programs(
+            prepared,
+            ryo_plan::lower::service::step_nodes(steps),
+            inputs,
+            entries,
+        )
+    }
+}
+
+pub(crate) struct FullScreenEnv;
+
+impl ScreenEnv for FullScreenEnv {
+    type Price = PriceService<Off>;
+    type Clauses = ClausesService<Off>;
+    type WitnessRun = WitnessRunService<Off>;
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Instruments = Off;
+}
+
+pub(crate) struct FullPassEnv;
+
+impl ScreeningPassEnv for FullPassEnv {
+    type Screen = ScreenService<FullScreenEnv>;
+    type Symbols = SymbolTableService;
+    type Instruments = Off;
+}
+
+type FullProjectPopulation = ProjectPopulation<FakeAnswers, Off, SymbolTableService>;
+type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+
+pub(crate) struct FullWorker<'s> {
+    scan: &'s ScanService<FullScanEnv>,
+    walk: &'s NumberedWalk<ExtWalk, Off>,
+}
+
+impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPopulation>
+    for FullWorker<'_>
+{
+    fn scan<O>(
+        &mut self,
+        file: WorkerFile<
+            '_,
+            '_,
+            FakeStore,
+            LocateService<Off>,
+            RequestHosts,
+            FullProjectPopulation,
+            O,
+        >,
+    ) -> ScanResult
+    where
+        O: FileProject,
+    {
+        let mut reader = self.walk.open_typed();
+        self.scan.visit_file(file, &mut reader)
+    }
+}
+
+pub(crate) struct FullOpeners {
+    walk: Arc<NumberedWalk<ExtWalk, Off>>,
+}
+
+impl FullOpeners {
+    fn new() -> Self {
+        Self {
+            walk: Arc::new(NumberedWalk::new(ExtWalk, Off).expect("ext walk links")),
+        }
+    }
+}
+
+impl
+    WholeFileOpeners<
+        FakeStore,
+        LocateService<Off>,
+        RequestHosts,
+        FullProjectPopulation,
+        ScanService<FullScanEnv>,
+    > for FullOpeners
+{
+    type Worker<'s> = FullWorker<'s>;
+
+    fn open<'s>(
+        &'s self,
+        _language: LanguageNumber,
+        scan: &'s ScanService<FullScanEnv>,
+    ) -> Self::Worker<'s> {
+        FullWorker {
+            scan,
+            walk: &self.walk,
+        }
+    }
+}
+
+pub(crate) struct FullScanEnv;
+
+impl ScanEnv for FullScanEnv {
+    type Host = RequestHosts;
+    type Project = FullProjectPopulation;
+    type Stores = FakeStore;
+    type Locate = LocateService<Off>;
+    type Openers = FullOpeners;
+    type ScreeningPass = ScreeningPassService<FullPassEnv>;
+    type Run = FullRun;
+    type Bind = FullBind;
+    type PrepareScreens = ScreenService<FullScreenEnv>;
+    type Catalog = CatalogService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Instruments = Off;
+}
+
+pub(crate) struct FullCfEnv;
+
+impl CrossFileEnv for FullCfEnv {
+    type Language = ExtLanguagePort;
+    type Stores = FakeStore;
+    type Host = RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Run = FullRun;
+    type Locate = LocateService<Off>;
+    type Spread = SerialSpread<Off>;
+    type Budget = UnboundedBudget<Off>;
+    type Missing = NoopMissing;
+    type Instruments = Off;
+}
+
+fn build_screen_service() -> ScreenService<FullScreenEnv> {
+    ScreenService::new(ScreenParts {
+        price: PriceService::new(Off),
+        clauses: ClausesService::new(Off),
+        witness_run: WitnessRunService::new(Off),
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        instruments: Off,
+    })
+}
+
+fn build_lower_service() -> LowerService<FullLowerEnv> {
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
+}
+
+pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
+    let run = RunService::new(
+        KernelsService::new(CompareService::new(Off), Off),
+        StopsService::new(Off),
+        Off,
+    );
+    ScanService::new(ScanParts {
+        pass: ScreeningPassService::new(build_screen_service(), SymbolTableService, Off),
+        run,
+        stores: FakeStore,
+        bind: FullBind,
+        prepare_screens: build_screen_service(),
+        locate: LocateService::new(Off),
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        openers: FullOpeners::new(),
+        instruments: Off,
+    })
+}
+
+pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
+    CrossFileService::new(CrossFileParts {
+        language: ExtLanguagePort::new(),
+        stores: FakeStore,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: RunService::new(
+            KernelsService::new(CompareService::new(Off), Off),
+            StopsService::new(Off),
+            Off,
+        ),
+        locate: LocateService::new(Off),
+        spread: SerialSpread::new(Off),
+        budget: UnboundedBudget::new(Off),
+        missing: NoopMissing,
+        instruments: Off,
+    })
+}
+
+fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry> {
+    let lower = build_lower_service();
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut entries = Vec::with_capacity(plan.rules.len());
+    for planned in &plan.rules {
+        let is_project = matches!(planned.cut, RuleCut::ProjectOnly);
+        let worker = [WorkerRule {
+            rule: planned.rule,
+            binding: BindingNumber(Count::from(0_usize)),
+            slice: BindingSlice::Ordinary,
+            given: Vec::new(),
+        }];
+        let prepared = lower.logical(plan, &worker, |logical, _| {
+            prepare
+                .prepare(logical, &[], dict)
+                .expect("prepare rule ok")
+        });
+        let (base_name, emit_scope) = if is_project {
+            ("filesystem.file", StepScope::CrossFile)
+        } else {
+            ("function", StepScope::PerFile)
+        };
+        let rel_name = RelationName::from(base_name.to_owned());
+        entries.push(LoadEntry {
+            rule: planned.rule,
+            result: Ok(AdmittedRule {
+                plan: prepared,
+                bases: Box::new([ProgramBase {
+                    name: rel_name.clone(),
+                    node: PlanNodeId::from(0_u32),
+                }]),
+                hosted: Box::new([]),
+                admission: Admission {
+                    file_cells: HostFiles::Unkeyed,
+                    sliced_host: HostSlicing::Unsliced,
+                    file_inventory: InventoryNeed::Unneeded,
+                    layout: LayoutUse::Unproved,
+                },
+                coverage: vec![(
+                    BindingSlice::Ordinary,
+                    RuleCoverage {
+                        emit: emit_scope,
+                        frontiers: Box::new([]),
+                        reads: Box::new([rel_name]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                )],
+            }),
+        });
+    }
+    entries
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FullProgramsLoad;
+
+impl Load for FullProgramsLoad {
+    fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
+        let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let absent = dict.reserve(TextBytes::from(&b""[..]));
+        let relations = vec![
+            PlanRelation {
+                name: RelationName::from("filesystem.file".to_owned()),
+                source: RelationSource::Catalog(Relation::FilesystemFile),
+                shape: catalog_shape(Relation::FilesystemFile),
+            },
+            PlanRelation {
+                name: RelationName::from("function".to_owned()),
+                source: RelationSource::Catalog(Relation::Function),
+                shape: catalog_shape(Relation::Function),
+            },
+        ];
+        let mut planned_rules = Vec::new();
+        for pack in request.packs {
+            for rule in pack.rules {
+                let text = match rule.text {
+                    RuleText::Written(src) => format!("{src:?}"),
+                    RuleText::Missing => String::new(),
+                };
+                if text.contains("filesystem.file") {
+                    planned_rules.push(PlannedRule {
+                        rule: rule.ordinal,
+                        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                        emit: RuleEmit::Written(PlanEmit {
+                            step: StepNumber::from(0_usize),
+                            subject: EmitSubject::from("path".to_owned()),
+                            key: vec![ColumnName::from("path".to_owned())],
+                            subject_column: ColumnNumber::from(0_u32),
+                        }),
+                        cut: RuleCut::ProjectOnly,
+                        slice: RuleSlice::Unsliced,
+                        scopes: vec![StepScope::CrossFile],
+                    });
+                } else {
+                    planned_rules.push(PlannedRule {
+                        rule: rule.ordinal,
+                        steps: vec![OperatorCall::Base(RelationInput::from(1_u32))],
+                        emit: RuleEmit::Written(PlanEmit {
+                            step: StepNumber::from(0_usize),
+                            subject: EmitSubject::from("file".to_owned()),
+                            key: vec![ColumnName::from("span".to_owned())],
+                            subject_column: ColumnNumber::from(2_u32),
+                        }),
+                        cut: RuleCut::FileLocal,
+                        slice: RuleSlice::Unsliced,
+                        scopes: vec![StepScope::PerFile],
+                    });
+                }
+            }
+        }
+        let plan = Plan {
+            indices: planned_rules
+                .iter()
+                .enumerate()
+                .map(|(ix, item)| (item.rule, Count::from(ix)))
+                .collect(),
+            relations,
+            rules: planned_rules,
+            unplanned: Vec::new(),
+        };
+        let entries = admit_full_planned_rules(&plan, &mut dict);
+        let frozen = ryo_symbols::intern::service::freeze(dict);
+        LoadedRules {
+            programs: programs(frozen, absent, vec![plan], entries),
+            refused: Vec::new(),
+        }
+    }
+}

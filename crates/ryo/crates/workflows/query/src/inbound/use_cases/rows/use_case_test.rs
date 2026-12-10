@@ -965,3 +965,194 @@ fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
         "other admission errors map to Language"
     );
 }
+
+#[derive(Clone, Copy, Default)]
+struct PlentyMemory;
+
+impl MemoryPort for PlentyMemory {
+    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
+        Ok(MemoryBytes::from(u64::MAX))
+    }
+
+    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
+        Ok(MemoryBytes::from(1024_u64))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct RegressionHeadings;
+
+impl QueryHeadingsPort for RegressionHeadings {
+    fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
+        let root_text: &str = ryo_ryoql::syntax::service::root(query).into();
+        if root_text.contains("filesystem.file") {
+            Ok(vec![Heading::from("path")])
+        } else {
+            Ok(vec![
+                Heading::from("id"),
+                Heading::from("name"),
+                Heading::from("file"),
+                Heading::from("span"),
+            ])
+        }
+    }
+}
+
+struct FullRowsEnv<Ca, Co, L, P, R, Sc, Sr> {
+    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+}
+
+impl<Ca, Co, L, P, R, Sc, Sr> RowsEnv for FullRowsEnv<Ca, Co, L, P, R, Sc, Sr>
+where
+    Ca: crate::outbound::cache::interface::CachePort,
+    Co: crate::outbound::corpus::interface::CorpusPort,
+    L: LoadPort,
+    P: crate::outbound::path_globs::interface::PathGlobsPort,
+    R: crate::outbound::refusal::interface::RefusalPort,
+    Sc: crate::outbound::scheduler::interface::SchedulerPort,
+    Sr: crate::outbound::session_report::interface::SessionReportPort,
+{
+    type CrossFile = ryo_engine::CrossFileService<
+        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv,
+    >;
+    type Scan = ryo_engine::ScanService<
+        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv,
+    >;
+    type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
+    type Load = L;
+    type Corpus = Co;
+    type PathGlobs = P;
+    type Cache = Ca;
+    type SessionReport = Sr;
+    type Refusal = R;
+    type Scheduler = Sc;
+    type Memory = PlentyMemory;
+    type Headings = RegressionHeadings;
+    type Instruments = instrumentation::Off;
+}
+
+#[test]
+fn project_only_filesystem_file_query_returns_exact_paths_through_rows_use_case() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::load::factory::programs as programs_load;
+    use crate::outbound::path_globs::factory::globset as globset_globs;
+    use ryo_language::RootPath;
+    use tempfile::TempDir;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    std::fs::write(repo_dir.path().join("README.md"), "# readme\n").expect("write README.md");
+    std::fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha\n").expect("write lib.ext");
+    std::fs::write(repo_dir.path().join("src/util.ext"), "fn_beta\n").expect("write util.ext");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let files = select path from \"filesystem.file\";\nemit files subject path key(path);",
+    ))
+    .expect("project-only query parses");
+
+    let uc = RowsUseCaseImpl::<FullRowsEnv<_, _, _, _, _, _, _>>::new(
+        RowsPorts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+            memory: PlentyMemory,
+            headings: RegressionHeadings,
+        },
+        instrumentation::Off,
+    );
+    let report = uc
+        .rows(RunRequest {
+            root: repo_dir.path().to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::from(20_usize),
+        })
+        .expect("RowsUseCase must evaluate ProjectOnly filesystem.file with 0 errors");
+    assert_eq!(report.total, RowCount::from(3_usize));
+    assert_eq!(report.shown, RowCount::from(3_usize));
+    let mut paths: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Some(Slot::Value(Cell::File(path))) = row.cells.first() else {
+                panic!("expected File path cell in col 0, got {:?}", row.cells);
+            };
+            path.as_ref().to_owned()
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "README.md".to_owned(),
+            "src/lib.ext".to_owned(),
+            "src/util.ext".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_rows_use_case() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::load::factory::programs as programs_load;
+    use crate::outbound::path_globs::factory::globset as globset_globs;
+    use ryo_language::RootPath;
+    use tempfile::TempDir;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    std::fs::write(repo_dir.path().join("README.md"), "# docs\nnot ext\n").expect("write README");
+    std::fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha fn_beta\n").expect("write lib");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\";\nemit funcs subject file key(span);",
+    ))
+    .expect("function query parses");
+
+    let uc = RowsUseCaseImpl::<FullRowsEnv<_, _, _, _, _, _, _>>::new(
+        RowsPorts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+            memory: PlentyMemory,
+            headings: RegressionHeadings,
+        },
+        instrumentation::Off,
+    );
+    let report = uc
+        .rows(RunRequest {
+            root: repo_dir.path().to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::from(20_usize),
+        })
+        .expect("RowsUseCase must succeed on mixed claimed/unclaimed repo with 0 errors");
+    assert_eq!(report.total, RowCount::from(2_usize));
+    assert_eq!(report.shown, RowCount::from(2_usize));
+}

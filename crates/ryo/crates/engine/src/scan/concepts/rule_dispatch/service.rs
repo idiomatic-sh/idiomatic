@@ -402,7 +402,8 @@ where
         }
     }
 
-    /// Executes either a split cut rule or a file-local rule after fast-path screening did not exit.
+    /// Executes a split cut rule or a file-local rule after fast-path screening did not exit,
+    /// returning an empty local answer for project-only rules evaluated by `CrossFile`.
     fn run_rule_body<S, F, P, O, Loc>(
         &self,
         target: &RuleTarget<'_, S, P, O>,
@@ -458,10 +459,17 @@ where
             paths: target.paths,
         };
         let cut = ryo_programs::bound_cut(&target.group.bound, target.binding_num);
-        if let RuleCut::Split(split_cut) = cut {
-            self.evaluate_cut_rule(target, split_cut, partials, &eval_ctx, lent, muts)
-        } else {
-            self.evaluate_local_rule(target, partials, &eval_ctx, lent, muts)
+        match cut {
+            RuleCut::Split(split_cut) => {
+                self.evaluate_cut_rule(target, split_cut, partials, &eval_ctx, lent, muts)
+            }
+            RuleCut::FileLocal => self.evaluate_local_rule(target, partials, &eval_ctx, lent, muts),
+            RuleCut::ProjectOnly => {
+                inc_rule(&mut muts.counters.empty);
+                RuleAnswer::Empty {
+                    partial: Vec::new(),
+                }
+            }
         }
     }
 

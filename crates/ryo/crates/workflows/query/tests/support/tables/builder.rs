@@ -1,12 +1,22 @@
 //! `Tables` implementation for the paired fake test table store in `tests/support/tables/fake.rs`.
 
 use super::{Store, TestReader, TestTable, TestWriter};
-use ryo_table::table::service::columns as shape_columns;
+use ryo_table::table::service::{columns as shape_columns, run_word};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
     RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
 };
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
+
+/// Validated fill slot holding raw table rows and an optional `WordMap` bound before reading.
+#[derive(Clone)]
+pub(crate) struct TestValidated {
+    /// Unbound filled table rows.
+    table: TestTable,
+    /// Optional word translation map installed by `Tables::bind_words`.
+    words: OnceCell<WordMap>,
+}
 
 /// Extracts the ordered [`CellKind`] vector for `shape`.
 fn shape_kinds(shape: &Shape) -> Vec<CellKind> {
@@ -35,7 +45,7 @@ impl Tables for Store {
         = core::iter::Once<TestReader<'t>>
     where
         Self: 't;
-    type Validated = TestTable;
+    type Validated = TestValidated;
     type DistinctKeys = std::vec::IntoIter<CellWord>;
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
@@ -88,20 +98,37 @@ impl Tables for Store {
     }
 
     fn filled(&mut self, fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(fill.into_table())
+        Ok(TestValidated {
+            table: fill.into_table(),
+            words: OnceCell::new(),
+        })
     }
 
     fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
     where
         Self: 't,
     {
-        TestReader(slot)
+        TestReader(&slot.table)
     }
 
-    fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
+    fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
+        if !slot.table.rows.is_empty() && slot.table.kinds.contains(&CellKind::Symbol) {
+            let _map = slot.words.get_or_init(make);
+        }
+    }
 
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
-        slot.clone()
+        let mut table = slot.table.clone();
+        if let Some(mapping) = slot.words.get() {
+            for (cells, _, _) in &mut table.rows {
+                for (cell, &kind) in cells.iter_mut().zip(table.kinds.iter()) {
+                    if kind == CellKind::Symbol {
+                        *cell = run_word(mapping, *cell);
+                    }
+                }
+            }
+        }
+        table
     }
 
     fn distinct(&mut self, mut table: Self::Table) -> Self::Table {

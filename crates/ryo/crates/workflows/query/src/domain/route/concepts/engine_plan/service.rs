@@ -255,11 +255,15 @@ pub fn build_slot_plan(
 }
 
 /// Computes per-file enabled rules and packs files into deterministic weighted worker shards.
+///
+/// Project-only rules (`RuleCut::ProjectOnly`) are evaluated in the cross-file phase and omitted
+/// from per-file `enabled_per_file` lists.
 #[must_use = "dispatch the routed shards to the worker scheduler"]
 pub fn build_routed_shards(
     file_lengths: &[RouteFileLength],
     specs: &[AdmittedRuleSpec],
     selected_per_rule: &[SelectedRuleFiles],
+    programs: &Programs,
     shard_budget: ShardBudget,
 ) -> RoutedShards {
     let file_count = file_lengths.len();
@@ -270,6 +274,10 @@ pub fn build_routed_shards(
         let file_key = FileIndex::from(file_idx);
         let mut enabled = Vec::new();
         for (rule_idx, selected) in selected_per_rule.iter().enumerate() {
+            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+            if matches!(program_cut(programs, ordinal), RuleCut::ProjectOnly) {
+                continue;
+            }
             if selected.files.contains(&file_key) {
                 let gate = match specs.get(rule_idx).map(|spec| spec.applicability) {
                     Some(QueryApplicability::AcceptedSyntax) => SyntaxGate::AcceptedOnly,

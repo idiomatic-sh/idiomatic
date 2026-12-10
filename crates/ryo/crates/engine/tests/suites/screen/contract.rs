@@ -535,3 +535,89 @@ fn screen_crossings_equal_the_cells_read() {
         );
     }
 }
+
+#[test]
+fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
+    let log = PointLog::default();
+    let service = screen_service(log.clone());
+    let rule_func = local_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 2_u32, &["span"]);
+    let rule_lines =
+        local_planned_rule(1_u32, vec![base(1_u32)], 0_usize, "file", 0_u32, &["span"]);
+    let programs = build_programs(
+        &[
+            catalog_plan_relation(Relation::Function),
+            catalog_plan_relation(Relation::FilesystemLine),
+        ],
+        &[rule_func, rule_lines],
+        &KIND_NAMES,
+    );
+    let (bound, mut owner_dict) = bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
+    let reqs = ScreenRequirements::default();
+    let screens = service.prepare_screens(
+        &programs,
+        &reqs,
+        &bound,
+        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
+        ScreenTarget::Unclaimed,
+        &mut owner_dict,
+    );
+    assert!(
+        screens.asked_first().is_empty(),
+        "unclaimed screen target must never schedule provider-filled relations in asked_first"
+    );
+
+    let bindings = [
+        BindingNumber(Count::from(0_usize)),
+        BindingNumber(Count::from(1_usize)),
+    ];
+    let mut scratch = ScreenScratch::default();
+
+    // Unclaimed file with unknown engine facts: Function skips, FilesystemLine runs.
+    let unknown_file = make_projected_file(&programs, "README.md", b"hello\nworld\n", &[]);
+    let mut unknown_verdicts = [Verdict::Run; 2];
+    service.contents(
+        &screens,
+        &bindings,
+        &unknown_file,
+        &mut scratch,
+        &mut unknown_verdicts,
+    );
+    service.checks(
+        &screens,
+        &bindings,
+        &unknown_file,
+        &mut scratch,
+        &mut unknown_verdicts,
+    );
+    assert_eq!(
+        unknown_verdicts,
+        [Verdict::Skip, Verdict::Run],
+        "unclaimed target must skip language-filled Function and run engine FilesystemLine"
+    );
+
+    // Unclaimed file with populated engine rows: Function still skips, FilesystemLine runs.
+    let mut populated_file = make_projected_file(&programs, "README.md", b"hello\nworld\n", &[]);
+    let zero = CellWord::from(0_u64);
+    populated_file.set_fact_rows(Relation::FilesystemLine, &[vec![zero, zero, zero, zero]]);
+    let mut populated_verdicts = [Verdict::Run; 2];
+    service.contents(
+        &screens,
+        &bindings,
+        &populated_file,
+        &mut scratch,
+        &mut populated_verdicts,
+    );
+    service.checks(
+        &screens,
+        &bindings,
+        &populated_file,
+        &mut scratch,
+        &mut populated_verdicts,
+    );
+    assert_eq!(
+        populated_verdicts,
+        [Verdict::Skip, Verdict::Run],
+        "populated engine relation must run while language-filled Function skips on unclaimed files"
+    );
+    log.assert_all_balanced();
+}

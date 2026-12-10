@@ -3,10 +3,11 @@
 use crate::program_builder::{intern_kind_words, lower_service, make_load_entry, prepare_service};
 use instrumentation::Off;
 use ryo_operators::{
-    ColumnSet, Comparator, ExpressionColumn, ExpressionPair, FrontierPlace, Function, FunctionCall,
-    InputNumber, LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput,
-    PlanInputList, PlanNodeId, Prepare as _, PreparedProgram, ProjectArguments, RelationInput,
-    RowComparison, RuleOrdinal, SourceAlias, StepNumber, StepScope, SubjectScope,
+    AntijoinArguments, ColumnSet, Comparator, ExpressionColumn, ExpressionPair, FrontierPlace,
+    Function, FunctionCall, InputNumber, LiteralText, LogicalNode, OperatorCall, PlanConstant,
+    PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PreparedProgram,
+    ProjectArguments, RelationInput, RowComparison, RuleOrdinal, SourceAlias, StepNumber,
+    StepScope, SubjectScope,
 };
 use ryo_plan::{
     BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, Lower as _, NodeDemand,
@@ -24,6 +25,16 @@ pub(crate) fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
             .iter()
             .map(|name| ColumnName::from((*name).to_owned()))
             .collect(),
+    })
+}
+
+/// Builds an `Antijoin` operator call subtracting `right` from `left` on matching `column`.
+pub(crate) fn antijoin_on(left: usize, right: usize, column: &str) -> OperatorCall {
+    OperatorCall::Antijoin(AntijoinArguments {
+        left: StepNumber::from(left),
+        right: StepNumber::from(right),
+        left_on: vec![ColumnName::from(column.to_owned())],
+        right_on: vec![ColumnName::from(column.to_owned())],
     })
 }
 

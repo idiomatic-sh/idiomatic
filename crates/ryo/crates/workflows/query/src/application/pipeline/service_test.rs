@@ -1,3 +1,5 @@
+// ignore: idiomatic.arch/file-length - Cohesive PipelineService behavioral, invalidation-matrix, soundness-matrix, and full-stack real-engine regression proofs (nu-hex closes application/pipeline).
+
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
 //! [`super::types::SessionCache`], and all [`super::errors::PipelineError`] variants.
 
@@ -1097,4 +1099,198 @@ fn soundness_matrix_covers_m2_and_m4() {
             .contains("disk full"),
         "M4 keep failure reason surfaced in session report"
     );
+}
+
+struct FullPipelineEnv<Ca, Co, L, P, R, Sc, Sr> {
+    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+}
+
+impl<Ca, Co, L, P, R, Sc, Sr> PipelineEnv for FullPipelineEnv<Ca, Co, L, P, R, Sc, Sr>
+where
+    Ca: crate::outbound::cache::interface::CachePort,
+    Co: CorpusPort,
+    L: LoadPort,
+    P: PathGlobsPort,
+    R: crate::outbound::refusal::interface::RefusalPort,
+    Sc: SchedulerPort,
+    Sr: SessionReportPort,
+{
+    type CrossFile =
+        CrossFileService<crate::domain::route::concepts::engine_plan::service_test::FullCfEnv>;
+    type Scan = ryo_engine::ScanService<
+        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv,
+    >;
+    type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
+    type Load = L;
+    type Corpus = Co;
+    type PathGlobs = P;
+    type Cache = Ca;
+    type SessionReport = Sr;
+    type Refusal = R;
+    type Scheduler = Sc;
+    type Instruments = instrumentation::Off;
+}
+
+fn full_disk_request(repo: &Path, rule_name: &str, query: RyoQlQuery) -> CorpusQueryRequest {
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(
+        RuleId::try_from(WrittenText::from(rule_name.to_owned())).expect("rule id"),
+        NamedQuery {
+            observations: Vec::new(),
+            query,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+        },
+    );
+    CorpusQueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: repo.to_path_buf(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Walked),
+        beside: Vec::new(),
+    }
+}
+
+#[test]
+fn project_only_filesystem_file_query_returns_exact_paths_through_pipeline() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    fs::write(repo_dir.path().join("README.md"), "# readme\n").expect("write README.md");
+    fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha\n").expect("write lib.ext");
+    fs::write(repo_dir.path().join("src/util.ext"), "fn_beta\n").expect("write util.ext");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let files = select path from \"filesystem.file\";\nemit files subject path key(path);",
+    ))
+    .expect("project-only query parses");
+
+    let svc = PipelineService::<FullPipelineEnv<_, _, _, _, _, _, _>>::new(PipelineParts {
+        scan: full_stack::build_scan_service(),
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: crate::outbound::load::factory::programs(
+            full_stack::FullProgramsLoad,
+            instrumentation::Off,
+        ),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        instruments: instrumentation::Off,
+    });
+    let report = svc
+        .execute(vec![full_disk_request(repo_dir.path(), "all_files", query)])
+        .remove(0_usize)
+        .expect("PipelineService must evaluate ProjectOnly filesystem.file with 0 errors");
+    assert!(report.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.skipped.is_empty(), "0 skipped expected");
+    let mut paths: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Slot::Value(Cell::File(path)) = &row.subject else {
+                panic!("expected File subject cell, got {:?}", row.subject);
+            };
+            path.as_ref().to_owned()
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "README.md".to_owned(),
+            "src/lib.ext".to_owned(),
+            "src/util.ext".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    fs::write(repo_dir.path().join("README.md"), "# docs\nnot ext code\n")
+        .expect("write README.md");
+    fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha fn_beta\n").expect("write lib.ext");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\";\nemit funcs subject file key(span);",
+    ))
+    .expect("function query parses");
+
+    let svc = PipelineService::<FullPipelineEnv<_, _, _, _, _, _, _>>::new(PipelineParts {
+        scan: full_stack::build_scan_service(),
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: crate::outbound::load::factory::programs(
+            full_stack::FullProgramsLoad,
+            instrumentation::Off,
+        ),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        instruments: instrumentation::Off,
+    });
+    let report = svc
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "all_functions",
+            query,
+        )])
+        .remove(0_usize)
+        .expect("mixed claimed/unclaimed repo must succeed with 0 errors");
+    assert!(report.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.skipped.is_empty(), "0 skipped expected");
+    assert_eq!(report.rows.len(), 2_usize);
+    let mut names: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Slot::Value(Cell::File(path)) = &row.subject else {
+                panic!("expected File subject cell, got {:?}", row.subject);
+            };
+            assert_eq!(path.as_ref(), "src/lib.ext");
+            row.columns
+                .iter()
+                .find(|col| col.name.as_ref() == "name")
+                .map(|col| {
+                    let Slot::Value(Cell::Symbol(sym)) = &col.value else {
+                        panic!("expected Symbol name column, got {:?}", col.value);
+                    };
+                    sym.as_ref().to_owned()
+                })
+                .expect("name column present")
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["fn_alpha".to_owned(), "fn_beta".to_owned()]);
 }

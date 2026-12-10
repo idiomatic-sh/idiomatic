@@ -545,10 +545,20 @@ where
             return Ok(());
         };
         let ordinal = self.catalog.number_of(rel);
-        if self.cache.slot(ordinal).and_then(OnceCell::get).is_some() {
+        let Some(slot_cell) = self.cache.slot(ordinal) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        if slot_cell.get().is_some() {
             return Ok(());
         }
         let Some(provider) = self.provider.as_ref() else {
+            let empty_shape = Shape::from(Vec::new());
+            let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
+            let prepared = ryo_operators::run::service::prepare(buffers, shape);
+            let empty =
+                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
+                    .finish();
+            let _set = slot_cell.set(RelationSlot::Absent(empty));
             return Ok(());
         };
         let timing = if self.cache.fill_completeness() == FillCompleteness::Complete {

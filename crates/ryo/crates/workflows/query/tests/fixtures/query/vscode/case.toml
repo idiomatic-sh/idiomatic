@@ -42,7 +42,7 @@ sha256 = "6975e957fe43cf676cd95cc6b095af8f2f180da0916a546faac37265fe469303"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2ea150cb2a9031590673f6f9f19052196faf7855e9f95a6c6a19ca30f5139991"
+sha256 = "de9d4626ef58dfed63a4fed86f8df109273be1c5ba0b7422b1d142667e2870fc"
 
 [[points]]
 operation = "query.budget"
@@ -379,7 +379,7 @@ counts = {}
 operation = "query.pipeline"
 point = "query.query.decode"
 calls = 1
-counts = { rows_out = 5 }
+counts = { rows_out = 3 }
 
 [[points]]
 operation = "query.pipeline"
@@ -574,7 +574,7 @@ counts = {}
 operation = "query.query"
 point = "query.query.decode"
 calls = 1
-counts = { rows_out = 5 }
+counts = { rows_out = 3 }
 
 [[points]]
 operation = "query.query"
@@ -790,7 +790,7 @@ counts = {}
 operation = "query.rows"
 point = "query.query.decode"
 calls = 1
-counts = { rows_out = 7 }
+counts = { rows_out = 4 }
 
 [[points]]
 operation = "query.rows"
@@ -839,7 +839,7 @@ counts = { rows_in = 3, rows_out = 3 }
 operation = "query.rows"
 point = "query.rows"
 calls = 1
-counts = { queries_in = 2, rows_out = 7 }
+counts = { queries_in = 2, rows_out = 4 }
 outcomes = { ok = 1 }
 
 [[points]]

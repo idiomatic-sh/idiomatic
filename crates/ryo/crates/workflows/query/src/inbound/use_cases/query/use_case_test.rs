@@ -73,6 +73,8 @@ enum Scenario {
     UnknownSourceLanguageRefused,
     SpannedRuleRefusal,
     SchedulerFailure,
+    ProjectOnlyFilesystemFile,
+    MixedClaimedAndUnclaimedLanguageFilled,
     MapDuplicateHostRelation,
     MapHostCellKind,
     MapHostRowWidth,
@@ -301,6 +303,10 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
         Scenario::UnknownSourceLanguageRefused => run_unknown_language_scenario(),
         Scenario::SpannedRuleRefusal => run_spanned_refusal_scenario(),
         Scenario::SchedulerFailure => run_scheduler_failure_scenario(),
+        Scenario::ProjectOnlyFilesystemFile => run_project_only_filesystem_file_scenario(),
+        Scenario::MixedClaimedAndUnclaimedLanguageFilled => {
+            run_mixed_claimed_and_unclaimed_scenario()
+        }
         Scenario::MapDuplicateHostRelation => {
             Err(QueryError::from(PipelineError::DuplicateHostRelation {
                 name: HostRelationName::from("dup".to_owned()),
@@ -756,8 +762,36 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
         },
     ]
     .into_iter()
-    .chain(error_mapping_cases())
+    .chain(extra_cases())
     .collect()
+}
+
+/// Builds the full-stack regression cases and `QueryError` `From<PipelineError>` cases.
+fn extra_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
+    let mut rows = vec![
+        Case {
+            name: CaseName("project_only_filesystem_file_query_returns_exact_paths"),
+            word: Word::Succeeds,
+            input: || Scenario::ProjectOnlyFilesystemFile,
+            expect: Expect::Value(OutcomeSummary {
+                numbers: vec![3_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+        Case {
+            name: CaseName("mixed_claimed_and_unclaimed_repo_runs_language_filled_query"),
+            word: Word::Succeeds,
+            input: || Scenario::MixedClaimedAndUnclaimedLanguageFilled,
+            expect: Expect::Value(OutcomeSummary {
+                numbers: vec![2_i64],
+                load_calls: 0_usize,
+                scan_calls: 0_usize,
+            }),
+        },
+    ];
+    rows.extend(error_mapping_cases());
+    rows
 }
 
 /// Builds the remaining [`QueryError`] `From<PipelineError>` conversion cases.
@@ -904,4 +938,217 @@ fn refuses() {
 #[test]
 fn fails() {
     run(&cases(), Word::Fails, subject);
+}
+
+struct FullQueryEnv<Ca, Co, L, P, R, Sc, Sr> {
+    _marker: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+}
+
+impl<Ca, Co, L, P, R, Sc, Sr> QueryEnv for FullQueryEnv<Ca, Co, L, P, R, Sc, Sr>
+where
+    Ca: crate::outbound::cache::interface::CachePort,
+    Co: CorpusPort,
+    L: crate::outbound::load::interface::LoadPort,
+    P: PathGlobsPort,
+    R: crate::outbound::refusal::interface::RefusalPort,
+    Sc: SchedulerPort,
+    Sr: SessionReportPort,
+{
+    type CrossFile = ryo_engine::CrossFileService<
+        crate::domain::route::concepts::engine_plan::service_test::FullCfEnv,
+    >;
+    type Scan = ryo_engine::ScanService<
+        crate::domain::route::concepts::engine_plan::service_test::FullScanEnv,
+    >;
+    type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
+    type Load = L;
+    type Corpus = Co;
+    type PathGlobs = P;
+    type Cache = Ca;
+    type SessionReport = Sr;
+    type Refusal = R;
+    type Scheduler = Sc;
+    type Instruments = instrumentation::Off;
+}
+
+fn full_disk_query_request(
+    repo: &std::path::Path,
+    rule_name: &str,
+    query: ryo_ryoql::RyoQlQuery,
+) -> CorpusQueryRequest {
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(
+        rule_id(WrittenText::from(rule_name.to_owned())),
+        named_query(query),
+    );
+    CorpusQueryRequest {
+        project_inputs: crate::outbound::corpus::types::ProjectAuthorityInputs {
+            repository: crate::outbound::corpus::types::RepositorySource::FromCorpus,
+            inventory: crate::outbound::corpus::types::ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: ryo_language::GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: repo.to_path_buf(),
+        project_search_scope: ryo_language::ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: crate::application::pipeline::types::Corpus::Disk(
+            crate::outbound::corpus::types::CorpusListing::Walked,
+        ),
+        beside: Vec::new(),
+    }
+}
+
+fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryError> {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::load::factory::programs as programs_load;
+    use ryo_language::RootPath;
+    use ryo_ryoql::{QueryView, RyoQlQuery};
+    use tempfile::TempDir;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    std::fs::write(repo_dir.path().join("README.md"), "# readme\n").expect("write README.md");
+    std::fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha\n").expect("write lib.ext");
+    std::fs::write(repo_dir.path().join("src/util.ext"), "fn_beta\n").expect("write util.ext");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let files = select path from \"filesystem.file\";\nemit files subject path key(path);",
+    ))
+    .expect("project-only query parses");
+
+    let uc = QueryUseCaseImpl::<FullQueryEnv<_, _, _, _, _, _, _>>::new(
+        QueryPorts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+        },
+        instrumentation::Off,
+    );
+    let report = uc
+        .query(vec![full_disk_query_request(
+            repo_dir.path(),
+            "all_files",
+            query,
+        )])
+        .remove(0_usize)?;
+    assert!(report.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.skipped.is_empty(), "0 skipped expected");
+    let mut paths: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Slot::Value(Cell::File(path)) = &row.subject else {
+                panic!("expected File subject cell, got {:?}", row.subject);
+            };
+            path.as_ref().to_owned()
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "README.md".to_owned(),
+            "src/lib.ext".to_owned(),
+            "src/util.ext".to_owned(),
+        ]
+    );
+    Ok(OutcomeSummary {
+        numbers: vec![i64::try_from(paths.len()).unwrap_or(i64::MAX)],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
+}
+
+fn run_mixed_claimed_and_unclaimed_scenario() -> Result<OutcomeSummary, QueryError> {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::load::factory::programs as programs_load;
+    use ryo_language::RootPath;
+    use ryo_ryoql::{QueryView, RyoQlQuery};
+    use tempfile::TempDir;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    std::fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    std::fs::write(repo_dir.path().join("README.md"), "# docs\nnot ext\n").expect("write README");
+    std::fs::write(repo_dir.path().join("src/lib.ext"), "fn_alpha fn_beta\n").expect("write lib");
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\";\nemit funcs subject file key(span);",
+    ))
+    .expect("function query parses");
+
+    let uc = QueryUseCaseImpl::<FullQueryEnv<_, _, _, _, _, _, _>>::new(
+        QueryPorts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ExtLanguagePort::new(),
+            load: programs_load(full_stack::FullProgramsLoad, instrumentation::Off),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: rayon_scheduler(WorkersAsked::from(2_u32), instrumentation::Off),
+        },
+        instrumentation::Off,
+    );
+    let report = uc
+        .query(vec![full_disk_query_request(
+            repo_dir.path(),
+            "all_functions",
+            query,
+        )])
+        .remove(0_usize)?;
+    assert!(report.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.skipped.is_empty(), "0 skipped expected");
+    assert_eq!(report.rows.len(), 2_usize);
+    let mut names: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Slot::Value(Cell::File(path)) = &row.subject else {
+                panic!("expected File subject cell, got {:?}", row.subject);
+            };
+            assert_eq!(path.as_ref(), "src/lib.ext");
+            row.columns
+                .iter()
+                .find(|col| col.name.as_ref() == "name")
+                .map(|col| {
+                    let Slot::Value(Cell::Symbol(sym)) = &col.value else {
+                        panic!("expected Symbol name column, got {:?}", col.value);
+                    };
+                    sym.as_ref().to_owned()
+                })
+                .expect("name column present")
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["fn_alpha".to_owned(), "fn_beta".to_owned()]);
+    Ok(OutcomeSummary {
+        numbers: vec![i64::try_from(names.len()).unwrap_or(i64::MAX)],
+        load_calls: 0_usize,
+        scan_calls: 0_usize,
+    })
 }

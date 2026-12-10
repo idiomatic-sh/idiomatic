@@ -1764,6 +1764,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         selected_per_rule: &[SelectedRuleFiles],
+        programs: &Programs,
     ) -> crate::domain::route::concepts::engine_plan::types::RoutedShards {
         let route_start = self
             .parts
@@ -1784,6 +1785,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             &lengths,
             &slot.specs,
             selected_per_rule,
+            programs,
             ShardBudget::from(MAX_SCAN_SHARDS),
         );
         self.parts.instruments.leave(
@@ -1825,7 +1827,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             Count::from(rule_count),
             &loaded.programs,
         );
-        let routed = self.route_slot_shards(slot, &selected_per_rule);
+        let routed = self.route_slot_shards(slot, &selected_per_rule, &loaded.programs);
         let observation_log = DiskObservationLog::default();
         let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
         let overlay_project = OverlayProject {

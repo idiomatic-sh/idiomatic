@@ -3,11 +3,11 @@
 use crate::fake_store::Store;
 use crate::program_builder::{
     base, build_programs, catalog_plan_relation, catalog_shape, col_glob_any, linked_language,
-    local_planned_rule, select_where,
+    local_planned_rule, project_planned_rule, select_where,
 };
 use crate::recorder::PointLog;
 use crate::rule_builder::{
-    build_mixed_programs, col_eq_text, expr_and, project_cols, split_planned_rule,
+    antijoin_on, build_mixed_programs, col_eq_text, expr_and, project_cols, split_planned_rule,
 };
 use crate::scan_builder::{
     DemoHost, DemoProjectTables, RecordingSink, assert_rows, make_scan_binding, make_scan_file,
@@ -756,6 +756,186 @@ fn scan_filesystem_line_on_demand_end_to_end() {
             empty_ans.rules[1].answer,
             RuleAnswer::Empty { .. }
         ));
+    });
+    log.assert_all_balanced();
+}
+
+#[test]
+fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_input() {
+    let log = PointLog::default();
+    let relations = [
+        catalog_plan_relation(Relation::FilesystemLine),
+        catalog_plan_relation(Relation::Function),
+    ];
+    let rule_func = local_planned_rule(0_u32, vec![base(1_u32)], 0_usize, "file", 2_u32, &["span"]);
+    let rule_antijoin = local_planned_rule(
+        1_u32,
+        vec![
+            base(0_u32),
+            base(1_u32),
+            antijoin_on(0_usize, 1_usize, "file"),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = build_programs(&relations, &[rule_func, rule_antijoin], &KIND_NAMES);
+    let paths = [
+        SourcePath::from("README.md"),
+        SourcePath::from("src/lib.ext"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::FilesystemLine, Relation::Function],
+        offered_relations: &[Relation::FilesystemLine, Relation::Function],
+        rule_count: 2_usize,
+        unclaimed_count: 2_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        assert_eq!(session.places.len(), 2_usize);
+        let enabled = [
+            enabled_rule(
+                session.places[0],
+                SyntaxGate::AnySyntax,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+            enabled_rule(
+                session.places[1],
+                SyntaxGate::AnySyntax,
+                RowKeeping::EveryRow,
+                0_u32,
+            ),
+        ];
+        let perm = ExecutablePermission::NotExecutable;
+
+        let (unclaimed_res, unclaimed_ans) = session.scan_with_read(
+            0_u32,
+            FileLanguage::Unclaimed,
+            FileRead::Available {
+                bytes: FileBytes::from(b"alpha line\nbeta line\n".as_slice()),
+                executable: perm,
+            },
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+            Ok(perm),
+        );
+        unclaimed_res.status.expect("unclaimed scan must succeed");
+        assert_eq!(unclaimed_ans.rules.len(), 2_usize);
+        assert!(
+            matches!(
+                &unclaimed_ans.rules[0].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "language-filled rule on Unclaimed file must return Empty without MissingInput, got {:?}",
+            unclaimed_ans.rules[0].answer
+        );
+        assert_rows(
+            &unclaimed_ans.rules[1].answer,
+            2_usize,
+            "antijoin against unavailable Function on Unclaimed file must keep all 2 lines",
+        );
+
+        let (claimed_res, claimed_ans) = session.scan_claimed(
+            1_u32,
+            b"fn_alpha",
+            perm,
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        claimed_res.status.expect("claimed scan must succeed");
+        assert_rows(
+            &claimed_ans.rules[0].answer,
+            1_usize,
+            "claimed file must still emit Function rows",
+        );
+        assert!(
+            matches!(
+                &claimed_ans.rules[1].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "antijoin on claimed file with matching Function must be Empty, got {:?}",
+            claimed_ans.rules[1].answer
+        );
+    });
+    log.assert_all_balanced();
+}
+
+#[test]
+fn scan_project_only_rule_never_returns_missing_input() {
+    let log = PointLog::default();
+    let relations = [catalog_plan_relation(Relation::FilesystemFile)];
+    let rule_project =
+        project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &["path"]);
+    let programs = build_programs(&relations, &[rule_project], &KIND_NAMES);
+    let paths = [
+        SourcePath::from("README.md"),
+        SourcePath::from("src/lib.ext"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::FilesystemFile],
+        offered_relations: &[],
+        rule_count: 1_usize,
+        unclaimed_count: 1_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        let enabled = [enabled_rule(
+            session.places[0],
+            SyntaxGate::AnySyntax,
+            RowKeeping::OnePerKey,
+            0_u32,
+        )];
+        let perm = ExecutablePermission::NotExecutable;
+
+        let (unclaimed_res, unclaimed_ans) = session.scan_with_read(
+            0_u32,
+            FileLanguage::Unclaimed,
+            FileRead::Available {
+                bytes: FileBytes::from(b"readme\n".as_slice()),
+                executable: perm,
+            },
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+            Ok(perm),
+        );
+        unclaimed_res
+            .status
+            .expect("project-only scan on unclaimed file must succeed");
+        assert!(
+            matches!(
+                &unclaimed_ans.rules[0].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "RuleCut::ProjectOnly on Unclaimed file must return Empty instead of MissingInput, got {:?}",
+            unclaimed_ans.rules[0].answer
+        );
+
+        let (claimed_res, claimed_ans) = session.scan_claimed(
+            1_u32,
+            b"fn_alpha",
+            perm,
+            Selection::Individual,
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        claimed_res
+            .status
+            .expect("project-only scan on claimed file must succeed");
+        assert!(
+            matches!(
+                &claimed_ans.rules[0].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "RuleCut::ProjectOnly on Claimed file must return Empty instead of MissingInput, got {:?}",
+            claimed_ans.rules[0].answer
+        );
     });
     log.assert_all_balanced();
 }
