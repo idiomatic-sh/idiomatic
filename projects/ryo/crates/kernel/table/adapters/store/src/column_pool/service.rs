@@ -66,6 +66,9 @@ pub struct ColumnPoolService<I> {
     kit: I,
     /// Shared per-thread column pool storage keyed by `ThreadId`.
     registry: PoolRegistry,
+    /// Direct handle to a worker thread's pool slot when bound via `for_share`,
+    /// eliminating global `RwLock` registry lookups on every `list`/`take`/`give`.
+    bound_slot: Option<Arc<Mutex<ThreadSlot>>>,
 }
 
 impl<I: Instruments> ColumnPoolService<I> {
@@ -75,6 +78,7 @@ impl<I: Instruments> ColumnPoolService<I> {
         Self {
             kit,
             registry: PoolRegistry::default(),
+            bound_slot: None,
         }
     }
 
@@ -238,11 +242,23 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         }
     }
 
+    fn for_share(&self, share: &Self::Share) -> Self {
+        Self {
+            kit: self.kit.clone(),
+            registry: self.registry.clone(),
+            bound_slot: Some(Arc::clone(&share.slot)),
+        }
+    }
+
     fn list(&self, columns: Count) -> PoolColumns {
         let width = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolList.into());
-        let kept = get_slot(&self.registry, std::thread::current().id())
-            .and_then(|slot| lock_slot(&slot).pool.lists.pop());
+        let kept = if let Some(slot) = &self.bound_slot {
+            lock_slot(slot).pool.lists.pop()
+        } else {
+            get_slot(&self.registry, std::thread::current().id())
+                .and_then(|slot| lock_slot(&slot).pool.lists.pop())
+        };
         let mut list = match kept {
             Some(mut list) => {
                 list.reserve(width);
@@ -274,14 +290,22 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let target = into.as_mut_vec();
         target.reserve(count);
         let start_len = target.len();
-        if count > 0
-            && let Some(slot) = get_slot(&self.registry, std::thread::current().id())
-        {
-            let mut guard = lock_slot(&slot);
-            for _ in 0..count {
-                match pop_pooled_column(&mut guard.pool, room) {
-                    Some(column) => target.push(column),
-                    None => break,
+        if count > 0 {
+            if let Some(slot) = &self.bound_slot {
+                let mut guard = lock_slot(slot);
+                for _ in 0..count {
+                    match pop_pooled_column(&mut guard.pool, room) {
+                        Some(column) => target.push(column),
+                        None => break,
+                    }
+                }
+            } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
+                let mut guard = lock_slot(&slot);
+                for _ in 0..count {
+                    match pop_pooled_column(&mut guard.pool, room) {
+                        Some(column) => target.push(column),
+                        None => break,
+                    }
                 }
             }
         }
@@ -318,45 +342,24 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
     }
 
     fn give(&self, columns: PoolColumns) {
-        let mut list = columns.into_vec();
+        let list = columns.into_vec();
         if list.is_empty() {
             return;
         }
         let count = list.len();
         let start = self.kit.enter(StorePoint::PoolGive.into());
         let mut retained_cells = 0_usize;
-        let dropped_list = {
-            let slot = get_or_insert_slot(&self.registry, std::thread::current().id());
-            let mut guard = lock_slot(&slot);
-            let pool = &mut guard.pool;
-            let limit = pool.limit.0;
-            let mut any_rejected = false;
-            for entry in &mut list {
-                let capacity = entry.capacity();
-                if capacity == 0 {
-                    continue;
-                }
-                if capacity > POOL_COLUMN_CAP || pool.cells.0.saturating_add(capacity) > limit {
-                    any_rejected = true;
-                    continue;
-                }
-                let class = size_class(CellBudget(capacity));
-                if let Some(bucket) = pool.buckets.get_mut(class.0) {
-                    let mut column = core::mem::take(entry);
-                    column.clear();
-                    pool.cells = CellBudget(pool.cells.0 + capacity);
-                    retained_cells += capacity;
-                    bucket.push(column);
-                } else {
-                    any_rejected = true;
-                }
-            }
-            if any_rejected {
+        let dropped_list = if let Some(slot) = &self.bound_slot {
+            let mut guard = lock_slot(slot);
+            if guard.active_shares.0 == 0 {
                 Some(list)
             } else {
-                list.clear();
-                give_list(pool, list)
+                give_into_pool(&mut guard.pool, list, &mut retained_cells)
             }
+        } else {
+            let slot = get_or_insert_slot(&self.registry, std::thread::current().id());
+            let mut guard = lock_slot(&slot);
+            give_into_pool(&mut guard.pool, list, &mut retained_cells)
         };
         drop(dropped_list);
         self.kit.leave(
@@ -468,4 +471,40 @@ fn give_list(pool: &mut ThreadPool, list: Vec<Vec<CellWord>>) -> Option<Vec<Vec<
     }
     pool.lists.push(list);
     None
+}
+
+/// Returns a column batch into `pool` up to its active cell limit, returning any rejected buffers to drop outside the lock.
+fn give_into_pool(
+    pool: &mut ThreadPool,
+    mut list: Vec<Vec<CellWord>>,
+    retained_cells: &mut usize,
+) -> Option<Vec<Vec<CellWord>>> {
+    let limit = pool.limit.0;
+    let mut any_rejected = false;
+    for entry in &mut list {
+        let capacity = entry.capacity();
+        if capacity == 0 {
+            continue;
+        }
+        if capacity > POOL_COLUMN_CAP || pool.cells.0.saturating_add(capacity) > limit {
+            any_rejected = true;
+            continue;
+        }
+        let class = size_class(CellBudget(capacity));
+        if let Some(bucket) = pool.buckets.get_mut(class.0) {
+            let mut column = core::mem::take(entry);
+            column.clear();
+            pool.cells = CellBudget(pool.cells.0 + capacity);
+            *retained_cells += capacity;
+            bucket.push(column);
+        } else {
+            any_rejected = true;
+        }
+    }
+    if any_rejected {
+        Some(list)
+    } else {
+        list.clear();
+        give_list(pool, list)
+    }
 }

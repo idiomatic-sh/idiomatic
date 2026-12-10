@@ -11,6 +11,11 @@ pub trait ColumnPool: Clone + Send + Sync {
     /// Sets this thread's share of the pool for one worker store; zero workers count as one.
     fn share(&self, share: WorkerShare) -> Self::Share;
 
+    /// Returns a worker-bound pool handle associated with `share`, avoiding shared registry lookups.
+    fn for_share(&self, _share: &Self::Share) -> Self {
+        self.clone()
+    }
+
     /// Acquires an empty list of columns with outer room for `columns`.
     fn list(&self, columns: Count) -> PoolColumns;
 
