@@ -28,7 +28,7 @@ pub(crate) struct PackageDirectory {
     /// The package that holds it, by its place among the packages.
     pub package: ListIndex,
     /// Whether it is the package's own directory, not the directory of a target it declares outside.
-    pub reach: Reach,
+    pub reach: ExtentReach,
 }
 
 /// The place of a file among the repository's, or of a package among the repository's packages: the number it has in a list.
@@ -37,7 +37,7 @@ pub(crate) struct ListIndex(pub usize);
 
 /// Whether an extent is the directory of a package itself or the directory of a target it declares elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Reach {
+pub(crate) enum ExtentReach {
     /// The directory of a target outside the package's own.
     Target,
     /// The package's own directory.

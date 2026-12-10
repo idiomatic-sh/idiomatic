@@ -2,7 +2,7 @@
 //! file system's own paths stop here: what leaves is a path from the root, or that a place lies outside it.
 
 use crate::outbound::repository::types::{Entries, Looks};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::constants::VERBATIM;
 use super::schemas::{entry_of, text_of_file};
@@ -62,6 +62,40 @@ fn plain(path: PathBuf) -> PathBuf {
     path
 }
 
+/// Lexically normalizes `path` by removing `.` and folding `..` without touching the filesystem.
+fn normalize_lexical(path: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    let mut normal_depth = 0_usize;
+    let mut rooted = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                normalized.push(prefix.as_os_str());
+            }
+            Component::RootDir => {
+                rooted = true;
+                normalized.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normal_depth > 0 {
+                    let _popped = normalized.pop();
+                    normal_depth -= 1;
+                } else if !rooted {
+                    return None;
+                } else {
+                    // Already at filesystem root; `..` above `/` stays at `/`.
+                }
+            }
+            Component::Normal(part) => {
+                normalized.push(part);
+                normal_depth += 1;
+            }
+        }
+    }
+    Some(normalized)
+}
+
 /// The text of the file at `path`, when it is there and is text.
 fn read(path: &Path) -> Section<FileText> {
     // The port answers a file it cannot read, and one that is not text, as absent, as its contract says.
@@ -117,8 +151,14 @@ impl RepositoryPort for RepositoryNativeAdapter {
         else {
             return Placement::Outside;
         };
-        base.join(&*written.0)
-            .strip_prefix(self.absolute())
+        let Some(resolved) = normalize_lexical(&base.join(&*written.0)) else {
+            return Placement::Outside;
+        };
+        let Some(root) = normalize_lexical(&self.absolute()) else {
+            return Placement::Outside;
+        };
+        resolved
+            .strip_prefix(&root)
             .map_or(Placement::Outside, |inside| {
                 // Joined by `/` on every platform: a repository path is the same record everywhere.
                 Placement::Inside(RepoPath(

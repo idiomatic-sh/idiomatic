@@ -1,5 +1,7 @@
-//! Unit tests for Rust's `mention` named relation: walks `tests/fixtures/relations/mention/input.rs`,
-//! fills via `FactSource::named`, and checks 5-column layout and exact decoded rows.
+//! Unit tests for Rust's `mention` named relation: walks `tests/fixtures/relations/mention/input.rs`
+//! and additional positive/negative scenarios (plain identifiers, attribute token trees,
+//! `macro_rules!` bodies, nested token trees, raw identifiers, item-position macros, and nested
+//! owners) via `FactSource::named`, checking 5-column layout and exact build-139 parity.
 
 use super::constants::MENTION;
 use super::service::MentionService;
@@ -50,6 +52,10 @@ const EXPECTED: &[MentionExpectedRow] = &[
 struct MentionVisitor<'a> {
     /// Original walk request.
     request: WalkRequest<'a>,
+    /// Source bytes being walked.
+    source: &'a [u8],
+    /// Display path for decoded cells.
+    shown: &'a str,
     /// Expected column kinds of `MENTION`.
     kinds: Vec<CellKind>,
     /// Decoded rows returned by `mention`.
@@ -83,15 +89,58 @@ impl FileVisit for MentionVisitor<'_> {
         self.complete = matches!(results.as_slice(), [Ok(FileRows::Complete)]);
         self.columns = sink.columns.len();
         let lookup = ryo_language::freeze(words);
-        self.rows = decode_columns(
-            &sink,
-            &self.kinds,
-            &lookup,
-            INPUT.as_bytes(),
-            "mention/input.rs",
-            &[],
-        );
+        self.rows = decode_columns(&sink, &self.kinds, &lookup, self.source, self.shown, &[]);
     }
+}
+
+/// Walks `source` and returns `(complete, column_count, decoded_rows)` for `&MENTION`.
+fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
+    let instance = walk();
+    let request = WalkRequest {
+        path: SourcePath::from(shown),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.as_bytes()),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
+    let mut file_tree = FileTree::default();
+    let mut tree = ryo_language::writer(
+        &mut file_tree,
+        ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
+    );
+    let mut visitor = MentionVisitor {
+        request,
+        source: source.as_bytes(),
+        shown,
+        kinds: MENTION.columns.iter().map(|col| col.kind).collect(),
+        rows: Vec::new(),
+        columns: 0,
+        complete: false,
+    };
+    let walk_res = instance.walk(
+        request,
+        RelationNeeds(&[]),
+        &mut tree,
+        &mut scratch,
+        &mut visitor,
+    );
+    assert_eq!(walk_res, Ok(()));
+    (visitor.complete, visitor.columns, visitor.rows)
+}
+
+/// Extracts sorted target names from decoded `mention` rows (column 2).
+fn target_names(rows: &[Vec<Cell>]) -> Vec<String> {
+    let mut names: Vec<String> = rows
+        .iter()
+        .filter_map(|row| match row.get(2) {
+            Some(Cell::Name(text)) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 /// Scenarios for `mention`.
@@ -99,6 +148,14 @@ impl FileVisit for MentionVisitor<'_> {
 enum Scenario {
     /// Walks `tests/fixtures/relations/mention/input.rs` and compares every column and row.
     Fixture,
+    /// Negative case: ordinary identifiers outside any `TokenTree` produce zero `mention` rows.
+    NonMacroIdentifiersOmitted,
+    /// Attribute token trees (`#[derive(Debug)]`, `#[cfg(feature = "x")]`) match build-139 parity.
+    AttributeTokenTrees,
+    /// `macro_rules!` bodies emit every `Ident` directly inside a `TokenTree` (build-139 parity).
+    MacroRulesBody,
+    /// Nested token trees, raw identifier `r#type`, item-position macro, and nested owners.
+    NestedRawAndItemPosition,
 }
 
 /// Case input type.
@@ -109,61 +166,122 @@ type Value = &'static str;
 type Failure = ();
 
 /// Case table for `mention`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("a_row_is_5_numbers_in_column_order"),
-    word: Word::Succeeds,
-    input: || Scenario::Fixture,
-    expect: Expect::Value("complete,5,matched"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_row_is_5_numbers_in_column_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixture,
+        expect: Expect::Value("complete,5,matched"),
+    },
+    Case {
+        name: CaseName("ordinary_identifiers_outside_token_trees_emit_no_mentions"),
+        word: Word::Succeeds,
+        input: || Scenario::NonMacroIdentifiersOmitted,
+        expect: Expect::Value("empty"),
+    },
+    Case {
+        name: CaseName("attribute_token_trees_emit_direct_ident_mentions"),
+        word: Word::Succeeds,
+        input: || Scenario::AttributeTokenTrees,
+        expect: Expect::Value("attrs_matched"),
+    },
+    Case {
+        name: CaseName("macro_rules_body_emits_token_tree_ident_mentions"),
+        word: Word::Succeeds,
+        input: || Scenario::MacroRulesBody,
+        expect: Expect::Value("macro_rules_matched"),
+    },
+    Case {
+        name: CaseName("nested_token_trees_raw_ident_item_macro_and_nested_owner"),
+        word: Word::Succeeds,
+        input: || Scenario::NestedRawAndItemPosition,
+        expect: Expect::Value("nested_matched"),
+    },
+];
 
-/// Runs `mention` over its fixture and compares against `EXPECTED`.
+/// Runs `mention` scenarios without leaking heap allocations.
 fn subject(scenario: Input) -> Value {
     assert_eq!(format!("{MentionService:?}"), "MentionService");
     match scenario {
         Scenario::Fixture => {
-            let instance = walk();
-            let request = WalkRequest {
-                path: SourcePath::from("mention/input.rs"),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(INPUT.as_bytes()),
-                naming: LanguageNaming::Named,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Wanted,
-            };
-            let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
-            let mut file_tree = FileTree::default();
-            let mut tree = ryo_language::writer(
-                &mut file_tree,
-                ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
-            );
-            let mut visitor = MentionVisitor {
-                request,
-                kinds: MENTION.columns.iter().map(|col| col.kind).collect(),
-                rows: Vec::new(),
-                columns: 0,
-                complete: false,
-            };
-            let walk_res = instance.walk(
-                request,
-                RelationNeeds(&[]),
-                &mut tree,
-                &mut scratch,
-                &mut visitor,
-            );
-            assert_eq!(walk_res, Ok(()));
-            let Expected { mut rows, .. } = expected_rows(EXPECTED);
-            rows.sort();
-            let matched = if visitor.rows == rows {
-                "matched"
+            let (complete, columns, rows) = run_mention("mention/input.rs", INPUT);
+            let Expected {
+                rows: mut expected, ..
+            } = expected_rows(EXPECTED);
+            expected.sort();
+            if complete && columns == 5 && rows == expected {
+                "complete,5,matched"
             } else {
                 "mismatch"
-            };
-            let status = if visitor.complete {
-                "complete"
+            }
+        }
+        Scenario::NonMacroIdentifiersOmitted => {
+            let (complete, columns, rows) = run_mention(
+                "plain.rs",
+                "struct Foo { x: i32 }\nfn bar(val: Foo) -> i32 { let y = val.x; y }\n",
+            );
+            if complete && columns == 5 && rows.is_empty() {
+                "empty"
             } else {
-                "incomplete"
-            };
-            Box::leak(format!("{status},{},{matched}", visitor.columns).into_boxed_str())
+                "unexpected"
+            }
+        }
+        Scenario::AttributeTokenTrees => {
+            let (complete, columns, rows) = run_mention(
+                "attrs.rs",
+                "#[derive(Debug, Clone)]\n#[cfg(feature = \"x\")]\nstruct S;\n",
+            );
+            let names = target_names(&rows);
+            // In ra_ap_syntax, `#[derive(Debug, Clone)]` parses its argument list as `TokenTree`
+            // (emitting `Clone` and `Debug`), while `#[cfg(feature = "x")]` parses as `CfgMeta` /
+            // `KeyValueMeta` rather than `TokenTree` — exact build-139 parity.
+            if complete && columns == 5 && names == vec!["Clone", "Debug"] {
+                "attrs_matched"
+            } else {
+                "mismatch"
+            }
+        }
+        Scenario::MacroRulesBody => {
+            let (complete, columns, rows) = run_mention(
+                "rules.rs",
+                "macro_rules! m {\n    ($x:ident) => { $x + helper };\n}\n",
+            );
+            let names = target_names(&rows);
+            if complete && columns == 5 && names == vec!["helper", "ident", "x", "x"] {
+                "macro_rules_matched"
+            } else {
+                "mismatch"
+            }
+        }
+        Scenario::NestedRawAndItemPosition => {
+            let (complete, columns, rows) = run_mention(
+                "nested.rs",
+                "top_macro!(item_arg);\nmod inner {\n    fn outer() {\n        fn inner_fn() {\n            foo!(r#type, (nested_arg));\n        }\n    }\n}\n",
+            );
+            let names = target_names(&rows);
+            // Distinct owners: `item_arg` is owned by SourceFile (node 0), while `r#type` and `nested_arg`
+            // are owned by `inner_fn` (not `outer`, not `SourceFile`).
+            let owners: Vec<u32> = rows
+                .iter()
+                .filter_map(|row| match row.get(1) {
+                    Some(Cell::Node(owner)) => Some(*owner),
+                    _ => None,
+                })
+                .collect();
+            let distinct_owners = owners
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            if complete
+                && columns == 5
+                && names == vec!["item_arg", "nested_arg", "r#type"]
+                && distinct_owners.len() == 2
+                && distinct_owners.contains(&0)
+            {
+                "nested_matched"
+            } else {
+                "mismatch"
+            }
         }
     }
 }

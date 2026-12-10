@@ -30,10 +30,10 @@ pub(crate) struct ModuleTree {
 pub(crate) struct Placing {
     /// The module the declaration makes.
     pub module: ModulePath,
-    /// The directory the module's children resolve under.
-    pub base: RepoPath,
-    /// The directory a `#[path]` inside it resolves under.
-    pub path_base: RepoPath,
+    /// The directory the module's children resolve under, or `None` when an enclosing `#[path]` escaped the repository.
+    pub base: Option<RepoPath>,
+    /// The directory a `#[path]` inside it resolves under, or `None` when an enclosing `#[path]` escaped the repository.
+    pub path_base: Option<RepoPath>,
 }
 
 /// How many source files a module has, when it has not one.
@@ -95,9 +95,9 @@ impl std::fmt::Display for Unfollowed {
 
 /// One segment of a path as the code writes it, or the name of one module: a name, or a keyword (`crate`, `self`, `super`), or a glob.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Segment(pub Box<str>);
+pub(crate) struct ModuleSegment(pub Box<str>);
 
-impl std::ops::Deref for Segment {
+impl std::ops::Deref for ModuleSegment {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {
@@ -105,7 +105,7 @@ impl std::ops::Deref for Segment {
     }
 }
 
-impl std::fmt::Display for Segment {
+impl std::fmt::Display for ModuleSegment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
@@ -113,12 +113,18 @@ impl std::fmt::Display for Segment {
 
 /// The path of a module relative to its crate's root; the root module is the empty path.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ModulePath(pub Vec<Segment>);
+pub(crate) struct ModulePath(pub Vec<ModuleSegment>);
 
 impl std::ops::Deref for ModulePath {
-    type Target = [Segment];
+    type Target = [ModuleSegment];
 
-    fn deref(&self) -> &[Segment] {
+    fn deref(&self) -> &[ModuleSegment] {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<[ModuleSegment]> for ModulePath {
+    fn borrow(&self) -> &[ModuleSegment] {
         &self.0
     }
 }
@@ -137,7 +143,7 @@ impl std::fmt::Display for ModuleText {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EnclosingBlock {
     /// The module's name.
-    pub name: Segment,
+    pub name: ModuleSegment,
     /// The value of its `#[path = "…"]`, when it has one.
     pub path: Section<WrittenPath>,
 }
@@ -148,13 +154,13 @@ pub(crate) struct ModDeclaration {
     /// The inline blocks it is written inside, outermost first.
     pub around: Vec<EnclosingBlock>,
     /// The module's name.
-    pub name: Segment,
+    pub name: ModuleSegment,
     /// Whether it is `mod name { … }`, which lives in the file, and not `mod name;`, which lives in another.
     pub body: Body,
     /// The value of its `#[path = "…"]`, when it has one.
     pub path: Section<WrittenPath>,
     /// Whether the module is built always, or only for the package's unit tests.
-    pub gate: Gate,
+    pub gate: TestGate,
     /// Who may name the module: its own crate, or the crates that depend on it as well.
     pub reach: Exposure,
 }
@@ -171,7 +177,7 @@ pub(crate) enum Exposure {
 
 /// When a module is built: always, or only under `#[cfg(test)]`, for the package's unit tests, with its dev-dependencies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Gate {
+pub(crate) enum TestGate {
     /// In every build of its crate.
     #[default]
     Always,
@@ -192,11 +198,11 @@ pub(crate) enum Body {
 /// A path a file writes: every `use` target, and every outermost path of two segments or more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 // a written path as the module tree owns it; its look-alike is the notes' borrowed `WrittenNote`, which is converted to this once
-pub(crate) struct Written {
+pub(crate) struct WrittenPathRef {
     /// The segments, keywords as written and generic arguments left out; a glob ends in `*`.
-    pub segments: Vec<Segment>,
+    pub segments: Vec<ModuleSegment>,
     /// The names of the inline modules around it, outermost first.
-    pub enclosing: Vec<Segment>,
+    pub enclosing: Vec<ModuleSegment>,
     /// Where it starts, in bytes.
     pub start: Offset,
     /// Where it ends, in bytes.
@@ -205,7 +211,7 @@ pub(crate) struct Written {
     pub text: Spelling,
     /// The name a `use` leaf binds in its module: its `as` name, or else its last segment; none for a glob, an `as _` or a path
     /// that is not a `use` leaf.
-    pub bound: Option<Segment>,
+    pub bound: Option<ModuleSegment>,
     /// Where a `use` leaf binds its name: the innermost block of statements or inline module around it, by its span. None for a path
     /// that is not a `use` leaf and for a `use` written at the top of its file, which binds in the whole file.
     pub scope: Option<ryo_language::ByteSpan>,
@@ -218,13 +224,13 @@ pub(crate) struct Spelling(pub Box<str>);
 /// What one source file says about the modules of its crate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 // what a file says of its modules as the module tree owns it; its look-alike is the notes' borrowed `Note`, which is converted to this once
-pub(crate) struct Facts {
+pub(crate) struct ModuleFacts {
     /// Whether the file parses without errors.
     pub clean: Cleanliness,
     /// The modules it declares, in source order.
     pub declared: Vec<ModDeclaration>,
     /// The paths it writes, in source order.
-    pub written: Vec<Written>,
+    pub written: Vec<WrittenPathRef>,
 }
 
 /// Whether a file parsed without an error.

@@ -4,7 +4,7 @@ use super::interface::NumericLiterals as _;
 use super::service::NumericLiteralsService;
 use super::types::NumberValue;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::TokenText;
+use crate::domain::syntax::types::LexemeText;
 
 /// Scenarios exercising `NumericLiteralsService::decoded`.
 #[derive(Clone, Copy)]
@@ -43,7 +43,7 @@ fn subject(scenario: Scenario) -> &'static str {
     let text = match scenario {
         Scenario::HexWithSuffix(raw) | Scenario::Float(raw) => raw,
     };
-    let Some(decoded) = NumericLiteralsService.decoded(TokenText(text)) else {
+    let Some(decoded) = NumericLiteralsService.decoded(LexemeText(text)) else {
         return "none";
     };
     let suffix = decoded.suffix.map_or("", <&str>::from);

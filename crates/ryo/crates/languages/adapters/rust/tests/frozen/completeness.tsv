@@ -28,6 +28,7 @@ relations/syntax_child/input.rs	"Complete"	"Complete"
 relations/syntax_error/input.rs	"Incomplete"	"Incomplete"
 relations/syntax_tree/input.rs	"Complete"	"Complete"
 relations/visibility/input.rs	"Complete"	"Complete"
+# spelled/* samples (4 rows below): recorded from the new walk (commit bbc6463301) to pin spelled-kind coverage; the 28 rows above were recorded from build 139 (2a207464c).
 spelled/frontmatter.rs	"Complete"	"Complete"
 spelled/reserved_words.rs	"Incomplete"	"Incomplete"
 spelled/shebang.rs	"Complete"	"Complete"

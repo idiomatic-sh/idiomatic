@@ -17,7 +17,7 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SourceText, Tape, TextRange, Written};
+use crate::outbound::syntax::types::{Output, SourceText, Tape, TapeStep, TapeTexts, TextRange};
 use crate::types::RustPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -43,6 +43,8 @@ pub(crate) struct RustScratch {
     pub(crate) model: ReadIndexes,
     /// The parser's steps for the file, kept until the roles of its elements are known.
     pub(crate) tape: Tape,
+    /// Reusable scratch buffer for decoded string literals.
+    pub(crate) scratch_text: TapeTexts,
 }
 
 /// Walked file lent to `Fillers`, pairing the domain `RustFile` view with the injected notes codec.
@@ -58,6 +60,8 @@ pub(crate) struct WalkFile<'f, N> {
 struct Tee<'a, 'b> {
     /// The steps and their texts.
     tape: &'a mut Tape,
+    /// Reusable scratch buffer for decoded string literals.
+    scratch_text: &'a mut TapeTexts,
     /// The file's elements.
     elements: &'a mut TableBuilder<'b>,
 }
@@ -76,48 +80,89 @@ impl Tee<'_, '_> {
 
 impl Output for Tee<'_, '_> {
     fn enter(&mut self, kind: KindBits, start: Offset) {
-        self.tape.steps.push(Written::Enter(kind, start));
+        self.tape.steps.push(TapeStep::Enter(kind, start));
         BuildersService.enter_node(self.elements, kind, start);
     }
 
     fn leave(&mut self, end: Offset) {
-        self.tape.steps.push(Written::Leave(end));
+        self.tape.steps.push(TapeStep::Leave(end));
         BuildersService.leave_node(self.elements, end);
     }
 
     fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
         let text = decoded.map(|value| self.kept(value));
-        self.tape.steps.push(Written::Token(kind, start, end, text));
+        self.tape
+            .steps
+            .push(TapeStep::Token(kind, start, end, text));
         match decoded {
             Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
             None => BuildersService.token(self.elements, kind, start, end),
         }
     }
 
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut TapeTexts) -> ryo_language::Flag,
+    ) {
+        self.scratch_text.0.clear();
+        let ok = write(self.scratch_text);
+        let text = (ok == ryo_language::Flag::Raised).then(|| {
+            let from = Count::from(self.tape.texts.0.len());
+            self.tape.texts.0.push_str(&self.scratch_text.0);
+            TextRange {
+                from,
+                to: Count::from(self.tape.texts.0.len()),
+            }
+        });
+        self.tape
+            .steps
+            .push(TapeStep::Token(kind, start, end, text));
+        if ok == ryo_language::Flag::Raised {
+            BuildersService.decoded_token(
+                self.elements,
+                kind,
+                start,
+                end,
+                NameText::from(self.scratch_text.0.as_str()),
+            );
+        } else {
+            BuildersService.token(self.elements, kind, start, end);
+        }
+    }
+
     fn property(&mut self, key: PropertyId, value: NameText<'_>) {
         let text = self.kept(value);
-        self.tape.steps.push(Written::Property(key, text));
+        self.tape.steps.push(TapeStep::Property(key, text));
         BuildersService.node_property(self.elements, key, value);
     }
 
     fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        let from = Count::from(self.tape.texts.0.len());
+        let from = self.tape.texts.0.len();
         self.tape.texts.0.write_fmt(value)?;
-        let to = Count::from(self.tape.texts.0.len());
-        self.tape
-            .steps
-            .push(Written::Property(key, TextRange { from, to }));
-        BuildersService.node_property_fmt(self.elements, key, value)
+        let to = self.tape.texts.0.len();
+        self.tape.steps.push(TapeStep::Property(
+            key,
+            TextRange {
+                from: Count::from(from),
+                to: Count::from(to),
+            },
+        ));
+        let rendered = self.tape.texts.0.get(from..to).unwrap_or_default();
+        BuildersService.node_property(self.elements, key, NameText::from(rendered));
+        Ok(())
     }
 
     fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
         let text = self.kept(NameText::from(<&str>::from(message)));
-        self.tape.steps.push(Written::Diagnostic(text, start, end));
+        self.tape.steps.push(TapeStep::Diagnostic(text, start, end));
         BuildersService.diagnose(self.elements, message, start, end);
     }
 
     fn adopt(&mut self, host: Position) {
-        self.tape.steps.push(Written::Adopt(host));
+        self.tape.steps.push(TapeStep::Adopt(host));
         ExpansionMarksService.adopt(self.elements, host);
     }
 
@@ -126,7 +171,7 @@ impl Output for Tee<'_, '_> {
     }
 
     fn release(&mut self) {
-        self.tape.steps.push(Written::Release);
+        self.tape.steps.push(TapeStep::Release);
         ExpansionMarksService.release(self.elements);
     }
 }
@@ -167,27 +212,27 @@ fn replay(
     };
     for step in &tape.steps {
         match *step {
-            Written::Enter(kind, start) => {
+            TapeStep::Enter(kind, start) => {
                 open(builder, Count::from(depth), host, kind, start);
                 depth += 1;
             }
-            Written::Leave(end) => {
+            TapeStep::Leave(end) => {
                 depth = depth.saturating_sub(1);
                 builder.leave_node(end);
             }
-            Written::Token(kind, start, end, decoded) => {
+            TapeStep::Token(kind, start, end, decoded) => {
                 open(builder, Count::from(depth), host, kind, start);
                 if let Some(decoded_range) = decoded {
                     builder.node_property(PropertyId::from(0_u16), text(decoded_range));
                 }
                 builder.leave_node(end);
             }
-            Written::Property(key, value) => builder.node_property(key, text(value)),
-            Written::Diagnostic(message, start, end) => {
+            TapeStep::Property(key, value) => builder.node_property(key, text(value)),
+            TapeStep::Diagnostic(message, start, end) => {
                 builder.diagnose(start, end, text(message));
             }
-            Written::Adopt(call) => host = Some(call),
-            Written::Release => host = None,
+            TapeStep::Adopt(call) => host = Some(call),
+            TapeStep::Release => host = None,
         }
     }
     Count::from(usize::try_from(place).unwrap_or(usize::MAX))
@@ -348,7 +393,7 @@ where
         scratch: &mut RustScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if request.naming == LanguageNaming::Detected && reads(request.path) != Recognition::Reads {
+        if self.recognizes(request.path, request.naming) != Recognition::Reads {
             return Err(WalkError::Unsupported);
         }
         let bytes: &[u8] = request.source.into();
@@ -366,10 +411,12 @@ where
             );
             let mut dual_sink = Tee {
                 tape: &mut scratch.tape,
+                scratch_text: &mut scratch.scratch_text,
                 elements: &mut elements,
             };
-            self.ports.syntax.read(SourceText(bytes), &mut dual_sink)?;
+            let syntax_result = self.ports.syntax.read(SourceText(bytes), &mut dual_sink);
             self.ports.instruments.leave(start, &[]);
+            syntax_result?;
         }
         let view = Tree {
             elements: &scratch.elements,

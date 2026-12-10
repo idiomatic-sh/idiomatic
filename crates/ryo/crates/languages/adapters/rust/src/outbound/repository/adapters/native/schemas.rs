@@ -19,7 +19,14 @@ impl TryFrom<EntrySchema> for Entry {
 
     fn try_from(schema: EntrySchema) -> Result<Self, Self::Error> {
         let entry = schema.0;
-        let kind = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        let is_dir = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => true,
+            Ok(kind) if kind.is_symlink() => {
+                std::fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir())
+            }
+            Ok(_) | Err(_) => false,
+        };
+        let kind = if is_dir {
             EntryKind::Directory
         } else {
             EntryKind::File

@@ -1,8 +1,8 @@
 //! Contract for the `paths` domain concept.
 
 use super::types::{
-    Asked, Entry, EntryName, Height, Lying, Ownership, PathLinking, Relative, RepoPath, Section,
-    Settlement, Supply,
+    Asked, Entry, EntryName, Height, Lying, ManifestSupply, Ownership, PathLinking, Relative,
+    RepoPath, Section, Settlement,
 };
 
 /// Operations provided by the `paths` domain concept.
@@ -34,8 +34,8 @@ pub(crate) trait Paths {
     /// Whether `file` owns its directory as a module: `mod.rs`.
     fn owns_directory(&self, file: &RepoPath) -> Ownership;
 
-    /// `relative` under `base`, with `.` and `..` resolved.
-    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> RepoPath;
+    /// `relative` under `base`, with `.` and `..` resolved; nothing when it is absolute or climbs above the repository root.
+    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> Option<RepoPath>;
 
     /// The path from the root of the file `name` in the directory `height` above `directory`: one `..` for each directory above the
     /// root it lies in.
@@ -67,7 +67,7 @@ pub(crate) trait Paths {
         K: Ord;
 
     /// Whether the manifests a run supplies include a manifest of the language.
-    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> Supply;
+    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply;
 
     /// Whether any of the relations asked for links the source files to one another.
     fn linking_of(&self, wanted: &[ryo_language::Relation]) -> PathLinking;

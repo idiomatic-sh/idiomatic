@@ -11,5 +11,6 @@ pub(crate) struct ModelService;
 impl Model for ModelService {
     fn clear(&self, indexes: &mut ReadIndexes) {
         ShapesService.clear_shapes(&mut indexes.shapes);
+        indexes.line_starts.clear();
     }
 }

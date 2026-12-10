@@ -1092,6 +1092,7 @@ dependencies = [
  "thiserror",
  "toml",
  "unicode-ident",
+ "unicode-properties",
 ]
 
 [[package]]

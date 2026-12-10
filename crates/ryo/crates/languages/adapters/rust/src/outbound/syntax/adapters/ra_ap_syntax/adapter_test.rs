@@ -71,6 +71,8 @@ enum Scenario {
     Pinned,
     /// Negative control: comparing a source against a different standard dump reports a difference.
     NegativeControl(&'static str, &'static str),
+    /// A file starting with a UTF-8 BOM parses cleanly with zero diagnostics and preserved offsets.
+    Utf8BomClean,
 }
 
 /// Adapter test cases following the crate's `CASES` table shape.
@@ -99,6 +101,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::NegativeControl("fn alpha() {}", "SOURCE_FILE\n  FN\n"),
         expect: Expect::Value("difference"),
+    },
+    Case {
+        name: CaseName("utf8_bom_parses_cleanly_as_leading_trivia"),
+        word: Word::Succeeds,
+        input: || Scenario::Utf8BomClean,
+        expect: Expect::Value("clean_bom"),
     },
 ];
 
@@ -264,6 +272,29 @@ fn subject(scenario: Scenario) -> &'static str {
                 "difference"
             } else {
                 "same"
+            }
+        }
+        Scenario::Utf8BomClean => {
+            let source = "\u{feff}fn main() {}";
+            let elements = own_tree(source);
+            let diags = usize::from(ElementReadsService.diagnostic_count(&elements));
+            let first_token = Position::from(1_u32);
+            let fn_start = ElementReadsService
+                .positions(&elements)
+                .find(|&pos| {
+                    <&str>::from(kind_name(kind_of(
+                        ElementReadsService.kind_at(&elements, pos),
+                    ))) == "fn-kw"
+                })
+                .map(|pos| u32::from(ElementReadsService.start_at(&elements, pos)));
+            let bom_span = (
+                u32::from(ElementReadsService.start_at(&elements, first_token)),
+                u32::from(ElementReadsService.end_at(&elements, first_token)),
+            );
+            if diags == 0 && bom_span == (0, 3) && fn_start == Some(3) {
+                "clean_bom"
+            } else {
+                "broken_bom"
             }
         }
     }

@@ -10,13 +10,15 @@ use crate::domain::relations::collections::relations::function::item::FunctionIt
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::{ByteSlice, FileId};
+use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Splits a `RustFile` and counts visited own elements.
     SplitAndVisit,
+    /// Maps an out-of-range file-local symbol id to `NO_SYMBOL` instead of leaking into dictionary space.
+    UnreadableSymbolBecomesNull,
 }
 
 /// Case table for `file_view`.
@@ -27,12 +29,20 @@ type Value = &'static str;
 /// Case failure type.
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("splits_file_and_visits_own_elements"),
-    word: Word::Succeeds,
-    input: || Scenario::SplitAndVisit,
-    expect: Expect::Value("nonempty"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("splits_file_and_visits_own_elements"),
+        word: Word::Succeeds,
+        input: || Scenario::SplitAndVisit,
+        expect: Expect::Value("nonempty"),
+    },
+    Case {
+        name: CaseName("unreadable_symbol_maps_to_no_symbol"),
+        word: Word::Succeeds,
+        input: || Scenario::UnreadableSymbolBecomesNull,
+        expect: Expect::Value("null"),
+    },
+];
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
@@ -59,6 +69,21 @@ fn subject(scenario: Scenario) -> &'static str {
                 "nonempty"
             } else {
                 "empty"
+            }
+        }
+        Scenario::UnreadableSymbolBecomesNull => {
+            let symbols = Symbols::default();
+            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let out_of_range = FileViewService.cell(
+                Symbol::from(42_u32),
+                &symbols,
+                ByteSlice::from(&b"fn f() {}"[..]),
+                &mut words,
+            );
+            if out_of_range == NO_SYMBOL {
+                "null"
+            } else {
+                "leaked"
             }
         }
     }

@@ -4,8 +4,8 @@ use super::interface::FileView;
 use super::types::{FileCell, FileParts, RustFile, VisitScope};
 use ryo_language::{
     ByteSlice, ByteSpan, DeclarationKind, Dictionary, ElementReads as _, ElementReadsService,
-    Elements, FileId, Flag, Integer, Intern as _, NodeId, ParameterKind, Position, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
+    Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Stateless service implementing `FileView`.
@@ -56,7 +56,7 @@ impl FileCell for Symbol {
                 let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
                 Symbol::from(u32::from(id))
             }
-            SymbolText::NoBytes | SymbolText::NotUtf8 => self,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,
         }
     }
 }

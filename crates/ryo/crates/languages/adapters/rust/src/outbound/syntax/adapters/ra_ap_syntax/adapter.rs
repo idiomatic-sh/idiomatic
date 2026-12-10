@@ -49,15 +49,19 @@ impl SyntaxRaApSyntaxAdapter {
     pub(crate) fn walk_into(&self, text: SourceText<'_>, builder: &mut impl Output) {
         let repaired = repaired(text);
         let whole = RustText(&repaired.0);
-        let lexed = LexedStr::new(Edition::CURRENT, whole.0);
+        let (bom_len, lex_source) = whole
+            .0
+            .strip_prefix('\u{FEFF}')
+            .map_or((0_usize, whole.0), |rest| ('\u{FEFF}'.len_utf8(), rest));
+        let lexed = LexedStr::new(Edition::CURRENT, lex_source);
         let input = lexed.to_input(Edition::CURRENT);
         let output = TopEntryPoint::SourceFile.parse(&input);
         for (error, message) in lexed.errors() {
             let range = lexed.text_range(error);
             builder.diagnostic(
                 ReportText::from(message),
-                offset(Count::from(range.start)),
-                offset(Count::from(range.end)),
+                offset(Count::from(range.start.saturating_add(bom_len))),
+                offset(Count::from(range.end.saturating_add(bom_len))),
             );
         }
         let mut cursor = Cursor {
@@ -75,8 +79,23 @@ impl SyntaxRaApSyntaxAdapter {
             found: Vec::new(),
             buffer: ArgumentList::default(),
         };
+        let mut pending_bom = bom_len;
         let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
-            feed(&mut walker, builder, whole, &step_of(step), &mut cursor);
+            let shifted = match step_of(step) {
+                Step::Error(msg, pos) if bom_len > 0 => Step::Error(
+                    msg,
+                    Offset::from(
+                        u32::from(pos).saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
+                    ),
+                ),
+                other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => other,
+            };
+            feed(&mut walker, builder, whole, &shifted, &mut cursor);
+            if pending_bom > 0 && matches!(shifted, Step::Enter(SyntaxKind::SOURCE_FILE)) {
+                let bom_step = Step::Token(SyntaxKind::WHITESPACE, Count::from(pending_bom));
+                pending_bom = 0;
+                feed(&mut walker, builder, whole, &bom_step, &mut cursor);
+            }
         });
         let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
         let mut number = 0_u32;

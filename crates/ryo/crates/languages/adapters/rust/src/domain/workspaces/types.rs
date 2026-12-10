@@ -32,8 +32,8 @@ pub(crate) struct Looking {
     pub manifests: Asked<RepoPath, Result<Manifest, Reason>>,
     /// What a directory holds.
     pub directories: Asked<RepoPath, Vec<Entry>>,
-    /// Whether a name matches a pattern of one segment.
-    pub matches: Asked<SegmentMatch, Matching>,
+    /// Whether a name matches a pattern of one segment, or why the pattern is invalid.
+    pub matches: Asked<SegmentMatch, Result<Matching, Reason>>,
     /// The configurations above a directory of the repository, nearest first.
     pub configurations: Asked<RepoPath, Vec<WorkspaceConfiguration>>,
     /// A platform as Cargo shows it.

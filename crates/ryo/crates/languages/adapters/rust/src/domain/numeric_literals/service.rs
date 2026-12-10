@@ -9,7 +9,7 @@ use super::types::{
     DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, LiteralNumber, Notation, NumberValue, Radix,
 };
 use crate::domain::syntax::service::{child, end, start};
-use crate::domain::syntax::types::{Kind, TokenText};
+use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     Decoded as _, DecodedService, DecodedText, Flag, FloatBits, NameText, Position, Tree,
@@ -43,7 +43,7 @@ impl NumericLiterals for NumericLiteralsService {
         }
     }
 
-    fn decoded<'a>(&self, written: TokenText<'a>) -> Option<DecodedNumber<'a>> {
+    fn decoded<'a>(&self, written: LexemeText<'a>) -> Option<DecodedNumber<'a>> {
         let text = written.0;
         let (suffix, value) = if let Some((rest, radix)) = BASES
             .iter()
@@ -59,7 +59,7 @@ impl NumericLiterals for NumericLiteralsService {
             }
             (
                 suffix,
-                NumberValue::Integer(integer(TokenText(digits), radix)?),
+                NumberValue::Integer(integer(LexemeText(digits), radix)?),
             )
         } else {
             let decimal = decimal_end(written);
@@ -67,9 +67,9 @@ impl NumericLiterals for NumericLiteralsService {
             let value = if decimal.notation == Notation::Integer
                 && (suffix.is_empty() || INTEGER_SUFFIXES.contains(&suffix))
             {
-                NumberValue::Integer(integer(TokenText(digits), DECIMAL)?)
+                NumberValue::Integer(integer(LexemeText(digits), DECIMAL)?)
             } else {
-                NumberValue::Float(float(TokenText(digits), TokenText(suffix))?)
+                NumberValue::Float(float(LexemeText(digits), LexemeText(suffix))?)
             };
             (suffix, value)
         };
@@ -119,7 +119,7 @@ fn exactness(tree: &Tree<'_>, at: Position, kind: NameText<'_>, value: NameText<
 }
 
 /// Decodes integer digits in `radix`, skipping `_`.
-fn integer(digits: TokenText<'_>, radix: Radix) -> Option<IntegerValue> {
+fn integer(digits: LexemeText<'_>, radix: Radix) -> Option<IntegerValue> {
     let mut value: u128 = 0;
     let mut counted = false;
     for character in digits.0.chars().filter(|character| *character != '_') {
@@ -133,7 +133,7 @@ fn integer(digits: TokenText<'_>, radix: Radix) -> Option<IntegerValue> {
 }
 
 /// Decodes decimal floating-point digits with optional `f32`/`f64` suffix into binary64 bits.
-fn float(digits: TokenText<'_>, suffix: TokenText<'_>) -> Option<FloatBits> {
+fn float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Option<FloatBits> {
     let text: Cow<'_, str> = if digits.0.contains('_') {
         Cow::Owned(
             digits
@@ -161,7 +161,7 @@ fn float(digits: TokenText<'_>, suffix: TokenText<'_>) -> Option<FloatBits> {
 }
 
 /// Finds where the decimal number at the start of `text` ends and whether it has float syntax.
-fn decimal_end(text: TokenText<'_>) -> DecimalEnd {
+fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
     let bytes = text.0.as_bytes();
     let digits_from = |from| {
         from + bytes

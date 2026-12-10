@@ -18,4 +18,15 @@ pub(crate) trait PatternMatchingPort: Send + Sync {
         pattern: &Pattern,
         text: &EntryName,
     ) -> Result<Matching, PatternMatchingError>;
+
+    /// Compiles `pattern` once and tests every entry name in `names` against it in order.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` when the pattern is not one.
+    fn match_batch(
+        &self,
+        pattern: &Pattern,
+        names: &[&EntryName],
+    ) -> Result<Vec<Matching>, PatternMatchingError>;
 }

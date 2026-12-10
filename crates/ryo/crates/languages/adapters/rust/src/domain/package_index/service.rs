@@ -5,7 +5,7 @@ use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::constants::MANIFEST;
-use super::types::{Index, ListIndex, Package, PackageDirectory, Reach};
+use super::types::{ExtentReach, Index, ListIndex, Package, PackageDirectory};
 
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::{Lying, Relative};
@@ -33,7 +33,7 @@ fn index(files: &BTreeSet<RepoPath>, roots: &BTreeMap<RepoPath, BTreeSet<RepoPat
         found.extents.push(PackageDirectory {
             directory: package.clone(),
             package: at,
-            reach: Reach::Own,
+            reach: ExtentReach::Own,
         });
         found.extents.extend(
             declared
@@ -42,7 +42,7 @@ fn index(files: &BTreeSet<RepoPath>, roots: &BTreeMap<RepoPath, BTreeSet<RepoPat
                 .map(|root| PackageDirectory {
                     directory: PathsService.directory_of(root),
                     package: at,
-                    reach: Reach::Target,
+                    reach: ExtentReach::Target,
                 }),
         );
         found.directories.push(Package {

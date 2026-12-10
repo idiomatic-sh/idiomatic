@@ -5,18 +5,20 @@
 //! - walks every pinned `.rs` file in `tests/fixtures/suite/` and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, decoded_collected, offset_to_point,
+    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::{catalog_fixtures, mention_expected};
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
+    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
     FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
     ManifestFile, ManifestText, NO_SYMBOL, NameText, NamedRequest, NoteRequest, ObservedEntries,
     Position, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath,
     SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
     VisitRequest, WalkRequest,
 };
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
@@ -83,12 +85,20 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
             row.into_iter()
                 .map(|cell| match cell {
                     Cell::Node(pos) => {
-                        let mapped = usize::try_from(pos)
-                            .ok()
-                            .and_then(|idx| dfs_map.get(idx))
-                            .copied()
-                            .unwrap_or(pos);
-                        Cell::Node(mapped)
+                        // Synthetic diagnostic node IDs carry bit 31 (`0x8000_0000`); all real
+                        // tree element positions must map through `dfs_map`.
+                        if pos & 0x8000_0000 != 0 {
+                            Cell::Node(pos)
+                        } else {
+                            let idx = usize::try_from(pos).unwrap_or(usize::MAX);
+                            assert!(
+                                idx < dfs_map.len(),
+                                "unmapped node position {pos} (tree has {} elements)",
+                                dfs_map.len()
+                            );
+                            let mapped = dfs_map.get(idx).copied().unwrap_or(pos);
+                            Cell::Node(mapped)
+                        }
                     }
                     Cell::Unlocated
                     | Cell::Name(_)
@@ -216,12 +226,14 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     rows
 }
 
-/// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids.
+/// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
+/// recording every spelled token kind seen into `seen_spelled`.
 fn read_catalog_fixture(
     linked: &LanguageConnection,
     relation: Relation,
     shown: &str,
     source: &[u8],
+    seen_spelled: &mut BTreeSet<String>,
 ) -> Result<Vec<Vec<Cell>>, String> {
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
@@ -247,6 +259,7 @@ fn read_catalog_fixture(
     let mut out = Vec::new();
     reader
         .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+            record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
             let dfs_map = dfs_order_map(file.tree);
             let tree_rel = if relation == Relation::SyntaxTree {
                 Some(TreeRelation::SyntaxTree)
@@ -352,43 +365,146 @@ fn read_mention_fixture(
     Ok(out)
 }
 
-/// Checks coverage verdicts across the entire catalog for Rust's walk and project engines.
-fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) -> Result<(), String> {
+/// Exact expected `(walk, project)` coverage pair for every catalog relation of Rust.
+const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
+    match relation {
+        // 25 walk-answered syntax relations.
+        Relation::Annotates
+        | Relation::Assigns
+        | Relation::AttributePath
+        | Relation::CallArgument
+        | Relation::Comment
+        | Relation::Decorates
+        | Relation::Defines
+        | Relation::ExpressionShape
+        | Relation::Function
+        | Relation::Inherits
+        | Relation::NumericLiteral
+        | Relation::Parameter
+        | Relation::Reference
+        | Relation::Resolves
+        | Relation::Scope
+        | Relation::SemanticChild
+        | Relation::SemanticSyntax
+        | Relation::SourceLocation
+        | Relation::StaticCall
+        | Relation::StaticImport
+        | Relation::StringLiteral
+        | Relation::SyntaxChild
+        | Relation::SyntaxError
+        | Relation::SyntaxTree
+        | Relation::Visibility => (Coverage::Answers, Coverage::Elsewhere),
+
+        // 6 project-answered manifest relations.
+        Relation::AnalyzedSource
+        | Relation::FilePackage
+        | Relation::ManifestDiagnostic
+        | Relation::PackageDependency
+        | Relation::SourceDependency
+        | Relation::WorkspaceMember => (Coverage::Elsewhere, Coverage::Answers),
+
+        // 2 project manifest relations not yet read.
+        Relation::ModuleIdentity | Relation::ProjectNamespaceMembership => (
+            Coverage::Elsewhere,
+            Coverage::Absent(AbsenceCause::NotYetRead),
+        ),
+
+        // 5 engine filesystem relations.
+        Relation::FilesystemExecutable
+        | Relation::FilesystemFile
+        | Relation::FilesystemLine
+        | Relation::FilesystemLineCount
+        | Relation::FilesystemReadFailure => (Coverage::Elsewhere, Coverage::Elsewhere),
+
+        // Walk relations absent by language construct / document kind.
+        Relation::Directive => (
+            Coverage::Absent(AbsenceCause::NoSuchConstruct),
+            Coverage::Elsewhere,
+        ),
+        Relation::Entry | Relation::Mapping | Relation::SequenceElement => (
+            Coverage::Absent(AbsenceCause::NotAKeyedDocument),
+            Coverage::Elsewhere,
+        ),
+        Relation::Prose => (
+            Coverage::Absent(AbsenceCause::NotADocument),
+            Coverage::Elsewhere,
+        ),
+
+        // Walk relations not yet read.
+        Relation::AnnotationEvaluation
+        | Relation::BindingEvent
+        | Relation::BindingRead
+        | Relation::BindingResolution
+        | Relation::BindingShadow
+        | Relation::BindingUse
+        | Relation::BraceFormatField
+        | Relation::BraceFormatParse
+        | Relation::BytesLiteral
+        | Relation::CompilerFeature
+        | Relation::ConstantKey
+        | Relation::DocumentLink
+        | Relation::EmbeddedExpression
+        | Relation::ExpressionType
+        | Relation::FlowBlock
+        | Relation::FlowEdge
+        | Relation::FlowMember
+        | Relation::FlowStep
+        | Relation::FormatField
+        | Relation::FormatParse
+        | Relation::FormatSpecification
+        | Relation::FunctionTerminal
+        | Relation::Identifier
+        | Relation::ImplBlock
+        | Relation::ImplicitSymbol
+        | Relation::InterpolatedStringLiteral
+        | Relation::LanguageTarget
+        | Relation::LiteralExpressionParse
+        | Relation::LiteralProperties
+        | Relation::LookupScope
+        | Relation::PatternChild
+        | Relation::PatternParse
+        | Relation::PatternSyntax
+        | Relation::QualifiedName
+        | Relation::RawFormatField
+        | Relation::RawFormatSegment
+        | Relation::StandardLibraryImport
+        | Relation::TokenLink
+        | Relation::TypeBound => (
+            Coverage::Absent(AbsenceCause::NotYetRead),
+            Coverage::Elsewhere,
+        ),
+    }
+}
+
+/// Checks exact `(walk, project)` coverage verdicts across the entire catalog for Rust.
+fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) {
     let walk = linked.walk();
     let project = linked.project();
+    let mut answered = 0_usize;
     for &relation in CatalogService.all() {
-        let walk_cov = walk.coverage(relation);
-        let proj_cov = project.coverage(relation);
-        if covered.contains(&relation) {
-            assert_eq!(
-                walk_cov,
-                Coverage::Answers,
-                "expected walk coverage Answers for {relation:?}"
+        let got = (walk.coverage(relation), project.coverage(relation));
+        let want = expected_coverage(relation);
+        assert_eq!(
+            got, want,
+            "exact coverage mismatch for {relation:?}: got {got:?}, expected {want:?}"
+        );
+        if got.0 == Coverage::Answers {
+            answered += 1;
+            assert!(
+                covered.contains(&relation),
+                "walk-answered relation {relation:?} has no conformance fixture"
             );
         } else {
-            let valid = matches!(
-                (walk_cov, proj_cov),
-                (
-                    Coverage::Elsewhere,
-                    Coverage::Answers | Coverage::Absent(_) | Coverage::Elsewhere
-                ) | (
-                    Coverage::Absent(
-                        AbsenceCause::NoSuchConstruct
-                            | AbsenceCause::NotAKeyedDocument
-                            | AbsenceCause::NotADocument
-                            | AbsenceCause::NotYetRead,
-                    ),
-                    Coverage::Elsewhere,
-                )
+            assert!(
+                !covered.contains(&relation),
+                "non-answered relation {relation:?} unexpectedly in covered list"
             );
-            if !valid {
-                return Err(format!(
-                    "unexpected coverage pair for {relation:?}: ({walk_cov:?}, {proj_cov:?})"
-                ));
-            }
         }
     }
-    Ok(())
+    assert_eq!(
+        answered, 25,
+        "rust walk must answer exactly 25 catalog relations"
+    );
 }
 
 /// Collects all files beneath `dir` relative to `base` in sorted order.
@@ -413,47 +529,398 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
     Ok(())
 }
 
-/// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through `linked.project()`.
+/// Shorthand constructors for manifest fixture expected cells.
+fn m_file(path: &str) -> Cell {
+    Cell::File(path.to_owned())
+}
+
+/// Shorthand constructor for an expected `Cell::Name`.
+fn m_name(text: &str) -> Cell {
+    Cell::Name(text.to_owned())
+}
+
+/// Shorthand constructor for an expected `Cell::Span`.
+const fn m_span(start: (u32, u32), end: (u32, u32)) -> Cell {
+    Cell::Span(
+        Point {
+            line: start.0,
+            column: start.1,
+        },
+        Point {
+            line: end.0,
+            column: end.1,
+        },
+    )
+}
+
+/// Expected decoded rows across all 6 manifest relations for a manifest fixture case.
+struct ManifestCaseExpectation {
+    /// Fixture directory name under `tests/fixtures/manifests/`.
+    name: &'static str,
+    /// Whether `resolved.refused` must be non-empty.
+    expect_refused: bool,
+    /// Expected `PackageDependency` rows.
+    deps: Vec<Vec<Cell>>,
+    /// Expected `WorkspaceMember` rows.
+    members: Vec<Vec<Cell>>,
+    /// Expected `FilePackage` rows.
+    file_packages: Vec<Vec<Cell>>,
+    /// Expected `SourceDependency` rows.
+    source_deps: Vec<Vec<Cell>>,
+    /// Expected `AnalyzedSource` rows.
+    analyzed: Vec<Vec<Cell>>,
+    /// Expected `ManifestDiagnostic` rows.
+    diagnostics: Vec<Vec<Cell>>,
+}
+
+/// Builds one expected `PackageDependency` row from its `(from, to)`, text fields, and flags.
+fn dep_row(
+    files: (&str, &str),
+    identity: (&str, &str, &str, &str),
+    optional: bool,
+    source: (&str, &str),
+    exact: bool,
+    git_and_meta: (&str, &str, &str, &str, &str, &str),
+) -> Vec<Cell> {
+    vec![
+        m_file(files.0),
+        m_file(files.1),
+        m_name(identity.0),
+        m_name(identity.1),
+        m_name(identity.2),
+        m_name(identity.3),
+        Cell::Flag(optional),
+        m_name(source.0),
+        m_name(source.1),
+        Cell::Flag(exact),
+        m_name(git_and_meta.0),
+        m_name(git_and_meta.1),
+        m_name(git_and_meta.2),
+        m_name(git_and_meta.3),
+        m_name(git_and_meta.4),
+        m_name(git_and_meta.5),
+    ]
+}
+
+/// Expected `PackageDependency` rows for the `packages` manifest fixture.
+fn packages_deps_expectation() -> Vec<Vec<Cell>> {
+    let mut deps = vec![
+        dep_row(
+            ("app/Cargo.toml", ""),
+            ("followed", "followed", "normal", ""),
+            false,
+            ("git", ""),
+            false,
+            ("main", "", "", "", "", ""),
+        ),
+        dep_row(
+            ("app/Cargo.toml", ""),
+            ("shared", "shared", "normal", ""),
+            false,
+            ("git", ""),
+            false,
+            ("", "v1.0.0", "", "", "workspace = true", ""),
+        ),
+        dep_row(
+            ("app/Cargo.toml", "support/Cargo.toml"),
+            ("helper", "support", "normal", ""),
+            true,
+            ("path", "0.1"),
+            false,
+            ("", "", "", "", "", ""),
+        ),
+        dep_row(
+            ("app/Cargo.toml", ""),
+            ("remote", "remote", "normal", ""),
+            false,
+            ("git", ""),
+            false,
+            ("", "", "0123456", "", "", ""),
+        ),
+        dep_row(
+            ("app/Cargo.toml", "tool/Cargo.toml"),
+            ("tool", "tool", "build", "cfg(unix)"),
+            false,
+            ("path", ""),
+            false,
+            ("", "", "", "", "", ""),
+        ),
+        dep_row(
+            ("app/Cargo.toml", "tool/Cargo.toml"),
+            ("tool", "tool", "dev", ""),
+            false,
+            ("path", "=0.1.0"),
+            true,
+            ("", "", "", "", "", ""),
+        ),
+    ];
+    deps.sort();
+    deps
+}
+
+/// Expected tables for the `packages` manifest fixture.
+fn packages_expectation() -> ManifestCaseExpectation {
+    let deps = packages_deps_expectation();
+
+    let mut members = vec![
+        vec![m_file("Cargo.toml"), m_file("app/Cargo.toml")],
+        vec![m_file("Cargo.toml"), m_file("support/Cargo.toml")],
+        vec![m_file("Cargo.toml"), m_file("tool/Cargo.toml")],
+    ];
+    members.sort();
+
+    let mut file_packages = vec![
+        vec![m_file("Cargo.toml"), m_file("Cargo.toml")],
+        vec![m_file("app/Cargo.toml"), m_file("app/Cargo.toml")],
+        vec![m_file("app/src/lib.rs"), m_file("app/Cargo.toml")],
+        vec![m_file("app/src/util.rs"), m_file("app/Cargo.toml")],
+        vec![m_file("app/tests/smoke.rs"), m_file("app/Cargo.toml")],
+        vec![m_file("support/Cargo.toml"), m_file("support/Cargo.toml")],
+        vec![m_file("support/src/lib.rs"), m_file("support/Cargo.toml")],
+        vec![m_file("tool/Cargo.toml"), m_file("tool/Cargo.toml")],
+        vec![m_file("tool/src/lib.rs"), m_file("tool/Cargo.toml")],
+    ];
+    file_packages.sort();
+
+    let mut source_deps = vec![
+        vec![
+            m_file("app/src/lib.rs"),
+            m_file("app/src/util.rs"),
+            m_span((4, 5), (4, 17)),
+            m_name("util::double"),
+        ],
+        vec![
+            m_file("app/src/lib.rs"),
+            m_file("app/src/util.rs"),
+            m_span((12, 9), (12, 30)),
+            m_name("crate::utilashelper"),
+        ],
+        vec![
+            m_file("app/src/lib.rs"),
+            m_file("app/src/util.rs"),
+            m_span((13, 29), (13, 43)),
+            m_name("helper::double"),
+        ],
+        vec![
+            m_file("app/src/lib.rs"),
+            m_file("support/src/lib.rs"),
+            m_span((7, 17), (7, 30)),
+            m_name("helper::ready"),
+        ],
+        vec![
+            m_file("app/src/lib.rs"),
+            m_file("tool/src/lib.rs"),
+            m_span((23, 21), (23, 32)),
+            m_name("tool::ready"),
+        ],
+        vec![
+            m_file("app/tests/smoke.rs"),
+            m_file("tool/src/lib.rs"),
+            m_span((1, 17), (1, 28)),
+            m_name("tool::ready"),
+        ],
+    ];
+    source_deps.sort();
+
+    let mut analyzed = vec![
+        vec![m_file("app/src/lib.rs")],
+        vec![m_file("app/src/util.rs")],
+        vec![m_file("app/tests/smoke.rs")],
+        vec![m_file("support/src/lib.rs")],
+        vec![m_file("tool/src/lib.rs")],
+    ];
+    analyzed.sort();
+
+    ManifestCaseExpectation {
+        name: "packages",
+        expect_refused: false,
+        deps,
+        members,
+        file_packages,
+        source_deps,
+        analyzed,
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Expected tables for the `patched` manifest fixture.
+fn patched_expectation() -> ManifestCaseExpectation {
+    let deps = vec![dep_row(
+        ("app/Cargo.toml", "y/Cargo.toml"),
+        ("y", "y", "normal", ""),
+        false,
+        ("registry", "0.1"),
+        false,
+        ("", "", "", "", "", "y"),
+    )];
+    let mut members = vec![
+        vec![m_file("Cargo.toml"), m_file("app/Cargo.toml")],
+        vec![m_file("Cargo.toml"), m_file("y/Cargo.toml")],
+    ];
+    members.sort();
+    let mut file_packages = vec![
+        vec![m_file("Cargo.lock"), m_file("Cargo.toml")],
+        vec![m_file("Cargo.toml"), m_file("Cargo.toml")],
+        vec![m_file("app/Cargo.toml"), m_file("app/Cargo.toml")],
+        vec![m_file("app/src/lib.rs"), m_file("app/Cargo.toml")],
+        vec![m_file("y/Cargo.toml"), m_file("y/Cargo.toml")],
+        vec![m_file("y/src/lib.rs"), m_file("y/Cargo.toml")],
+    ];
+    file_packages.sort();
+    let mut analyzed = vec![vec![m_file("app/src/lib.rs")], vec![m_file("y/src/lib.rs")]];
+    analyzed.sort();
+    ManifestCaseExpectation {
+        name: "patched",
+        expect_refused: false,
+        deps,
+        members,
+        file_packages,
+        source_deps: Vec::new(),
+        analyzed,
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Expected tables for the `invalid-manifest` fixture.
+fn invalid_manifest_expectation() -> ManifestCaseExpectation {
+    let diagnostics = vec![vec![
+        m_file("Cargo.toml"),
+        m_span((1, 1), (1, 1)),
+        m_name("file-origin"),
+        m_name("parse"),
+        m_name("cargo-manifest"),
+        m_name("unreadable-manifest"),
+        m_name("unclosed table, expected `]`"),
+    ]];
+    ManifestCaseExpectation {
+        name: "invalid-manifest",
+        expect_refused: true,
+        deps: Vec::new(),
+        members: Vec::new(),
+        file_packages: Vec::new(),
+        source_deps: Vec::new(),
+        analyzed: Vec::new(),
+        diagnostics,
+    }
+}
+
+/// Builds the full exact expected tables for `packages`, `patched`, and `invalid-manifest`.
+fn manifest_expectations() -> Vec<ManifestCaseExpectation> {
+    vec![
+        packages_expectation(),
+        patched_expectation(),
+        invalid_manifest_expectation(),
+    ]
+}
+
+/// Files, manifests, raw bytes, and `.rs` notes collected for one manifest fixture.
+struct LoadedManifestCase {
+    /// Relative paths for every file in the fixture.
+    files: Vec<FilePath>,
+    /// Raw file bytes aligned with `files`.
+    file_bytes: Vec<Vec<u8>>,
+    /// Every `Cargo.toml` manifest in the fixture.
+    manifests: Vec<ManifestFile>,
+    /// Encoded file notes aligned with `files`.
+    notes: Vec<Bytes>,
+}
+
+/// Walks `root` to build the file inventory, manifests, raw bytes, and `.rs` notes for one
+/// manifest fixture case.
+fn load_manifest_case<R>(
+    reader: &mut R,
+    tree: &mut FileTree,
+    walk_symbols: &mut Symbols,
+    case_name: &str,
+    root: &Path,
+) -> Result<LoadedManifestCase, String>
+where
+    R: ryo_language::NumberedReader + ?Sized,
+{
+    let empty_project = EmptyProject::default();
+    let mut rels = Vec::new();
+    collect_files(root, root, &mut rels)?;
+    rels.sort();
+    let mut files = Vec::new();
+    let mut file_bytes = Vec::new();
+    let mut manifests = Vec::new();
+    let mut notes = Vec::new();
+    for (idx, rel) in rels.iter().enumerate() {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let raw_bytes = std::fs::read(root.join(rel))
+            .map_err(|err| format!("read fixture file {rel_str}: {err}"))?;
+        if rel.file_name().and_then(|name| name.to_str()) == Some("Cargo.toml") {
+            let text = String::from_utf8(raw_bytes.clone())
+                .map_err(|err| format!("utf8 manifest {rel_str}: {err}"))?;
+            manifests.push(ManifestFile {
+                path: FilePath::from(rel_str.clone()),
+                text: ManifestText::from(text),
+            });
+        }
+        let mut note = Bytes::default();
+        if rel.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            let visit = VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from(rel_str.as_str()),
+                    file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    source: ByteSlice::from(raw_bytes.as_slice()),
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Wanted,
+                    fields: FieldRequest::Unwanted,
+                },
+                needs: RelationNeeds(&[Relation::SyntaxTree]),
+                named: &[],
+                project: &empty_project,
+            };
+            reader
+                .visit(visit, tree, walk_symbols, &mut |file, _syms| {
+                    note = file.notes.clone();
+                })
+                .map_err(|err| format!("walk note for {case_name}/{rel_str}: {err:?}"))?;
+        }
+        files.push(FilePath::from(rel_str));
+        file_bytes.push(raw_bytes);
+        notes.push(note);
+    }
+    Ok(LoadedManifestCase {
+        files,
+        file_bytes,
+        manifests,
+        notes,
+    })
+}
+
+/// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through
+/// `linked.project()`, verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
     linked: &LanguageConnection,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
-    for (case_name, expect_refused, expect_deps, expect_members) in [
-        ("packages", false, 6_usize, 3_usize),
-        ("patched", false, 1_usize, 2_usize),
-        ("invalid-manifest", true, 0_usize, 0_usize),
-    ] {
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut walk_symbols = Symbols::default();
+    for expected in manifest_expectations() {
+        let case_name = expected.name;
         let root = manifests_root.join(case_name);
-        let mut rels = Vec::new();
-        collect_files(&root, &root, &mut rels)?;
-        let mut files = Vec::new();
-        let mut manifests = Vec::new();
-        for rel in &rels {
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            files.push(FilePath::from(rel_str.clone()));
-            if rel.file_name().and_then(|name| name.to_str()) == Some("Cargo.toml") {
-                let text = std::fs::read_to_string(root.join(rel))
-                    .map_err(|err| format!("read manifest {rel_str}: {err}"))?;
-                manifests.push(ManifestFile {
-                    path: FilePath::from(rel_str),
-                    text: ManifestText::from(text),
-                });
-            }
-        }
+        let loaded =
+            load_manifest_case(&mut *reader, &mut tree, &mut walk_symbols, case_name, &root)?;
         let req = ProjectRequest {
             root: RootPath::from(root.to_string_lossy().into_owned()),
             repository: Repository::Disk,
             search_scope: ProjectSearchScope::default(),
             given_inventory: GivenProjectInventory::default(),
             observed_entries: ObservedEntries::default(),
-            manifests,
-            files: files.clone(),
-            notes: vec![ryo_language::Bytes::default(); files.len()],
+            manifests: loaded.manifests,
+            files: loaded.files.clone(),
+            notes: loaded.notes,
             wanted: vec![
                 Relation::PackageDependency,
                 Relation::WorkspaceMember,
                 Relation::FilePackage,
+                Relation::SourceDependency,
+                Relation::AnalyzedSource,
+                Relation::ManifestDiagnostic,
             ],
         };
         let mut symbols = Symbols::default();
@@ -462,40 +929,68 @@ fn check_manifest_fixtures(
             .project()
             .project(&req, &mut symbols, &mut out)
             .map_err(|err| format!("manifest fixture {case_name} failed: {err}"))?;
-        let file_strs: Vec<&str> = files.iter().map(AsRef::<str>::as_ref).collect();
-        let deps = decoded_collected(&out, &symbols, &file_strs, "", Relation::PackageDependency);
-        let members = decoded_collected(&out, &symbols, &file_strs, "", Relation::WorkspaceMember);
+        let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
+        let decode = |rel| {
+            decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)
+        };
         assert_eq!(
             !resolved.refused.is_empty(),
-            expect_refused,
+            expected.expect_refused,
             "manifest fixture {case_name}: unexpected refused state: {:?}",
             resolved.refused
         );
         assert_eq!(
-            deps.len(),
-            expect_deps,
-            "manifest fixture {case_name}: package_dependency rows mismatch: {deps:?}"
+            decode(Relation::PackageDependency),
+            expected.deps,
+            "manifest fixture {case_name}: PackageDependency rows mismatch"
         );
         assert_eq!(
-            members.len(),
-            expect_members,
-            "manifest fixture {case_name}: workspace_member rows mismatch: {members:?}"
+            decode(Relation::WorkspaceMember),
+            expected.members,
+            "manifest fixture {case_name}: WorkspaceMember rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::FilePackage),
+            expected.file_packages,
+            "manifest fixture {case_name}: FilePackage rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::SourceDependency),
+            expected.source_deps,
+            "manifest fixture {case_name}: SourceDependency rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::AnalyzedSource),
+            expected.analyzed,
+            "manifest fixture {case_name}: AnalyzedSource rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::ManifestDiagnostic),
+            expected.diagnostics,
+            "manifest fixture {case_name}: ManifestDiagnostic rows mismatch"
         );
     }
     Ok(())
 }
 
-/// Walks every `.rs` file in `suite/` and `corpus/` to verify zero panics and valid trees.
-fn check_suite_and_corpus(linked: &LanguageConnection, fixtures_root: &Path) -> Result<(), String> {
+/// Walks every `.rs` file in `spelled/`, `suite/`, and `corpus/` to verify zero panics, valid
+/// trees, and spelled-kind coverage.
+fn check_suite_and_corpus(
+    linked: &LanguageConnection,
+    fixtures_root: &Path,
+    seen_spelled: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let vocabulary = linked.walk().vocabulary();
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let project = EmptyProject::default();
     let mut walked_count = 0_usize;
-    for dir_name in ["suite", "corpus"] {
+    for dir_name in ["allocation", "spelled", "suite", "corpus"] {
         let dir = fixtures_root.join(dir_name);
         let mut files = Vec::new();
         collect_files(&dir, &dir, &mut files)?;
+        let record_for_routes_coverage = matches!(dir_name, "allocation" | "spelled");
         for rel in files {
             if rel.extension().and_then(|ext| ext.to_str()) != Some("rs") {
                 continue;
@@ -513,7 +1008,7 @@ fn check_suite_and_corpus(linked: &LanguageConnection, fixtures_root: &Path) -> 
                     notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[]),
+                needs: RelationNeeds(&[Relation::SyntaxTree]),
                 named: &[],
                 project: &project,
             };
@@ -523,6 +1018,14 @@ fn check_suite_and_corpus(linked: &LanguageConnection, fixtures_root: &Path) -> 
                         usize::from(file.tree.element_count()) > 0,
                         "{shown} produced an empty FileTree"
                     );
+                    if record_for_routes_coverage {
+                        record_spelled_kinds(
+                            file.tree,
+                            file.words,
+                            &vocabulary.kinds.0,
+                            seen_spelled,
+                        );
+                    }
                 })
                 .map_err(|err| format!("walk of {shown} failed: {err:?}"))?;
             walked_count += 1;
@@ -530,7 +1033,7 @@ fn check_suite_and_corpus(linked: &LanguageConnection, fixtures_root: &Path) -> 
     }
     assert!(
         walked_count >= 400,
-        "expected >= 400 suite+corpus Rust files, walked {walked_count}"
+        "expected >= 400 spelled+suite+corpus Rust files, walked {walked_count}"
     );
     Ok(())
 }
@@ -552,6 +1055,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         "rust must check all 25 catalog fixtures"
     );
     let mut covered = Vec::with_capacity(fixtures.len());
+    let mut seen_spelled = BTreeSet::new();
     for fixture in &fixtures {
         covered.push(fixture.relation);
         let folder = fixture.expected.relation;
@@ -562,7 +1066,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
             .join("input.rs");
         let bytes = std::fs::read(&input_path)
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
-        let actual = read_catalog_fixture(&linked, fixture.relation, &shown, &bytes)?;
+        let actual =
+            read_catalog_fixture(&linked, fixture.relation, &shown, &bytes, &mut seen_spelled)?;
         assert_eq!(
             actual, fixture.expected.rows,
             "conformance mismatch for catalog relation {:?} ({shown})",
@@ -578,8 +1083,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         mention_actual, mention_exp.rows,
         "conformance mismatch for named relation `mention`"
     );
-    check_catalog_coverage(&linked, &covered)?;
+    check_catalog_coverage(&linked, &covered);
     check_manifest_fixtures(&linked, &fixtures_root)?;
-    check_suite_and_corpus(&linked, &fixtures_root)?;
+    check_suite_and_corpus(&linked, &fixtures_root, &mut seen_spelled)?;
+    let unreachable = load_unreachable_kinds(&fixtures_root)?;
+    verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
     Ok(())
 }

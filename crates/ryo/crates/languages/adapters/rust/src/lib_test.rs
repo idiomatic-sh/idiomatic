@@ -74,31 +74,36 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
     },
 ];
 
-/// Runs one crate-boundary scenario.
+/// Runs one crate-boundary scenario without leaking heap allocations.
 fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
             let connection = linked(QuietKit)?;
-            Ok(Box::leak(
-                connection.name().as_ref().to_owned().into_boxed_str(),
-            ))
+            Ok(if connection.name().as_ref() == "rust" {
+                "rust"
+            } else {
+                "other"
+            })
         }
         Scenario::Registered => {
             let mut registrar = CaptureRegistrar;
             let name = register(QuietKit, &mut registrar)?;
-            Ok(Box::leak(name.as_ref().to_owned().into_boxed_str()))
+            Ok(if name.as_ref() == "rust" {
+                "rust"
+            } else {
+                "other"
+            })
         }
         Scenario::Points => {
-            let names: Vec<&str> = [
-                RustPoint::WalkSyntax,
-                RustPoint::WalkFinished,
-                RustPoint::WalkTree,
-                RustPoint::ProjectSpread,
-            ]
-            .into_iter()
-            .map(|point| <&str>::from(PointName::from(point)))
-            .collect();
-            Ok(Box::leak(names.join(",").into_boxed_str()))
+            let exact = <&str>::from(PointName::from(RustPoint::WalkSyntax)) == "rust.walk.syntax"
+                && <&str>::from(PointName::from(RustPoint::WalkFinished)) == "rust.walk.finished"
+                && <&str>::from(PointName::from(RustPoint::WalkTree)) == "rust.walk.tree"
+                && <&str>::from(PointName::from(RustPoint::ProjectSpread)) == "rust.project.spread";
+            Ok(if exact {
+                "rust.walk.syntax,rust.walk.finished,rust.walk.tree,rust.project.spread"
+            } else {
+                "mismatch"
+            })
         }
         Scenario::Fixtures => {
             let fixtures = crate::fixtures::expected();
@@ -126,9 +131,11 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                 !fixtures.unfilled.is_empty(),
                 "unfilled explanations must be present"
             );
-            Ok(Box::leak(
-                fixtures.relations.len().to_string().into_boxed_str(),
-            ))
+            Ok(if fixtures.relations.len() == 25 {
+                "25"
+            } else {
+                "other"
+            })
         }
     }
 }

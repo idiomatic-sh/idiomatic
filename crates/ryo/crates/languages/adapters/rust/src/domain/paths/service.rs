@@ -2,7 +2,7 @@
 
 use super::constants::{CUTS, DIRECTORY_OWNER, HERE, MANIFEST, SEPARATOR, UP};
 
-use super::types::{Asked, Lying, Ownership, PathLinking, Relative, Settlement, Supply};
+use super::types::{Asked, Lying, ManifestSupply, Ownership, PathLinking, Relative, Settlement};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Height;
 use crate::domain::paths::types::RepoPath;
@@ -34,9 +34,17 @@ fn name_of(path: &RepoPath) -> EntryName {
     EntryName(path.rsplit(SEPARATOR).next().unwrap_or_default().into())
 }
 
-/// `relative` placed under `directory`, with `.` and `..` resolved; nothing when it climbs out of the repository.
+/// `relative` placed under `directory`, with `.` and `..` resolved; nothing when it is absolute or climbs out of the repository.
 #[must_use = "discarding the returned value drops computed data"]
 fn join(directory: &RepoPath, relative: &Relative) -> Option<RepoPath> {
+    let bytes = relative.0.as_bytes();
+    let absolute = relative.0.starts_with(CUTS)
+        || (bytes.len() >= 2
+            && bytes.first().is_some_and(u8::is_ascii_alphabetic)
+            && bytes.get(1) == Some(&b':'));
+    if absolute {
+        return None;
+    }
     let mut parts: Vec<&str> = directory
         .split(SEPARATOR)
         .filter(|part| !part.is_empty())
@@ -107,21 +115,10 @@ fn owns_directory(file: &RepoPath) -> Ownership {
     }
 }
 
-/// `relative` under `base`, with `.` and `..` resolved.
+/// `relative` under `base`, with `.` and `..` resolved; nothing when it is absolute or climbs above the repository root.
 #[must_use = "discarding the returned value drops computed data"]
-fn lexical_join(base: &RepoPath, relative: &Relative) -> RepoPath {
-    let mut parts: Vec<&str> = base
-        .split(SEPARATOR)
-        .filter(|part| !part.is_empty())
-        .collect();
-    for part in relative.split(SEPARATOR) {
-        match part {
-            part if part.is_empty() || part == HERE => {}
-            part if part == UP => parts.truncate(parts.len().saturating_sub(1)),
-            other => parts.push(other),
-        }
-    }
-    RepoPath(parts.join(SEPARATOR).into())
+fn lexical_join(base: &RepoPath, relative: &Relative) -> Option<RepoPath> {
+    join(base, relative)
 }
 
 /// The path from the root of the file `name` in the directory `height` above `directory`: one `..` for each directory above the
@@ -217,14 +214,14 @@ where
 
 /// Whether the manifests a run supplies include a manifest of the language.
 #[must_use = "discarding the returned value drops computed data"]
-fn supply_of(manifests: &[ryo_language::ManifestFile]) -> Supply {
+fn supply_of(manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
     if manifests
         .iter()
         .any(|manifest| *name_of(&RepoPath(manifest.path.as_ref().into())).0 == *MANIFEST)
     {
-        Supply::Manifest
+        ManifestSupply::Manifest
     } else {
-        Supply::NoManifest
+        ManifestSupply::NoManifest
     }
 }
 
@@ -284,7 +281,7 @@ impl super::interface::Paths for PathsService {
         owns_directory(file)
     }
 
-    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> RepoPath {
+    fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> Option<RepoPath> {
         lexical_join(base, relative)
     }
 
@@ -323,7 +320,7 @@ impl super::interface::Paths for PathsService {
         fulfil(asked, answer);
     }
 
-    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> Supply {
+    fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
         supply_of(manifests)
     }
 

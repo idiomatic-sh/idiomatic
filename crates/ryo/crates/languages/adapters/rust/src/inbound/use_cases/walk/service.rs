@@ -280,14 +280,18 @@ where
     fn named(
         file: &mut Self::File<'_>,
         request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - Fillers::named upstream trait signature takes &mut [&mut dyn TableFill]
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
+        let mut sinks = out.iter_mut();
         request
             .relations
             .iter()
-            .zip(out.iter_mut())
-            .map(|(relation, sink)| {
-                if relation.name == MENTION.name {
+            .map(|relation| {
+                let Some(sink) = sinks.next() else {
+                    return Err(WalkError::Unsupported);
+                };
+                if relation.name == MENTION.name && relation.columns == MENTION.columns {
                     Ok(MentionService.fill(&mut file.view, request.words, *sink))
                 } else {
                     Err(WalkError::Unsupported)

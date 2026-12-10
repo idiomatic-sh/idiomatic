@@ -3,7 +3,7 @@
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, Facts, ModDeclaration, Segment, Spelling, Written,
+    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, Spelling, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
@@ -121,7 +121,7 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 }
 
 /// The notes of `facts`, written as the parse writes them.
-pub(crate) fn encode(facts: &Facts) -> ryo_language::Bytes {
+pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
     let mut out = ryo_language::Bytes::default();
     postcard().write(&FactNotesService.note_of(facts), &mut out);
     out
@@ -130,24 +130,24 @@ pub(crate) fn encode(facts: &Facts) -> ryo_language::Bytes {
 /// The package `a`, rooted at `a/src/lib.rs`, which declares `b` and `c`; `b` writes a path into `c`.
 pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>) {
     let declared = |name: &str| ModDeclaration {
-        gate: crate::domain::module_tree::types::Gate::Always,
+        gate: crate::domain::module_tree::types::TestGate::Always,
         reach: crate::domain::module_tree::types::Exposure::Dependents,
         around: Vec::new(),
-        name: Segment(name.into()),
+        name: ModuleSegment(name.into()),
         body: Body::File,
         path: Section::Absent,
     };
     let notes = vec![
         ryo_language::Bytes::default(),
         ryo_language::Bytes::default(),
-        encode(&Facts {
+        encode(&ModuleFacts {
             clean: Cleanliness::Clean,
             declared: Vec::new(),
-            written: vec![Written {
+            written: vec![WrittenPathRef {
                 segments: vec![
-                    Segment("crate".into()),
-                    Segment("c".into()),
-                    Segment("thing".into()),
+                    ModuleSegment("crate".into()),
+                    ModuleSegment("c".into()),
+                    ModuleSegment("thing".into()),
                 ],
                 enclosing: Vec::new(),
                 start: ryo_language::Offset::from(4),
@@ -157,11 +157,11 @@ pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>
                 scope: None,
             }],
         }),
-        encode(&Facts {
+        encode(&ModuleFacts {
             clean: Cleanliness::Clean,
-            ..Facts::default()
+            ..ModuleFacts::default()
         }),
-        encode(&Facts {
+        encode(&ModuleFacts {
             clean: Cleanliness::Clean,
             declared: vec![declared("b"), declared("c")],
             written: Vec::new(),

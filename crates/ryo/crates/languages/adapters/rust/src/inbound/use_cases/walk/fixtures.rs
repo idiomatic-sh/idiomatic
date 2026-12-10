@@ -11,10 +11,52 @@ use crate::outbound::syntax::types::{Output, SourceText};
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
-    FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, LanguageNaming,
-    NamedRequest, NoteRequest, Relation, RelationNeeds, SourcePath, SourceWords, Symbols,
-    WalkError, WalkRequest,
+    FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, Instruments,
+    LanguageNaming, MeasurementCount, NamedRequest, NoteRequest, OutcomeName, PointName, Relation,
+    RelationNeeds, SourcePath, SourceWords, Symbols, WalkError, WalkRequest,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CountingKit {
+    /// Count of `enter` calls recorded.
+    pub(crate) enters: Arc<AtomicUsize>,
+    /// Count of `leave` calls recorded.
+    pub(crate) leaves: Arc<AtomicUsize>,
+}
+
+impl Instruments for CountingKit {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) {
+        let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {
+        let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Builds a walk wired with `FailingSyntax` and a caller-provided `Instruments` spy.
+#[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
+pub(crate) fn failing_walk_with<I>(
+    instruments: I,
+) -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, I>>
+where
+    I: Instruments,
+{
+    RustWalk {
+        ports: WalkPorts {
+            syntax: FailingSyntax,
+            notes: postcard(),
+            instruments,
+        },
+    }
+}
 
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
@@ -111,7 +153,7 @@ where
         path,
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.0),
-        naming: LanguageNaming::Named,
+        naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };

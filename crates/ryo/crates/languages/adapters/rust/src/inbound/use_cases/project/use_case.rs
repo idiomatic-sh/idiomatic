@@ -17,7 +17,7 @@ use crate::domain::manifests::collections::manifests::{
 };
 use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::manifests::service::ManifestsService;
-use crate::domain::module_tree::types::Segment;
+use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::constants::MANIFEST;
 use crate::domain::package_index::interface::PackageIndex as _;
 use crate::domain::package_index::service::PackageIndexService;
@@ -25,11 +25,11 @@ use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
-use crate::domain::packages::types::Packages;
+use crate::domain::packages::types::{Packages, Refusal};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{
-    EntryName, FileText, Matching, PathLinking, RepoPath, Section, Settlement, Supply,
+    EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
 use crate::domain::targets::types::Manifest as TargetManifest;
 use crate::domain::workspaces::interface::Workspaces as _;
@@ -165,7 +165,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 let bytes = request
                     .notes
                     .get(place.0)
-                    .filter(|each| !Vec::<u8>::from((*each).clone()).is_empty());
+                    .filter(|each| !<&[u8]>::from(each.as_slice()).is_empty());
                 bytes.map(|each| self.env.notes().note_in(each)).transpose()
             })
             .into_iter()
@@ -174,7 +174,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             note.as_ref().map(|item| LinksService.declared_in(item))
         });
         let externs = LinksService.externs_in(packages);
-        let names: BTreeSet<Segment> = declared
+        let names: BTreeSet<ModuleSegment> = declared
             .into_iter()
             .flatten()
             .flatten()
@@ -186,7 +186,8 @@ impl<E: ProjectPorts> ProjectContract<E> {
             )
             .collect();
         let facts = self.spread(&notes, &|_, note| {
-            note.clone().map(|each| LinksService.facts_in(each, &names))
+            note.as_ref()
+                .map(|each| LinksService.facts_in(each, &names))
         });
         let run = LinkRun {
             kept: &kept,
@@ -230,22 +231,35 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     self.parsed(&FileText(manifest.text.as_ref().into())),
                 )
             }));
+        let mut config_refusals: Vec<Refusal> = Vec::new();
         loop {
-            let packages = PackagesService.read(&paths, &mut looking);
+            let mut packages = PackagesService.read(&paths, &mut looking);
             if WorkspacesService.settled(&looking) == Settlement::Settled {
+                if !config_refusals.is_empty() {
+                    packages.refused.extend(config_refusals);
+                    packages.refused.sort();
+                    packages.refused.dedup();
+                }
                 return packages;
             }
             PathsService.fulfil(&mut looking.manifests, |path| {
                 let text = match given {
                     Section::Present(_) => Section::Absent,
-                    Section::Absent => repository.text(path),
+                    Section::Absent => {
+                        let read = repository.text(path);
+                        let state = match &read {
+                            Section::Present(content) => {
+                                ProjectDependencyState::Present(fingerprint_bytes(content))
+                            }
+                            Section::Absent => ProjectDependencyState::Missing,
+                        };
+                        consulted.push(ConsultedRead {
+                            path: path.clone(),
+                            state,
+                        });
+                        read
+                    }
                 };
-                if let Section::Present(content) = &text {
-                    consulted.push(ConsultedRead {
-                        path: path.clone(),
-                        state: ProjectDependencyState::Present(fingerprint_bytes(content)),
-                    });
-                }
                 let content = PathsService
                     .present(text)
                     .ok_or_else(|| Reason(path.0.clone()))?;
@@ -255,19 +269,57 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 Section::Present(files) => PathsService.entries_among(files, supplied, directory),
                 Section::Absent => repository.entries(directory).0,
             });
-            PathsService.fulfil(&mut looking.matches, |comparison| {
-                self.env
-                    .matching()
-                    .matches(&comparison.pattern, &comparison.name)
-                    .unwrap_or(Matching::Differs)
-            });
+            self.fulfil_matches(&mut looking);
             PathsService.fulfil(&mut looking.configurations, |directory| match given {
                 Section::Present(_) => Vec::new(),
-                Section::Absent => self.configurations(&repository, directory, consulted),
+                Section::Absent => {
+                    self.configurations(&repository, directory, consulted, &mut config_refusals)
+                }
             });
             PathsService.fulfil(&mut looking.platforms, |platform| {
                 self.env.conditions().show(platform)
             });
+        }
+    }
+
+    /// Evaluates every pending `(pattern, name)` match, compiling each distinct glob pattern once
+    /// per wave and propagating invalid-pattern errors into `looking.matches.seen`.
+    fn fulfil_matches(&self, looking: &mut Looking) {
+        let wanted = std::mem::take(&mut looking.matches.wanted);
+        let mut by_pattern: BTreeMap<
+            crate::domain::targets::types::Pattern,
+            Vec<crate::domain::workspaces::types::SegmentMatch>,
+        > = BTreeMap::new();
+        for item in wanted {
+            by_pattern
+                .entry(item.pattern.clone())
+                .or_default()
+                .push(item);
+        }
+        for (pattern, group) in by_pattern {
+            if let [single] = group.as_slice() {
+                let outcome = self
+                    .env
+                    .matching()
+                    .matches(&pattern, &single.name)
+                    .map_err(|error| Reason(error.to_string().into()));
+                drop(looking.matches.seen.insert(single.clone(), outcome));
+                continue;
+            }
+            let names: Vec<&EntryName> = group.iter().map(|item| &item.name).collect();
+            match self.env.matching().match_batch(&pattern, &names) {
+                Ok(outcomes) => {
+                    for (item, outcome) in group.into_iter().zip(outcomes) {
+                        drop(looking.matches.seen.insert(item, Ok(outcome)));
+                    }
+                }
+                Err(error) => {
+                    let reason = Reason(error.to_string().into());
+                    for item in group {
+                        drop(looking.matches.seen.insert(item, Err(reason.clone())));
+                    }
+                }
+            }
         }
     }
 
@@ -279,39 +331,44 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .map_err(|error| Reason(error.to_string().into()))
     }
 
-    /// Reads Cargo configurations walking upward from `directory`, recording every consulted path.
+    /// Reads Cargo configurations walking upward from `directory`, following Cargo's precedence
+    /// (`.cargo/config` before `.cargo/config.toml`), recording every consulted path and surfacing
+    /// configuration parse errors in `config_refusals`.
     fn configurations<R>(
         &self,
         repository: &R,
         directory: &RepoPath,
         consulted: &mut Vec<ConsultedRead>,
+        config_refusals: &mut Vec<Refusal>,
     ) -> Vec<WorkspaceConfiguration>
     where
         R: RepositoryPort,
     {
-        let current = repository
-            .above(directory, &EntryName(CONFIGURATION.into()))
-            .0;
         let legacy = repository
             .above(directory, &EntryName(LEGACY_CONFIGURATION.into()))
             .0;
-        current
+        let current = repository
+            .above(directory, &EntryName(CONFIGURATION.into()))
+            .0;
+        legacy
             .into_iter()
-            .zip(legacy)
-            .filter_map(|(modern, old)| {
-                let (look, name) = if matches!(modern.text, Section::Present(_)) {
-                    (modern, CONFIGURATION)
+            .zip(current)
+            .filter_map(|(old, modern)| {
+                let (look, name) = if matches!(old.text, Section::Present(_)) {
+                    (old, LEGACY_CONFIGURATION)
                 } else {
                     consulted.push(ConsultedRead {
                         path: PathsService.found_above(
                             directory,
-                            modern.height,
-                            &EntryName(CONFIGURATION.into()),
+                            old.height,
+                            &EntryName(LEGACY_CONFIGURATION.into()),
                         ),
                         state: ProjectDependencyState::Missing,
                     });
-                    (old, LEGACY_CONFIGURATION)
+                    (modern, CONFIGURATION)
                 };
+                let config_path =
+                    PathsService.found_above(directory, look.height, &EntryName(name.into()));
                 let state = match &look.text {
                     Section::Present(content) => {
                         ProjectDependencyState::Present(fingerprint_bytes(content))
@@ -319,14 +376,21 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     Section::Absent => ProjectDependencyState::Missing,
                 };
                 consulted.push(ConsultedRead {
-                    path: PathsService.found_above(directory, look.height, &EntryName(name.into())),
+                    path: config_path.clone(),
                     state,
                 });
                 let Section::Present(text) = &look.text else {
                     return None;
                 };
-                let Ok(config) = self.env.manifest().configuration(text) else {
-                    return None;
+                let config = match self.env.manifest().configuration(text) {
+                    Ok(parsed) => parsed,
+                    Err(error) => {
+                        config_refusals.push(Refusal {
+                            manifest: config_path,
+                            reason: Reason(error.to_string().into()),
+                        });
+                        return None;
+                    }
                 };
                 Some(WorkspaceConfiguration {
                     target_dir: match &config.target_dir {
@@ -392,7 +456,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
         let receipt = ProjectContextService.receipt(&request.observed_entries);
-        if PathsService.supply_of(&request.manifests) == Supply::NoManifest {
+        if PathsService.supply_of(&request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,
                 refused: Vec::new(),

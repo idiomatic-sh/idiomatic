@@ -5,7 +5,7 @@ use super::contracts::project;
 use super::project::manifest;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::reading::SHOWN;
-use ryo_language::RootPath;
+use ryo_language::{ProjectDependencyState, RootPath};
 
 /// What the contract fails with.
 type Failure = ryo_language::ProjectError;
@@ -13,15 +13,20 @@ type Failure = ryo_language::ProjectError;
 /// Where the files the contract reads beyond the manifests it is handed lie around a repository on the disk.
 #[derive(Clone, Copy)]
 enum Around {
-    /// A workspace whose member's manifest is not handed, with a Cargo configuration in the root and one in the directory above it.
+    /// A workspace whose member's manifest is not handed, with a `.cargo/config.toml` in the root and one above it.
     Configured,
     /// The same workspace, with no Cargo configuration.
     Unconfigured,
-    /// The same workspace, with only the older configuration, in the directory above it.
+    /// The same workspace, with only the legacy `.cargo/config` in the directory above it.
     Legacy,
+    /// Both `.cargo/config` and `.cargo/config.toml` exist: Cargo prefers `.cargo/config`.
+    BothConfigs,
+    /// A workspace listing a member whose `Cargo.toml` is missing from disk (B4: recorded as `Missing`).
+    MissingMember,
 }
 
-/// The rows of the files the contract reads beyond the manifests it is handed: each is answered by its path from the root.
+/// The rows of the files the contract reads beyond the manifests it is handed: each is answered by
+/// `path:present` or `path:missing` from the root.
 const CONSULTED: &[Case<Around, &'static [&'static str], Failure>] = &[
     Case {
         name: CaseName(
@@ -30,9 +35,11 @@ const CONSULTED: &[Case<Around, &'static [&'static str], Failure>] = &[
         word: Word::Succeeds,
         input: || Around::Configured,
         expect: Expect::Value(&[
-            "../.cargo/config.toml",
-            ".cargo/config.toml",
-            "inside/Cargo.toml",
+            "../.cargo/config:missing",
+            "../.cargo/config.toml:present",
+            ".cargo/config:missing",
+            ".cargo/config.toml:present",
+            "inside/Cargo.toml:present",
         ]),
     },
     Case {
@@ -42,26 +49,40 @@ const CONSULTED: &[Case<Around, &'static [&'static str], Failure>] = &[
         word: Word::Succeeds,
         input: || Around::Unconfigured,
         expect: Expect::Value(&[
-            "../.cargo/config",
-            "../.cargo/config.toml",
-            ".cargo/config",
-            ".cargo/config.toml",
-            "inside/Cargo.toml",
+            "../.cargo/config:missing",
+            "../.cargo/config.toml:missing",
+            ".cargo/config:missing",
+            ".cargo/config.toml:missing",
+            "inside/Cargo.toml:present",
         ]),
     },
     Case {
-        name: CaseName(
-            "with_only_the_older_configuration_the_newer_name_before_it_is_consulted_too",
-        ),
+        name: CaseName("with_only_the_older_configuration_it_shadows_config_toml_at_that_height"),
         word: Word::Succeeds,
         input: || Around::Legacy,
         expect: Expect::Value(&[
-            "../.cargo/config",
-            "../.cargo/config.toml",
-            ".cargo/config",
-            ".cargo/config.toml",
-            "inside/Cargo.toml",
+            "../.cargo/config:present",
+            ".cargo/config:missing",
+            ".cargo/config.toml:missing",
+            "inside/Cargo.toml:present",
         ]),
+    },
+    Case {
+        name: CaseName("when_both_config_and_config_toml_exist_legacy_config_takes_precedence"),
+        word: Word::Succeeds,
+        input: || Around::BothConfigs,
+        expect: Expect::Value(&[
+            "../.cargo/config:missing",
+            "../.cargo/config.toml:missing",
+            ".cargo/config:present",
+            "inside/Cargo.toml:present",
+        ]),
+    },
+    Case {
+        name: CaseName("a_missing_member_manifest_is_recorded_as_missing_in_consulted"),
+        word: Word::Succeeds,
+        input: || Around::MissingMember,
+        expect: Expect::Value(&["missing/Cargo.toml:missing"]),
     },
 ];
 
@@ -80,18 +101,34 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
         }
         drop(std::fs::write(at, text));
     };
-    let workspace = "[workspace]\nmembers = [\"inside\"]\n";
+    let workspace = if matches!(around, Around::MissingMember) {
+        "[workspace]\nmembers = [\"missing\"]\n"
+    } else {
+        "[workspace]\nmembers = [\"inside\"]\n"
+    };
     write("repository/Cargo.toml", workspace);
-    write(
-        "repository/inside/Cargo.toml",
-        "[package]\nname = \"inside\"\n",
-    );
+    if !matches!(around, Around::MissingMember) {
+        write(
+            "repository/inside/Cargo.toml",
+            "[package]\nname = \"inside\"\n",
+        );
+    }
     if matches!(around, Around::Legacy) {
         write(".cargo/config", "[build]\ntarget-dir = \"out\"\n");
     }
     if matches!(around, Around::Configured) {
         write(".cargo/config.toml", "[build]\ntarget-dir = \"out\"\n");
         write("repository/.cargo/config.toml", "[build]\n");
+    }
+    if matches!(around, Around::BothConfigs) {
+        write(
+            "repository/.cargo/config",
+            "[build]\ntarget-dir = \"legacy_out\"\n",
+        );
+        write(
+            "repository/.cargo/config.toml",
+            "[build]\ntarget-dir = \"modern_out\"\n",
+        );
     }
     let contract = ryo_language::LinkedProject::new(project(), crate::fixtures::contract::QuietKit);
     let resolved = read_project(
@@ -116,11 +153,23 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
         &mut ryo_language::Symbols::default(),
         &mut Collect::default(),
     )?;
+    if matches!(around, Around::MissingMember) {
+        assert!(
+            !resolved.refused.is_empty(),
+            "missing member manifest must refuse the workspace"
+        );
+    }
     let near: Vec<&'static str> = resolved
         .consulted
         .iter()
         .filter(|each| !each.path.as_ref().starts_with("../../"))
-        .map(|each| &*Box::leak(each.path.as_ref().to_owned().into_boxed_str()))
+        .map(|each| {
+            let tag = match each.state {
+                ProjectDependencyState::Present(_) => "present",
+                ProjectDependencyState::Missing => "missing",
+            };
+            &*Box::leak(format!("{}:{tag}", each.path.as_ref()).into_boxed_str())
+        })
         .collect();
     Ok(Box::leak(near.into_boxed_slice()))
 }

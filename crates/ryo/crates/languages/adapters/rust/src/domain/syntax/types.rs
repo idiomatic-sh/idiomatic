@@ -66,7 +66,7 @@ pub(crate) enum Typeness {
 
 /// The text of an element as the file wrote it, borrowed from the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TokenText<'a>(pub &'a str);
+pub(crate) struct LexemeText<'a>(pub &'a str);
 
 /// Whether white space or a comment came between the last token of a name made of a file's tokens and the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

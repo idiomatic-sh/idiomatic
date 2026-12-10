@@ -5,7 +5,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, Facts, ModDeclaration, Segment, Spelling, Written,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, Spelling,
+    WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::targets::types::WrittenPath;
@@ -17,26 +18,26 @@ type Input = fn() -> String;
 type Value = &'static str;
 type Failure = ();
 
-fn facts() -> Facts {
-    Facts {
+fn facts() -> ModuleFacts {
+    ModuleFacts {
         clean: Cleanliness::Clean,
         declared: vec![
             ModDeclaration {
-                gate: crate::domain::module_tree::types::Gate::Always,
+                gate: crate::domain::module_tree::types::TestGate::Always,
                 reach: crate::domain::module_tree::types::Exposure::Dependents,
                 around: vec![EnclosingBlock {
-                    name: Segment("outer".into()),
+                    name: ModuleSegment("outer".into()),
                     path: Section::Present(WrittenPath("x".into())),
                 }],
-                name: Segment("leaf".into()),
+                name: ModuleSegment("leaf".into()),
                 body: Body::File,
                 path: Section::Absent,
             },
             ModDeclaration {
-                gate: crate::domain::module_tree::types::Gate::Always,
+                gate: crate::domain::module_tree::types::TestGate::Always,
                 reach: crate::domain::module_tree::types::Exposure::Dependents,
                 around: Vec::new(),
-                name: Segment("inner".into()),
+                name: ModuleSegment("inner".into()),
                 body: Body::Inline,
                 path: Section::Present(WrittenPath("y.rs".into())),
             },
@@ -49,15 +50,15 @@ fn facts() -> Facts {
     }
 }
 
-fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> Written {
-    Written {
+fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenPathRef {
+    WrittenPathRef {
         segments: segments
             .iter()
-            .map(|each| Segment((*each).into()))
+            .map(|each| ModuleSegment((*each).into()))
             .collect(),
         enclosing: enclosing
             .iter()
-            .map(|each| Segment((*each).into()))
+            .map(|each| ModuleSegment((*each).into()))
             .collect(),
         start: Offset::from(place.0),
         end: Offset::from(place.1),
@@ -68,12 +69,12 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> Written 
 }
 
 fn read_back() -> String {
-    (FactNotesService.facts_of(FactNotesService.note_of(&facts()), &|_| Naming::Known) == facts())
+    (FactNotesService.facts_of(&FactNotesService.note_of(&facts()), &|_| Naming::Known) == facts())
         .to_string()
 }
 
 fn unnamed_paths() -> String {
-    let kept = FactNotesService.facts_of(FactNotesService.note_of(&facts()), &|first| {
+    let kept = FactNotesService.facts_of(&FactNotesService.note_of(&facts()), &|first| {
         if &**first == "leaf" {
             Naming::Known
         } else {

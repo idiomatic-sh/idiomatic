@@ -272,11 +272,19 @@ fn left(rest: RestSchema<'_>) -> Leftover {
     }
 }
 
-/// Writes `note` into `out`, in place of what it held.
+/// Writes `note` into `out`, in place of what it held, reusing its allocation.
 pub(super) fn write_as(note: &Note<'_>, out: &mut Bytes) {
     let mut buffer = Vec::<u8>::from(std::mem::take(out));
     buffer.clear();
-    *out = Bytes::from(postcard::to_extend(&NoteViewSchema(note), buffer).unwrap_or_default());
+    let encoded = postcard::to_io(&NoteViewSchema(note), &mut buffer);
+    debug_assert!(
+        encoded.is_ok(),
+        "failed to encode Rust note with postcard: {encoded:?}"
+    );
+    if encoded.is_err() {
+        buffer.clear();
+    }
+    *out = Bytes::from(buffer);
 }
 
 /// The note `bytes` hold, when they hold exactly one.

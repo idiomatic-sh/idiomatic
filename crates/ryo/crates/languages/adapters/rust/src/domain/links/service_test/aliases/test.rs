@@ -2,15 +2,15 @@
 //! inline module between them; elsewhere the path names what it writes.
 use super::super::{Repository, declares, facts, writes};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::module_tree::types::{Segment, Spelling, Written};
+use crate::domain::module_tree::types::{ModuleSegment, Spelling, WrittenPathRef};
 use ryo_language::{ByteSpan, Offset};
 
 /// `engine::query::f`, written at `place` inside the inline modules `enclosing`.
-fn engine_path(enclosing: &[&str], place: (u32, u32)) -> Written {
-    Written {
+fn engine_path(enclosing: &[&str], place: (u32, u32)) -> WrittenPathRef {
+    WrittenPathRef {
         enclosing: enclosing
             .iter()
-            .map(|each| Segment((*each).into()))
+            .map(|each| ModuleSegment((*each).into()))
             .collect(),
         start: Offset::from(place.0),
         end: Offset::from(place.1),
@@ -25,11 +25,11 @@ fn engine_alias(
     enclosing: &[&str],
     place: (u32, u32),
     scope: Option<(u32, u32)>,
-) -> Written {
-    Written {
-        segments: vec![Segment("crate".into()), Segment(module.into())],
+) -> WrittenPathRef {
+    WrittenPathRef {
+        segments: vec![ModuleSegment("crate".into()), ModuleSegment(module.into())],
         text: Spelling(format!("crate::{module}asengine").into()),
-        bound: Some(Segment("engine".into())),
+        bound: Some(ModuleSegment("engine".into())),
         scope: scope.map(|(start, end)| ByteSpan {
             start: Offset::from(start),
             end: Offset::from(end),
@@ -40,7 +40,7 @@ fn engine_alias(
 
 /// Two crates: `a` declares `other` and `shared` and depends on `b`, which it writes `engine` and which declares `query`.
 /// `a/src/lib.rs` writes the `use`s and the path `written`.
-fn aliased(written: Vec<Written>) -> Repository {
+fn aliased(written: Vec<WrittenPathRef>) -> Repository {
     Repository {
         files: vec![
             "a/Cargo.toml",

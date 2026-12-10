@@ -53,6 +53,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("a/c/d.rs"),
     },
     Case {
+        name: CaseName("lexical_join_rejects_climbing_above_root"),
+        word: Word::Succeeds,
+        input: || Scenario::Lexical("a", "../../gen.rs"),
+        expect: Expect::Value("outside"),
+    },
+    Case {
+        name: CaseName("lexical_join_rejects_absolute_path"),
+        word: Word::Succeeds,
+        input: || Scenario::Lexical("a/b", "/etc/passwd"),
+        expect: Expect::Value("outside"),
+    },
+    Case {
         name: CaseName("a_file_at_the_top_has_the_root_as_its_directory"),
         word: Word::Succeeds,
         input: || Scenario::FileDirectory("c.rs"),
@@ -135,9 +147,9 @@ fn subject(scenario: Input) -> Value {
             shown(PathsService.directory_of(&path(file)))
         }
         Scenario::Manifest(directory) => shown(PathsService.manifest_in(&path(directory))),
-        Scenario::Lexical(directory, relative) => {
-            shown(PathsService.lexical_join(&path(directory), &Relative(relative.into())))
-        }
+        Scenario::Lexical(directory, relative) => PathsService
+            .lexical_join(&path(directory), &Relative(relative.into()))
+            .map_or("outside", shown),
         Scenario::Within(inside, directory) => {
             if PathsService.within(&path(inside), &path(directory)) == Lying::Within {
                 "yes"

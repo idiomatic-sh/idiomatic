@@ -140,6 +140,7 @@ relations/visibility/input.rs	SyntaxChild	381	c973f9f90c493b57e56a408031067a34
 relations/visibility/input.rs	SemanticSyntax	382	0a61dfe27dcfa1e711b77b19185a8e18
 relations/visibility/input.rs	SemanticChild	381	c973f9f90c493b57e56a408031067a34
 relations/visibility/input.rs	words	0	222:0be280769380b2e552f0d477431ee390
+# spelled/* samples (20 rows below): recorded from the new walk (commit bbc6463301) to pin spelled-kind coverage; the 140 rows above were recorded from build 139 (2a207464c).
 spelled/frontmatter.rs	SyntaxTree	16	5e73cd50a0744e4c6ee6396e2de95cd9
 spelled/frontmatter.rs	SyntaxChild	15	c337b00c5d974bb59a083e6f3d95f712
 spelled/frontmatter.rs	SemanticSyntax	16	5e73cd50a0744e4c6ee6396e2de95cd9

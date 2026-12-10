@@ -11,7 +11,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{
     ancestors, child, end, is_token, kind, kind_bits, parent, start,
 };
-use crate::domain::syntax::types::{Kind, Leaf, TokenText};
+use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Decoded as _, DecodedService, DecodedText, ElementReads as _, ElementReadsService,
@@ -56,10 +56,10 @@ impl FactExtraction for FactExtractionService {
 }
 
 /// The text of the element at `at`, as the file wrote it.
-fn written_text<'a>(tree: &Tree<'a>, at: Position) -> TokenText<'a> {
+fn written_text<'a>(tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
     let (from, to) = (u32::from(start(tree, at)), u32::from(end(tree, at)));
     let source: &[u8] = tree.source.into();
-    TokenText(
+    LexemeText(
         source
             .get(
                 usize::try_from(from).unwrap_or(usize::MAX)
@@ -81,12 +81,12 @@ fn spelled<'a>(tree: &Tree<'a>, at: Position) -> NoteName<'a> {
 }
 
 /// The name a `NAME` or `NAME_REF` at `at` holds, stripping raw identifier prefix `r#`.
-fn first_token<'a>(tree: &Tree<'a>, at: Position) -> Option<TokenText<'a>> {
+fn first_token<'a>(tree: &Tree<'a>, at: Position) -> Option<LexemeText<'a>> {
     ElementReadsService
         .children(tree.elements, at)
         .find(|each| is_token(tree, *each) == Leaf::Token)
         .map(|each| written_text(tree, each))
-        .map(|text| TokenText(text.0.strip_prefix(RAW_PREFIX).unwrap_or(text.0)))
+        .map(|text| LexemeText(text.0.strip_prefix(RAW_PREFIX).unwrap_or(text.0)))
 }
 
 /// Every `mod` declaration among the children of `node`, in source order.
@@ -167,7 +167,7 @@ fn written_paths<'a>(tree: &Tree<'a>, out: &mut Vec<WrittenNote<'a>>) {
         kind_bits(Kind::Node(Node::Use)),
         kind_bits(Kind::Node(Node::Path)),
     );
-    let mut prefix: Vec<TokenText<'a>> = Vec::new();
+    let mut prefix: Vec<LexemeText<'a>> = Vec::new();
     for node in ElementReadsService.positions(tree.elements) {
         let bits = ElementReadsService.kind_at(tree.elements, node);
         if bits == use_bits {
@@ -238,13 +238,13 @@ fn scope_of(tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
 fn flatten<'a>(
     tree: &Tree<'a>,
     use_tree: Position,
-    prefix: &mut Vec<TokenText<'a>>,
+    prefix: &mut Vec<LexemeText<'a>>,
     use_node: Position,
     out: &mut Vec<WrittenNote<'a>>,
 ) {
     let before = prefix.len();
     if let Some(path) = child(tree, use_tree, Kind::Node(Node::Path)) {
-        let mut local: Vec<TokenText<'_>> = Vec::new();
+        let mut local: Vec<LexemeText<'_>> = Vec::new();
         segments_of(tree, path, &mut |segment| local.push(segment));
         let names_prefix = matches!(local.as_slice(), [only] if only.0 == SELF) && before != 0;
         if !names_prefix {
@@ -295,7 +295,7 @@ fn flatten<'a>(
 }
 
 /// Calls `each` with the segments of the path at `path`, qualifiers first.
-fn segments_of<'a>(tree: &Tree<'a>, path: Position, each: &mut impl FnMut(TokenText<'a>)) {
+fn segments_of<'a>(tree: &Tree<'a>, path: Position, each: &mut impl FnMut(LexemeText<'a>)) {
     for part in ElementReadsService.children(tree.elements, path) {
         let part_kind = kind(tree, part);
         if part_kind == Kind::Node(Node::Path) {
@@ -311,7 +311,7 @@ fn segments_of<'a>(tree: &Tree<'a>, path: Position, each: &mut impl FnMut(TokenT
 }
 
 /// The name a path segment writes; none for `<T as Trait>`.
-fn segment_of<'a>(tree: &Tree<'a>, segment: Position) -> Option<TokenText<'a>> {
+fn segment_of<'a>(tree: &Tree<'a>, segment: Position) -> Option<LexemeText<'a>> {
     if let Some(name) = child(tree, segment, Kind::Node(Node::NameRef)) {
         return first_token(tree, name);
     }

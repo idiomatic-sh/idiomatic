@@ -33,10 +33,11 @@ impl RustFill for InheritsItem {
                 if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
                     continue;
                 }
-                let bounds: Vec<_> = DeclarationsService
-                    .supertraits(&tree, symbols, at)
-                    .collect();
-                for bound in bounds {
+                for raw_bound in DeclarationsService.supertrait_bounds(&tree, at) {
+                    let Some(bound) = DeclarationsService.supertrait(&tree, symbols, raw_bound)
+                    else {
+                        continue;
+                    };
                     rows.write(InheritsRow {
                         occurrence: CellsService.node_id(tree.file, bound.contract),
                         declaration: CellsService.node_id(tree.file, at),

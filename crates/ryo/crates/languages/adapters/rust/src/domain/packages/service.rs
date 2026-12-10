@@ -42,7 +42,9 @@ fn output_of(looking: &mut Looking, directory: &RepoPath) -> Option<RepoPath> {
             Section::Absent => None,
         })
         .unwrap_or_else(|| {
-            Placement::Inside(PathsService.lexical_join(directory, &Relative(OUTPUTS.into())))
+            PathsService
+                .lexical_join(directory, &Relative(OUTPUTS.into()))
+                .map_or(Placement::Outside, Placement::Inside)
         });
     match placed {
         Placement::Inside(path) => Some(path),
@@ -321,7 +323,7 @@ fn named_manifests(packages: &Packages) -> BTreeSet<RepoPath> {
     let directories = packages
         .roots
         .keys()
-        .map(|directory| PathsService.lexical_join(directory, &Relative(MANIFEST.into())));
+        .map(|directory| PathsService.manifest_in(directory));
     members.chain(dependencies).chain(directories).collect()
 }
 

@@ -16,10 +16,6 @@ pub(crate) struct Repaired<'a>(pub std::borrow::Cow<'a, str>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StringLiteral<'a>(pub &'a str);
 
-/// The value a string literal stands for, with its escapes resolved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DecodedString(pub String);
-
 /// What the parser said of text it could not read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParserMessage(pub Box<str>);

@@ -59,4 +59,17 @@ pub(crate) fn check(adapter: &impl PatternMatchingPort) {
     run(CASES, Word::Refuses, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });
+    let alpha = EntryName("crates/core".into());
+    let nested = EntryName("crates/core/src".into());
+    let batch = adapter.match_batch(&Pattern("crates/*".into()), &[&alpha, &nested]);
+    assert_eq!(
+        batch,
+        Ok(vec![Matching::Matches, Matching::Differs]),
+        "match_batch must agree with matches for every entry in order"
+    );
+    let invalid_batch = adapter.match_batch(&Pattern("crates/[".into()), &[&alpha]);
+    assert!(
+        matches!(invalid_batch, Err(PatternMatchingError::Invalid { .. })),
+        "match_batch must refuse invalid patterns"
+    );
 }

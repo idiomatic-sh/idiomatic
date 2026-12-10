@@ -616,6 +616,7 @@ relations/visibility/input.rs	SyntaxError	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/visibility/input.rs	SourceLocation	382	87f0e207ee06a26465f468c82774e37f
 relations/visibility/input.rs	NumericLiteral	3	8caba541c650b2ac3c91964bb7943e49
 relations/visibility/input.rs	AttributePath	0	e3b0c44298fc1c149afbf4c8996fb924
+# spelled/* samples (88 rows below): recorded from the new walk (commit bbc6463301) to pin spelled-kind coverage; the 616 rows above were recorded from build 139 (2a207464c).
 spelled/frontmatter.rs	Function	1	569b2d8cdf3c27ca76d5a273da9645d1
 spelled/frontmatter.rs	Annotates	0	e3b0c44298fc1c149afbf4c8996fb924
 spelled/frontmatter.rs	Assigns	0	e3b0c44298fc1c149afbf4c8996fb924

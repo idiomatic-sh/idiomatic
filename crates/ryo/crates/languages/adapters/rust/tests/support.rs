@@ -21,7 +21,7 @@ pub(crate) struct ManifestDir(pub(crate) &'static str);
 /// Returns a descriptive failure message if any integration check fails.
 pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String> {
     match target {
-        "allocation" => allocation::run(manifest_dir.0),
+        "allocation" => allocation::check_allocations(manifest_dir.0),
         "conformance" => conformance::run(manifest_dir.0),
         "growth" => growth::run(manifest_dir.0),
         "numbered" => numbered::run(manifest_dir.0),

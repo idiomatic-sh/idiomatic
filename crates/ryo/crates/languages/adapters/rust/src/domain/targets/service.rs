@@ -22,7 +22,7 @@ use crate::domain::targets::types::LibrarySection;
 use crate::domain::targets::types::Manifest;
 use crate::domain::targets::types::PackageName;
 use crate::domain::targets::types::PackageSection;
-use crate::domain::targets::types::Presence;
+use crate::domain::targets::types::SourcePresence;
 use crate::domain::targets::types::TargetName;
 use crate::domain::targets::types::TargetSection;
 
@@ -31,15 +31,15 @@ fn in_source(
     entries: &mut Asked<RepoPath, Vec<Entry>>,
     source: &RepoPath,
     file: &EntryName,
-) -> Presence {
+) -> SourcePresence {
     if PathsService
         .told(entries, source, Vec::new)
         .iter()
         .any(|each| each.name == *file && each.kind == EntryKind::File)
     {
-        Presence::Present
+        SourcePresence::Present
     } else {
-        Presence::Missing
+        SourcePresence::Missing
     }
 }
 
@@ -54,12 +54,12 @@ fn library_of(
         .join(directory, &Relative(SOURCE.into()))
         .unwrap_or_default();
     match &manifest.lib {
-        Section::Present(lib) => Some(match &lib.path {
-            Section::Present(path) => PathsService.written(directory, &Relative(path.0.clone())),
-            Section::Absent => PathsService.written(&source, &Relative(LIBRARY.into())),
-        }),
+        Section::Present(lib) => match &lib.path {
+            Section::Present(path) => PathsService.join(directory, &Relative(path.0.clone())),
+            Section::Absent => Some(PathsService.written(&source, &Relative(LIBRARY.into()))),
+        },
         Section::Absent => (package.autolib == Discovery::Automatic
-            && in_source(entries, &source, &EntryName(LIBRARY.into())) == Presence::Present)
+            && in_source(entries, &source, &EntryName(LIBRARY.into())) == SourcePresence::Present)
             .then(|| PathsService.written(&source, &Relative(LIBRARY.into()))),
     }
 }
@@ -145,9 +145,7 @@ fn of_kind(
     let mut paths: BTreeSet<RepoPath> = declared
         .iter()
         .filter_map(|each| match &each.path {
-            Section::Present(path) => {
-                Some(PathsService.written(directory, &Relative(path.0.clone())))
-            }
+            Section::Present(path) => PathsService.join(directory, &Relative(path.0.clone())),
             Section::Absent => found.get(&target_name(each, default_name)).cloned(),
         })
         .collect();
@@ -190,7 +188,7 @@ fn targets_of(
         &[Relative(SOURCE.into()), Relative(BIN.into())],
         &mut *entries,
     );
-    if in_source(entries, &source, &EntryName(MAIN.into())) == Presence::Present {
+    if in_source(entries, &source, &EntryName(MAIN.into())) == SourcePresence::Present {
         bins.extend([(
             TargetName(package.name.0.clone()),
             PathsService.written(&source, &Relative(MAIN.into())),
@@ -228,7 +226,7 @@ fn targets_of(
     match &package.build {
         Build::Disabled => {}
         Build::At(path) => {
-            targets.extend([PathsService.written(directory, &Relative(path.0.clone()))]);
+            targets.extend(PathsService.join(directory, &Relative(path.0.clone())));
         }
         Build::Found => {
             if PathsService

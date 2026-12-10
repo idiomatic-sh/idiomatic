@@ -5,7 +5,8 @@ use crate::domain::module_tree::service::ModuleTreeService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
-    Body, Cleanliness, EnclosingBlock, Facts, ModDeclaration, Segment, Spelling, Written,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, Spelling,
+    WrittenPathRef,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::types::RepoPath;
@@ -22,28 +23,28 @@ type Failure = ();
 /// The files of a repository and the facts of each source file.
 struct Repository {
     files: Vec<&'static str>,
-    facts: Vec<(&'static str, Facts)>,
+    facts: Vec<(&'static str, ModuleFacts)>,
 }
 
 fn declares(names: &[&str]) -> Vec<ModDeclaration> {
     names
         .iter()
         .map(|name| ModDeclaration {
-            gate: crate::domain::module_tree::types::Gate::Always,
+            gate: crate::domain::module_tree::types::TestGate::Always,
             reach: crate::domain::module_tree::types::Exposure::Dependents,
             around: Vec::new(),
-            name: Segment((*name).into()),
+            name: ModuleSegment((*name).into()),
             body: Body::File,
             path: Section::Absent,
         })
         .collect()
 }
 
-fn writes(segments: &[&str]) -> Written {
-    Written {
+fn writes(segments: &[&str]) -> WrittenPathRef {
+    WrittenPathRef {
         segments: segments
             .iter()
-            .map(|each| Segment((*each).into()))
+            .map(|each| ModuleSegment((*each).into()))
             .collect(),
         enclosing: Vec::new(),
         start: Offset::from(1),
@@ -54,8 +55,8 @@ fn writes(segments: &[&str]) -> Written {
     }
 }
 
-fn facts(declared: Vec<ModDeclaration>, written: Vec<Written>) -> Facts {
-    Facts {
+fn facts(declared: Vec<ModDeclaration>, written: Vec<WrittenPathRef>) -> ModuleFacts {
+    ModuleFacts {
         clean: Cleanliness::Clean,
         declared,
         written,
@@ -63,7 +64,7 @@ fn facts(declared: Vec<ModDeclaration>, written: Vec<Written>) -> Facts {
 }
 
 /// A package `p` rooted at `p/src/lib.rs`.
-fn package(files: Vec<&'static str>, facts: Vec<(&'static str, Facts)>) -> Repository {
+fn package(files: Vec<&'static str>, facts: Vec<(&'static str, ModuleFacts)>) -> Repository {
     Repository { files, facts }
 }
 
@@ -103,21 +104,21 @@ fn a_path_attribute_names_the_file() -> Repository {
 
 fn an_inline_block_has_its_children_in_a_directory_of_its_name() -> Repository {
     let inside = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::Gate::Always,
+        gate: crate::domain::module_tree::types::TestGate::Always,
         reach: crate::domain::module_tree::types::Exposure::Dependents,
         around: vec![EnclosingBlock {
-            name: Segment("outer".into()),
+            name: ModuleSegment("outer".into()),
             path: Section::Absent,
         }],
-        name: Segment("leaf".into()),
+        name: ModuleSegment("leaf".into()),
         body: Body::File,
         path: Section::Absent,
     }];
     let mut declared = vec![ModDeclaration {
-        gate: crate::domain::module_tree::types::Gate::Always,
+        gate: crate::domain::module_tree::types::TestGate::Always,
         reach: crate::domain::module_tree::types::Exposure::Dependents,
         around: Vec::new(),
-        name: Segment("outer".into()),
+        name: ModuleSegment("outer".into()),
         body: Body::Inline,
         path: Section::Absent,
     }];
@@ -221,7 +222,7 @@ fn subject(made: Input) -> Value {
         .iter()
         .map(|each| RepoPath((*each).into()))
         .collect();
-    let facts: BTreeMap<RepoPath, Facts> = made
+    let facts: BTreeMap<RepoPath, ModuleFacts> = made
         .facts
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))

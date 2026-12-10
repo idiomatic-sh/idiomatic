@@ -333,7 +333,7 @@ pub(crate) enum Discovery {
 
 /// Whether a file is in a directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Presence {
+pub(crate) enum SourcePresence {
     /// It is.
     Present,
     /// It is not.

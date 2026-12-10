@@ -297,12 +297,11 @@ fn named(
     ReferencesService.name(tree, symbols, path_of(tree, ty)?)
 }
 
-/// The traits the trait at `at` requires, one for each bound that writes a path.
-fn supertraits<'a>(
+/// The bound positions of the trait at `at` that may name a supertrait.
+fn supertrait_bounds<'a>(
     tree: &'a Tree<'a>,
-    symbols: &'a mut ryo_language::Symbols,
     at: ryo_language::Position,
-) -> impl Iterator<Item = Supertrait> + 'a {
+) -> impl Iterator<Item = ryo_language::Position> + 'a {
     child(tree, at, Kind::Node(Node::TypeBoundList))
         .into_iter()
         .flat_map(move |bounds| {
@@ -313,13 +312,19 @@ fn supertraits<'a>(
             )
             .filter(move |each| kind(tree, *each) == Kind::Node(Node::TypeBound))
         })
-        .filter_map(move |bound| {
-            let contract = first_node(tree, bound)?;
-            Some(Supertrait {
-                contract,
-                target: named(tree, symbols, contract)?,
-            })
-        })
+}
+
+/// The supertrait named by `bound`, when it writes a path.
+fn supertrait(
+    tree: &Tree<'_>,
+    symbols: &mut ryo_language::Symbols,
+    bound: ryo_language::Position,
+) -> Option<Supertrait> {
+    let contract = first_node(tree, bound)?;
+    Some(Supertrait {
+        contract,
+        target: named(tree, symbols, contract)?,
+    })
 }
 
 /// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
@@ -448,13 +453,21 @@ impl super::interface::Declarations for DeclarationsService {
         declaration_span(declaration)
     }
 
-    fn supertraits<'a>(
+    fn supertrait_bounds<'a>(
         &self,
         tree: &'a Tree<'a>,
-        symbols: &'a mut ryo_language::Symbols,
         at: ryo_language::Position,
-    ) -> impl Iterator<Item = Supertrait> + 'a {
-        supertraits(tree, symbols, at)
+    ) -> impl Iterator<Item = ryo_language::Position> + 'a {
+        supertrait_bounds(tree, at)
+    }
+
+    fn supertrait(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        bound: ryo_language::Position,
+    ) -> Option<Supertrait> {
+        supertrait(tree, symbols, bound)
     }
 
     fn implementation(

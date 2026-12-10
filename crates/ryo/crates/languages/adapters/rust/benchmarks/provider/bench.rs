@@ -3,10 +3,11 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments, LanguageConnection,
-    LanguageNaming, MeasurementCount, NoteRequest, ObservedEntries, ObservedEntryState,
-    OutcomeName, PointName, ProjectSearchScope, Relation, RelationNeeds, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest,
+    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, Instruments,
+    LanguageConnection, LanguageNaming, MeasurementCount, NamedRequest, NoteRequest,
+    NumberedReader, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
+    ProjectSearchScope, Relation, RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest,
+    WalkRequest,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -112,17 +113,17 @@ fn generated(count: usize) -> String {
         let prev = each.saturating_sub(1);
         let written = write!(
             text,
-            "\n#[derive(Debug)]\npub struct Item{each} {{\n    pub value: u64,\n}}\n\npub fn function_{each}(input: &Item{each}) -> u64 {{\n    let doubled = input.value * 2;\n    if doubled > {each} {{\n        function_{prev}(&Item{prev} {{ value: doubled }})\n    }} else {{\n        doubled\n    }}\n}}\n",
+            "\n#[derive(Debug)]\npub struct Item{each} {{\n    pub value: u64,\n}}\n\npub fn function_{each}(input: &Item{each}) -> u64 {{\n    let doubled = input.value * 2;\n    let _ = format!(\"{{}}\", alpha_{each});\n    if doubled > {each} {{\n        function_{prev}(&Item{prev} {{ value: doubled }})\n    }} else {{\n        doubled\n    }}\n}}\n",
         );
         assert_eq!(written, Ok(()), "writing to a String cannot fail");
     }
     text
 }
 
-/// Returns all non-tree catalog relations answered by `linked`.
-fn answered_relations(linked: &LanguageConnection) -> Vec<Relation> {
+/// Returns all non-tree catalog relations answered by `linked` paired with their prebuilt full-column demands.
+fn answered_demands(linked: &LanguageConnection) -> (Vec<Relation>, Vec<Demand>) {
     let walk = linked.walk();
-    CatalogService
+    let relations: Vec<Relation> = CatalogService
         .all()
         .iter()
         .copied()
@@ -136,50 +137,104 @@ fn answered_relations(linked: &LanguageConnection) -> Vec<Relation> {
                         | Relation::SemanticChild
                 )
         })
-        .collect()
+        .collect();
+    let demands = relations
+        .iter()
+        .map(|rel| all_columns(CatalogService.kinds(*rel).len()))
+        .collect();
+    (relations, demands)
 }
 
-/// Reads `text` through the linked language, every relation of the catalog asked for, into the worker's table and rows.
-fn read(
-    linked: &LanguageConnection,
-    answered: &[Relation],
+/// Precomputed relation workload reused across benchmark iterations.
+struct BenchWorkload<'a> {
+    /// Catalog relations answered by the Rust walk.
+    answered: &'a [Relation],
+    /// Full-column demands matching `answered` position-for-position.
+    demands: &'a [Demand],
+    /// Named file relations declared by the Rust walk.
+    named: &'a [&'a ryo_language::FileRelation],
+}
+
+/// Reads `text` through the reused `reader`, filling every answered catalog relation plus `mention`.
+fn read<R>(
+    reader: &mut R,
+    workload: &BenchWorkload<'_>,
     text: &str,
     tree: &mut FileTree,
     symbols: &mut Symbols,
     out: &mut BenchSink,
-) {
-    let mut reader = linked.walk().open();
+) where
+    R: NumberedReader + ?Sized,
+{
     let project = EmptyProject::default();
+    let walk_req = WalkRequest {
+        path: SourcePath::from("lib.rs"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Unwanted,
+    };
     let visit = VisitRequest {
-        request: WalkRequest {
-            path: SourcePath::from("lib.rs"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(text.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Unwanted,
-        },
-        needs: RelationNeeds(answered),
-        named: &[],
+        request: walk_req,
+        needs: RelationNeeds(workload.answered),
+        named: workload.named,
         project: &project,
     };
-    let result = reader.visit(visit, tree, symbols, &mut |file, _syms| {
-        for &rel in answered {
+    let mut rows_total = 0_usize;
+    let result = reader.visit(visit, tree, symbols, &mut |file, syms| {
+        for (&rel, demand) in workload.answered.iter().zip(workload.demands.iter()) {
             out.recycle();
-            let demand = all_columns(CatalogService.kinds(rel).len());
-            drop(file.facts.fill(rel, &demand, file.fact_words, out));
+            let answer = file.facts.fill(rel, demand, file.fact_words, out);
+            assert!(
+                !matches!(answer, FactAnswer::Refused(_)),
+                "benchmark fill unexpectedly refused {rel:?}: {answer:?}"
+            );
+            rows_total += out.columns.first().map_or(0, Vec::len);
+        }
+        if !workload.named.is_empty() {
+            out.recycle();
+            let req = NamedRequest {
+                tree: file.tree,
+                relations: workload.named,
+                request: walk_req,
+                project: &project,
+                words: file.named_words,
+                symbols: syms,
+            };
+            let answers = file.facts.named(req, &mut [out]);
+            assert!(
+                matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
+                "benchmark mention fill failed: {answers:?}"
+            );
+            rows_total += out.columns.first().map_or(0, Vec::len);
         }
     });
     assert!(result.is_ok(), "benchmark walk failed: {result:?}");
+    let _rows = std::hint::black_box(rows_total);
 }
 
 /// How long reading `text` takes at the fastest of `ROUNDS` reads: the fastest is the read the rest of the machine slowed
 /// least, so one disturbed read never decides the growth check.
 fn timed(text: &str) -> std::time::Duration {
-    let Ok(linked) = ryo_rust::linked(QuietKit) else {
+    let linked_result = ryo_rust::linked(QuietKit);
+    assert!(
+        linked_result.is_ok(),
+        "ryo_rust::linked failed: {:?}",
+        linked_result.as_ref().err()
+    );
+    let Ok(linked) = linked_result else {
         return std::time::Duration::ZERO;
     };
-    let answered = answered_relations(&linked);
+    let (answered, demands) = answered_demands(&linked);
+    let named: Vec<&ryo_language::FileRelation> =
+        linked.walk().named_declarations().iter().collect();
+    let workload = BenchWorkload {
+        answered: &answered,
+        demands: &demands,
+        named: &named,
+    };
+    let mut reader = linked.walk().open();
     let (mut tree, mut symbols, mut out) = (
         FileTree::default(),
         Symbols::default(),
@@ -187,7 +242,14 @@ fn timed(text: &str) -> std::time::Duration {
     );
     std::iter::repeat_with(|| {
         let started = std::time::Instant::now();
-        read(&linked, &answered, text, &mut tree, &mut symbols, &mut out);
+        read(
+            &mut *reader,
+            &workload,
+            text,
+            &mut tree,
+            &mut symbols,
+            &mut out,
+        );
         started.elapsed()
     })
     .take(ROUNDS)
@@ -206,18 +268,41 @@ fn complexity() {
     );
 }
 
-/// Reads a generated module of `functions` functions, every relation of the catalog asked for: N and 4N.
+/// Reads a generated module of `functions` functions, every relation of the catalog plus `mention` asked for: N and 4N.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     let text = generated(functions);
-    let Ok(linked) = ryo_rust::linked(QuietKit) else {
+    let linked_result = ryo_rust::linked(QuietKit);
+    assert!(
+        linked_result.is_ok(),
+        "ryo_rust::linked failed: {:?}",
+        linked_result.as_ref().err()
+    );
+    let Ok(linked) = linked_result else {
         return;
     };
-    let answered = answered_relations(&linked);
+    let (answered, demands) = answered_demands(&linked);
+    let named: Vec<&ryo_language::FileRelation> =
+        linked.walk().named_declarations().iter().collect();
+    let workload = BenchWorkload {
+        answered: &answered,
+        demands: &demands,
+        named: &named,
+    };
+    let mut reader = linked.walk().open();
     let (mut tree, mut symbols, mut out) = (
         FileTree::default(),
         Symbols::default(),
         BenchSink::default(),
     );
-    bencher.bench_local(|| read(&linked, &answered, &text, &mut tree, &mut symbols, &mut out));
+    bencher.bench_local(|| {
+        read(
+            &mut *reader,
+            &workload,
+            &text,
+            &mut tree,
+            &mut symbols,
+            &mut out,
+        );
+    });
 }

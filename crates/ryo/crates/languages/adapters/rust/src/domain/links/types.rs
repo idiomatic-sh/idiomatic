@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ryo_language::{FilePath, Offset};
 
-use crate::domain::module_tree::types::{Facts, Segment, Spelling, Unfollowed};
+use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, Spelling, Unfollowed};
 use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::types::Refusal;
 use crate::domain::paths::types::RepoPath;
@@ -99,7 +99,7 @@ pub(crate) struct LinkRun<'a> {
     /// The files of the run, in the order of their places and in the order of their paths.
     pub files: &'a [FilePath],
     /// The facts of each source file, by its place.
-    pub facts: &'a [Option<Facts>],
+    pub facts: &'a [Option<ModuleFacts>],
 }
 
 /// The library of another package of the repository that a package depends on: the directory of that package and the library's root
@@ -119,7 +119,16 @@ pub(crate) struct ExternCrate {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Externs {
     /// The libraries, by the depending package's directory, then by name: one entry per kind the name is depended on as.
-    pub by_package: BTreeMap<RepoPath, BTreeMap<Segment, Vec<ExternCrate>>>,
+    pub by_package: BTreeMap<RepoPath, BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
+}
+
+/// Key into a file's local `use` binding index: enclosing inline modules plus the bound identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BindingKey<'w> {
+    /// Enclosing inline module path.
+    pub enclosing: &'w [ModuleSegment],
+    /// Bound identifier name.
+    pub bound: &'w ModuleSegment,
 }
 
 /// What a crate root of a package is, as far as the dependencies it may name go: Cargo hands normal dependencies to every target

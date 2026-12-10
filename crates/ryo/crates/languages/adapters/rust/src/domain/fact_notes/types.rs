@@ -13,7 +13,7 @@ pub(crate) enum Naming {
 }
 
 /// A name or a path in the notes: borrowed from the file when the parse writes it, and the reader's own when it is read back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NoteName<'a>(pub Cow<'a, str>);
 
 /// A path the notes hold that is made after the file was read (the value of a `#[path = "…"]`).

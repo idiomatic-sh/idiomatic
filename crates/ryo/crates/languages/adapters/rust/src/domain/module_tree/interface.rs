@@ -1,6 +1,6 @@
 //! Contract for the `module_tree` domain concept.
 
-use super::types::{Facts, Segment};
+use super::types::{ModuleFacts, ModuleSegment};
 use crate::domain::paths::types::RepoPath;
 use std::collections::BTreeSet;
 
@@ -10,16 +10,16 @@ pub(crate) trait ModuleTree {
     fn resolve<'a>(
         &self,
         tree: &'a super::types::ModuleTree,
-        module: &[Segment],
-        written: &[Segment],
+        module: &[ModuleSegment],
+        written: &[ModuleSegment],
     ) -> Option<&'a [RepoPath]>;
 
     /// The leading segments of `written`, a path from the crate root of `tree`, another crate may name.
     fn exported<'w>(
         &self,
         tree: &super::types::ModuleTree,
-        written: &'w [Segment],
-    ) -> &'w [Segment];
+        written: &'w [ModuleSegment],
+    ) -> &'w [ModuleSegment];
 
     /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
     fn tree<'f>(
@@ -27,6 +27,6 @@ pub(crate) trait ModuleTree {
         files: &BTreeSet<RepoPath>,
         package: &RepoPath,
         root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f Facts> + Sync),
+        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     ) -> super::types::ModuleTree;
 }

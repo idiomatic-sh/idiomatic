@@ -25,4 +25,22 @@ impl PatternMatchingPort for PatternMatchingGlobsetAdapter {
             }
         })
     }
+
+    fn match_batch(
+        &self,
+        pattern: &Pattern,
+        names: &[&EntryName],
+    ) -> Result<Vec<Matching>, PatternMatchingError> {
+        let matcher = Matcher::try_from(&*pattern.0)?;
+        Ok(names
+            .iter()
+            .map(|name| {
+                if matcher.compiled.is_match(&*name.0) {
+                    Matching::Matches
+                } else {
+                    Matching::Differs
+                }
+            })
+            .collect())
+    }
 }

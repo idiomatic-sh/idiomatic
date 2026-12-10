@@ -3,7 +3,7 @@
 
 use super::super::constants::{CRLF, LF};
 use super::super::schemas::kind_of;
-use super::super::types::{Cursor, DecodedString, RustText, Step, StringLiteral};
+use super::super::types::{Cursor, RustText, Step, StringLiteral};
 use crate::domain::numeric_literals::constants::{
     FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE,
 };
@@ -11,8 +11,8 @@ use crate::domain::numeric_literals::interface::NumericLiterals as _;
 use crate::domain::numeric_literals::service::NumericLiteralsService;
 use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::TokenText;
-use crate::outbound::syntax::types::Output;
+use crate::domain::syntax::types::LexemeText;
+use crate::outbound::syntax::types::{Output, TapeTexts};
 use ra_ap_syntax::SyntaxKind;
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
@@ -62,26 +62,67 @@ impl Output for TableBuilder<'_> {
     }
 }
 
-/// The value a string literal stands for, with its escapes resolved; nothing where an escape is wrong.
-fn decoded(literal: StringLiteral<'_>) -> Option<DecodedString> {
-    let literal = literal.0;
-    if let Some(raw) = literal.strip_prefix('r') {
+/// Emits a string literal token, borrowing directly when no escape or CRLF normalization is
+/// needed and otherwise decoding into the builder's reusable scratch buffer.
+fn emit_string_token(
+    builder: &mut impl Output,
+    kind: KindBits,
+    start: Offset,
+    end: Offset,
+    literal: StringLiteral<'_>,
+) {
+    let raw_literal = literal.0;
+    if let Some(raw) = raw_literal.strip_prefix('r') {
         let hashes = raw.len() - raw.trim_start_matches('#').len();
-        let inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
-        return Some(DecodedString(inner.replace(CRLF, LF)));
+        let Some(inner) = raw
+            .len()
+            .checked_sub(hashes + 1)
+            .and_then(|limit| raw.get(hashes + 1..limit))
+        else {
+            builder.token(kind, start, end, None);
+            return;
+        };
+        if !inner.contains(CRLF) {
+            builder.token(kind, start, end, Some(NameText::from(inner)));
+            return;
+        }
+        builder.token_decoded_with(kind, start, end, |scratch: &mut TapeTexts| {
+            let mut rest = inner;
+            while let Some(idx) = rest.find(CRLF) {
+                if let Some(before) = rest.get(..idx) {
+                    scratch.0.push_str(before);
+                }
+                scratch.0.push_str(LF);
+                rest = rest.get(idx + CRLF.len()..).unwrap_or_default();
+            }
+            scratch.0.push_str(rest);
+            Flag::Raised
+        });
+        return;
     }
-    let inner = literal.strip_prefix('"')?.strip_suffix('"')?;
-    let mut value = String::with_capacity(inner.len());
-    let mut wrong = false;
-    unescape_str(inner, |_, character| match character {
-        Ok(each) => value.push(each),
-        Err(_) => wrong = true,
+    let Some(inner) = raw_literal
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        builder.token(kind, start, end, None);
+        return;
+    };
+    if !inner.bytes().any(|byte| byte == b'\\' || byte == b'\r') {
+        builder.token(kind, start, end, Some(NameText::from(inner)));
+        return;
+    }
+    builder.token_decoded_with(kind, start, end, |scratch: &mut TapeTexts| {
+        let mut wrong = false;
+        unescape_str(inner, |_, character| match character {
+            Ok(each) => scratch.0.push(each),
+            Err(_) => wrong = true,
+        });
+        if wrong { Flag::Lowered } else { Flag::Raised }
     });
-    (!wrong).then_some(DecodedString(value))
 }
 
 /// Writes what the numeric literal `written` stands for as properties of the open literal node.
-fn numeric(builder: &mut impl Output, written: TokenText<'_>) {
+fn numeric(builder: &mut impl Output, written: LexemeText<'_>) {
     let Some(literal) = NumericLiteralsService.decoded(written) else {
         return;
     };
@@ -128,24 +169,21 @@ pub(in super::super) fn emit(
             );
             let from = usize::try_from(u32::from(cursor.position)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            let value = (*kind == SyntaxKind::STRING && builder.string_values() == Flag::Raised)
-                .then(|| {
-                    let written = text.0.get(from..to)?;
-                    decoded(StringLiteral(written))
-                })
-                .flatten();
-            builder.token(
-                kind_bits(kind_of(*kind)),
-                cursor.position,
-                end,
-                value.as_ref().map(|item| NameText::from(item.0.as_str())),
-            );
+            let bits = kind_bits(kind_of(*kind));
+            if *kind == SyntaxKind::STRING
+                && builder.string_values() == Flag::Raised
+                && let Some(written) = text.0.get(from..to)
+            {
+                emit_string_token(builder, bits, cursor.position, end, StringLiteral(written));
+            } else {
+                builder.token(bits, cursor.position, end, None);
+            }
             if cursor.literal == Flag::Raised
                 && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
                 && builder.numeric_values() == Flag::Raised
                 && let Some(written) = text.0.get(from..to)
             {
-                numeric(builder, TokenText(written));
+                numeric(builder, LexemeText(written));
             }
             cursor.position = end;
         }

@@ -31,15 +31,19 @@ fn entries_of(looking: &mut Looking, directory: &RepoPath) -> Vec<Entry> {
     PathsService.told(&mut looking.directories, directory, Vec::new)
 }
 
-/// Whether `name` matches `pattern`, as it was told.
-fn matching_of(looking: &mut Looking, pattern: &Pattern, name: &EntryName) -> Matching {
+/// Whether `name` matches `pattern`, as it was told, or why `pattern` is invalid.
+fn matching_of(
+    looking: &mut Looking,
+    pattern: &Pattern,
+    name: &EntryName,
+) -> Result<Matching, Reason> {
     PathsService.told(
         &mut looking.matches,
         &SegmentMatch {
             pattern: pattern.clone(),
             name: name.clone(),
         },
-        || Matching::Differs,
+        || Ok(Matching::Differs),
     )
 }
 
@@ -111,33 +115,54 @@ fn excluded(workspace: &WorkspaceSection, root: &RepoPath, path: &RepoPath) -> E
     }
 }
 
+/// Expands one glob path segment `part` across `parents`, validating `part` even when no directory
+/// entries exist under `parents`.
+fn expand_glob_step(
+    looking: &mut Looking,
+    parents: &[RepoPath],
+    part: &Pattern,
+) -> Result<Vec<RepoPath>, Reason> {
+    let mut next = Vec::new();
+    let mut validated = false;
+    for parent in parents {
+        for entry in entries_of(looking, parent) {
+            if entry.kind != EntryKind::Directory {
+                continue;
+            }
+            validated = true;
+            if matching_of(looking, part, &entry.name)? == Matching::Matches {
+                next.extend(PathsService.join(parent, &Relative(entry.name.0.clone())));
+            }
+        }
+    }
+    if !validated {
+        let _: Matching = matching_of(looking, part, &EntryName::default())?;
+    }
+    Ok(next)
+}
+
 /// The directories below `directory` that a pattern of parts cut at `/` names: each part is a pattern that does not cross a `/`.
-fn expand(looking: &mut Looking, directory: &RepoPath, pattern: &Pattern) -> Vec<RepoPath> {
+fn expand(
+    looking: &mut Looking,
+    directory: &RepoPath,
+    pattern: &Pattern,
+) -> Result<Vec<RepoPath>, Reason> {
     let mut found = vec![directory.clone()];
     for part in pattern
         .split(SEPARATOR)
         .filter(|part| !part.is_empty() && *part != HERE)
     {
-        let mut next = Vec::new();
-        for parent in &found {
-            let part = Pattern(part.into());
-            if *part.0 == *UP {
-                next.extend(PathsService.join(parent, &Relative(part.0.clone())));
-            } else if is_pattern(&part) == Globbing::Glob {
-                for entry in entries_of(looking, parent) {
-                    if entry.kind == EntryKind::Directory
-                        && matching_of(looking, &part, &entry.name) == Matching::Matches
-                    {
-                        next.extend(PathsService.join(parent, &Relative(entry.name.0.clone())));
-                    }
-                }
-            } else {
-                next.extend(PathsService.join(parent, &Relative(part.0.clone())));
-            }
-        }
-        found = next;
+        let part = Pattern(part.into());
+        found = if is_pattern(&part) == Globbing::Glob && *part.0 != *UP {
+            expand_glob_step(looking, &found, &part)?
+        } else {
+            found
+                .iter()
+                .filter_map(|parent| PathsService.join(parent, &Relative(part.0.clone())))
+                .collect()
+        };
     }
-    found
+    Ok(found)
 }
 
 /// The manifests of the members of the workspace whose manifest is `root`: the ones `members` names, the root package, and the
@@ -166,7 +191,14 @@ fn members_of(
     for pattern in &workspace.members {
         match is_pattern(pattern) {
             Globbing::Glob => {
-                for found in expand(looking, &directory, pattern) {
+                let expanded = expand(looking, &directory, pattern).map_err(|reason| {
+                    WorkspacesError::Pattern {
+                        manifest: root.clone(),
+                        pattern: pattern.clone(),
+                        reason,
+                    }
+                })?;
+                for found in expanded {
                     let manifest = PathsService.manifest_in(&found);
                     if excluded(workspace, &directory, &found) == Exclusion::Included
                         && load(looking, &manifest).is_ok()

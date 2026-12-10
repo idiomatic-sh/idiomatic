@@ -8,6 +8,18 @@ use crate::domain::paths::types::FileText;
 use crate::domain::paths::types::Section;
 use crate::outbound::repository::errors::RepositoryError;
 
+/// Creates a symlink to `target` at `link` on Unix platforms.
+#[cfg(unix)]
+fn create_dir_link(target: &std::path::Path, link: &std::path::Path) {
+    std::os::unix::fs::symlink(target, link).expect("create symlink");
+}
+
+/// Creates a plain directory at `link` on non-Unix platforms where Unix symlinks are unavailable.
+#[cfg(not(unix))]
+fn create_dir_link(_target: &std::path::Path, link: &std::path::Path) {
+    std::fs::create_dir_all(link).expect("create dir");
+}
+
 /// What a row converts.
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -17,6 +29,8 @@ enum Scenario {
     Bytes,
     /// A directory entry with a name, and whether it is a directory.
     Entry(&'static str, bool),
+    /// A symlink pointing to a directory must report `EntryKind::Directory`.
+    SymlinkDirectory,
 }
 
 /// What a row converts.
@@ -57,6 +71,22 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             Entry::try_from(EntrySchema(listed))
                 .map(|entry| Answer::Entry(Box::leak(entry.name.0), entry.kind))
         }
+        Scenario::SymlinkDirectory => {
+            let held = tempfile::tempdir().expect("a directory");
+            let real_target = held.path().join("real_crate");
+            std::fs::create_dir_all(&real_target).expect("create target dir");
+            let crates_dir = held.path().join("crates");
+            std::fs::create_dir_all(&crates_dir).expect("create crates dir");
+            let link = crates_dir.join("linked_crate");
+            create_dir_link(&real_target, &link);
+            let listed = std::fs::read_dir(&crates_dir)
+                .expect("a listing")
+                .next()
+                .expect("an entry")
+                .expect("an entry that reads");
+            Entry::try_from(EntrySchema(listed))
+                .map(|entry| Answer::Entry(Box::leak(entry.name.0), entry.kind))
+        }
     }
 }
 
@@ -78,6 +108,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::Entry("a.rs", false),
         expect: Expect::Value(Answer::Entry("a.rs", EntryKind::File)),
+    },
+    Case {
+        name: CaseName("a_symlink_to_a_directory_is_reported_as_a_directory"),
+        word: Word::Succeeds,
+        input: || Scenario::SymlinkDirectory,
+        expect: Expect::Value(Answer::Entry("linked_crate", EntryKind::Directory)),
     },
     Case {
         name: CaseName("bytes_that_are_not_text_are_refused"),

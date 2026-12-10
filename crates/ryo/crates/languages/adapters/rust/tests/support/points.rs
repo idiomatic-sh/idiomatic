@@ -88,6 +88,37 @@ fn assert_all_points_paired(events: &[Event]) {
     }
 }
 
+/// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
+fn check_declined_walk_balanced<R>(
+    reader: &mut R,
+    tree: &mut FileTree,
+    symbols: &mut Symbols,
+    project: &EmptyProject,
+    log: &PointLog,
+) -> Result<(), String>
+where
+    R: ryo_language::NumberedReader + ?Sized,
+{
+    let bad_visit = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("unsupported.py"),
+            file: FileId::from(99_u32),
+            source: ByteSlice::from(&b"def f(): pass\n"[..]),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            fields: FieldRequest::Unwanted,
+        },
+        needs: RelationNeeds(&[]),
+        named: &[],
+        project,
+    };
+    let declined = reader.visit(bad_visit, tree, symbols, &mut |_file, _syms| {});
+    assert!(declined.is_err(), "non-Rust file must return Err from walk");
+    let after_error = log.snapshot()?;
+    assert_all_points_paired(&after_error);
+    Ok(())
+}
+
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let log = PointLog::default();
@@ -180,5 +211,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
+    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &project, &log)?;
     Ok(())
 }

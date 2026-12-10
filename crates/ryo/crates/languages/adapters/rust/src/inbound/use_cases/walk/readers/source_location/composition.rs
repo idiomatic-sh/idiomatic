@@ -21,10 +21,11 @@ struct LineColumn {
     column: Integer,
 }
 
-/// Where each line of the bytes starts.
-fn line_starts(source: ByteSlice<'_>) -> Vec<Offset> {
+/// Fills `starts` with the byte offset where each line of `source` begins, reusing its capacity.
+fn fill_line_starts(source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
+    starts.clear();
     let bytes: &[u8] = source.into();
-    let mut starts = vec![Offset::from(0_u32)];
+    starts.push(Offset::from(0_u32));
     let mut at = 0_usize;
     while let Some(byte) = bytes.get(at) {
         let newline = matches!(*byte, b'\r' | b'\n');
@@ -36,7 +37,6 @@ fn line_starts(source: ByteSlice<'_>) -> Vec<Offset> {
             starts.push(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
         }
     }
-    starts
 }
 
 /// The line, from one, and the column of the offset.
@@ -65,10 +65,15 @@ impl RustFill for SourceLocationItem {
     ) {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
-        let FileParts { tree: owned, .. } = FileViewService.split(file);
+        let FileParts {
+            tree: owned, model, ..
+        } = FileViewService.split(file);
         let tree = &owned;
         let source_bytes: &[u8] = tree.source.into();
-        let starts = line_starts(tree.source);
+        if model.line_starts.is_empty() {
+            fill_line_starts(tree.source, &mut model.line_starts);
+        }
+        let starts = &model.line_starts;
         for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
             let start = ElementReadsService.start_at(tree.elements, position);
             let end = ElementReadsService.end_at(tree.elements, position);
@@ -78,8 +83,8 @@ impl RustFill for SourceLocationItem {
             {
                 continue;
             }
-            let begin = place(&starts, span.start);
-            let finish = place(&starts, span.end);
+            let begin = place(starts, span.start);
+            let finish = place(starts, span.end);
             rows.write(Row {
                 id: CellsService.node_id(tree.file, position),
                 file: tree.file,

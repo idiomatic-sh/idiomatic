@@ -33,6 +33,8 @@ ra_ap_parser = "=0.0.347"
 unicode-ident = "=1.0.24"
 # The same pin for unicode-properties: 0.1.5 (2026-10-31) carries a Unicode version unicode-ident 1.0.24 does not, so a fresh
 # resolution fails ra-ap-rustc_lexer's check. It comes out once upstream agrees again.
+unicode-properties = "=0.1.4"
+# Used directly by the ra_ap_syntax writer to decode Rust string literal escape sequences.
 rustc-literal-escaper = "=0.0.7"
 
 [dev-dependencies]
@@ -71,8 +73,8 @@ path = "benchmarks/provider/bench.rs"
 harness = false
 
 [package.metadata.cargo-machete]
-# The Unicode pin above is named by no source on purpose: it is the version a consumer's fresh resolution inherits.
-ignored = ["unicode-ident"]
+# The Unicode pins above are named by no source on purpose: they are the versions a consumer's fresh resolution inherits.
+ignored = ["unicode-ident", "unicode-properties"]
 
 [lints]
 workspace = true

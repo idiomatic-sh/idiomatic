@@ -27,7 +27,7 @@ pub(crate) struct TapeTexts(pub(crate) String);
 
 /// One step the parser took, as the table's writer is told of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Written {
+pub(crate) enum TapeStep {
     /// A node begins at the offset.
     Enter(KindBits, Offset),
     /// The node last entered ends at the offset.
@@ -48,7 +48,7 @@ pub(crate) enum Written {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tape {
     /// The steps in order.
-    pub(crate) steps: Vec<Written>,
+    pub(crate) steps: Vec<TapeStep>,
     /// The texts the steps carry, end to end.
     pub(crate) texts: TapeTexts,
 }
@@ -73,6 +73,21 @@ pub(crate) trait Output {
 
     /// Emits a token of `kind` over `start..end`, optionally with a parser-decoded value.
     fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
+
+    /// Emits a token of `kind` over `start..end`, decoding into a reusable scratch buffer when
+    /// `write` returns `Flag::Raised` and omitting the decoded value when `Flag::Lowered`.
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut TapeTexts) -> Flag,
+    ) {
+        let mut scratch = TapeTexts::default();
+        let ok = write(&mut scratch);
+        let decoded = (ok == Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
+        self.token(kind, start, end, decoded);
+    }
 
     /// Records a scalar string property on the open node.
     fn property(&mut self, key: PropertyId, value: NameText<'_>);

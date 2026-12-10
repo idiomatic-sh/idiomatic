@@ -1,31 +1,38 @@
-//! Linear growth check over generated Rust modules of size N and 4N.
+//! Linear growth check over generated Rust modules of size N and 4N: verifies non-refused fills,
+//! positive per-relation row counts, and linear element and row scaling.
 
 use super::contract::{EmptyProject, QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId, FileTree,
+    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
     LanguageConnection, LanguageNaming, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols,
     TreeRead as _, VisitRequest, WalkRequest,
 };
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// Generates a realistic Rust module with `count` structs and mutually calling functions.
+/// Generates a realistic Rust module with `count` structs, traits, impls, comments, attributes,
+/// imports, assignments, string/numeric literals, and mutually calling functions.
 #[must_use = "generates a Rust source module for growth testing"]
 pub(super) fn generated_module(count: usize) -> String {
-    let mut text = String::from("use std::fmt::Debug;\n");
+    let mut text = String::new();
     for each in 0..count {
         let prev = each.saturating_sub(1);
         let written = write!(
             text,
-            "\n#[derive(Debug)]\npub struct Item{each} {{\n    pub value: u64,\n}}\n\npub fn function_{each}(input: &Item{each}) -> u64 {{\n    let doubled = input.value * 2;\n    if doubled > {each} {{\n        function_{prev}(&Item{prev} {{ value: doubled }})\n    }} else {{\n        doubled\n    }}\n}}\n",
+            "// item {each}\nuse std::fmt::Debug as Debug{each};\n\n#[derive(Debug)]\n#[allow(dead_code)]\npub trait Trait{each}: Debug{each} {{\n    fn req(&self) -> u64;\n}}\n\npub struct Item{each} {{\n    pub value: u64,\n}}\n\nimpl Trait{each} for Item{each} {{\n    fn req(&self) -> u64 {{\n        self.value\n    }}\n}}\n\npub fn function_{each}(input: &Item{each}) -> u64 {{\n    let mut doubled: u64 = input.value * 2;\n    doubled = doubled + 1;\n    let label: &str = \"item_{each}\";\n    let _ = label;\n    if doubled > {each} {{\n        function_{prev}(&Item{prev} {{ value: doubled }})\n    }} else {{\n        doubled\n    }}\n}}\n",
         );
         assert_eq!(written, Ok(()), "writing to a String cannot fail");
     }
     text
 }
 
-/// Walks `source` filling every answered catalog relation and returns `(element_count, total_rows)`.
-fn walk_all_rows(linked: &LanguageConnection, source: &str) -> Result<(usize, usize), String> {
+/// Walks `source` filling every non-tree answered catalog relation and returns
+/// `(element_count, per_relation_rows)`.
+fn walk_all_rows(
+    linked: &LanguageConnection,
+    source: &str,
+) -> Result<(usize, BTreeMap<Relation, usize>), String> {
     let walk = linked.walk();
     let answered: Vec<Relation> = CatalogService
         .all()
@@ -59,31 +66,56 @@ fn walk_all_rows(linked: &LanguageConnection, source: &str) -> Result<(usize, us
         named: &[],
         project: &project,
     };
+    let mut called = false;
     let mut elements = 0_usize;
-    let mut total_rows = 0_usize;
+    let mut per_relation = BTreeMap::new();
     let mut sink = ColumnSink::default();
     reader
         .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+            called = true;
             elements = usize::from(file.tree.element_count());
             for &rel in &answered {
                 sink.recycle();
                 let demand = all_columns(CatalogService.kinds(rel).len());
-                drop(file.facts.fill(rel, &demand, file.fact_words, &mut sink));
-                total_rows += sink.columns.first().map_or(0, Vec::len);
+                let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+                assert!(
+                    !matches!(answer, FactAnswer::Refused(_)),
+                    "growth fill unexpectedly refused {rel:?}: {answer:?}"
+                );
+                let count = sink.columns.first().map_or(0, Vec::len);
+                let _: Option<usize> = per_relation.insert(rel, count);
             }
         })
         .map_err(|err| format!("growth walk failed: {err:?}"))?;
-    Ok((elements, total_rows))
+    assert!(called, "growth visit callback did not run");
+    Ok((elements, per_relation))
 }
 
-/// Verifies row and element counts scale linearly between N and 4N generated functions.
+/// Verifies row and element counts scale linearly between N and 4N generated modules, with every
+/// non-error catalog relation producing positive rows.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked =
         ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
     let small_src = generated_module(32);
     let large_src = generated_module(128);
-    let (small_elems, small_rows) = walk_all_rows(&linked, &small_src)?;
-    let (large_elems, large_rows) = walk_all_rows(&linked, &large_src)?;
+    let (small_elems, small_by_rel) = walk_all_rows(&linked, &small_src)?;
+    let (large_elems, large_by_rel) = walk_all_rows(&linked, &large_src)?;
+    let small_rows: usize = small_by_rel.values().sum();
+    let large_rows: usize = large_by_rel.values().sum();
+    for (&rel, &small_count) in &small_by_rel {
+        if rel == Relation::SyntaxError {
+            continue;
+        }
+        let large_count = large_by_rel.get(&rel).copied().unwrap_or(0);
+        assert!(
+            small_count > 0 && large_count > small_count,
+            "relation {rel:?} must emit positive growing rows (small={small_count}, large={large_count})"
+        );
+        assert!(
+            large_count <= small_count * 5 && large_count >= small_count * 3,
+            "relation {rel:?} growth out of linear band: small={small_count}, large={large_count}"
+        );
+    }
     assert!(
         small_elems > 0 && small_rows > 0,
         "small generated module must emit non-zero elements and rows"

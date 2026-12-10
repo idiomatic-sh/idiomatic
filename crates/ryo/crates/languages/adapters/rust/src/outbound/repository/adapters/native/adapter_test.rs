@@ -6,7 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 
-use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::{Height, Placement, RepoPath};
+use crate::domain::targets::types::WrittenPath;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::factory::native;
 use crate::outbound::repository::fixtures::contract::{FILES, check};
@@ -22,6 +23,10 @@ enum Scenario {
     Missing,
     /// What a directory that is not there holds.
     NoDirectory,
+    /// `target-dir = "../target"` placed from the repository root resolves outside the repository.
+    PlacedParentOutside,
+    /// `target-dir = "sub/./out"` placed from the repository root resolves cleanly inside.
+    PlacedNormalizedInside,
 }
 
 /// What a row of the cases asks.
@@ -33,6 +38,8 @@ enum Answer {
     Text(Option<&'static str>),
     /// The names of what a directory holds.
     Entries(&'static [&'static str]),
+    /// Placement relative to the repository root.
+    Placed(Option<&'static str>),
 }
 type Value = Answer;
 type Failure = RepositoryError;
@@ -73,6 +80,22 @@ fn subject(scenario: Input) -> Value {
                 .collect();
             Answer::Entries(Box::leak(listed.into_boxed_slice()))
         }
+        Scenario::PlacedParentOutside => match adapter.placed(
+            &RepoPath(Box::default()),
+            Height(0),
+            &WrittenPath("../target".into()),
+        ) {
+            Placement::Outside => Answer::Placed(None),
+            Placement::Inside(path) => Answer::Placed(Some(Box::leak(path.0))),
+        },
+        Scenario::PlacedNormalizedInside => match adapter.placed(
+            &RepoPath(Box::default()),
+            Height(0),
+            &WrittenPath("sub/./out".into()),
+        ) {
+            Placement::Outside => Answer::Placed(None),
+            Placement::Inside(path) => Answer::Placed(Some(Box::leak(path.0))),
+        },
     }
 }
 
@@ -94,6 +117,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::NoDirectory,
         expect: Expect::Value(Answer::Entries(&[])),
+    },
+    Case {
+        name: CaseName("target_dir_climbing_above_root_is_placed_outside"),
+        word: Word::Succeeds,
+        input: || Scenario::PlacedParentOutside,
+        expect: Expect::Value(Answer::Placed(None)),
+    },
+    Case {
+        name: CaseName("target_dir_with_dot_segments_normalizes_inside"),
+        word: Word::Succeeds,
+        input: || Scenario::PlacedNormalizedInside,
+        expect: Expect::Value(Answer::Placed(Some("sub/out"))),
     },
 ];
 

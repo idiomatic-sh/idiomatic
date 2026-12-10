@@ -38,6 +38,10 @@ enum Given {
     SuppliedDiffersFromDisk,
     /// One contract, built once, serving the repositories of two roots.
     TwoRoots,
+    /// A workspace with an invalid member glob pattern (`crates/[x`) is refused instead of silently matching nothing.
+    InvalidWorkspaceGlob,
+    /// An unparsable `.cargo/config.toml` on disk is surfaced in `resolved.refused`.
+    UnparsableCargoConfig,
 }
 
 /// What a row of the cases is given.
@@ -169,16 +173,113 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::Refused,
         expect: Expect::Value(REFUSED),
     },
+    Case {
+        name: CaseName("an_invalid_workspace_glob_is_refused_with_a_diagnostic"),
+        word: Word::Succeeds,
+        input: || Given::InvalidWorkspaceGlob,
+        expect: Expect::Value(&[
+            nothing(ryo_language::Relation::PackageDependency),
+            nothing(ryo_language::Relation::WorkspaceMember),
+        ]),
+    },
+    Case {
+        name: CaseName("an_unparsable_cargo_config_is_surfaced_as_refused"),
+        word: Word::Succeeds,
+        input: || Given::UnparsableCargoConfig,
+        expect: Expect::Value(&[Wrote {
+            relation: ryo_language::Relation::WorkspaceMember,
+            reading: Reading {
+                rows: &[&[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")]],
+                causes: &["`.cargo/config.toml` was refused: unclosed table, expected `]`"],
+            },
+        }]),
+    },
 ];
 
-/// Runs one `project` contract scenario.
-fn subject(given: Input) -> Result<Value, Failure> {
-    if matches!(given, Given::TwoRoots) {
-        return Ok(two_roots(
-            ryo_language::NameText::from("m"),
-            ryo_language::NameText::from("n"),
-        ));
-    }
+/// Runs the unparsable `.cargo/config.toml` refusal scenario on disk.
+fn unparsable_cargo_config() -> Result<Value, Failure> {
+    let Ok(dir) = tempfile::tempdir() else {
+        return Err(ryo_language::ProjectError::Context {
+            reason: ryo_language::ToolMessage::from("tempdir failed".to_owned()),
+        });
+    };
+    let root_path = dir.path();
+    drop(std::fs::create_dir_all(root_path.join(".cargo")));
+    drop(std::fs::create_dir_all(root_path.join("a")));
+    let manifest_text = "[package]\nname = \"a\"\n";
+    drop(std::fs::write(
+        root_path.join("a/Cargo.toml"),
+        manifest_text,
+    ));
+    drop(std::fs::write(
+        root_path.join(".cargo/config.toml"),
+        "[build\nbroken",
+    ));
+    let contract = ryo_language::LinkedProject::new(
+        crate::fixtures::contracts::project(),
+        crate::fixtures::contract::QuietKit,
+    );
+    let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
+    let resolved = read_project(
+        &contract,
+        &ryo_language::ProjectRequest {
+            search_scope: ryo_language::ProjectSearchScope::default(),
+            given_inventory: ryo_language::GivenProjectInventory::default(),
+            observed_entries: ryo_language::ObservedEntries::default(),
+            repository: ryo_language::Repository::Disk,
+            root: ryo_language::RootPath::from(root_path.to_string_lossy().into_owned()),
+            manifests: vec![manifest("a/Cargo.toml", manifest_text)],
+            notes: Vec::new(),
+            files: vec![ryo_language::FilePath::from("a/Cargo.toml".to_owned())],
+            wanted: vec![ryo_language::Relation::WorkspaceMember],
+        },
+        &mut symbols,
+        &mut out,
+    )?;
+    assert!(
+        resolved
+            .refused
+            .iter()
+            .any(|item| item.path.as_ref().ends_with(".cargo/config.toml")),
+        "expected unparsable .cargo/config.toml to be reported in resolved.refused, got {:?}",
+        resolved.refused
+    );
+    let numbered: Vec<&str> = ["a/Cargo.toml"]
+        .into_iter()
+        .chain(resolved.unlisted.iter().map(AsRef::<str>::as_ref))
+        .collect();
+    let wrote = vec![Wrote {
+        relation: ryo_language::Relation::WorkspaceMember,
+        reading: written(
+            &out,
+            &symbols,
+            (&numbered, b""),
+            (
+                ryo_language::SourcePath::from(SHOWN),
+                ryo_language::Relation::WorkspaceMember,
+            ),
+            &[],
+        ),
+    }];
+    Ok(Box::leak(wrote.into_boxed_slice()))
+}
+
+/// Inputs prepared for one contract scenario of `project`.
+struct PreparedCase {
+    /// Held repository files for the in-memory fixture adapter.
+    held: Vec<(&'static str, &'static str)>,
+    /// Manifests explicitly passed in `ProjectRequest.manifests`.
+    manifests: Vec<ryo_language::ManifestFile>,
+    /// File notes aligned with `files`.
+    notes: Vec<ryo_language::Bytes>,
+    /// File paths listed in `ProjectRequest.files`.
+    files: Vec<ryo_language::FilePath>,
+    /// Relations queried by the scenario.
+    wanted: Vec<ryo_language::Relation>,
+}
+
+/// Builds the repository, manifest, note, file, and relation inputs for `given`.
+fn prepare_case(given: Given) -> PreparedCase {
     let (mut notes, mut files) = (Vec::new(), Vec::new());
     let mut wanted = vec![
         ryo_language::Relation::PackageDependency,
@@ -205,7 +306,15 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 vec![held_manifest(&workspace(), "a/Cargo.toml")],
             )
         }
-        Given::Nothing | Given::TwoRoots => (Vec::new(), Vec::new()),
+        Given::Nothing | Given::TwoRoots | Given::UnparsableCargoConfig => (Vec::new(), Vec::new()),
+        Given::InvalidWorkspaceGlob => {
+            let bad_glob = vec![
+                ("Cargo.toml", "[workspace]\nmembers = [\"crates/[x\"]\n"),
+                ("crates/alpha/Cargo.toml", "[package]\nname = \"alpha\"\n"),
+            ];
+            let supplied = vec![held_manifest(&bad_glob, "Cargo.toml")];
+            (bad_glob, supplied)
+        }
         Given::OtherManifests => (
             workspace(),
             vec![
@@ -243,18 +352,62 @@ fn subject(given: Input) -> Result<Value, Failure> {
         files = manifests.iter().map(|each| each.path.clone()).collect();
         files.sort();
     }
-    let contract =
-        ryo_language::LinkedProject::new(use_case(held), crate::fixtures::contract::QuietKit);
-    let listed: Vec<String> = files.iter().map(|each| each.as_ref().to_owned()).collect();
+    PreparedCase {
+        held,
+        manifests,
+        notes,
+        files,
+        wanted,
+    }
+}
+
+/// Runs one `project` contract scenario.
+fn subject(given: Input) -> Result<Value, Failure> {
+    if matches!(given, Given::TwoRoots) {
+        return Ok(two_roots(
+            ryo_language::NameText::from("m"),
+            ryo_language::NameText::from("n"),
+        ));
+    }
+    if matches!(given, Given::UnparsableCargoConfig) {
+        return unparsable_cargo_config();
+    }
+    let prepared = prepare_case(given);
+    let contract = ryo_language::LinkedProject::new(
+        use_case(prepared.held),
+        crate::fixtures::contract::QuietKit,
+    );
+    let listed: Vec<String> = prepared
+        .files
+        .iter()
+        .map(|each| each.as_ref().to_owned())
+        .collect();
     let mut wrote = Vec::new();
-    for relation in wanted {
+    for relation in prepared.wanted {
         let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
         let resolved = read_project(
             &contract,
-            &request_of(&manifests, &notes, &files, relation),
+            &request_of(
+                &prepared.manifests,
+                &prepared.notes,
+                &prepared.files,
+                relation,
+            ),
             &mut symbols,
             &mut out,
         )?;
+        if matches!(given, Given::InvalidWorkspaceGlob) {
+            assert!(
+                resolved
+                    .refused
+                    .iter()
+                    .any(|item| item.reason.as_ref().contains("crates/[x")),
+                "invalid workspace glob must be refused, got {:?}",
+                resolved.refused
+            );
+            wrote.push(nothing(relation));
+            continue;
+        }
         let numbered: Vec<&str> = listed
             .iter()
             .map(String::as_str)

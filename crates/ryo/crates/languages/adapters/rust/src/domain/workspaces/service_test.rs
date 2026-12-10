@@ -27,6 +27,8 @@ enum Scenario {
     ExcludedButNamed,
     /// The members of a workspace whose manifest is not there.
     MissingRoot,
+    /// The members of a workspace declaring an invalid glob pattern.
+    InvalidPattern,
 }
 
 /// What a row of the cases asks.
@@ -48,6 +50,10 @@ const FILES: Files = &[
         "[package]\nname = \"e\"\nworkspace = \"..\"\n",
     ),
     ("lonely/Cargo.toml", "[workspace]\nmembers = [\"gone\"]\n"),
+    (
+        "badglob/Cargo.toml",
+        "[workspace]\nmembers = [\"crates/[x\"]\n",
+    ),
 ];
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
@@ -91,6 +97,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::Members => members("Cargo.toml"),
         Scenario::MissingMember => members("lonely/Cargo.toml"),
         Scenario::MissingRoot => members("nowhere/Cargo.toml"),
+        Scenario::InvalidPattern => members("badglob/Cargo.toml"),
         Scenario::ExcludedButNamed => {
             let root = answering(FILES, |looking| {
                 WorkspacesService.load(looking, &path("lonely/Cargo.toml"))
@@ -164,6 +171,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             selects(Matched(
                 matches!(error, WorkspacesError::Unreadable { manifest, reason }
                 if &*manifest.0 == "nowhere/Cargo.toml" && &*reason.0 == "nowhere/Cargo.toml"),
+            ))
+        }),
+    },
+    Case {
+        name: CaseName("an_invalid_member_glob_pattern_refuses_the_workspace"),
+        word: Word::Refuses,
+        input: || Scenario::InvalidPattern,
+        expect: Expect::Refusal(|error| {
+            selects(Matched(
+                matches!(error, WorkspacesError::Pattern { manifest, pattern, reason }
+                if &*manifest.0 == "badglob/Cargo.toml" && &*pattern.0 == "crates/[x" && !reason.is_empty()),
             ))
         }),
     },

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::types::{ExternCrate, Externs, LinkRun, Linked, SourceDependencyLink};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, Facts, ModDeclaration, Segment, Spelling, Written,
+    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, Spelling, WrittenPathRef,
 };
 
 use crate::domain::package_index::types::ListIndex;
@@ -30,7 +30,7 @@ pub(super) struct Repository {
     files: Vec<&'static str>,
     roots: Vec<(&'static str, &'static str)>,
     outputs: Vec<&'static str>,
-    facts: Vec<(&'static str, Facts)>,
+    facts: Vec<(&'static str, ModuleFacts)>,
     externs: Vec<(&'static str, &'static str, &'static str, &'static str)>,
 }
 
@@ -38,21 +38,21 @@ pub(super) fn declares(names: &[&str]) -> Vec<ModDeclaration> {
     names
         .iter()
         .map(|name| ModDeclaration {
-            gate: crate::domain::module_tree::types::Gate::Always,
+            gate: crate::domain::module_tree::types::TestGate::Always,
             reach: crate::domain::module_tree::types::Exposure::Dependents,
             around: Vec::new(),
-            name: Segment((*name).into()),
+            name: ModuleSegment((*name).into()),
             body: Body::File,
             path: Section::Absent,
         })
         .collect()
 }
 
-pub(super) fn writes(segments: &[&str]) -> Written {
-    Written {
+pub(super) fn writes(segments: &[&str]) -> WrittenPathRef {
+    WrittenPathRef {
         segments: segments
             .iter()
-            .map(|each| Segment((*each).into()))
+            .map(|each| ModuleSegment((*each).into()))
             .collect(),
         enclosing: Vec::new(),
         start: Offset::from(1),
@@ -63,8 +63,8 @@ pub(super) fn writes(segments: &[&str]) -> Written {
     }
 }
 
-pub(super) fn facts(declared: Vec<ModDeclaration>, written: Vec<Written>) -> Facts {
-    Facts {
+pub(super) fn facts(declared: Vec<ModDeclaration>, written: Vec<WrittenPathRef>) -> ModuleFacts {
+    ModuleFacts {
         clean: Cleanliness::Clean,
         declared,
         written,
@@ -72,7 +72,10 @@ pub(super) fn facts(declared: Vec<ModDeclaration>, written: Vec<Written>) -> Fac
 }
 
 /// A package `p` rooted at `p/src/lib.rs`.
-pub(super) fn package(files: Vec<&'static str>, facts: Vec<(&'static str, Facts)>) -> Repository {
+pub(super) fn package(
+    files: Vec<&'static str>,
+    facts: Vec<(&'static str, ModuleFacts)>,
+) -> Repository {
     Repository {
         files,
         roots: vec![("p", "p/src/lib.rs")],
@@ -246,7 +249,7 @@ pub(super) fn subject(made: Input) -> Value {
         .iter()
         .map(|each| RepoPath((*each).into()))
         .collect();
-    let mut known: Vec<Option<Facts>> = vec![None; files.len()];
+    let mut known: Vec<Option<ModuleFacts>> = vec![None; files.len()];
     for (path, each) in made.facts {
         if let Ok(place) = files.binary_search_by(|file| file.as_ref().cmp(path)) {
             known[place] = Some(each);
@@ -258,7 +261,7 @@ pub(super) fn subject(made: Input) -> Value {
             .by_package
             .entry(RepoPath(package.into()))
             .or_default()
-            .entry(Segment(name.into()))
+            .entry(ModuleSegment(name.into()))
             .or_default()
             .push(ExternCrate {
                 directory: RepoPath(directory.into()),
@@ -310,7 +313,7 @@ fn link(
     files: &[FilePath],
     roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
     outputs: &[RepoPath],
-    facts: &[Option<Facts>],
+    facts: &[Option<ModuleFacts>],
     externs: &Externs,
 ) -> Linked {
     let kept = PackageIndexService.kept_files(files, outputs);

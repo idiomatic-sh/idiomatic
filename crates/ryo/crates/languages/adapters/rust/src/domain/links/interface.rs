@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Packaged, SourceDependencyLink};
 use crate::domain::fact_notes::types::Note;
-use crate::domain::module_tree::types::{Facts, ModuleTree, Segment, Unfollowed};
+use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleTree, Unfollowed};
 use crate::domain::package_index::types::{Index, ListIndex, Package};
 use crate::domain::packages::types::Packages;
 use crate::domain::paths::types::RepoPath;
@@ -36,10 +36,10 @@ pub(crate) trait Links {
     fn externs_in(&self, packages: &Packages) -> Externs;
 
     /// The names the modules declared in one file bear, from the notes the parse left of it.
-    fn declared_in(&self, note: &Note<'_>) -> Vec<Segment>;
+    fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
 
     /// The facts of one file, from the notes the parse left of it: a path that starts with a name in `names` names a module.
-    fn facts_in(&self, note: Note<'_>, names: &BTreeSet<Segment>) -> Facts;
+    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts;
 
     /// The dependencies of one file and whether it was analyzed.
     fn examine(

@@ -25,6 +25,8 @@ enum Scenario {
     Declared,
     /// A library declared where it is not found.
     DeclaredLibrary,
+    /// A library path with `./` and `..` normalizes cleanly, while climbing above root is rejected.
+    NormalizedLibraryPath,
 }
 
 /// What a row of the cases does.
@@ -92,6 +94,21 @@ fn subject(scenario: Input) -> Value {
             },
             package("p"),
         ),
+        Scenario::NormalizedLibraryPath => (
+            vec!["src/lib.rs"],
+            Manifest {
+                lib: Section::Present(LibrarySection {
+                    path: Section::Present(WrittenPath("src/./nested/../lib.rs".into())),
+                    name: Section::Absent,
+                }),
+                bins: vec![TargetSection {
+                    name: Section::Present(TargetName("escape".into())),
+                    path: Section::Present(WrittenPath("../../outside.rs".into())),
+                }],
+                ..Manifest::default()
+            },
+            package("p"),
+        ),
     };
     let held: &'static [(&'static str, &'static str)] = Box::leak(
         files
@@ -139,6 +156,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::DeclaredLibrary,
         expect: Expect::Value("lib/mine.rs"),
+    },
+    Case {
+        name: CaseName("target_paths_normalize_dots_and_drop_paths_climbing_above_root"),
+        word: Word::Succeeds,
+        input: || Scenario::NormalizedLibraryPath,
+        expect: Expect::Value("src/lib.rs"),
     },
 ];
 

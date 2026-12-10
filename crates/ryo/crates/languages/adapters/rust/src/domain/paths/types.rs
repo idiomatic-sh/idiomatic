@@ -175,7 +175,7 @@ pub(crate) enum Settlement {
 
 /// Whether the manifests a run supplies include a manifest of the language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Supply {
+pub(crate) enum ManifestSupply {
     /// One is supplied.
     Manifest,
     /// None is.

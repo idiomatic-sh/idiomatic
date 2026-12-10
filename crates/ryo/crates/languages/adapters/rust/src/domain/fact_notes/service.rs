@@ -3,8 +3,8 @@
 
 use crate::domain::module_tree::constants::{CRATE, SELF, SUPER};
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, Exposure, Facts, Gate, ModDeclaration, Segment, Spelling,
-    Written,
+    Body, Cleanliness, EnclosingBlock, Exposure, ModDeclaration, ModuleFacts, ModuleSegment,
+    Spelling, TestGate, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::domain::targets::types::WrittenPath;
@@ -19,7 +19,7 @@ use super::types::{Naming, Note, NoteName, NotePath};
 /// The facts of a file as notes.
 #[cfg(test)]
 #[must_use = "discarding the returned value drops computed data"]
-fn note_of(facts: &Facts) -> Note<'_> {
+fn note_of(facts: &ModuleFacts) -> Note<'_> {
     let path = |path: &Section<WrittenPath>| match path {
         Section::Present(path) => Some(NotePath(path.0.to_string())),
         Section::Absent => None,
@@ -41,7 +41,7 @@ fn note_of(facts: &Facts) -> Note<'_> {
                 name: NoteName(Cow::Borrowed(&declared.name)),
                 inline: NoteFlag(declared.body == Body::Inline),
                 path: path(&declared.path),
-                test_only: NoteFlag(declared.gate == Gate::Test),
+                test_only: NoteFlag(declared.gate == TestGate::Test),
                 exported: NoteFlag(declared.reach == Exposure::Dependents),
             })
             .collect(),
@@ -75,36 +75,36 @@ fn note_of(facts: &Facts) -> Note<'_> {
 /// The facts a note holds, with the paths written that start with a name `names` does not hold left out: a path that starts with
 /// a name no module of the repository bears, and no `crate`, `self` or `super`, names nothing of it.
 #[must_use = "discarding the returned value drops computed data"]
-fn facts_of(note: Note<'_>, names: &impl Fn(&Segment) -> Naming) -> Facts {
-    let path = |path: Option<NotePath>| {
-        path.map_or(Section::Absent, |path| {
-            Section::Present(WrittenPath(path.0.into()))
+fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
+    let path = |path: &Option<NotePath>| {
+        path.as_ref().map_or(Section::Absent, |path| {
+            Section::Present(WrittenPath(path.0.as_str().into()))
         })
     };
-    let segment = |name: NoteName<'_>| Segment(name.0.into());
+    let segment = |name: &NoteName<'_>| ModuleSegment(name.0.as_ref().into());
     let declared = note
         .declared
-        .into_iter()
+        .iter()
         .map(|each| ModDeclaration {
             around: each
                 .around
-                .into_iter()
+                .iter()
                 .map(|step| EnclosingBlock {
-                    name: segment(step.name),
-                    path: path(step.path),
+                    name: segment(&step.name),
+                    path: path(&step.path),
                 })
                 .collect(),
-            name: segment(each.name),
+            name: segment(&each.name),
             body: if each.inline.0 {
                 Body::Inline
             } else {
                 Body::File
             },
-            path: path(each.path),
+            path: path(&each.path),
             gate: if each.test_only.0 {
-                Gate::Test
+                TestGate::Test
             } else {
-                Gate::Always
+                TestGate::Always
             },
             reach: if each.exported.0 {
                 Exposure::Dependents
@@ -114,39 +114,33 @@ fn facts_of(note: Note<'_>, names: &impl Fn(&Segment) -> Naming) -> Facts {
         })
         .collect();
     // A name a `use` of the file binds names what that `use` names: a path that starts with it is kept to be resolved through it.
-    let bound: Vec<&str> = note
+    let bound: std::collections::BTreeSet<&NoteName<'_>> = note
         .written
         .iter()
-        .filter_map(|each| each.bound.as_ref().map(|name| &*name.0))
+        .filter_map(|each| each.bound.as_ref())
         .collect();
     let keeps = |first: &NoteName<'_>| {
         [CRATE, SELF, SUPER].contains(&&*first.0)
-            || bound.contains(&&*first.0)
-            || names(&segment(first.clone())) == Naming::Known
+            || bound.contains(first)
+            || names(&segment(first)) == Naming::Known
     };
     // A `use` leaf that binds a name is kept wherever it is rooted: rooted outside the repository (`use std::fmt as helper`), it
     // names nothing, and still shadows the dependency of that name.
-    let kept: Vec<bool> = note
-        .written
-        .iter()
-        .map(|each| each.bound.is_some() || each.segments.first().is_some_and(&keeps))
-        .collect();
     let written = note
         .written
-        .into_iter()
-        .zip(kept)
-        .filter_map(|(each, kept)| kept.then_some(each))
-        .map(|each| Written {
-            segments: each.segments.into_iter().map(segment).collect(),
-            enclosing: each.enclosing.into_iter().map(segment).collect(),
+        .iter()
+        .filter(|each| each.bound.is_some() || each.segments.first().is_some_and(&keeps))
+        .map(|each| WrittenPathRef {
+            segments: each.segments.iter().map(segment).collect(),
+            enclosing: each.enclosing.iter().map(segment).collect(),
             start: Offset::from(each.start.0),
             end: Offset::from(each.end.0),
-            text: Spelling(each.text.0.into()),
-            bound: each.bound.map(segment),
+            text: Spelling(each.text.0.as_ref().into()),
+            bound: each.bound.as_ref().map(segment),
             scope: each.scope,
         })
         .collect();
-    Facts {
+    ModuleFacts {
         clean: if note.clean.0 {
             Cleanliness::Clean
         } else {
@@ -163,11 +157,11 @@ pub(crate) struct FactNotesService;
 
 impl super::interface::FactNotes for FactNotesService {
     #[cfg(test)]
-    fn note_of<'a>(&self, facts: &'a Facts) -> Note<'a> {
+    fn note_of<'a>(&self, facts: &'a ModuleFacts) -> Note<'a> {
         note_of(facts)
     }
 
-    fn facts_of(&self, note: Note<'_>, names: &impl Fn(&Segment) -> Naming) -> Facts {
+    fn facts_of(&self, note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
         facts_of(note, names)
     }
 }

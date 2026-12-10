@@ -44,13 +44,20 @@ pub(crate) trait Declarations {
     /// Where a declaration's name is written.
     fn declaration_span(&self, declaration: &Declaration) -> ryo_language::ByteSpan;
 
-    /// The traits the trait at `at` requires, one for each bound that writes a path.
-    fn supertraits<'a>(
+    /// The bound positions of the trait at `at` that may name a supertrait.
+    fn supertrait_bounds<'a>(
         &self,
         tree: &'a Tree<'a>,
-        symbols: &'a mut ryo_language::Symbols,
         at: ryo_language::Position,
-    ) -> impl Iterator<Item = Supertrait> + 'a;
+    ) -> impl Iterator<Item = ryo_language::Position> + 'a;
+
+    /// The supertrait named by `bound`, when it writes a path.
+    fn supertrait(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        bound: ryo_language::Position,
+    ) -> Option<Supertrait>;
 
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a

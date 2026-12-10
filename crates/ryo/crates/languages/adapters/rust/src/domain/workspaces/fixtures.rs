@@ -3,7 +3,7 @@
 
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-use crate::domain::paths::types::{Matching, Settlement};
+use crate::domain::paths::types::Settlement;
 use crate::domain::workspaces::interface::Workspaces as _;
 use crate::domain::workspaces::service::WorkspacesService;
 
@@ -62,7 +62,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
                     .map(|comparison| {
                         let matching = globset()
                             .matches(&comparison.pattern, &comparison.name)
-                            .unwrap_or(Matching::Differs);
+                            .map_err(|err| Reason(err.to_string().into()));
                         (comparison, matching)
                     }),
             );

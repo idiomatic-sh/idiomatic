@@ -5,8 +5,8 @@ use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
 use super::types::{
-    Body, Exposure, Facts, Gate, ModDeclaration, ModulePath, ModuleText, ModuleTree, Placing,
-    Segment, SourceCount, Unfollowed,
+    Body, Exposure, ModDeclaration, ModuleFacts, ModulePath, ModuleSegment, ModuleText, ModuleTree,
+    Placing, SourceCount, TestGate, Unfollowed,
 };
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
@@ -17,10 +17,8 @@ use crate::domain::paths::types::{Ownership, Relative};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The files declaring `module` in the tree.
-fn files_for<'a>(tree: &'a ModuleTree, module: &[Segment]) -> &'a [RepoPath] {
-    tree.modules
-        .get(&ModulePath(module.to_vec()))
-        .map_or(&[], Vec::as_slice)
+fn files_for<'a>(tree: &'a ModuleTree, module: &[ModuleSegment]) -> &'a [RepoPath] {
+    tree.modules.get(module).map_or(&[], Vec::as_slice)
 }
 
 /// The files that own the longest module prefix of `written`, seen from `module`. Paths that start outside the crate
@@ -29,19 +27,20 @@ fn files_for<'a>(tree: &'a ModuleTree, module: &[Segment]) -> &'a [RepoPath] {
 #[must_use = "discarding the returned value drops computed data"]
 fn resolve<'a>(
     tree: &'a ModuleTree,
-    module: &[Segment],
-    written: &[Segment],
+    module: &[ModuleSegment],
+    written: &[ModuleSegment],
 ) -> Option<&'a [RepoPath]> {
     let mut segments = written.iter();
-    let mut base: Vec<Segment> = match &**segments.next()? {
+    let mut base: Vec<ModuleSegment> = match &**segments.next()? {
         CRATE => Vec::new(),
         SELF => module.to_vec(),
         SUPER => module.split_last()?.1.to_vec(),
         MACRO_CRATE | SELF_TYPE => return None,
         first => {
-            let mut child = module.to_vec();
-            child.push(Segment(first.into()));
-            if !tree.modules.contains_key(&ModulePath(child)) {
+            let mut child = Vec::with_capacity(module.len() + 1);
+            child.extend_from_slice(module);
+            child.push(ModuleSegment(first.into()));
+            if !tree.modules.contains_key(child.as_slice()) {
                 return None;
             }
             // A child module named bare: the first segment is part of the target.
@@ -68,13 +67,13 @@ fn resolve<'a>(
 /// modules declared `pub`, so at the first that is not, the path names an item of the module above it (`use dependency::name` names
 /// the `pub fn name` of the root when its `mod name` is private).
 #[must_use = "discarding the returned value drops computed data"]
-fn exported<'w>(tree: &ModuleTree, written: &'w [Segment]) -> &'w [Segment] {
+fn exported<'w>(tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
     let mut module = Vec::with_capacity(written.len());
     let reachable = written
         .iter()
         .take_while(|segment| {
             module.push((*segment).clone());
-            !tree.unexported.contains(&ModulePath(module.clone()))
+            !tree.unexported.contains(module.as_slice())
         })
         .count();
     written.get(..reachable).unwrap_or(written)
@@ -85,17 +84,19 @@ fn exported<'w>(tree: &ModuleTree, written: &'w [Segment]) -> &'w [Segment] {
 fn placed(
     declared: &ModDeclaration,
     file: &RepoPath,
-    module: &[Segment],
+    module: &[ModuleSegment],
     base: &RepoPath,
 ) -> Placing {
-    let (mut base, mut path_base) = (base.clone(), PathsService.directory_of(file));
+    let (mut base, mut path_base) = (Some(base.clone()), Some(PathsService.directory_of(file)));
     let mut child = module.to_vec();
     for step in &declared.around {
         let inline = match &step.path {
-            Section::Present(explicit) => {
-                PathsService.lexical_join(&path_base, &Relative(explicit.0.clone()))
-            }
-            Section::Absent => PathsService.lexical_join(&base, &Relative(step.name.0.clone())),
+            Section::Present(explicit) => path_base
+                .as_ref()
+                .and_then(|dir| PathsService.lexical_join(dir, &Relative(explicit.0.clone()))),
+            Section::Absent => base
+                .as_ref()
+                .and_then(|dir| PathsService.lexical_join(dir, &Relative(step.name.0.clone()))),
         };
         base.clone_from(&inline);
         path_base = inline;
@@ -114,7 +115,7 @@ fn tree<'f>(
     files: &BTreeSet<RepoPath>,
     package: &RepoPath,
     root: &RepoPath,
-    facts_of: &(impl Fn(&RepoPath) -> Option<&'f Facts> + Sync),
+    facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
 ) -> ModuleTree {
     let mut drawn = ModuleTree {
         package: package.clone(),
@@ -154,9 +155,9 @@ fn visit<'f>(
     tree: &mut ModuleTree,
     active: &mut Vec<RepoPath>,
     file: &RepoPath,
-    module: &[Segment],
+    module: &[ModuleSegment],
     base: &RepoPath,
-    facts_of: &(impl Fn(&RepoPath) -> Option<&'f Facts> + Sync),
+    facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
 ) {
     let Some(facts) = facts_of(file) else { return };
     for declared in &facts.declared {
@@ -165,7 +166,7 @@ fn visit<'f>(
             base: child_base,
             path_base,
         } = placed(declared, file, module, base);
-        if declared.gate == Gate::Test {
+        if declared.gate == TestGate::Test {
             tree.tests.extend([child.clone()]);
         }
         if declared.reach == Exposure::Crate {
@@ -175,17 +176,26 @@ fn visit<'f>(
             tree.modules.entry(child).or_default().push(file.clone());
             continue;
         }
-        let candidates = match &declared.path {
-            Section::Present(explicit) => {
-                vec![PathsService.lexical_join(&path_base, &Relative(explicit.0.clone()))]
-            }
+        let candidates: Vec<RepoPath> = match &declared.path {
+            Section::Present(explicit) => path_base
+                .as_ref()
+                .and_then(|dir| PathsService.lexical_join(dir, &Relative(explicit.0.clone())))
+                .into_iter()
+                .collect(),
             Section::Absent => {
                 let sibling = Relative(format!("{}{SOURCE}", declared.name).into());
                 let owner = Relative(format!("{}/{DIRECTORY_OWNER}", declared.name).into());
-                vec![
-                    PathsService.lexical_join(&child_base, &sibling),
-                    PathsService.lexical_join(&child_base, &owner),
-                ]
+                child_base
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|dir| {
+                        [
+                            PathsService.lexical_join(dir, &sibling),
+                            PathsService.lexical_join(dir, &owner),
+                        ]
+                    })
+                    .flatten()
+                    .collect()
             }
         };
         let present: Vec<RepoPath> = candidates
@@ -220,10 +230,12 @@ fn visit<'f>(
         {
             PathsService.directory_of(target)
         } else {
-            PathsService.lexical_join(
-                &PathsService.directory_of(target),
-                &Relative(PathsService.stem(target).0),
-            )
+            PathsService
+                .lexical_join(
+                    &PathsService.directory_of(target),
+                    &Relative(PathsService.stem(target).0),
+                )
+                .unwrap_or_else(|| PathsService.directory_of(target))
         };
         let depth = active.len();
         active.push(target.clone());
@@ -252,13 +264,13 @@ impl super::interface::ModuleTree for ModuleTreeService {
     fn resolve<'a>(
         &self,
         tree: &'a ModuleTree,
-        module: &[Segment],
-        written: &[Segment],
+        module: &[ModuleSegment],
+        written: &[ModuleSegment],
     ) -> Option<&'a [RepoPath]> {
         resolve(tree, module, written)
     }
 
-    fn exported<'w>(&self, tree: &ModuleTree, written: &'w [Segment]) -> &'w [Segment] {
+    fn exported<'w>(&self, tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
         exported(tree, written)
     }
 
@@ -267,7 +279,7 @@ impl super::interface::ModuleTree for ModuleTreeService {
         files: &BTreeSet<RepoPath>,
         package: &RepoPath,
         root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f Facts> + Sync),
+        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     ) -> ModuleTree {
         tree(files, package, root, facts_of)
     }

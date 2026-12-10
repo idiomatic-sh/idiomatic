@@ -4,12 +4,14 @@
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Demand, FilePath, FileProject, Flag, FrozenDictionary, Instruments,
-    Integer, Lookup as _, MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL, ObservedEntries,
-    ObservedEntryState, Offset, OutcomeName, PointName, Position, ProjectSearchScope, Relation,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService,
-    TextId, UnknownName, Value,
+    ColumnNumber, ColumnSet, Demand, FilePath, FileProject, FileTree, Flag, FrozenDictionary,
+    Instruments, Integer, KindBits, LanguageConnection, Lookup as _, MeasurementCount, NO_FILE,
+    NO_SPAN, NO_SYMBOL, ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName,
+    Position, ProjectSearchScope, Relation, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _,
+    UnknownName, Value,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Measuring kit that records nothing, for tests that do not inspect instrumentation points.
@@ -485,27 +487,41 @@ pub(crate) fn decode_columns(
     rows
 }
 
-/// Decodes all collected rows for `relation` from a `Collect` manifest read.
+/// Decodes all collected rows for `relation` from a `Collect` manifest read, using each row's
+/// leading `File` column to resolve `Span` coordinates against that file's source bytes.
 #[must_use = "decodes collected manifest rows into sorted cells"]
-pub(crate) fn decoded_collected(
+pub(crate) fn decoded_collected_with_bytes(
     collected: &Collect,
     symbols: &Symbols,
     files: &[&str],
+    file_bytes: &[Vec<u8>],
     shown: &str,
     relation: Relation,
 ) -> Vec<Vec<Cell>> {
-    let context = DecodeContext {
-        symbols: Some(symbols),
-        lookup: None,
-        bytes: b"",
-        files,
-        shown,
-        unknowns: &[],
-    };
     let kinds = CatalogService.kinds(relation);
     let mut rows = Vec::new();
     if let Some(raw_rows) = collected.rows.get(&relation) {
         for raw in raw_rows {
+            let row_bytes: &[u8] = if kinds.first() == Some(&CellKind::File)
+                && let Some(&first_word) = raw.first()
+                && let Value::File(file_id) =
+                    CellsService.decode(CellKind::File, CellWord::from(first_word))
+                && file_id != NO_FILE
+                && let Ok(idx) = usize::try_from(u32::from(file_id))
+                && let Some(bytes) = file_bytes.get(idx)
+            {
+                bytes.as_slice()
+            } else {
+                b""
+            };
+            let context = DecodeContext {
+                symbols: Some(symbols),
+                lookup: None,
+                bytes: row_bytes,
+                files,
+                shown,
+                unknowns: &[],
+            };
             let decoded: Vec<Cell> = kinds
                 .iter()
                 .zip(raw.iter())
@@ -516,4 +532,102 @@ pub(crate) fn decoded_collected(
     }
     rows.sort();
     rows
+}
+
+/// Parses `tests/fixtures/unreachable_kinds.tsv`, rejecting malformed lines, empty reasons, or
+/// duplicate entries.
+pub(crate) fn load_unreachable_kinds(
+    fixtures_root: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let path = fixtures_root.join("unreachable_kinds.tsv");
+    let text =
+        std::fs::read_to_string(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
+    let mut entries = BTreeMap::new();
+    for (line_no, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let (Some(kind), Some(reason), None) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(format!(
+                "malformed line {} in {}: expected `<kind>\\t<reason>`, got `{line}`",
+                line_no + 1,
+                path.display()
+            ));
+        };
+        if kind.trim().is_empty() || reason.trim().is_empty() {
+            return Err(format!(
+                "empty kind or reason on line {} in {}",
+                line_no + 1,
+                path.display()
+            ));
+        }
+        if entries.insert(kind.to_owned(), reason.to_owned()).is_some() {
+            return Err(format!("duplicate kind `{kind}` in {}", path.display()));
+        }
+    }
+    Ok(entries)
+}
+
+/// Records every spelled kind seen with a present token word in `tree` into `seen_spelled`.
+pub(crate) fn record_spelled_kinds(
+    tree: &FileTree,
+    words: &[Symbol],
+    kinds: &[ryo_language::NameText<'static>],
+    seen_spelled: &mut BTreeSet<String>,
+) {
+    let total = usize::from(tree.element_count());
+    for raw in 0..total {
+        let sym = words.get(raw).copied().unwrap_or(NO_SYMBOL);
+        if sym == NO_SYMBOL {
+            continue;
+        }
+        let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+        let kind_idx = usize::from(u16::from(tree.kind_of(pos)));
+        if let Some(name) = kinds.get(kind_idx) {
+            let _: bool = seen_spelled.insert(<&str>::from(*name).to_owned());
+        }
+    }
+}
+
+/// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` is either seen in
+/// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
+pub(crate) fn verify_spelled_kind_coverage(
+    linked: &LanguageConnection,
+    seen_spelled: &BTreeSet<String>,
+    unreachable: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let walk = linked.walk();
+    let vocabulary = walk.vocabulary();
+    let mut all_spelled = BTreeSet::new();
+    for (idx, name) in vocabulary.kinds.0.iter().enumerate() {
+        let bits = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
+        if walk.spells(bits) == TextCarriage::Carries {
+            let _: bool = all_spelled.insert(<&str>::from(*name).to_owned());
+        }
+    }
+    for kind in unreachable.keys() {
+        if !all_spelled.contains(kind) {
+            return Err(format!(
+                "unreachable_kinds.tsv lists `{kind}` which is not a spelled kind in vocabulary()"
+            ));
+        }
+        if seen_spelled.contains(kind) {
+            return Err(format!(
+                "stale entry in unreachable_kinds.tsv: `{kind}` WAS seen with text in fixture walks"
+            ));
+        }
+    }
+    let missing: Vec<&str> = all_spelled
+        .iter()
+        .filter(|kind| !seen_spelled.contains(*kind) && !unreachable.contains_key(*kind))
+        .map(String::as_str)
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "spelled kinds missing from fixture walks and unreachable_kinds.tsv: {missing:?}"
+        ));
+    }
+    Ok(())
 }

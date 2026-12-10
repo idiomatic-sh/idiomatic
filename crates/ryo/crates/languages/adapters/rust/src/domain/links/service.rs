@@ -17,7 +17,7 @@ use crate::domain::targets::service::TargetsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
-    Drawn, Examination, ExternCrate, Externs, LinkRun, Linked, Packaged, Placed,
+    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkRun, Linked, Packaged, Placed,
     SourceDependencyLink, TargetRole, UnplacedLink,
 };
 
@@ -25,15 +25,12 @@ use crate::domain::fact_notes::types::{Naming, Note};
 use crate::domain::module_tree::constants::{CRATE, SOURCE};
 
 use crate::domain::module_tree::types::{
-    Cleanliness, Facts, ModulePath, ModuleTree, Segment, Unfollowed, Written,
+    Cleanliness, ModuleFacts, ModulePath, ModuleSegment, ModuleTree, Unfollowed, WrittenPathRef,
 };
-use crate::domain::package_index::constants::MANIFEST;
-
 use crate::domain::package_index::types::{Index, ListIndex, Package};
 use crate::domain::packages::types::Packages;
 use crate::domain::paths::constants::SEPARATOR;
 
-use crate::domain::paths::types::Relative;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::targets::constants::{BENCHES, BUILD, EXAMPLES, TESTS};
 
@@ -72,7 +69,7 @@ fn packaged_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Option<Packag
                 PackageIndexService.package_of(&index, &RepoPath(file.as_ref().into()))?;
             Some(Placed {
                 place: ListIndex(place),
-                package: PathsService.lexical_join(directory, &Relative(MANIFEST.into())),
+                package: PathsService.manifest_in(directory),
             })
         })
         .collect();
@@ -169,7 +166,7 @@ fn externs_in(packages: &Packages) -> Externs {
             .by_package
             .entry(PathsService.directory_of(&dependency.source))
             .or_default()
-            .entry(Segment(name))
+            .entry(ModuleSegment(name))
             .or_default()
             .push(ExternCrate {
                 directory: PathsService.directory_of(target),
@@ -212,10 +209,10 @@ fn role_of(tree: &ModuleTree) -> TargetRole {
 /// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
 /// name, and the rest is resolved from the library's crate root.
 fn resolve_extern<'a>(
-    externs: Option<&BTreeMap<Segment, Vec<ExternCrate>>>,
+    externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
     role: TargetRole,
     trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
-    written: &[Segment],
+    written: &[ModuleSegment],
 ) -> Option<&'a [RepoPath]> {
     let (first, rest) = written.split_first()?;
     // Cargo hands normal dependencies to every target but the build script, dev-dependencies to tests, benches and examples
@@ -236,28 +233,55 @@ fn resolve_extern<'a>(
             .is_some_and(|roots| roots.contains(&library.root))
     })?;
     let mut from_root = Vec::with_capacity(written.len());
-    from_root.push(Segment(CRATE.into()));
+    from_root.push(ModuleSegment(CRATE.into()));
     from_root.extend(ModuleTreeService.exported(tree, rest).iter().cloned());
     ModuleTreeService.resolve(tree, &[], &from_root)
+}
+
+/// Indexed `use` bindings of one file keyed by `BindingKey` so resolving a written path through
+/// local `use` aliases avoids scanning every written path in the file.
+type UseBindings<'w> = BTreeMap<BindingKey<'w>, Vec<&'w WrittenPathRef>>;
+
+/// Builds the per-file `use` binding index once before resolving written paths.
+fn use_bindings(known: &ModuleFacts) -> UseBindings<'_> {
+    let mut index: UseBindings<'_> = BTreeMap::new();
+    for each in &known.written {
+        if let Some(bound) = each.bound.as_ref() {
+            index
+                .entry(BindingKey {
+                    enclosing: each.enclosing.as_slice(),
+                    bound,
+                })
+                .or_default()
+                .push(each);
+        }
+    }
+    index
 }
 
 /// The path `written` once its first name is replaced by what the `use` that binds it there names (`helper::f` after `use crate::util
 /// as helper` is `crate::util::f`): a `use` binds where its scope holds the path with no inline module between them, and the one of the
 /// innermost scope shadows the others. A path whose first name no other `use` binds there is as written.
-fn through_uses<'w>(known: &'w Facts, written: &'w Written) -> std::borrow::Cow<'w, [Segment]> {
+fn through_uses<'w>(
+    bindings: &UseBindings<'w>,
+    written: &'w WrittenPathRef,
+) -> std::borrow::Cow<'w, [ModuleSegment]> {
     let Some(first) = written.segments.first() else {
         return std::borrow::Cow::Borrowed(&written.segments);
     };
-    let binding = known
-        .written
-        .iter()
+    let binding = bindings
+        .get(&BindingKey {
+            enclosing: written.enclosing.as_slice(),
+            bound: first,
+        })
+        .into_iter()
+        .flatten()
+        .copied()
         .filter(|each| {
             each.start != written.start
-                && each.enclosing == written.enclosing
                 && each
                     .scope
                     .is_none_or(|scope| scope.start <= written.start && written.end <= scope.end)
-                && each.bound.as_ref() == Some(first)
         })
         .min_by_key(|each| {
             each.scope.map_or(u32::MAX, |scope| {
@@ -279,16 +303,16 @@ fn through_uses<'w>(known: &'w Facts, written: &'w Written) -> std::borrow::Cow<
 
 /// The names the modules declared in one file bear, from the notes the parse left of it.
 #[must_use = "discarding the returned value drops computed data"]
-fn declared_in(note: &Note<'_>) -> Vec<Segment> {
+fn declared_in(note: &Note<'_>) -> Vec<ModuleSegment> {
     note.declared
         .iter()
-        .map(|each| Segment((*each.name.0).into()))
+        .map(|each| ModuleSegment((*each.name.0).into()))
         .collect()
 }
 
 /// The facts of one file, from the notes the parse left of it: a path that starts with a name in `names` names a module.
 #[must_use = "discarding the returned value drops computed data"]
-fn facts_in(note: Note<'_>, names: &BTreeSet<Segment>) -> Facts {
+fn facts_in(note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
     FactNotesService.facts_of(note, &|first| {
         if names.contains(first) {
             Naming::Known
@@ -342,6 +366,7 @@ fn examine(
     else {
         return nothing;
     };
+    let bindings = use_bindings(known);
     let mut edges: BTreeSet<UnplacedLink<'_>> = BTreeSet::new();
     for (each, module) in memberships {
         let target_role = role_of(each);
@@ -352,14 +377,14 @@ fn examine(
             let gated = (0..=current.len()).any(|length| {
                 current
                     .get(..length)
-                    .is_some_and(|prefix| each.tests.contains(&ModulePath(prefix.to_vec())))
+                    .is_some_and(|prefix| each.tests.contains(prefix))
             });
             let role = if target_role == TargetRole::Ordinary && gated {
                 TargetRole::Test
             } else {
                 target_role
             };
-            let segments = through_uses(known, written);
+            let segments = through_uses(&bindings, written);
             let Some(targets) = ModuleTreeService
                 .resolve(each, &current, &segments)
                 .or_else(|| resolve_extern(externs.by_package.get(own), role, trees, &segments))
@@ -453,11 +478,11 @@ impl super::interface::Links for LinksService {
         externs_in(packages)
     }
 
-    fn declared_in(&self, note: &Note<'_>) -> Vec<Segment> {
+    fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
         declared_in(note)
     }
 
-    fn facts_in(&self, note: Note<'_>, names: &BTreeSet<Segment>) -> Facts {
+    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
         facts_in(note, names)
     }
 
