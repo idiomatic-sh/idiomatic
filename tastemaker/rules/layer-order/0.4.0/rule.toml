@@ -1,0 +1,251 @@
+description = "A layered package depends only strictly downward within `layers` (no upward or same-layer peer dependencies across normal, build, or dev dependencies) and never depends on unlayered or non-local `internal-packages` unless explicitly allowed in `allowed-external-internals` or `allowed-dev-internals`."
+why = "Architectural rings keep edges above workflows, workflows above the engine, the engine above languages/interface and the kernel, and low-level adapters (such as `store`) strictly above the interface they implement. Enforcing strict downward flow (`to-layer > from-layer`) across normal, build, AND dev dependencies closes upward `[dev-dependencies]` bypasses and same-layer peer cycles, while closed membership against `internal-packages` blocks dependencies on unlayered internal packages regardless of binding alias, source (path/registry/git/workspace), or dependency kind."
+
+query = '''
+param layers: list<set<string>>;
+param internal-packages: set<string>;
+param allowed-external-internals: set<string>;
+param allowed-dev-internals: set<string>;
+
+let deps = project(from="package-dependency", columns=["source", "target", "package", "kind"]);
+let non-self = select * from deps where source != target;
+
+let from-dirs = capture(from=non-self, path="source", pattern="{*from}/Cargo.toml", captures=["from"]);
+let ranked-sources = rank(from=from-dirs, column="from", sets=$layers, output="from-layer");
+
+let to-dirs = capture(from=ranked-sources, path="target", pattern="{*to}/Cargo.toml", captures=["to"]);
+let ranked-both = rank(from=to-dirs, column="to", sets=$layers, output="to-layer");
+
+let downward-layered = select source, target, package, kind, from, from-layer, to, to-layer from ranked-both where to-layer > from-layer;
+let upward-or-peer-raw = select source, target, package, kind, from, to from ranked-both where to-layer <= from-layer;
+let dev-exempt-layered = select source, target, package, kind, from, to from upward-or-peer-raw where kind = "dev" and package in $allowed-dev-internals;
+let upward-or-peer = antijoin(left=upward-or-peer-raw, right=dev-exempt-layered, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let f-upward = extend(from=upward-or-peer, values={"problem": "depends on a package in the same or a higher architectural layer"});
+let f-upward-proj = select source as file, package as dep, problem from f-upward;
+
+let internal-deps = select source, target, package, kind, from, from-layer from ranked-sources where package in $internal-packages;
+let ok-downward = project(from=downward-layered, columns=["source", "target", "package", "kind"]);
+let ok-ext = select source, target, package, kind from internal-deps where package in $allowed-external-internals;
+let ok-dev = select source, target, package, kind from internal-deps where kind = "dev" and package in $allowed-dev-internals;
+let ok-1 = union(left=ok-downward, right=ok-ext);
+let ok-all = union(left=ok-1, right=ok-dev);
+let unlayered-or-bad-internal = antijoin(left=internal-deps, right=ok-all, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let already-upward = project(from=upward-or-peer, columns=["source", "target", "package", "kind"]);
+let unlayered-only = antijoin(left=unlayered-or-bad-internal, right=already-upward, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let f-unlayered = extend(from=unlayered-only, values={"problem": "depends on an unlayered or non-local internal package"});
+let f-unlayered-proj = select source as file, package as dep, problem from f-unlayered;
+
+let bad = union(left=f-upward-proj, right=f-unlayered-proj);
+let documents = select file, span from "syntax-tree" where kind = "toml" and text = "";
+let located = select l.file as file, r.span as span, l.dep as dep, l.problem as problem from bad as l join documents as r on l.file = r.file;
+emit located subject "file" key("file", "dep", "problem");
+'''
+
+[params.layers]
+type = "list<set<string>>"
+description = "Relative package directory paths from the top layer down: the first set is the top layer."
+
+[params.internal-packages]
+type = "set<string>"
+description = "Exact internal package identities governed by closed-membership checking; `[]` checks only layer direction among `layers`."
+
+[params.allowed-external-internals]
+type = "set<string>"
+description = "Internal packages outside `layers` permitted for normal, build, or dev dependencies (for example shared instrumentation)."
+
+[params.allowed-dev-internals]
+type = "set<string>"
+description = "Internal packages permitted in `[dev-dependencies]` only (for example replay runners)."
+
+[diagnostic]
+primary = "span"
+message = "`{dep}`: {problem}"
+help = "Depend strictly downward within `layers`, move shared abstractions into a lower ring, or use only declared external/dev internal tools."
+
+[given]
+include = ['**/Cargo.toml']
+params = { layers = [['crates/edges/cli'], ['crates/edges/sdk', 'crates/languages/adapters/rust'], ['crates/engine'], ['crates/languages/interface'], ['crates/kernel/table/adapters/store', 'crates/kernel/tree'], ['crates/kernel/table/interface']], internal-packages = ['demo-cli', 'demo-sdk', 'demo-rust', 'demo-engine', 'demo-language', 'demo-store', 'demo-tree', 'demo-table', 'demo-instrumentation', 'demo-replay', 'demo-cache'], allowed-external-internals = ['demo-instrumentation'], allowed-dev-internals = ['demo-replay'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = [
+  "crates/edges/cli",
+  "crates/edges/sdk",
+  "crates/languages/adapters/rust",
+  "crates/engine",
+  "crates/languages/interface",
+  "crates/kernel/table/adapters/store",
+  "crates/kernel/tree",
+  "crates/kernel/table/interface",
+]
+'''
+files.'crates/edges/cli/Cargo.toml' = '''
+[package]
+name = "demo-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-rust = { path = "../../languages/adapters/rust" }
+demo-engine = { path = "../../engine" }
+demo-store = { path = "../../kernel/table/adapters/store" }
+'''
+files.'crates/edges/cli/src/lib.rs' = ''
+files.'crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-engine = { path = "../../engine" }
+demo-store = { path = "../../kernel/table/adapters/store" }
+'''
+files.'crates/edges/sdk/src/lib.rs' = ''
+files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "demo-rust"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-language = { path = "../../interface" }
+'''
+files.'crates/languages/adapters/rust/src/lib.rs' = ''
+files.'crates/engine/Cargo.toml' = '''
+[package]
+name = "demo-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-language = { path = "../languages/interface" }
+demo-instrumentation = "0.1"
+
+[dev-dependencies]
+demo-replay = "0.1"
+'''
+files.'crates/engine/src/lib.rs' = ''
+files.'crates/languages/interface/Cargo.toml' = '''
+[package]
+name = "demo-language"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../../kernel/table/interface" }
+'''
+files.'crates/languages/interface/src/lib.rs' = ''
+files.'crates/kernel/table/adapters/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../../interface" }
+demo-instrumentation = "0.1"
+
+[dev-dependencies]
+demo-replay = "0.1"
+'''
+files.'crates/kernel/table/adapters/store/src/lib.rs' = ''
+files.'crates/kernel/tree/Cargo.toml' = '''
+[package]
+name = "demo-tree"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../table/interface" }
+'''
+files.'crates/kernel/tree/src/lib.rs' = ''
+files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "demo-table"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-instrumentation = "0.1"
+
+[dev-dependencies]
+demo-replay = "0.1"
+'''
+files.'crates/kernel/table/interface/src/lib.rs' = ''
+
+[[scenarios]]
+id = 'strict-downward-and-declared-dev-tools-pass'
+scenario = 'Strict downward dependencies, allowed external internal tools, and allowed dev tools pass.'
+
+[[scenarios]]
+id = 'store-depending-on-engine-rust-or-peer-tree-fails'
+scenario = 'store depending on engine, rust adapter, or same-layer peer tree is rejected.'
+given.files.'crates/kernel/table/adapters/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../../interface" }
+demo-engine = { path = "../../../../engine" }
+demo-rust = { path = "../../../../languages/adapters/rust" }
+demo-tree = { path = "../../../tree" }
+'''
+then.findings = [
+  { path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+  { path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+  { path = 'crates/kernel/table/adapters/store/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'engine-depending-on-language-adapter-fails'
+scenario = 'engine depending on a concrete language adapter crate is rejected.'
+given.files.'crates/engine/Cargo.toml' = '''
+[package]
+name = "demo-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-language = { path = "../languages/interface" }
+demo-rust = { path = "../languages/adapters/rust" }
+'''
+then.findings = [
+  { path = 'crates/engine/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'table-interface-upward-dev-dependency-on-sdk-fails'
+scenario = 'A lower kernel crate adding an upward [dev-dependencies] edge to sdk is rejected.'
+given.files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "demo-table"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+demo-sdk = { path = "../../../edges/sdk" }
+'''
+then.findings = [
+  { path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'kernel-depending-on-unlayered-internal-package-fails'
+scenario = 'A kernel crate depending on an unlayered internal package (normal or dev, or normal dep on a dev-only tool) is rejected.'
+given.files.'crates/kernel/table/interface/Cargo.toml' = '''
+[package]
+name = "demo-table"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-cache = "0.1"
+demo-replay = "0.1"
+'''
+then.findings = [
+  { path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+  { path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+]

@@ -5,7 +5,7 @@ use ryo_ryoql::{QueryOrigin, QuerySpan};
 
 /// A typed refusal raised during `judge`, matching historical refusal wording verbatim.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum TypingError {
+pub enum TypingError {
     /// A semantic rendering or display-width call has an extra or repeated argument.
     #[error("semantic call has an extra or repeated argument `{name}`")]
     SemanticArgument {

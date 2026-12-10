@@ -18,11 +18,11 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
+use ryo_plan::LowerEnv;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
@@ -124,11 +124,13 @@ impl CheckEnv for PointCheckEnv {
 struct PointLowerEnv;
 
 impl LowerEnv for PointLowerEnv {
-    type Compare = CompareService<InnerOff>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<InnerOff>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -270,11 +272,24 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         InnerOff,
     );
     let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
-        compare: CompareService::new(InnerOff),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(InnerOff),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(InnerOff),
+            InnerOff,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(InnerOff),
+            InnerOff,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            InnerOff,
+        ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,

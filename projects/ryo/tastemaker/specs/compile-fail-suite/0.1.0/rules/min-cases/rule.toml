@@ -1,0 +1,111 @@
+description = "Enforces exact minimum counts of `tests/ui/fail_*.rs`, `tests/ui/fail_*.stderr`, and `tests/ui/pass_*.rs` cases plus 1-to-1 `.rs`/`.stderr` pairing for a crate's compile-fail UI suite."
+why = "Compile-time guarantees (such as sealed relations or macro misuse diagnostics) must never silently erode by deleting UI cases or snapshots below the required minimum."
+
+query = '''
+param min-fail: integer;
+param min-pass: integer;
+
+let files = project(from="filesystem.file", columns=["path"]);
+let runners-nested = capture(from=files, path="path", pattern="{*dir}/tests/compile_fail.rs", captures=["dir"]);
+let runners-root-raw = select path from files where path = "tests/compile_fail.rs";
+let runners-root = extend(from=runners-root-raw, values={"dir": "."});
+let runners = union(left=runners-nested, right=runners-root);
+
+let fail-rs-nested = capture(from=files, path="path", pattern="{*dir}/tests/ui/fail_{case}.rs", captures=["dir", "case"]);
+let fail-rs-root-raw = capture(from=files, path="path", pattern="tests/ui/fail_{case}.rs", captures=["case"]);
+let fail-rs-root = extend(from=fail-rs-root-raw, values={"dir": "."});
+let fail-rs = union(left=fail-rs-nested, right=fail-rs-root);
+
+let fail-err-nested = capture(from=files, path="path", pattern="{*dir}/tests/ui/fail_{case}.stderr", captures=["dir", "case"]);
+let fail-err-root-raw = capture(from=files, path="path", pattern="tests/ui/fail_{case}.stderr", captures=["case"]);
+let fail-err-root = extend(from=fail-err-root-raw, values={"dir": "."});
+let fail-err = union(left=fail-err-nested, right=fail-err-root);
+
+let pass-rs-nested = capture(from=files, path="path", pattern="{*dir}/tests/ui/pass_{case}.rs", captures=["dir", "case"]);
+let pass-rs-root-raw = capture(from=files, path="path", pattern="tests/ui/pass_{case}.rs", captures=["case"]);
+let pass-rs-root = extend(from=pass-rs-root-raw, values={"dir": "."});
+let pass-rs = union(left=pass-rs-nested, right=pass-rs-root);
+
+let fail-rs-counts = group-count(from=fail-rs, keys=["dir"], count="n", distinct="path");
+let fail-rs-ok-n = select dir from fail-rs-counts where n >= $min-fail;
+let fail-rs-ok-z = select dir from runners where $min-fail <= 0;
+let fail-rs-ok = union(left=fail-rs-ok-n, right=fail-rs-ok-z);
+let fail-rs-bad = antijoin(left=runners, right=fail-rs-ok, left-on=["dir"], right-on=["dir"]);
+let f-fail-rs = extend(from=fail-rs-bad, values={"problem": "has fewer `tests/ui/fail_*.rs` cases than required by `min-fail`"});
+let f-fail-rs-proj = select path as file, problem from f-fail-rs;
+
+let fail-err-counts = group-count(from=fail-err, keys=["dir"], count="n", distinct="path");
+let fail-err-ok-n = select dir from fail-err-counts where n >= $min-fail;
+let fail-err-ok-z = select dir from runners where $min-fail <= 0;
+let fail-err-ok = union(left=fail-err-ok-n, right=fail-err-ok-z);
+let fail-err-bad = antijoin(left=runners, right=fail-err-ok, left-on=["dir"], right-on=["dir"]);
+let f-fail-err = extend(from=fail-err-bad, values={"problem": "has fewer `tests/ui/fail_*.stderr` snapshots than required by `min-fail`"});
+let f-fail-err-proj = select path as file, problem from f-fail-err;
+
+let pass-rs-counts = group-count(from=pass-rs, keys=["dir"], count="n", distinct="path");
+let pass-rs-ok-n = select dir from pass-rs-counts where n >= $min-pass;
+let pass-rs-ok-z = select dir from runners where $min-pass <= 0;
+let pass-rs-ok = union(left=pass-rs-ok-n, right=pass-rs-ok-z);
+let pass-rs-bad = antijoin(left=runners, right=pass-rs-ok, left-on=["dir"], right-on=["dir"]);
+let f-pass-rs = extend(from=pass-rs-bad, values={"problem": "has fewer `tests/ui/pass_*.rs` cases than required by `min-pass`"});
+let f-pass-rs-proj = select path as file, problem from f-pass-rs;
+
+let missing-stderr = antijoin(left=fail-rs, right=fail-err, left-on=["dir", "case"], right-on=["dir", "case"]);
+let f-missing-stderr = extend(from=missing-stderr, values={"problem": "compile-fail UI case is missing its matching `.stderr` snapshot"});
+let f-missing-stderr-proj = select path as file, problem from f-missing-stderr;
+
+let orphan-stderr = antijoin(left=fail-err, right=fail-rs, left-on=["dir", "case"], right-on=["dir", "case"]);
+let f-orphan-stderr = extend(from=orphan-stderr, values={"problem": "orphan `.stderr` snapshot has no matching `fail_*.rs` case"});
+let f-orphan-stderr-proj = select path as file, problem from f-orphan-stderr;
+
+let u1 = union(left=f-fail-rs-proj, right=f-fail-err-proj);
+let u2 = union(left=u1, right=f-pass-rs-proj);
+let u3 = union(left=u2, right=f-missing-stderr-proj);
+let findings = union(left=u3, right=f-orphan-stderr-proj);
+emit findings subject "file" key("file", "problem");
+'''
+
+[params.min-fail]
+type = "integer"
+description = "Minimum required number of `tests/ui/fail_*.rs` and matching `tests/ui/fail_*.stderr` pairs."
+
+[params.min-pass]
+type = "integer"
+description = "Minimum required number of `tests/ui/pass_*.rs` compile-pass cases."
+
+[diagnostic]
+primary = "file"
+message = "`{file}` {problem}"
+help = "Keep `tests/compile_fail.rs` and at least `min-fail` paired `fail_*.rs`/`.stderr` cases plus `min-pass` `pass_*.rs` cases."
+
+[given]
+include = ['tests/compile_fail.rs', 'tests/ui/**']
+params = { min-fail = 2, min-pass = 1 }
+files.'tests/compile_fail.rs' = '''
+//! UI runner.
+
+#[test]
+fn ui() {
+    let cases = ::trybuild::TestCases::new();
+    cases.pass("tests/ui/pass_*.rs");
+    cases.compile_fail("tests/ui/fail_*.rs");
+}
+'''
+files.'tests/ui/fail_one.rs' = 'fn main() {}'
+files.'tests/ui/fail_one.stderr' = 'error: one'
+
+[[scenarios]]
+id = 'meeting-minimums-passes'
+scenario = 'Meeting min-fail and min-pass with paired .stderr snapshots passes.'
+given.files.'tests/ui/fail_two.rs' = 'fn main() {}'
+given.files.'tests/ui/fail_two.stderr' = 'error: two'
+given.files.'tests/ui/pass_ok.rs' = 'fn main() {}'
+
+[[scenarios]]
+id = 'dropping-below-min-fail-and-min-pass-fails'
+scenario = 'Dropping below min-fail or min-pass fails min-cases.'
+then.findings = [
+  { path = 'tests/compile_fail.rs' },
+  { path = 'tests/compile_fail.rs' },
+  { path = 'tests/compile_fail.rs' },
+]

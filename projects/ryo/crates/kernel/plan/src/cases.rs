@@ -39,11 +39,11 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct TestEnv;
 
 impl LowerEnv for TestEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -53,11 +53,13 @@ impl LowerEnv for TestEnv {
 pub(crate) struct RecordingEnv;
 
 impl LowerEnv for RecordingEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand =
+        crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, TestEventLog>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
+    type Typing =
+        crate::TypingService<CatalogService, DescriptionService, TermsService, TestEventLog>;
     type Passes = PassesService<TestEventLog>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = TestEventLog;
@@ -157,11 +159,11 @@ impl Instruments for TestEventLog {
 /// Build a [`LowerService`] with real lower-layer services and `Off` instrumentation.
 pub(crate) fn lower_service() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
@@ -171,11 +173,24 @@ pub(crate) fn lower_service() -> LowerService<TestEnv> {
 /// Build a [`LowerService`] recording all plan events into `log`.
 pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<RecordingEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            log.clone(),
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(Off),
+            log.clone(),
+        ),
+        typing: crate::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            log.clone(),
+        ),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),
         instruments: log,

@@ -117,8 +117,7 @@ fn make_projected_file(
     src: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> FakeScreenFile {
-    let mut dict =
-        ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(programs));
+    let mut dict = ryo_symbols::layer(ryo_programs::symbols(programs));
     let words = project_words(&mut dict, src, tokens);
     FakeScreenFile::new(
         build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), tokens),
@@ -395,20 +394,19 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
-    let mut shared_dict =
-        ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(&programs));
+    let mut shared_dict = ryo_symbols::layer(ryo_programs::symbols(&programs));
     let hit_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 5_u32)];
     let miss_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 6_u32)];
     let hit_words = project_words(&mut shared_dict, b"hit_7", &hit_tokens);
     let miss_words = project_words(&mut shared_dict, b"miss_7", &miss_tokens);
-    let frozen = ryo_symbols::intern::service::freeze(shared_dict);
+    let frozen = ryo_symbols::freeze(shared_dict);
 
     let mk = |path: &str, src: &[u8], toks: &[(u16, Option<u16>, u32, u32)], words: Vec<_>| {
         FakeScreenFile::new(
             build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), toks),
             src,
             path,
-            ryo_symbols::intern::service::layer(&frozen),
+            ryo_symbols::layer(&frozen),
             Some(words),
         )
     };
@@ -491,8 +489,7 @@ fn screen_crossings_equal_the_cells_read() {
                 CellWord::from(span),
             ]);
         }
-        let mut dict =
-            ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(&programs));
+        let mut dict = ryo_symbols::layer(ryo_programs::symbols(&programs));
         let words = project_words(&mut dict, &src, &tokens);
         let mut file = FakeScreenFile::with_counter(
             build_tree(
@@ -633,7 +630,7 @@ fn build_parent_child_tree(
     use ryo_tree::{FieldCode, KindBits, TreeWrite as _};
 
     let mut tree = ryo_tree::FileTree::default();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+    let mut writer = ryo_tree::writer(&mut tree, Count::from(8_usize));
     writer.enter_node(
         KindBits::from(parent_kind),
         FieldCode::from(0_u16),
@@ -646,7 +643,7 @@ fn build_parent_child_tree(
     );
     writer.leave_node(Offset::from(6_u32));
     writer.leave_node(Offset::from(8_u32));
-    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    let _done = ryo_tree::finished(&mut writer);
     tree
 }
 
@@ -700,7 +697,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         ScreenTarget::Claimed(&screen_lang),
         &mut owner_dict,
     );
-    let frozen_owner = ryo_symbols::intern::service::freeze(owner_dict);
+    let frozen_owner = ryo_symbols::freeze(owner_dict);
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
 
@@ -708,7 +705,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         build_parent_child_tree(KIND_FUNC, KIND_CALL, FIELD_NAME),
         b"fn call()",
         "src/match.ext",
-        ryo_symbols::intern::service::layer(&frozen_owner),
+        ryo_symbols::layer(&frozen_owner),
         None,
     );
     assert_eq!(
@@ -721,7 +718,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         build_parent_child_tree(KIND_FUNC, KIND_CALL, 0_u16),
         b"fn other",
         "src/skip.ext",
-        ryo_symbols::intern::service::layer(&frozen_owner),
+        ryo_symbols::layer(&frozen_owner),
         None,
     );
     assert_eq!(
@@ -769,7 +766,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         panic!("bind_programs must have interned crossing key `target_fn` into owner_dict");
     };
     let other_word = owner_dict.intern(TextBytes::from(b"other_fn".as_slice()));
-    let frozen_owner = ryo_symbols::intern::service::freeze(owner_dict);
+    let frozen_owner = ryo_symbols::freeze(owner_dict);
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
 
@@ -778,7 +775,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
         b"target_fn",
         "src/match.ext",
-        ryo_symbols::intern::service::layer(&frozen_owner),
+        ryo_symbols::layer(&frozen_owner),
         None,
     );
     matching_file.set_fact_rows(
@@ -801,7 +798,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
         b"other_fn",
         "src/miss.ext",
-        ryo_symbols::intern::service::layer(&frozen_owner),
+        ryo_symbols::layer(&frozen_owner),
         None,
     );
     non_matching_file.set_fact_rows(

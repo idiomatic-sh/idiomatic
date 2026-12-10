@@ -11,6 +11,7 @@ pub use crate::domain::language::errors::RegistrationError;
 pub use crate::domain::language::types::LanguageRegistrations;
 pub use run::connections::{DefaultScheduler, SequentialScheduler};
 pub use run::types::{Linter, Runner, WorkerPool};
+pub use types::{query_module_catalog_try_new, query_module_source_try_new, with_modules};
 pub use validate::entry::operator_word;
 pub use validate::types::Validator;
 
@@ -126,9 +127,6 @@ pub use ryo_ryoql::RefusalMessage;
 pub use ryo_ryoql::RefusedKind;
 pub use ryo_ryoql::RefusedQuery;
 pub use ryo_ryoql::RyoQlQuery;
-pub use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-pub use ryo_ryoql::syntax::service::query_module_source_try_new;
-pub use ryo_ryoql::syntax::service::with_modules;
 pub use ryo_table::ByteSpan;
 pub use ryo_table::CellKind;
 pub use ryo_table::ColumnName;

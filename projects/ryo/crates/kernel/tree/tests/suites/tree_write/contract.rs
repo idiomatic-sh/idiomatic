@@ -1,8 +1,5 @@
 //! Public caller exercises each writer operation on a complete file.
-use ryo_tree::{
-    tree_write::service::{finished, writer},
-    *,
-};
+use ryo_tree::*;
 #[test]
 fn tree_write_conforms() {
     let mut tree = FileTree::<instrumentation::Off>::default();

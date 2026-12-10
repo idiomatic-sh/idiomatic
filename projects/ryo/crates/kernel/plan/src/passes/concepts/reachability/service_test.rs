@@ -22,7 +22,7 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

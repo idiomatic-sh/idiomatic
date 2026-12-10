@@ -1,0 +1,3 @@
+# 0.1.0
+
+- Initial composite workspace spec for Ryo bundling `idiomatic.arch/rust-product@0.1.0`, `idiomatic.arch/idiomatic-rust@0.2.0`, `idiomatic.arch/idiomatic-project@0.4.0`, workspace scripts, and every workspace-wide Ryo architectural rule.

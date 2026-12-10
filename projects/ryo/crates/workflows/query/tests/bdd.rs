@@ -23,14 +23,14 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
     WrittenText,
 };
+use ryo_plan::{LowerEnv, LowerParts};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
@@ -406,11 +406,13 @@ impl LanguagePort for BddLanguage {
 struct BddLoadEnv;
 
 impl LowerEnv for BddLoadEnv {
-    type Compare = CompareService<Recorder>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Recorder>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -457,7 +459,7 @@ fn bdd_load_group(
     lower: &LowerService<BddLoadEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
     let _empty = dictionary.intern(TextBytes::from(&[][..]));
     let absent = dictionary.reserve(TextBytes::from(&[][..]));
     let mut planned_rules = Vec::new();
@@ -534,7 +536,7 @@ fn bdd_load_group(
         }
     }
 
-    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    let frozen = ryo_symbols::freeze(dictionary);
     LoadedRules {
         programs: programs(frozen, absent, vec![plan], entries),
         refused,
@@ -546,11 +548,24 @@ impl LoadPort for BddLoad {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = LowerService::<BddLoadEnv>::new(LowerParts {
-            compare: CompareService::new(rec.clone()),
             catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
             operators: OperatorCatalogService::new(rec.clone()),
+            expand: ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(rec.clone()),
+                rec.clone(),
+            ),
+            kind_check: ryo_plan::KindCheckService::new(
+                CatalogService,
+                CompareService::new(rec.clone()),
+                rec.clone(),
+            ),
+            typing: ryo_plan::TypingService::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                rec.clone(),
+            ),
             passes: PassesService::new(rec.clone()),
             partition: PartitionService::new(rec.clone()),
             instruments: rec.clone(),

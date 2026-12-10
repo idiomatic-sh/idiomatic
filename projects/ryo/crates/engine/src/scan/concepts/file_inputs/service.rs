@@ -769,7 +769,7 @@ where
             return Err(OperatorFault::UnboundCaptureFile);
         };
         let owned: Arc<Path> = Arc::from(Path::new(path.as_ref()));
-        Ok(ryo_operators::run::service::capture_path(owned))
+        Ok(ryo_operators::capture_path(owned))
     }
 
     fn absent_word(&self) -> TextId {

@@ -574,11 +574,11 @@ impl ScreenFile for RecoveredBlankFile {
 
 struct ParityLowerEnv;
 impl LowerEnv for ParityLowerEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -586,11 +586,24 @@ impl LowerEnv for ParityLowerEnv {
 
 fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            instruments,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(Off),
+            instruments,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            instruments,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments,

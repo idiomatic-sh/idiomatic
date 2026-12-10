@@ -164,7 +164,7 @@ impl Resources for Context {
         b"django/input.py".as_slice().into()
     }
     fn capture_path(&self, _: CellWord) -> Result<ops::CapturePath, ops::OperatorFault> {
-        Ok(ops::run::service::capture_path(
+        Ok(ops::capture_path(
             std::path::Path::new("django/input.py").into(),
         ))
     }

@@ -242,8 +242,7 @@ fn plan(input: &str) -> String {
             scope: ops::StepScope::PerFile,
         },
     );
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = ryo_symbols::layer(&ryo_symbols::FrozenDictionary::default());
     match service::PrepareService::new(kernels(Off), Off).prepare(&graph, &[], &mut symbols) {
         Ok(_) => "planned".into(),
         Err(fault) => format!("refused {fault:?}"),

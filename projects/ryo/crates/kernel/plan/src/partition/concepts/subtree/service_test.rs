@@ -19,7 +19,7 @@ fn subtree_class_checks_node_keys_and_locality() {
                  emit pairs subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

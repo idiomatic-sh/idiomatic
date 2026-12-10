@@ -29,7 +29,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
     assert_eq!(calls(&empty.steps), []);
 
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(request);
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(request);
     assert!(expanded.unplanned.is_empty());
     assert_eq!(expanded.rules.len(), 1);
     assert_ne!(calls(&expanded.steps), []);

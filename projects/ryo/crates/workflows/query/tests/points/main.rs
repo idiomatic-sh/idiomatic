@@ -25,14 +25,14 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
     WrittenText,
 };
+use ryo_plan::{LowerEnv, LowerParts};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
@@ -444,11 +444,13 @@ impl CrossFile for PointsCrossFile {
 struct PointsLowerEnv;
 
 impl LowerEnv for PointsLowerEnv {
-    type Compare = CompareService<InnerOff>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<InnerOff>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -487,11 +489,24 @@ fn admit_planned_rules(
     entries: &mut Vec<LoadEntry>,
 ) {
     let lower = LowerService::<PointsLowerEnv>::new(LowerParts {
-        compare: CompareService::new(InnerOff),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(InnerOff),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(InnerOff),
+            InnerOff,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(InnerOff),
+            InnerOff,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            InnerOff,
+        ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
@@ -550,7 +565,7 @@ fn admit_planned_rules(
 
 impl Load for PointsProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
         let absent = dictionary.reserve(TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();
@@ -603,7 +618,7 @@ impl Load for PointsProgramsLoad {
 
         let plan = build_points_plan(planned_rules);
         admit_planned_rules(&plan, &is_cross_file_by_ord, &mut dictionary, &mut entries);
-        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        let frozen = ryo_symbols::freeze(dictionary);
         LoadedRules {
             programs: programs(frozen, absent, vec![plan], entries),
             refused,

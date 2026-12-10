@@ -176,7 +176,7 @@ impl Fillers for AllocDemoWalk {
 
 impl WalkUseCase for AllocDemoWalk {
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -253,7 +253,7 @@ impl WalkUseCase for AllocDemoWalk {
             }
         }
         tree.leave_node(end);
-        let finished = ryo_tree::tree_write::service::finished(tree);
+        let finished = ryo_tree::finished(tree);
         let mut state = AllocFileState {
             tree: finished,
             file: request.file,

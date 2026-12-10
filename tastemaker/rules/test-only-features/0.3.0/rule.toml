@@ -1,0 +1,283 @@
+description = "A test-only feature (`features`, each a `<package>/<feature>` glob such as `*/fixtures`) is enabled only under `[dev-dependencies]`: no normal or build dependency entry (`[dependencies]`, `[build-dependencies]`, `[target.<cfg>.dependencies]`, `[workspace.dependencies]`) turns it on in its `features` array, and no `[features]` key (`default` included) lists it, except a key that is itself matched by `features`."
+why = "Some features exist only for tests: counters that prove a contract (the store's `crossings`), fakes and fixtures (the table's `fixtures`). Cargo unifies features across a build, so one normal dependency or one `default` that enables such a feature puts it into every release binary that links the crate: the counters run on the hot path and the fixtures ship. Under `[dev-dependencies]` the feature reaches only the crate's own tests and benches. A test-only feature may still build on another (the store's `crossings = [\"idiomatic-sh-ryo-table/fixtures\"]`): a key that is itself a listed feature may list others, since it is enabled only where it is itself admitted. A dependency is named by its key, or by its `package` when it renames; a `[features]` item names its own package's feature (`crossings`), or another package's (`dep/feature`, `dep?/feature`), and `dep:name` items enable no feature. Not seen: a dependency written as a dotted key (`dep.features = [..]`), outside the supported TOML representation."
+params = { features = { type = "set<string>", description = "The test-only features, each `<package>/<feature>`: `[\"idiomatic-sh-ryo-store/crossings\", \"idiomatic-sh-ryo-table/fixtures\"]`." } }
+
+query = '''
+param features: set<string>;
+let documents = select l."file" as "file", l."id" as "document" from "syntax-tree" as l where l."kind" = "toml" and l."text" = "";
+let package-keys = select l."file" as "file", l."occurrence" as "occurrence" from "entry" as l join documents as r on l."owner" = r."document" where l."key" = "package";
+let package-tables = select r."id" as "table", l."file" as "file" from package-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let package-names = select l."file" as "file", r."decoded" as "own" from package-tables as l join "entry" as r on l."table" = r."owner" where r."key" = "name";
+let dependency-keys = select * from "entry" where glob_any(key, "{dependencies,build-dependencies}");
+let dependency-tables = select r."id" as "table" from dependency-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let dependencies = select r."occurrence" as "dependency", r."key" as "name", r."file" as "file", r."span" as "span" from dependency-tables as l join "entry" as r on l."table" = r."owner";
+let dependency-bodies = select r."id" as "body", l."dependency" as "dependency" from dependencies as l join "mapping" as r on l."dependency" = r."owner";
+let body-entries = select r."decoded" as "decoded", l."dependency" as "dependency", r."occurrence" as "value", r."key" as "key" from dependency-bodies as l join "entry" as r on l."body" = r."owner";
+let renames = select * from body-entries where key = "package";
+let renamed = select l."dependency" as "dependency", r."decoded" as "package" from dependencies as l join renames as r on l."dependency" = r."dependency";
+let renamed-ids = project(from=renamed, columns=["dependency"]);
+let unrenamed = antijoin(left=dependencies, right=renamed-ids, left-on=["dependency"], right-on=["dependency"]);
+let unrenamed-identities = select l."dependency" as "dependency", l."name" as "package" from unrenamed as l;
+let identities = union(left=renamed, right=unrenamed-identities);
+let feature-lists = select * from body-entries where key = "features";
+let enabled = select l."dependency" as "dependency", r."decoded" as "feature", r."span" as "span", r."file" as "file" from feature-lists as l join "sequence-element" as r on l."value" = r."owner";
+let enabled-named = select l."file" as "file", l."span" as "span", concat(r."package", "/", l."feature") as "named" from enabled as l join identities as r on l."dependency" = r."dependency";
+let dependency-findings-rows = select * from enabled-named where glob_any(named, $features);
+let dependency-findings = extend(from=dependency-findings-rows, values={"problem": "is enabled by a normal or build dependency, so every release build that links this crate carries it: enable it under `[dev-dependencies]`"});
+let feature-tables-keys = select l."file" as "file", l."occurrence" as "occurrence" from "entry" as l join documents as r on l."owner" = r."document" where l."key" = "features";
+let feature-tables = select r."id" as "table", l."file" as "file" from feature-tables-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let feature-keys = select r."key" as "key", r."occurrence" as "value", r."file" as "file" from feature-tables as l join "entry" as r on l."table" = r."owner";
+let feature-keys-named = select l."key" as "key", l."value" as "value", l."file" as "file", r."own" as "own", concat(r."own", "/", l."key") as "self" from feature-keys as l join package-names as r on l."file" = r."file";
+let feature-keys-checked = select * from feature-keys-named where not glob_any(self, $features);
+let items = select l."own" as "own", l."self" as "self", r."decoded" as "item", r."file" as "file", r."span" as "span" from feature-keys-checked as l join "sequence-element" as r on l."value" = r."owner";
+let foreign-raw = select * from items where glob_any(item, "*/*");
+let foreign = replace(from=foreign-raw, text="item", pattern="[?]/", replacement="/", output="named");
+let own-items = select * from items where not glob_any(item, "*/*") and not starts_with(item, "dep:");
+let own-named = select l."file" as "file", l."span" as "span", concat(l."own", "/", l."item") as "named" from own-items as l;
+let foreign-bindings = replace(from=foreign, text="named", pattern="/.*$", replacement="", output="binding");
+let foreign-parts = replace(from=foreign-bindings, text="named", pattern="^[^/]+/", replacement="", output="feature");
+let actual = select l."file" as "file", l."span" as "span", concat(r."package", "/", l."feature") as "named" from foreign-parts as l join "package-dependency" as r on l."file" = r."source" and l."binding" = r."binding";
+let written = project(from=foreign, columns=["file", "span", "named"]);
+let foreign-named = union(left=written, right=actual);
+let listed = union(left=own-named, right=foreign-named);
+let feature-findings-rows = select * from listed where glob_any(named, $features);
+let feature-findings = extend(from=feature-findings-rows, values={"problem": "is listed by a `[features]` key, so a build that enables that key carries it: only another test-only feature may list it"});
+let findings = union(left=dependency-findings, right=feature-findings);
+emit findings subject "file" key("span", "named");
+'''
+
+[diagnostic]
+primary = "span"
+message = "the test-only feature `{named}` {problem}"
+help = "Move the feature to the `[dev-dependencies]` entry of the package (`dep = { workspace = true, features = [\"crossings\"] }` under `[dev-dependencies]`), and take it out of `default` and of any `[features]` key that is not itself test-only, so no release binary carries it. An ignore is never the fix."
+
+[given]
+include = ['**/Cargo.toml']
+params = { features = ['demo-store/crossings', 'demo-table/fixtures'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+'''
+files.'crates/table/Cargo.toml' = '''
+[package]
+name = "demo-table"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fixtures = []
+'''
+files.'crates/table/src/lib.rs' = ''
+files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../table" }
+
+[features]
+crossings = ["demo-table/fixtures"]
+'''
+files.'crates/store/src/lib.rs' = ''
+files.'crates/sdk/src/lib.rs' = ''
+
+[[scenarios]]
+id = 'dev-dependency'
+scenario = 'The SDK enables the store crossings and the table fixtures under its dev-dependencies, and the store builds its own crossings on the table fixtures.'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store = { path = "../store" }
+demo-table = { path = "../table" }
+
+[dev-dependencies]
+demo-store = { path = "../store", features = ["crossings"] }
+demo-table = { path = "../table", features = ["fixtures"] }
+'''
+
+[[scenarios]]
+id = 'other-features'
+scenario = 'A normal dependency enables a feature that is not test-only, and a default lists an ordinary feature.'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store = { path = "../store", features = ["metrics"] }
+
+[features]
+default = ["fast"]
+fast = ["demo-store/metrics", "dep:demo-store"]
+'''
+
+[[scenarios]]
+id = 'normal-dependency'
+scenario = 'The SDK enables the store crossings under [dependencies].'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store = { path = "../store", features = ["crossings"] }
+'''
+then.findings = [
+  { path = 'crates/sdk/Cargo.toml', line = 7 },
+]
+
+[[scenarios]]
+id = 'renamed-dependency'
+scenario = 'A renamed normal dependency enables the table fixtures, and a build dependency the store crossings.'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cells = { package = "demo-table", path = "../table", features = ["fixtures"] }
+
+[build-dependencies]
+demo-store = { path = "../store", features = ["crossings"] }
+'''
+then.findings = [
+  { path = 'crates/sdk/Cargo.toml', line = 7 },
+  { path = 'crates/sdk/Cargo.toml', line = 10 },
+]
+
+[[scenarios]]
+id = 'target-dependency'
+scenario = 'A platform-specific normal dependency enables the table fixtures.'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[target.'cfg(unix)'.dependencies]
+demo-table = { path = "../table", features = ["fixtures"] }
+'''
+then.findings = [
+  { path = 'crates/sdk/Cargo.toml', line = 7 },
+]
+
+[[scenarios]]
+id = 'own-default'
+scenario = "The store's default enables its own crossings."
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../table" }
+
+[features]
+default = ["crossings"]
+crossings = ["demo-table/fixtures"]
+'''
+then.findings = [
+  { path = 'crates/store/Cargo.toml', line = 10 },
+]
+
+[[scenarios]]
+id = 'feature-of-a-dependency'
+scenario = 'An ordinary feature of the SDK enables the table fixtures and, weakly, the store crossings.'
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store = { path = "../store", optional = true }
+demo-table = { path = "../table" }
+
+[features]
+debug = ["demo-table/fixtures", "demo-store?/crossings"]
+'''
+then.findings = [
+  { path = 'crates/sdk/Cargo.toml', line = 11 },
+  { path = 'crates/sdk/Cargo.toml', line = 11 },
+]
+
+[[scenarios]]
+id = 'renamed-forward'
+scenario = 'renamed forward uses the resolved package identity.'
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+[dependencies]
+t = { package = "demo-table", path = "../table", optional = true }
+[features]
+default = ["t/fixtures"]
+'''
+then.findings = [{ path = 'crates/store/Cargo.toml', line = 7 }]
+
+[[scenarios]]
+id = 'weak-inherited-forward'
+scenario = 'weak inherited forward uses the resolved package identity.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/*"]
+[workspace.dependencies]
+t = { package = "demo-table", path = "crates/table" }
+'''
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+[dependencies]
+t = { workspace = true, optional = true }
+[features]
+default = ["t?/fixtures"]
+'''
+then.findings = [{ path = 'crates/store/Cargo.toml', line = 7 }]
+
+[[scenarios]]
+id = 'listed-forward'
+scenario = 'listed forward uses the resolved package identity.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/*"]
+[workspace.dependencies]
+t = { package = "demo-table", path = "crates/table" }
+'''
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+[dependencies]
+t = { workspace = true, optional = true }
+[features]
+crossings = ["t/fixtures"]
+'''
+
+[[scenarios]]
+id = 'glob-pattern-catches-any-package-fixtures'
+scenario = 'A wildcard pattern `*/fixtures` catches any crate enabling `fixtures` in normal dependencies without enumerating package names.'
+given.params = { features = ['*/fixtures', '*/crossings'] }
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-table = { path = "../table", features = ["fixtures"] }
+'''
+then.findings = [
+  { path = 'crates/sdk/Cargo.toml', line = 7 },
+]

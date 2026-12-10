@@ -8,7 +8,7 @@ use ryo_table::{CellKind, ColumnName, NameText};
 use std::collections::HashMap;
 /// Why an operator argument cannot be used, displayed inside [`TypingError::BadArgument`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ArgumentFault {
+pub enum ArgumentFault {
     /// Graph root, source, and destination columns differ in kind.
     MatchingGraphEntities,
     /// Graph root and edge partition key kinds differ.
@@ -61,7 +61,7 @@ pub(crate) enum ArgumentFault {
 
 /// A [`TypingError`] paired with its optional source attribution for `CheckError` conversion.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LocatedFault {
+pub struct LocatedFault {
     /// Innermost attribution (fragment or root origin).
     pub origin: Attribution,
     /// Underlying typing fault.
@@ -70,7 +70,7 @@ pub(crate) struct LocatedFault {
 
 /// Successful output of typing a [`ryo_ryoql::CheckedQuery`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TypedQuery {
+pub struct TypedQuery {
     /// Historical typed step count (including hosted declarations and unreferenced steps).
     pub steps: StepCount,
     /// Output column names of the emitted step in order.

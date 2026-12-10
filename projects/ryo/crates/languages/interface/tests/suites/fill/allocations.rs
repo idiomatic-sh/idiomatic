@@ -173,7 +173,7 @@ impl Fillers for PooledFillWalk {
 
 impl WalkUseCase for PooledFillWalk {
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     compact_methods! {
         fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
@@ -192,7 +192,7 @@ impl WalkUseCase for PooledFillWalk {
                 tree.token(KindBits::from(KIND_FUNC), NO_FIELD, Offset::from(start), Offset::from(stop));
             }
             tree.leave_node(end);
-            let finished = ryo_tree::tree_write::service::finished(tree);
+            let finished = ryo_tree::finished(tree);
             let extra_partials = match request.path.as_ref() {
                 "partial_once.lang" => Some(0_usize),
                 "partial_many.lang" => Some(EXTRA_PARTIALS),

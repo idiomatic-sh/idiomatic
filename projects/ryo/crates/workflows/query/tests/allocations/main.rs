@@ -23,14 +23,14 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
     WrittenText,
 };
+use ryo_plan::{LowerEnv, LowerParts};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RuleCoverage, programs,
@@ -315,14 +315,42 @@ impl CrossFile for AllocCrossFile {
 struct AllocLowerEnv;
 
 impl LowerEnv for AllocLowerEnv {
-    type Compare = CompareService<AllocOff>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<AllocOff>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<AllocOff>, AllocOff>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, AllocOff>;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
+}
+
+fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
+    LowerService::<AllocLowerEnv>::new(LowerParts {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(AllocOff),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(AllocOff),
+            AllocOff,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(AllocOff),
+            AllocOff,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            AllocOff,
+        ),
+        passes: PassesService::new(AllocOff),
+        partition: PartitionService::new(AllocOff),
+        instruments: AllocOff,
+    })
 }
 
 /// `ryo_programs::Load` implementation for allocation tests.
@@ -331,21 +359,12 @@ struct AllocProgramsLoad;
 
 impl Load for AllocProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let lower = LowerService::<AllocLowerEnv>::new(LowerParts {
-            compare: CompareService::new(AllocOff),
-            catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
-            operators: OperatorCatalogService::new(AllocOff),
-            passes: PassesService::new(AllocOff),
-            partition: PartitionService::new(AllocOff),
-            instruments: AllocOff,
-        });
+        let lower = build_alloc_lower();
         let prepare = PrepareService::new(
             KernelsService::new(CompareService::new(AllocOff), AllocOff),
             AllocOff,
         );
-        let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
         let absent = dictionary.reserve(TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();
@@ -421,7 +440,7 @@ impl Load for AllocProgramsLoad {
                 }),
             });
         }
-        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        let frozen = ryo_symbols::freeze(dictionary);
         LoadedRules {
             programs: programs(frozen, absent, vec![plan], entries),
             refused: Vec::new(),

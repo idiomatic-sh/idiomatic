@@ -170,8 +170,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     }]
     .into();
     let resident = vec![b'r'; 1024 * 1024];
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::layer(&ryo_symbols::FrozenDictionary::default());
     let _held = dictionary.reserve(resident.as_slice().into());
     let values = ["django/é/γ.rs", "django/β/δ.rs", "django/é/γ.rs"].map(|spelling| {
         [u64::from(u32::from(

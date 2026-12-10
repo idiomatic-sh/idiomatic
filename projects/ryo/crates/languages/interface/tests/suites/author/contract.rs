@@ -114,7 +114,7 @@ fn external_author_contract() {
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
     let mut tree: FileTree = FileTree::default();
-    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 4_usize.into());
+    let mut writer = ryo_tree::writer(&mut tree, 4_usize.into());
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
     writer.token(
         KindBits::from(2_u16),
@@ -123,7 +123,7 @@ fn external_author_contract() {
         Offset::from(3_u32),
     );
     writer.leave_node(Offset::from(3_u32));
-    let finished = ryo_tree::tree_write::service::finished(&mut writer);
+    let finished = ryo_tree::finished(&mut writer);
     assert_eq!(
         usize::from(finished.element_count()),
         2_usize,

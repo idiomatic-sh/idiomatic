@@ -1,8 +1,5 @@
 //! Updating formatted properties is transactional.
-use crate::{
-    tree_write::service::{finished, writer},
-    *,
-};
+use crate::*;
 use std::fmt;
 struct Failing;
 impl fmt::Display for Failing {

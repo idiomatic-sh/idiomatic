@@ -1,0 +1,7 @@
+# no-path-attribute 0.3.0
+
+Replace the manual `native-suite-modules` allowlist parameter with structural same-crate test/bench `#[path]` conventions: depth-matched crate-local `tests/support/*/*.rs` includes from unit tests, integration tests, and `benches/performance.rs`; downward `suites/*.rs` and `tests/suites/{contracts,allocations}.rs` -> `*/{contract,allocations,contracts_suite,allocations_suite}.rs`; and `benches/performance.rs` archive sources / layer directories. Production `src/` files (outside exact sibling `*_test.rs`), cross-crate escapes, `..` traversal smuggling, and arbitrary sibling `#[path]` attributes remain strictly refused.
+
+# no-path-attribute 0.2.0
+
+Native test and bench targets may register exact source-to-module paths from their approved work order.

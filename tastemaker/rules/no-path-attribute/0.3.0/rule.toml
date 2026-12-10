@@ -1,0 +1,207 @@
+description = "A module is found where the compiler looks for it: no `#[path]`, except the sanctioned same-crate test and bench conventions (a sibling `*_test.rs`, a `*_test.rs` nested sub-test, a BDD runner's acceptance file, a bench workload/suite/archive, a replay fixture, a worker composition test, or depth-matched crate-local `tests/support/*/*.rs` and `tests/suites/*` modules)."
+why = "A `#[path]` makes a file a module of a crate its directory does not say it belongs to: a test or bench that reaches into another crate or target by path shares code no Cargo target owns, and no layout rule can see the reach. Only exact same-crate conventions are permitted, with both `file` location and parent-directory traversal depth matched and `..` traversal guards on every wildcard arm so no `#[path]` can escape its crate root or smuggle arbitrary files."
+
+query = '''
+let paths = select * from "decorates" where target = "path";
+let tests-sibling = select * from paths where not glob_any(arguments, "*..*") and not glob_any(arguments, "*/*") and glob_any(arguments, "?*_test.rs?");
+let tests-nested = select * from paths where glob_any(file, "{*_test.rs,**/*_test.rs}") and not glob_any(arguments, "*..*") and glob_any(arguments, "?*_test/*_test.rs?");
+let bdd-acceptance = select * from paths where glob_any(file, "{tests/bdd.rs,**/tests/bdd.rs}") and glob_any(arguments, "?../src/inbound/*/*/acceptance.rs?") and not glob_any(arguments, "?../src/inbound/*..*");
+let bench-workload = select * from paths where glob_any(file, "{benches/performance.rs,**/benches/performance.rs}") and glob_any(arguments, "?performance/*/bench.rs?") and not glob_any(arguments, "*..*");
+let replay-fixture = select * from paths where glob_any(file, "{tests/*/main.rs,**/tests/*/main.rs}") and glob_any(arguments, "?../fixtures/replay/*.rs?") and not glob_any(arguments, "?../fixtures/replay/*..*");
+let worker-comp = select * from paths where glob_any(file, "{*_test/*_test.rs,**/*_test/*_test.rs}") and glob_any(arguments, "?../composition/*.rs?") and not glob_any(arguments, "?../composition/*..*") and not glob_any(arguments, "?../composition/*/*");
+
+let test-top = select * from paths where glob_any(file, "{tests/*.rs,**/tests/*.rs}") and not glob_any(arguments, "*..*") and glob_any(arguments, "{?support/*/*.rs?,?suites/*.rs?}");
+let test-main = select * from paths where glob_any(file, "{tests/*/main.rs,**/tests/*/main.rs}") and glob_any(arguments, "?../support/*/*.rs?") and not glob_any(arguments, "?../support/*..*");
+
+let test-suites = select * from paths where glob_any(file, "{tests/suites/*.rs,**/tests/suites/*.rs}") and not glob_any(arguments, "*..*") and glob_any(arguments, "{?*/contract.rs?,?*/allocations.rs?,?*/contracts_suite.rs?,?*/allocations_suite.rs?}");
+
+let bench-down = select * from paths where glob_any(file, "{benches/performance.rs,**/benches/performance.rs}") and not glob_any(arguments, "*..*") and glob_any(arguments, "{?suites/*.rs?,?archive/sources/*?,?inbound?,?application?,?domain?,?outbound?}");
+let bench-sup = select * from paths where glob_any(file, "{benches/performance.rs,**/benches/performance.rs}") and glob_any(arguments, "?../tests/support/*/*.rs?") and not glob_any(arguments, "?../tests/support/*..*");
+
+let unit1 = select * from paths where glob_any(file, "{src/*_test.rs,**/src/*_test.rs}") and glob_any(arguments, "{?../tests/support/*.rs?,?../tests/support/*/*.rs?}") and not glob_any(arguments, "?../tests/support/*..*");
+let unit2 = select * from paths where glob_any(file, "{src/*/*_test.rs,**/src/*/*_test.rs}") and glob_any(arguments, "{?../../tests/support/*.rs?,?../../tests/support/*/*.rs?}") and not glob_any(arguments, "?../../tests/support/*..*");
+let unit3 = select * from paths where glob_any(file, "{src/*/*/*_test.rs,**/src/*/*/*_test.rs}") and glob_any(arguments, "{?../../../tests/support/*.rs?,?../../../tests/support/*/*.rs?}") and not glob_any(arguments, "?../../../tests/support/*..*");
+
+let k1 = project(from=tests-sibling, columns=["occurrence"]);
+let k2 = project(from=tests-nested, columns=["occurrence"]);
+let k3 = project(from=bdd-acceptance, columns=["occurrence"]);
+let k4 = project(from=bench-workload, columns=["occurrence"]);
+let k5 = project(from=replay-fixture, columns=["occurrence"]);
+let k6 = project(from=worker-comp, columns=["occurrence"]);
+let k7 = project(from=test-top, columns=["occurrence"]);
+let k8 = project(from=test-main, columns=["occurrence"]);
+let k9 = project(from=test-suites, columns=["occurrence"]);
+let k10 = project(from=bench-down, columns=["occurrence"]);
+let k11 = project(from=bench-sup, columns=["occurrence"]);
+let k12 = project(from=unit1, columns=["occurrence"]);
+let k13 = project(from=unit2, columns=["occurrence"]);
+let k14 = project(from=unit3, columns=["occurrence"]);
+
+let u1 = union(left=k1, right=k2);
+let u2 = union(left=u1, right=k3);
+let u3 = union(left=u2, right=k4);
+let u4 = union(left=u3, right=k5);
+let u5 = union(left=u4, right=k6);
+let u6 = union(left=u5, right=k7);
+let u7 = union(left=u6, right=k8);
+let u8 = union(left=u7, right=k9);
+let u9 = union(left=u8, right=k10);
+let u10 = union(left=u9, right=k11);
+let u11 = union(left=u10, right=k12);
+let u12 = union(left=u11, right=k13);
+let kept = union(left=u12, right=k14);
+
+let refused = antijoin(left=paths, right=kept, left-on=["occurrence"], right-on=["occurrence"]);
+emit refused subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "attribute {arguments} in {file}"
+help = "Move the file where the compiler finds it (`<module>.rs` beside its parent, or `<parent>/<module>.rs`) and delete the attribute; code two Cargo targets share belongs in a crate both depend on."
+
+[given]
+include = ['**']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'reach-into-another-target'
+scenario = 'A bench reaches into another crate or target by path.'
+given.files.'benches/memory/main.rs' = '''
+#[path = "../../distribution/smoke_test.rs"]
+mod smoke;
+fn main() {}
+'''
+then.findings = [
+  { path = 'benches/memory/main.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'sibling-module-by-path'
+scenario = 'A module loaded by path beside a file the replay suite loads.'
+given.files.'tests/fixtures/replay/base.rs' = '''
+#[path = "rules.rs"]
+pub(crate) mod rules;
+'''
+then.findings = [
+  { path = 'tests/fixtures/replay/base.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'template-conventions-pass'
+scenario = 'A unit-test pair, a nested test include, a BDD acceptance file, a bench workload, a replay fixture and a worker composition module pass.'
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+#[path = "lib_test.rs"]
+mod tests;
+'''
+given.files.'src/engine_test.rs' = '''
+#[path = "engine_test/adapter_scenario_test.rs"]
+mod adapter_scenario_test;
+'''
+given.files.'tests/bdd.rs' = '''
+#[path = "../src/inbound/use_cases/check/acceptance.rs"]
+mod check;
+'''
+given.files.'benches/performance.rs' = '''
+#[path = "performance/engine/bench.rs"]
+mod engine;
+fn main() {}
+'''
+given.files.'tests/replay/main.rs' = '''
+#[path = "../fixtures/replay/base.rs"]
+mod base;
+'''
+given.files.'engine_test/worker_request_input_test.rs' = '''
+#[path = "../composition/request_input.rs"]
+mod request_input;
+'''
+
+[[scenarios]]
+id = 'same-crate-test-and-bench-conventions-pass'
+scenario = 'Sanctioned same-crate tests/support, tests/suites, and benches/performance conventions pass.'
+given.files.'tests/contracts.rs' = '''
+#[path = "suites/contracts.rs"]
+mod suites;
+#[path = "support/tables/fake.rs"]
+mod fake;
+'''
+given.files.'tests/suites/contracts.rs' = '''
+#[path = "scan/contracts_suite.rs"]
+mod scan;
+#[path = "locate/contract.rs"]
+mod locate;
+'''
+given.files.'tests/points/main.rs' = '''
+#[path = "../support/tables/fake.rs"]
+mod fake;
+'''
+given.files.'benches/performance.rs' = '''
+#[path = "../tests/support/tables/fake.rs"]
+mod fake;
+#[path = "suites/run.rs"]
+mod run;
+#[path = "archive/sources/ordered-current.rs.in"]
+mod ordered;
+#[path = "inbound"]
+mod inbound;
+fn main() {}
+'''
+given.files.'src/scan/service_test.rs' = '''
+#[path = "../../tests/support/tables/fake.rs"]
+mod fake;
+'''
+given.files.'src/domain/route/service_test.rs' = '''
+#[path = "../../../tests/support/tables/fake.rs"]
+mod fake;
+'''
+
+[[scenarios]]
+id = 'production-src-and-crate-escape-refused'
+scenario = 'Production src files, wrong-depth crate-escaping paths, dot-dot smuggling inside templated arms, and misplaced composition paths are all refused.'
+given.files.'src/lib.rs' = '''
+#[path = "suites/contracts.rs"]
+mod suites;
+#[path = "../composition/anything.rs"]
+mod comp_leak;
+#[path = "sub/evil_test.rs"]
+mod nested_in_prod;
+'''
+given.files.'src/scan/service.rs' = '''
+#[path = "../../tests/support/tables/fake.rs"]
+mod fake;
+'''
+given.files.'src/worker_test.rs' = '''
+#[path = "../../tests/support/tables/fake.rs"]
+mod escaped_crate;
+'''
+given.files.'tests/contracts.rs' = '''
+#[path = "support/../src/lib.rs"]
+mod smuggled;
+#[path = "../../other/tests/support/tables/fake.rs"]
+mod other_crate;
+'''
+given.files.'tests/bdd.rs' = '''
+#[path = "../src/inbound/../../acceptance.rs"]
+mod traversal;
+'''
+given.files.'engine_test/worker_test.rs' = '''
+#[path = "../composition/sub/../../secret.rs"]
+mod comp_traversal;
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 1 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/scan/service.rs', line = 1 },
+  { path = 'src/worker_test.rs', line = 1 },
+  { path = 'tests/contracts.rs', line = 1 },
+  { path = 'tests/contracts.rs', line = 3 },
+  { path = 'tests/bdd.rs', line = 1 },
+  { path = 'engine_test/worker_test.rs', line = 1 },
+]

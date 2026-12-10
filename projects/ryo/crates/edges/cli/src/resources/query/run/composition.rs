@@ -155,11 +155,11 @@ impl<I: Instruments> CheckEnv for CliCheck<I> {
 pub(crate) struct CliLower<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> LowerEnv for CliLower<I> {
-    type Compare = CompareService<I>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<I>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -448,11 +448,16 @@ where
     let run = RunService::new(kernels.clone(), StopsService::new(kit.clone()), kit.clone());
     let prepare = PrepareService::new(kernels, kit.clone());
     let lower = SharedLower(Arc::new(LowerService::<CliLower<I>>::new(LowerParts {
-        compare: compare.clone(),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), kit.clone()),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            kit.clone(),
+        ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),

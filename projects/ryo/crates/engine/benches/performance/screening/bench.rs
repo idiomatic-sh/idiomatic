@@ -26,11 +26,11 @@ use std::marker::PhantomData;
 /// Production [`LowerEnv`] with zero-cost instrumentation.
 pub(crate) struct BenchLowerEnv;
 impl LowerEnv for BenchLowerEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -51,11 +51,15 @@ where
 /// Builds the production [`LowerService`].
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            Off,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,

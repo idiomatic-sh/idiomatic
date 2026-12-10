@@ -146,11 +146,11 @@ impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
 pub(crate) struct SdkLowerEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Compare = CompareService<K>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<K>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, K>;
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;

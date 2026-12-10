@@ -24,7 +24,7 @@ pub(crate) struct AskedKind {
 
 /// Outcome of checking one rule's asked kind words.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum KindVerdict {
+pub enum KindVerdict {
     /// Every asked word matched at least one linked language kind.
     Known,
     /// First asked word that matched no kind in any linked language.

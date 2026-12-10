@@ -25,6 +25,7 @@ pub use table::interface::TableRead;
 pub use table::interface::TableWrite;
 pub use table::interface::Tables;
 pub use table::schema::Shape;
+pub use table::service::{count_from_le_bytes, reserved_words, word_map};
 pub use table::types::AnswerLocation;
 pub use table::types::ByteSpan;
 pub use table::types::CellKind;

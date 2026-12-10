@@ -43,11 +43,11 @@ impl SyntaxEnv for TestEnv {
     type Instruments = Off;
 }
 impl ryo_plan::lower::service::LowerEnv for TestEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
     type Instruments = Off;
@@ -263,11 +263,24 @@ impl Lower for MockLower {
     ) -> T {
         lock(&self.logical_calls).push(rules.to_vec());
         LowerService::<TestEnv>::new(LowerParts {
-            compare: CompareService::new(Off),
             catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
             operators: OperatorCatalogService::new(Off),
+            expand: ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(Off),
+                Off,
+            ),
+            kind_check: ryo_plan::KindCheckService::new(
+                CatalogService,
+                CompareService::new(Off),
+                Off,
+            ),
+            typing: ryo_plan::TypingService::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                Off,
+            ),
             passes: ryo_plan::passes::service::PassesService::new(Off),
             partition: ryo_plan::partition::service::PartitionService::new(Off),
             instruments: Off,

@@ -62,7 +62,7 @@ impl AsMut<StepsInner> for Steps {
 
 /// A rule that expanded cleanly within a pack.
 #[derive(Clone, Debug)]
-pub(crate) struct ExpandedRule {
+pub struct ExpandedRule {
     /// Original rule ordinal.
     pub ordinal: RuleOrdinal,
     /// Emitting or observed role.
@@ -73,7 +73,7 @@ pub(crate) struct ExpandedRule {
 
 /// Why one rule failed during pack expansion.
 #[derive(Clone, Debug)]
-pub(crate) enum ExpandedFailure {
+pub enum ExpandedFailure {
     /// Lowering refusal (`NotGiven`, `OperatorArgument`, `UnknownStep`, etc.).
     Lowering(PlanLoweringError),
     /// Operator schema admission failed on a lowered step.
@@ -91,7 +91,7 @@ pub(crate) enum ExpandedFailure {
 
 /// A rule that failed to expand within a pack.
 #[derive(Clone, Debug)]
-pub(crate) struct ExpandedUnplanned {
+pub struct ExpandedUnplanned {
     /// Original rule ordinal.
     pub ordinal: RuleOrdinal,
     /// Emitting or observed role.
@@ -102,7 +102,7 @@ pub(crate) struct ExpandedUnplanned {
 
 /// Complete output of expanding one compatible pack.
 #[derive(Clone, Debug)]
-pub(crate) struct ExpandedPack {
+pub struct ExpandedPack {
     /// Expanded, hash-consed steps and admitted shapes.
     pub steps: Steps,
     /// Admitted relation declarations indexed by `RelationInput`.

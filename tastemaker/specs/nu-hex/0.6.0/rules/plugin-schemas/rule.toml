@@ -1,0 +1,88 @@
+description = "Every outbound port that carries `schemas.rs` has its adjacent `schemas_test.rs` (and vice versa), and schemas sit only at declared outbound ports."
+why = "Validation exists only at outbound plugin ports where the data shape is not ours; when a port validates foreign data in `schemas.rs`, its proof `schemas_test.rs` must sit beside it without requiring the workspace manifest to mirror a `plugins` allowlist."
+
+query = '''
+let ports = capture(from="filesystem.file", path="path", pattern="{*hex}/outbound/{port}/interface.rs", captures=["hex", "port"]);
+let port-keys = project(from=ports, columns=["hex", "port"]);
+let schemas = capture(from="filesystem.file", path="path", pattern="{*hex}/outbound/{port}/schemas.rs", captures=["hex", "port"]);
+let schemas-rows = project(from=schemas, columns=["path", "hex", "port"]);
+let tests = capture(from="filesystem.file", path="path", pattern="{*hex}/outbound/{port}/schemas_test.rs", captures=["hex", "port"]);
+let test-rows = project(from=tests, columns=["path", "hex", "port"]);
+
+let schemas-without-test = antijoin(left=schemas-rows, right=test-rows, left-on=["hex", "port"], right-on=["hex", "port"]);
+let schemas-without-test-rows = project(from=schemas-without-test, columns=["path", "port"]);
+let missing-test = extend(from=schemas-without-test-rows, values={"problem": "has `schemas.rs` without an adjacent `schemas_test.rs`"});
+
+let test-without-schemas = antijoin(left=test-rows, right=schemas-rows, left-on=["hex", "port"], right-on=["hex", "port"]);
+let test-without-schemas-rows = project(from=test-without-schemas, columns=["path", "port"]);
+let missing-schemas = extend(from=test-without-schemas-rows, values={"problem": "has `schemas_test.rs` without an adjacent `schemas.rs`"});
+
+let orphan-schemas = antijoin(left=schemas-rows, right=port-keys, left-on=["hex", "port"], right-on=["hex", "port"]);
+let orphan-schemas-rows = project(from=orphan-schemas, columns=["path", "port"]);
+let orphan-schemas-f = extend(from=orphan-schemas-rows, values={"problem": "has `schemas.rs` without an outbound port `interface.rs`"});
+
+let orphan-tests = antijoin(left=test-rows, right=port-keys, left-on=["hex", "port"], right-on=["hex", "port"]);
+let orphan-tests-rows = project(from=orphan-tests, columns=["path", "port"]);
+let orphan-tests-f = extend(from=orphan-tests-rows, values={"problem": "has `schemas_test.rs` without an outbound port `interface.rs`"});
+
+let missing = union(left=missing-test, right=missing-schemas);
+let orphans = union(left=orphan-schemas-f, right=orphan-tests-f);
+let findings = union(left=missing, right=orphans);
+emit findings subject "path" key("port", "problem");
+'''
+
+[diagnostic]
+primary = "path"
+message = "the outbound port `{port}` {problem}"
+help = "Pair `schemas.rs` with `schemas_test.rs` beside the port's `interface.rs`, or remove both if the port carries only core-owned types."
+
+[given]
+include = ['src/outbound/**']
+files.'src/outbound/names/interface.rs' = '''
+//! The names port.
+pub trait NamesPort {
+    fn rows(&self) -> usize;
+}
+'''
+files.'src/outbound/relation/interface.rs' = '''
+//! The relation port.
+pub trait RelationPort {
+    fn rows(&self) -> usize;
+}
+'''
+
+[[scenarios]]
+id = 'paired-plugin-schemas-and-test'
+scenario = 'A plugin port with paired schemas.rs and schemas_test.rs passes alongside a plain port without schemas.'
+given.files.'src/outbound/relation/schemas.rs' = '//! Plugin schemas.'
+given.files.'src/outbound/relation/schemas_test.rs' = '//! Plugin schema tests.'
+
+[[scenarios]]
+id = 'no-plugin-schemas'
+scenario = 'A core with no plugin schemas passes.'
+
+[[scenarios]]
+id = 'schemas-without-test-fails'
+scenario = 'A port with schemas.rs and no schemas_test.rs fails.'
+given.files.'src/outbound/relation/schemas.rs' = '//! Plugin schemas.'
+then.findings = [
+  { path = 'src/outbound/relation/schemas.rs' },
+]
+
+[[scenarios]]
+id = 'test-without-schemas-fails'
+scenario = 'A port with schemas_test.rs and no schemas.rs fails.'
+given.files.'src/outbound/relation/schemas_test.rs' = '//! Plugin schema tests.'
+then.findings = [
+  { path = 'src/outbound/relation/schemas_test.rs' },
+]
+
+[[scenarios]]
+id = 'orphan-schemas-without-port-fails'
+scenario = 'Schemas placed in an outbound folder without interface.rs fail.'
+given.files.'src/outbound/ghost/schemas.rs' = '//! Orphan schemas.'
+given.files.'src/outbound/ghost/schemas_test.rs' = '//! Orphan tests.'
+then.findings = [
+  { path = 'src/outbound/ghost/schemas.rs' },
+  { path = 'src/outbound/ghost/schemas_test.rs' },
+]

@@ -85,8 +85,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
 }
 
 fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScreenFile {
-    let mut dict =
-        ryo_symbols::intern::service::layer(ryo_programs::load::service::symbols(programs));
+    let mut dict = ryo_symbols::layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(row_count);
     let mut rows = Vec::with_capacity(row_count);

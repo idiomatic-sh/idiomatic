@@ -3,8 +3,8 @@
 pub(crate) mod concepts;
 /// Operator and argument spelling constants shared across expansion and typing.
 pub(crate) mod constants;
-/// Internal expansion interface.
-pub(crate) mod interface;
+/// Expansion interface.
+pub mod interface;
 /// Public read and rewrite operations over [`types::Steps`].
 pub mod service;
 #[cfg(test)]

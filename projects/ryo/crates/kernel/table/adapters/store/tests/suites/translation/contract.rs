@@ -4,11 +4,11 @@ use crate::subject::tables::types::StorePoint;
 use crate::subject::{ColumnPoolService, Stores};
 use crate::support::instruments::recorder::LocalInstruments;
 use crate::support::shape::builder::make_shape;
-use ryo_table::table::service::{reserved_words, word_map};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Half, RowNumber, StoreFactory as _,
     StoredRead as _, TableColumns as _, TableFill as _, Tables as _, WordRenumbering, WorkerShare,
 };
+use ryo_table::{reserved_words, word_map};
 
 /// Asserts that numeric columns stay lent across > `rows` cell and cursor asks without translating.
 fn assert_numeric_stays_lent(

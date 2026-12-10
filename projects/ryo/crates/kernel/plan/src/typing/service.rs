@@ -85,30 +85,27 @@ impl From<LocatedFault> for CheckError {
 }
 
 /// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
-pub(crate) struct TypingService<'a, C, D, T, I> {
+#[derive(Debug)]
+pub struct TypingService<C, D, T, I> {
     /// Built-in relation catalog.
-    catalog: &'a C,
+    catalog: C,
     /// Column descriptions for vocabulary lookup.
-    description: &'a D,
+    description: D,
     /// Closed vocabulary terms for `UnknownWord`.
-    terms: &'a T,
+    terms: T,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
 
-impl<'a, C, D, T, I> TypingService<'a, C, D, T, I>
+impl<C, D, T, I> TypingService<C, D, T, I>
 where
     C: Catalog,
     D: Description,
     T: Terms,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
-    pub(crate) const fn new(
-        catalog: &'a C,
-        description: &'a D,
-        terms: &'a T,
-        instruments: I,
-    ) -> Self {
+    #[must_use = "Constructing TypingService has no effect unless the service is used."]
+    pub const fn new(catalog: C, description: D, terms: T, instruments: I) -> Self {
         Self {
             catalog,
             description,
@@ -208,11 +205,11 @@ where
     }
 }
 
-impl<C, D, T, I> Typing for TypingService<'_, C, D, T, I>
+impl<C, D, T, I> Typing for TypingService<C, D, T, I>
 where
-    C: Catalog + Sync,
-    D: Description + Sync,
-    T: Terms + Sync,
+    C: Catalog + Send + Sync,
+    D: Description + Send + Sync,
+    T: Terms + Send + Sync,
     I: Instruments,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {

@@ -1,10 +1,6 @@
 //! Exercise every direct public tree observation on one two-element tree.
 use ryo_table::{ByteSpan, Position};
-use ryo_tree::{
-    tree_read::service::presence_of,
-    tree_write::service::{finished, writer},
-    *,
-};
+use ryo_tree::{tree_read::service::presence_of, *};
 #[test]
 fn tree_read_conforms() {
     let mut tree = FileTree::<instrumentation::Off>::default();

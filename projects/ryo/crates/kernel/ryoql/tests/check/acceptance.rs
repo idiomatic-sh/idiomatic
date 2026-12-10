@@ -2,7 +2,7 @@
 use super::super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::Off;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_operators::OperatorCatalogService;
 use ryo_relations::CatalogService;
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, QueryRequest, QueryView, SyntaxEnv, SyntaxService,

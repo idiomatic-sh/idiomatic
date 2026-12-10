@@ -1,8 +1,5 @@
 //! Borrow token and property text without reconstructing parser strings.
-use ryo_tree::{
-    tree_write::service::{finished, writer},
-    *,
-};
+use ryo_tree::*;
 #[test]
 fn tree_text_conforms() {
     let mut tree = FileTree::<instrumentation::Off>::default();

@@ -1,0 +1,82 @@
+description = "Required trybuild UI compile-fail / compile-pass suite with exact minimum case counts."
+why = "Prevents silent deletion of `tests/compile_fail.rs` or erosion of UI compile-fail/pass cases below a crate's required minimums."
+templates = [
+  { template = "idiomatic.arch/compile-fail@0.2.0", file = "tests/compile_fail.rs", description = "Required trybuild runner for compile-fail / compile-pass UI tests." },
+  { template = "idiomatic.arch/ui-case@0.1.0", file = "tests/ui/fail_{rejected}.rs", params = { case = "{rejected}" }, description = "Required compile-fail UI case." },
+  { template = "idiomatic.arch/ui-stderr@0.1.0", file = "tests/ui/fail_{rejected}.stderr", params = { case = "{rejected}" }, description = "Required compile-fail UI stderr snapshot." },
+  { template = "idiomatic.arch/ui-pass@0.1.0", file = "tests/ui/pass_{accepted}.rs", count = { min = 0 }, params = { case = "{accepted}" }, description = "Compile-pass UI case (minimum enforced by `min-cases`)." },
+]
+rules = [
+  { rule = "min-cases", include = ["tests/compile_fail.rs", "tests/ui/**"], params = { min-fail = { param = "min-fail" }, min-pass = { param = "min-pass" } }, description = "Enforces exact `min-fail` and `min-pass` counts and `.rs`/`.stderr` pairing." },
+]
+
+[params]
+min-fail = { type = "integer", description = "Minimum required number of `tests/ui/fail_*.rs` and `tests/ui/fail_*.stderr` pairs." }
+min-pass = { type = "integer", description = "Minimum required number of `tests/ui/pass_*.rs` cases." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/compile-fail-suite", include = ["demo"], params = { min-fail = 2, min-pass = 1 } },
+]
+'''
+files.'demo/tests/ui/fail_a.rs' = '''
+//! a: the compiler rejects this.
+
+fn main() {}
+'''
+files.'demo/tests/ui/fail_a.stderr' = 'error: a'
+files.'demo/tests/ui/pass_ok.rs' = '''
+//! ok: the compiler accepts this.
+
+fn main() {}
+'''
+
+[[scenarios]]
+id = 'complete-compile-fail-suite-passes'
+scenario = 'A complete compile-fail suite meeting min-fail and min-pass passes.'
+given.files.'demo/tests/compile_fail.rs' = '''
+//! The UI runner: every pass case under `tests/ui` compiles, then every compile-fail case fails with the errors it records.
+
+#[test]
+fn ui() {
+    let cases = ::trybuild::TestCases::new();
+    cases.pass("tests/ui/pass_*.rs");
+    cases.compile_fail("tests/ui/fail_*.rs");
+}
+'''
+given.files.'demo/tests/ui/fail_b.rs' = '''
+//! b: the compiler rejects this.
+
+fn main() {}
+'''
+given.files.'demo/tests/ui/fail_b.stderr' = 'error: b'
+
+[[scenarios]]
+id = 'deleting-compile-fail-runner-fails'
+scenario = 'Deleting tests/compile_fail.rs fails compile-fail#count.'
+then.only = ['idiomatic.arch/compile-fail#count']
+then.findings = [
+  { rule = 'idiomatic.arch/compile-fail#count', path = 'demo' },
+]
+
+[[scenarios]]
+id = 'dropping-below-min-fail-fails'
+scenario = 'Dropping below min-fail fails compile-fail-suite/min-cases.'
+given.files.'demo/tests/compile_fail.rs' = '''
+//! The UI runner: every pass case under `tests/ui` compiles, then every compile-fail case fails with the errors it records.
+
+#[test]
+fn ui() {
+    let cases = ::trybuild::TestCases::new();
+    cases.pass("tests/ui/pass_*.rs");
+    cases.compile_fail("tests/ui/fail_*.rs");
+}
+'''
+then.only = ['idiomatic.ryo/compile-fail-suite/min-cases']
+then.findings = [
+  { rule = 'idiomatic.ryo/compile-fail-suite/min-cases', path = 'demo/tests/compile_fail.rs' },
+  { rule = 'idiomatic.ryo/compile-fail-suite/min-cases', path = 'demo/tests/compile_fail.rs' },
+]

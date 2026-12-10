@@ -23,4 +23,5 @@ pub use tree_read::types::{
 };
 pub use tree_text::interface::TreeText;
 pub use tree_write::interface::TreeWrite;
+pub use tree_write::service::{finished, writer};
 pub use tree_write::types::FileTreeWriter;

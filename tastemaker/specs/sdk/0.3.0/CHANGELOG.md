@@ -1,0 +1,13 @@
+# sdk 0.3.0
+
+- Remove the `reexports` parameter and `list-matches-source` mirror rule so products no longer mirror SDK `pub use` lines in `tastemaker.toml`.
+- Add the structural `reexport-boundary` rule verifying that SDK resource and sub-resource modules only `pub use` public crate-root items (`crate::Item`), public `types`/`errors`/`interface` items, or local verb `entry`/`connections` items — never `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs.
+
+# sdk 0.2.0
+
+- Pin `idiomatic.arch/entry@0.2.0`.
+- Accept composed handle exports (`<resource>::<Handle>`), public sub-resource modules (`<resource>::<subresource>::*`), and `pub(crate) mod` internal entry modules in `resource`, `entry-module`, and `verb-resolves`.
+
+# sdk 0.1.5
+
+SDK tests own their test support. The SDK resources declare their reexports and place entry 0.1.3.

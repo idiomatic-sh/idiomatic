@@ -23,11 +23,11 @@ use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::LowerEnv;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{Lower as _, LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
@@ -85,11 +85,17 @@ impl CheckEnv for BddCheckEnv {
 /// Lowering environment for exercising real multi-fault judge priority in BDD steps.
 struct BddLowerEnv;
 impl LowerEnv for BddLowerEnv {
-    type Compare = CompareService<BddInstruments>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<BddInstruments>;
+    type Expand = ryo_plan::ExpansionService<
+        CatalogService,
+        OperatorCatalogService<BddInstruments>,
+        BddInstruments,
+    >;
+    type KindCheck =
+        ryo_plan::KindCheckService<CatalogService, CompareService<BddInstruments>, BddInstruments>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, BddInstruments>;
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
     type Instruments = BddInstruments;
@@ -108,11 +114,24 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 /// Builds a real `LowerService` for multi-fault acceptance scenarios.
 fn bdd_lower_service() -> LowerService<BddLowerEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(BddInstruments),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(BddInstruments),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(BddInstruments),
+            BddInstruments,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(BddInstruments),
+            BddInstruments,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            BddInstruments,
+        ),
         passes: PassesService::new(BddInstruments),
         partition: PartitionService::new(BddInstruments),
         instruments: BddInstruments,

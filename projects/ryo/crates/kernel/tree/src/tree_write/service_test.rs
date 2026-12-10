@@ -1,8 +1,5 @@
 //! Writer form, completion and event-order controls.
-use crate::{
-    tree_write::service::{finished, writer},
-    *,
-};
+use crate::*;
 #[test]
 fn form_of_answers_as_is_token_did() {
     let mut tree = FileTree::<instrumentation::Off>::default();

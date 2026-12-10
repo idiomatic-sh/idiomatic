@@ -257,8 +257,8 @@ fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
     let native = Arc::<Path>::from(Path::new("workspace/query.ryoql"));
     let lease = Arc::downgrade(&native);
     let address = native.as_os_str().as_encoded_bytes().as_ptr();
-    let handle = ops::run::service::capture_path(native);
-    let bytes: &[u8] = ops::run::service::bytes(&handle).into();
+    let handle = ops::capture_path(native);
+    let bytes: &[u8] = ops::bytes(&handle).into();
     assert_eq!(bytes, b"workspace/query.ryoql");
     assert_eq!(bytes.as_ptr(), address);
     assert_eq!(lease.strong_count(), 1);

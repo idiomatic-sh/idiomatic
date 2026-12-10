@@ -1,4 +1,4 @@
-//! Internal expansion interface for lowering a pack into typed steps.
+//! Expansion interface for lowering a pack into typed steps.
 
 use crate::expansion::types::ExpandedPack;
 use crate::lower::types::{DeclaredShape, PackPrograms};
@@ -6,7 +6,8 @@ use ryo_relations::HostedRelation;
 use ryo_ryoql::BoundObservationInput;
 
 /// Context shared across every rule lowered in one pack.
-pub(crate) struct ExpandRequest<'a> {
+#[derive(Debug)]
+pub struct ExpandRequest<'a> {
     /// Pack of rules and parsed modules.
     pub pack: &'a PackPrograms,
     /// Hosted relations declared for the load or query.
@@ -18,7 +19,7 @@ pub(crate) struct ExpandRequest<'a> {
 }
 
 /// Expands a pack into hash-consed steps and admitted shapes.
-pub(crate) trait Expand: Send + Sync {
+pub trait Expand: Send + Sync {
     /// Expand one pack into steps, relation declarations, planned rules, and unplanned rules.
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack;
 }
