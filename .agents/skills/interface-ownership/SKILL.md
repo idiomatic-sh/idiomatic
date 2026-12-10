@@ -32,3 +32,9 @@ Name the caller and the guarantee it needs before adding a method or option. Put
 For example, a ledger can return entries for an account in posting order. A statement exporter owns its date filter and selected columns. A reconciliation job owns its rule for matching entries to receipts. Both can use the same lookup.
 
 When reviewing a change, ask which code would need to change if just one caller changed its policy. In this example, adding an export column should touch the exporter alone when the ledger already supplies the underlying fact.
+
+## Think systematically across instances
+
+Whenever you change one instance of a family with multiple implementations (adapters, operators, workflows, checks), first ask whether the change is truly isolated to that instance or whether every instance should benefit from or uphold it.
+
+If the guarantee, capability, or constraint applies across the family, invest in the owning interface contract first instead of patching concrete instances one by one. Express it once at the boundary and enforce it dynamically across every registered instance through the interface’s contract suite so no current or future instance can drift or be missed.
