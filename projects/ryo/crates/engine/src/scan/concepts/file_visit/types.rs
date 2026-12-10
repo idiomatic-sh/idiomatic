@@ -170,6 +170,8 @@ pub(crate) struct FileDemand {
     pub relations: Vec<Relation>,
     /// Distinct named schemas demanded by runnable bindings, in name order.
     pub named: Vec<&'static FileRelation>,
+    /// Named schemas declared only by other languages, materialized as empty 0-row tables.
+    pub absent_named: Vec<&'static FileRelation>,
     /// Whether any runnable binding or screen needs projected token words.
     pub needs_words: Presence,
     /// Whether any runnable binding or screen needs grammar fields.
@@ -187,6 +189,7 @@ impl Default for FileDemand {
             has_cut: Presence::Absent,
             relations: Vec::new(),
             named: Vec::new(),
+            absent_named: Vec::new(),
             needs_words: Presence::Absent,
             needs_fields: Presence::Absent,
             needs_native: Presence::Absent,

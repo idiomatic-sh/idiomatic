@@ -1127,3 +1127,45 @@ fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_
         "files with different enabled rules must get distinct SelectionNumbers"
     );
 }
+
+#[test]
+fn build_routed_shards_with_keeping_assigns_per_rule_request_places() {
+    use super::service::{RoutingPolicy, build_routed_shards_with_keeping};
+    use ryo_engine::{RequestPlace, RowKeeping};
+
+    let loaded = build_mixed_cut_programs();
+    let specs = [
+        make_spec(
+            "local_lines_a",
+            "let rows = select * from \"filesystem.line\";\nemit rows subject file key(span);",
+        ),
+        make_spec(
+            "local_lines_b",
+            "let rows = select * from \"filesystem.line\";\nemit rows subject file key(span);",
+        ),
+    ];
+    let selected = vec![
+        SelectedRuleFiles {
+            files: BTreeSet::from([FileIndex::from(0_usize)]),
+        },
+        SelectedRuleFiles {
+            files: BTreeSet::from([FileIndex::from(0_usize)]),
+        },
+    ];
+    let rule_requests = [RequestPlace::from(3_u32), RequestPlace::from(7_u32)];
+    let routed = build_routed_shards_with_keeping(
+        &[RouteFileLength(ByteLength::from(10_u64))],
+        &specs,
+        &selected,
+        &loaded,
+        &[],
+        &RoutingPolicy {
+            shard_budget: ShardBudget::from(1_usize),
+            rows: RowKeeping::OnePerKey,
+            rule_requests: &rule_requests,
+        },
+    );
+    assert_eq!(routed.selections.len(), 1_usize);
+    assert_eq!(routed.selections[0].len(), 1_usize);
+    assert_eq!(routed.selections[0][0].request, RequestPlace::from(3_u32));
+}

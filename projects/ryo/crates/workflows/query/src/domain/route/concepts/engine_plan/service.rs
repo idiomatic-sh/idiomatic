@@ -330,6 +330,16 @@ pub(crate) fn build_slot_plan_with_keeping(
     }
 }
 
+/// Routing policy parameters for [`build_routed_shards_with_keeping`].
+pub(crate) struct RoutingPolicy<'a> {
+    /// Target shard count budget.
+    pub shard_budget: ShardBudget,
+    /// Per-rule row keeping policy.
+    pub rows: RowKeeping,
+    /// Per-rule [`RequestPlace`] assignments for cross-file requests.
+    pub rule_requests: &'a [RequestPlace],
+}
+
 /// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
 /// worker shards using [`RowKeeping::OnePerKey`].
 ///
@@ -350,13 +360,16 @@ pub fn build_routed_shards(
         selected_per_rule,
         programs,
         scan_bindings,
-        shard_budget,
-        RowKeeping::OnePerKey,
+        &RoutingPolicy {
+            shard_budget,
+            rows: RowKeeping::OnePerKey,
+            rule_requests: &[],
+        },
     )
 }
 
 /// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
-/// worker shards with explicit [`RowKeeping`] policy.
+/// worker shards with explicit [`RoutingPolicy`].
 #[must_use = "dispatch the routed shards to the worker scheduler"]
 pub(crate) fn build_routed_shards_with_keeping(
     file_lengths: &[RouteFileLength],
@@ -364,8 +377,7 @@ pub(crate) fn build_routed_shards_with_keeping(
     selected_per_rule: &[SelectedRuleFiles],
     programs: &Programs,
     scan_bindings: &[ScanBinding],
-    shard_budget: ShardBudget,
-    rows: RowKeeping,
+    policy: &RoutingPolicy<'_>,
 ) -> RoutedShards {
     let file_count = file_lengths.len();
     let mut route_files = Vec::with_capacity(file_count);
@@ -392,8 +404,12 @@ pub(crate) fn build_routed_shards_with_keeping(
                 enabled.push(EnabledRule {
                     binding: BindingPlace(Count::from(rule_idx)),
                     syntax: gate,
-                    rows,
-                    request: RequestPlace::from(0_u32),
+                    rows: policy.rows,
+                    request: policy
+                        .rule_requests
+                        .get(rule_idx)
+                        .copied()
+                        .unwrap_or_else(|| RequestPlace::from(0_u32)),
                 });
             }
         }
@@ -413,7 +429,7 @@ pub(crate) fn build_routed_shards_with_keeping(
         selection_per_file.push(sel_num);
     }
 
-    let mut shards = pack_shards(&route_files, shard_budget);
+    let mut shards = pack_shards(&route_files, policy.shard_budget);
     stagger_shards(&mut shards, &route_files);
     RoutedShards {
         selections,

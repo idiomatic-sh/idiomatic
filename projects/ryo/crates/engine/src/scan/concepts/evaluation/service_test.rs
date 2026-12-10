@@ -1196,3 +1196,49 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_eq!(facts.fill_calls, 1_usize);
     assert_eq!(facts.named_calls, 1_usize);
 }
+
+#[test]
+fn absent_named_relation_materializes_empty_table_without_language_lend() {
+    use ryo_language::LanguageNumber;
+
+    let lang = FileLanguage::Claimed(LanguageNumber::from(0_u32));
+    let places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+    ];
+    let bindings = [
+        binding_spec(0, 0, BindingLayout::NoneNeeded),
+        binding_spec(1, 0, BindingLayout::NoneNeeded),
+    ];
+    let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/other.rs")]);
+    let (frozen, _keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
+    let mut scratch = open_two_load_scratch(&frozen, &places);
+    let (observe, root) = (
+        StubObserve(ProjectSearchScope::Undeclared),
+        RootPath::from("/repo".to_owned()),
+    );
+    let empty_projects: [EmptyProject; 0] = [];
+    let demand = FileDemand {
+        absent_named: vec![&TWO_LOAD_NAMED_SCHEMA],
+        ..FileDemand::default()
+    };
+    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let (mut findings, mut sink) = (FileAnswers::default(), |_: SinkEvent<'_, '_, TestStore>| {
+        Ok(())
+    });
+    let file_absent = make_two_load_file(paths[0], lang, &[], &observe, &empty_projects, &root);
+    let lent_none: Option<crate::scan::concepts::rule_eval::types::LentFile<'_, CountingFacts>> =
+        None;
+    eval_svc
+        .evaluate_file_body(
+            &file_absent,
+            &demand,
+            lent_none,
+            &mut scratch,
+            &mut findings,
+            &mut sink,
+        )
+        .status
+        .expect("absent_named must materialize empty tables cleanly without language lend");
+}

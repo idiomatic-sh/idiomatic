@@ -1676,3 +1676,113 @@ fn unclaimed_files_respect_unclaimed_policy_and_relation_provenance() {
         rows_fs_rep.unread
     );
 }
+
+#[test]
+fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::{Glob, GlobSchema};
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    fs::create_dir_all(repo_dir.path().join("src/a")).expect("create src/a");
+    fs::create_dir_all(repo_dir.path().join("src/b")).expect("create src/b");
+    fs::write(repo_dir.path().join("src/a/one.ext"), "fn_in_a\n").expect("write a/one.ext");
+    fs::write(repo_dir.path().join("src/b/two.ext"), "fn_in_b\n").expect("write b/two.ext");
+
+    // Split-cut query joining per-file `function` with cross-file `filesystem.file`.
+    let split_query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select file, name, span from \"function\";\n\
+         let files = select path from \"filesystem.file\";\n\
+         let joined = select f.file, f.name, f.span from funcs f join files p on f.file = p.path;\n\
+         emit joined subject file key(span);",
+    ))
+    .expect("split-cut query parses");
+
+    let mut rules = BTreeMap::new();
+    let _prev_a = rules.insert(
+        RuleId::try_from(WrittenText::from("only_a".to_owned())).expect("rule id"),
+        NamedQuery {
+            observations: Vec::new(),
+            query: split_query.clone(),
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: vec![Glob::try_from(GlobSchema::from("src/a/**".to_owned())).expect("glob a")],
+            exclude: Vec::new(),
+        },
+    );
+    let _prev_b = rules.insert(
+        RuleId::try_from(WrittenText::from("only_b".to_owned())).expect("rule id"),
+        NamedQuery {
+            observations: Vec::new(),
+            query: split_query,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: vec![Glob::try_from(GlobSchema::from("src/b/**".to_owned())).expect("glob b")],
+            exclude: Vec::new(),
+        },
+    );
+    let request = CorpusQueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: repo_dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Walked),
+        beside: Vec::new(),
+    };
+
+    let svc = PipelineService::<FullPipelineEnv<_, _, _, _, _, _, _>>::new(PipelineParts {
+        scan: full_stack::build_scan_service(),
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: crate::outbound::load::factory::programs(
+            full_stack::FullProgramsLoad,
+            instrumentation::Off,
+        ),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        instruments: instrumentation::Off,
+    });
+
+    let report = svc
+        .execute(vec![request])
+        .remove(0_usize)
+        .expect("split-cut rules with distinct include globs must execute cleanly");
+    assert!(
+        report.unknowns.is_empty(),
+        "0 unknowns expected, got {:?}",
+        report.unknowns
+    );
+    let mut hits: Vec<(String, String)> = report
+        .rows
+        .iter()
+        .map(|row| {
+            let Slot::Value(Cell::File(path)) = &row.subject else {
+                panic!("expected File subject cell, got {:?}", row.subject);
+            };
+            (row.rule.to_string(), path.as_ref().to_owned())
+        })
+        .collect();
+    hits.sort();
+    assert_eq!(
+        hits,
+        vec![
+            ("only_a".to_owned(), "src/a/one.ext".to_owned()),
+            ("only_b".to_owned(), "src/b/two.ext".to_owned()),
+        ]
+    );
+}

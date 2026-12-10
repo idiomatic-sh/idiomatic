@@ -32,7 +32,8 @@ use ryo_programs::{
 use ryo_relations::{CatalogService, FileId, RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, TableFill, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
+    StoredRead as _, TableFill, WorkerShare,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -101,7 +102,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
         fail: None,
     }];
     let bound = svc
-        .bind_request_hosts(&binding, &ok_host, &mut buffers, &mut words)
+        .bind_request_hosts(&binding, &ok_host, &[], &mut buffers, &mut words)
         .expect("ok");
     assert!(bound.contains_key(&HostedNumber::from(0_u32)));
 
@@ -112,9 +113,103 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
         ))),
     }];
     let err = svc
-        .bind_request_hosts(&binding, &err_host, &mut buffers, &mut words)
+        .bind_request_hosts(&binding, &err_host, &[], &mut buffers, &mut words)
         .expect_err("must fail");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "host failed"));
+}
+
+struct FileAndNumberHost {
+    shapes: Vec<Shape>,
+    rows: Vec<(u64, u64)>,
+}
+
+impl HostTables for FileAndNumberHost {
+    fn shapes(&self) -> &[Shape] {
+        &self.shapes
+    }
+
+    fn fill<W>(
+        &self,
+        _relation: HostedNumber,
+        _words: &mut Dictionary,
+        fill: &mut W,
+    ) -> Result<(), FileRefusal>
+    where
+        W: TableFill,
+    {
+        let mut c0 = fill.take();
+        let mut c1 = fill.take();
+        for &(file_idx, num) in &self.rows {
+            c0.push(CellWord::from(file_idx));
+            c1.push(CellWord::from(num));
+        }
+        fill.column(c0);
+        fill.column(c1);
+        Ok(())
+    }
+}
+
+#[test]
+fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
+    let svc = FramingService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+        Off,
+    );
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("path".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("rank".to_owned()),
+            kind: CellKind::Number,
+        },
+    ]);
+    let binding = ScanBinding {
+        load: Count::from(0_usize),
+        rule: RuleOrdinal::from(0_u32),
+        slice: BindingSlice::Ordinary,
+        hosted: Box::from([HostSource {
+            supplier: Count::from(0_usize),
+            table: HostedNumber::from(0_u32),
+        }]),
+        layout: BindingLayout::NoneNeeded,
+        given: Box::new([]),
+    };
+    let host = [FileAndNumberHost {
+        shapes: vec![shape],
+        rows: vec![(0_u64, 10_u64), (1_u64, 20_u64)],
+    }];
+    let inv_numbers = [FileId::from(105_u32), FileId::from(209_u32)];
+    let bound = svc
+        .bind_request_hosts(&binding, &host, &inv_numbers, &mut buffers, &mut words)
+        .expect("remap ok");
+    let table = bound
+        .get(&HostedNumber::from(0_u32))
+        .expect("hosted table present");
+    let reader = ryo_operators::run::service::read(&mut buffers, table);
+    assert_eq!(usize::from(reader.rows()), 2_usize);
+    assert_eq!(
+        u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),
+        105_u64
+    );
+    assert_eq!(
+        u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32))),
+        10_u64
+    );
+    assert_eq!(
+        u64::from(reader.cell(RowNumber::from(1_u32), ColumnNumber::from(0_u32))),
+        209_u64
+    );
+    assert_eq!(
+        u64::from(reader.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32))),
+        20_u64
+    );
 }
 
 #[test]

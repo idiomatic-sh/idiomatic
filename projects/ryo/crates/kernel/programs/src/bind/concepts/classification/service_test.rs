@@ -153,9 +153,14 @@ fn reads_unclaimed() {
         },
         &mut words,
     );
+    let undeclared_reads = reads(&bound, b0).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
-        err_text(&bound, b0).as_deref(),
-        Some("no reader declares file relation unknown-decl")
+        undeclared_reads.declared.as_ref(),
+        &[RelationName::from("unknown-decl".to_owned())]
+    );
+    assert_eq!(
+        input(&bound, RelationInput::from(0_u32)),
+        InputSource::Named(RelationName::from("unknown-decl".to_owned()))
     );
     let fs_reads = reads(&bound, b1).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
@@ -230,7 +235,7 @@ fn binding_refusals_keep_their_sentences() {
         &workers,
         MockPrepare::default(),
     );
-    assert_eq!(bindings(&bound, ord), &[b_ok]);
+    assert_eq!(bindings(&bound, ord), &[b_ok, b_decl]);
     assert_eq!(
         reads(&bound, b_ok)
             .unwrap_or_else(|err| panic!("{err}"))
@@ -242,9 +247,14 @@ fn binding_refusals_keep_their_sentences() {
         emit(&bound, b_ok).node,
         node(&bound, b_ok, StepNumber::from(2_usize))
     );
+    let decl_reads = reads(&bound, b_decl).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
-        err_text(&bound, b_decl).as_deref(),
-        Some("no reader declares file relation undeclared-override")
+        decl_reads.declared.as_ref(),
+        &[RelationName::from("undeclared-override".to_owned())]
+    );
+    assert_eq!(
+        input(&bound, RelationInput::from(0_u32)),
+        InputSource::Named(RelationName::from("undeclared-override".to_owned()))
     );
     assert_eq!(
         err_text(&bound, b_proj).as_deref(),
