@@ -84,6 +84,8 @@ where
 {
     /// Whether `run.primary_reader` has been accounted for in `run.rows_in`.
     pub primary_counted: PrimaryCount,
+    /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
+    pub primary_bucket: Option<ryo_table::ColumnNumber>,
     /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
     pub probe_span: Option<Span>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.

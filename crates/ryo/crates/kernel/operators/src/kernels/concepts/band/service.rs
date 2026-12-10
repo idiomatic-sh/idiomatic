@@ -1,10 +1,15 @@
 // ignore: idiomatic.arch/file-length - sorted-band join and two-source pushdown equijoin share band classification, filtered-row collection, and pair driving as one cohesive module
 //! Sorted-band join/semi-join and two-source filter pushdown execution without collaborator params.
-use super::schema::{BandBound, BandDomain, BandEq, BandHandled, BandShape, BandSide, SplitPair};
+use super::schema::{
+    BandBound, BandDomain, BandEq, BandHandled, BandShape, BandSide, PairContext, PairPhase,
+    SplitPair,
+};
 use crate::compare::collections::functions::interface::FunctionOperation;
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::{scalar_function, verdict};
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
+use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
+use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
@@ -398,29 +403,116 @@ fn all_hold(
     Ok(ConjunctVerdict::Holds)
 }
 
-/// Pick the best indexable single-source candidate (`col = lit` or `col IN [...]`) among `preds`.
-fn best_single_candidate(preds: &[&Scalar], side: BandSide) -> Option<Candidates> {
+/// Selected single-source candidate paired with its index in the source predicate slice.
+struct IndexedCandidate {
+    /// Position of the chosen predicate in `preds`.
+    index: Count,
+    /// Indexable candidate scan.
+    candidate: Candidates,
+}
+
+/// Whether a candidate column has higher selectivity than `CellKind::File`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum DomainTier {
+    /// `CellKind::File` domain (lowest selectivity in single-file plans).
+    File,
+    /// Any non-`File` domain (`Node`, `Span`, `Symbol`, `Number`, `Flag`).
+    NonFile,
+}
+
+/// Whether a candidate scan probes one literal word or a multi-key set.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CandidateKind {
+    /// Multi-key `Candidates::Member`.
+    Member,
+    /// Single-key `Candidates::Literal`.
+    Literal,
+}
+
+/// Ordering score comparing candidate single-source index scans.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct CandidateScore {
+    /// Prefer non-`File` domains first.
+    tier: DomainTier,
+    /// Prefer single-key `Literal` over multi-key `Member`.
+    kind: CandidateKind,
+    /// Cell-domain priority from `key_priority`.
+    priority: crate::operator_catalog::concepts::select_execution::service::KeyPriority,
+    /// Inverse key count so smaller member sets rank higher.
+    inv_len: Count,
+}
+
+/// Scored single-source candidate retained while scanning predicates.
+struct BestCandidate {
+    /// Comparison score.
+    score: CandidateScore,
+    /// Position of the winning predicate in `preds`.
+    index: Count,
+    /// Winning indexable candidate.
+    candidate: Candidates,
+}
+
+/// Pick the best indexable single-source candidate (`col = lit` or `col IN [...]`) among `preds`,
+/// returning its index in `preds` alongside the candidate.
+fn best_single_candidate(preds: &[&Scalar], side: BandSide) -> Option<IndexedCandidate> {
     let source_ordinal = side_ordinal(side);
-    let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
-    for pred in preds {
+    let mut best: Option<BestCandidate> = None;
+    for (idx, pred) in preds.iter().enumerate() {
         let Some(scored) = single_source_candidate(pred, source_ordinal) else {
             continue;
         };
-        let (non_file, is_literal, inv_len) = match &scored.candidate {
-            Candidates::Literal { .. } => (u8::from(scored.priority.0 > 0), 1_u8, usize::MAX),
-            Candidates::Member { keys, .. } => (
-                u8::from(scored.priority.0 > 0),
-                0_u8,
-                usize::MAX - keys.len(),
-            ),
+        let tier = if scored.priority.0 > 0 {
+            DomainTier::NonFile
+        } else {
+            DomainTier::File
+        };
+        let (kind, inv_len) = match &scored.candidate {
+            Candidates::Literal { .. } => (CandidateKind::Literal, Count::from(usize::MAX)),
+            Candidates::Member { keys, .. } => {
+                (CandidateKind::Member, Count::from(usize::MAX - keys.len()))
+            }
             Candidates::All | Candidates::Pair { .. } => continue,
         };
-        let score = (non_file, is_literal, scored.priority.0, inv_len);
-        if best.as_ref().is_none_or(|(prev, _)| score > *prev) {
-            best = Some((score, scored.candidate));
+        let score = CandidateScore {
+            tier,
+            kind,
+            priority: scored.priority,
+            inv_len,
+        };
+        if best.as_ref().is_none_or(|prev| score > prev.score) {
+            best = Some(BestCandidate {
+                score,
+                index: Count::from(idx),
+                candidate: scored.candidate,
+            });
         }
     }
-    best.map(|(_, candidate)| candidate)
+    best.map(|found| IndexedCandidate {
+        index: found.index,
+        candidate: found.candidate,
+    })
+}
+
+/// Remove single-source conjuncts on `(side, bucket_col)` already guaranteed by `select_bucket`.
+fn strip_bucketed<'a>(
+    preds: &[&'a Scalar],
+    side: BandSide,
+    bucket_col: Option<ColumnNumber>,
+) -> Vec<&'a Scalar> {
+    use crate::operator_catalog::concepts::select_execution::service::{
+        ColumnWordsMatch, column_symbol_constraint,
+    };
+    let Some(column) = bucket_col else {
+        return preds.to_vec();
+    };
+    let source_ordinal = side_ordinal(side);
+    preds
+        .iter()
+        .copied()
+        .filter(|pred| {
+            column_symbol_constraint(pred, source_ordinal, column) != ColumnWordsMatch::Matched
+        })
+        .collect()
 }
 
 /// Collect the rows of `source` that satisfy `preds`, using `rows_of` when an indexable predicate exists.
@@ -428,6 +520,7 @@ fn collect_filtered_rows<S>(
     source: &S,
     side: BandSide,
     preds: &[&Scalar],
+    columns: &[Vec<S::Cursor<'_>>],
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 ) -> Result<Vec<RowNumber>, OperatorFault>
 where
@@ -437,7 +530,11 @@ where
     if preds.is_empty() {
         return Ok(row_numbers(source.rows())?.collect());
     }
-    if let Some(candidate) = best_single_candidate(preds, side) {
+    if let Some(IndexedCandidate {
+        index: cand_idx,
+        candidate,
+    }) = best_single_candidate(preds, side)
+    {
         let mut initial = Vec::new();
         match candidate {
             Candidates::Literal { column, key } => {
@@ -452,19 +549,32 @@ where
             }
             Candidates::All | Candidates::Pair { .. } => {}
         }
+        let residual = preds
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
+            .collect::<Vec<_>>();
+        let checks = compile_checks(&residual, columns);
+        if checks.is_empty() {
+            return Ok(initial);
+        }
         let mut kept = Vec::with_capacity(initial.len());
         for row in initial {
             set_side(&mut cur, side, row);
-            if all_hold(preds, &cur, eval)? == ConjunctVerdict::Holds {
+            if eval_checks(&checks, &cur, eval)? == FlatVerdict::Holds {
                 kept.push(row);
             }
         }
         return Ok(kept);
     }
+    let checks = compile_checks(preds, columns);
+    if checks.is_empty() {
+        return Ok(row_numbers(source.rows())?.collect());
+    }
     let mut kept = Vec::new();
     for row in row_numbers(source.rows())? {
         set_side(&mut cur, side, row);
-        if all_hold(preds, &cur, eval)? == ConjunctVerdict::Holds {
+        if eval_checks(&checks, &cur, eval)? == FlatVerdict::Holds {
             kept.push(row);
         }
     }
@@ -715,13 +825,17 @@ fn compute_bounds(
     }))
 }
 
-/// Verify multi-key equality rechecks, mixed-kind bounds, and residual predicates for one candidate.
-fn candidate_holds(
+/// Verify multi-key equality rechecks, mixed-kind bounds, and compiled residual predicates for one candidate.
+fn candidate_holds<C>(
     shape: &BandShape<'_>,
+    rest_checks: &[FlatCheck<'_, C>],
     kind_match: BoundKindMatch,
     cur_pair: [RowNumber; 2],
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<ConjunctVerdict, OperatorFault> {
+) -> Result<ConjunctVerdict, OperatorFault>
+where
+    C: ryo_table::ColumnRead,
+{
     if shape.eqs.len() > 1 {
         for eq in &shape.eqs {
             if verdict(eval(eq.original, &cur_pair)?) != PredicateOutcome::Holds {
@@ -736,29 +850,39 @@ fn candidate_holds(
             }
         }
     }
-    all_hold(&shape.rest, &cur_pair, eval)
+    if eval_checks(rest_checks, &cur_pair, eval)? == FlatVerdict::Holds {
+        Ok(ConjunctVerdict::Holds)
+    } else {
+        Ok(ConjunctVerdict::Fails)
+    }
 }
 
 /// Choose the single matching probed row for a `StopOnFirst` semi-join within `band_slice`.
-fn pick_semi_match(
+fn pick_semi_match<C>(
     shape: &BandShape<'_>,
+    rest_checks: &[FlatCheck<'_, C>],
     band_slice: &[BandEntry],
     probed_access: ProbedAccess,
     kind_match: BoundKindMatch,
     cur: &mut [RowNumber; 2],
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
-) -> Result<Option<RowNumber>, OperatorFault> {
+) -> Result<Option<RowNumber>, OperatorFault>
+where
+    C: ryo_table::ColumnRead,
+{
     if probed_access == ProbedAccess::KeptOnly
         && shape.eqs.len() <= 1
         && kind_match == BoundKindMatch::Uniform
-        && shape.rest.is_empty()
+        && rest_checks.is_empty()
     {
         return Ok(band_slice.first().map(|entry| entry.row));
     }
     if probed_access == ProbedAccess::KeptOnly {
         for entry in band_slice {
             set_side(cur, shape.probed_side, entry.row);
-            if candidate_holds(shape, kind_match, *cur, eval)? == ConjunctVerdict::Holds {
+            if candidate_holds(shape, rest_checks, kind_match, *cur, eval)?
+                == ConjunctVerdict::Holds
+            {
                 return Ok(Some(entry.row));
             }
         }
@@ -770,7 +894,7 @@ fn pick_semi_match(
             continue;
         }
         set_side(cur, shape.probed_side, entry.row);
-        if candidate_holds(shape, kind_match, *cur, eval)? == ConjunctVerdict::Holds {
+        if candidate_holds(shape, rest_checks, kind_match, *cur, eval)? == ConjunctVerdict::Holds {
             best = Some(entry.row);
         }
     }
@@ -778,15 +902,17 @@ fn pick_semi_match(
 }
 
 /// Probe `index` for every surviving `kept_row`, emitting matching row pairs via `emit`.
-fn probe_band_rows<E>(
+fn probe_band_rows<C, E>(
     select: &Selection,
     plan: &BandPlan<'_>,
+    rest_checks: &[FlatCheck<'_, C>],
     index: &BandIndex,
     kept_rows: &[RowNumber],
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
+    C: ryo_table::ColumnRead,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let shape = &plan.shape;
@@ -825,6 +951,7 @@ where
             ProbeStop::StopOnFirst => {
                 if let Some(p_row) = pick_semi_match(
                     shape,
+                    rest_checks,
                     band_slice,
                     probed_access,
                     bounds.kind_match,
@@ -839,7 +966,7 @@ where
                 per_row_probed.clear();
                 for entry in band_slice {
                     set_side(&mut cur, shape.probed_side, entry.row);
-                    if candidate_holds(shape, bounds.kind_match, cur, eval)?
+                    if candidate_holds(shape, rest_checks, bounds.kind_match, cur, eval)?
                         == ConjunctVerdict::Holds
                     {
                         per_row_probed.push(entry.row);
@@ -878,6 +1005,7 @@ pub(crate) fn try_run_band<S, E>(
     select: &Selection,
     args_probe: &ProbeMark,
     inputs: &[S],
+    ctx: PairContext<'_, S::Cursor<'_>>,
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<BandHandled, OperatorFault>
@@ -898,27 +1026,35 @@ where
     if all_hold(&plan.shape.constants, &[RowNumber::from(0); 2], eval)? != ConjunctVerdict::Holds {
         return Ok(BandHandled::Handled);
     }
-    let kept_source = match plan.shape.kept_side {
-        BandSide::Left => lhs,
-        BandSide::Right => rhs,
+    let (kept_source, kept_bucket) = match plan.shape.kept_side {
+        BandSide::Left => (lhs, ctx.bucketed[0]),
+        BandSide::Right => (rhs, ctx.bucketed[1]),
     };
-    let probed_source = match plan.shape.probed_side {
-        BandSide::Left => lhs,
-        BandSide::Right => rhs,
+    let (probed_source, probed_bucket) = match plan.shape.probed_side {
+        BandSide::Left => (lhs, ctx.bucketed[0]),
+        BandSide::Right => (rhs, ctx.bucketed[1]),
     };
+    let kept_filters = strip_bucketed(&plan.shape.kept_filters, plan.shape.kept_side, kept_bucket);
     let kept_rows = collect_filtered_rows(
         kept_source,
         plan.shape.kept_side,
-        &plan.shape.kept_filters,
+        &kept_filters,
+        ctx.columns,
         eval,
     )?;
     if kept_rows.is_empty() {
         return Ok(BandHandled::Handled);
     }
+    let probed_filters = strip_bucketed(
+        &plan.shape.probed_filters,
+        plan.shape.probed_side,
+        probed_bucket,
+    );
     let probed_rows = collect_filtered_rows(
         probed_source,
         plan.shape.probed_side,
-        &plan.shape.probed_filters,
+        &probed_filters,
+        ctx.columns,
         eval,
     )?;
     if probed_rows.is_empty() {
@@ -928,66 +1064,441 @@ where
     if index.layout.is_empty() {
         return Ok(BandHandled::Handled);
     }
-    probe_band_rows(select, &plan, &index, &kept_rows, eval, emit)?;
+    let rest_checks = compile_checks(&plan.shape.rest, ctx.columns);
+    probe_band_rows(select, &plan, &rest_checks, &index, &kept_rows, eval, emit)?;
     Ok(BandHandled::Handled)
 }
 
+/// One typed equality join pair extracted from `split.cross`.
+#[derive(Clone, Copy)]
+struct CrossEquality {
+    /// Column in left source (`0`).
+    left: ColumnNumber,
+    /// Column in right source (`1`).
+    right: ColumnNumber,
+    /// Shared cell domain of both columns.
+    kind: CellKind,
+}
+
+/// Extract a direct same-kind column equality `(0, left) = (1, right)` from one cross conjunct.
+fn cross_equality(conjunct: &Scalar) -> Option<CrossEquality> {
+    let Scalar::Compare(Comparator::Equal, lhs, rhs) = conjunct else {
+        return None;
+    };
+    for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
+        if let (Scalar::Column(lsrc, left, left_kind), Scalar::Column(rsrc, right, right_kind)) =
+            (first, second)
+            && usize::from(*lsrc) == 0
+            && usize::from(*rsrc) == 1
+            && left_kind == right_kind
+        {
+            return Some(CrossEquality {
+                left: *left,
+                right: *right,
+                kind: *left_kind,
+            });
+        }
+    }
+    None
+}
+
+/// Packed 64-bit occupancy word inside a [`RowBitmap`].
+#[derive(Clone, Copy, Default)]
+struct BitmapWord(u64);
+
+/// Whether a partner row is marked present in a [`RowBitmap`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowPresence {
+    /// Row passed pre-filtering.
+    Present,
+    /// Row was rejected by pre-filtering.
+    Absent,
+}
+
+/// Compact 1-bit row-membership bitmap built from pre-filtered partner rows.
+struct RowBitmap {
+    /// Packed 64-bit occupancy words indexed by `row / 64`.
+    words: Vec<BitmapWord>,
+}
+
+/// Build a [`RowBitmap`] covering `rows` within a table of `total_rows`.
+fn build_row_bitmap(total_rows: Count, rows: &[RowNumber]) -> RowBitmap {
+    let mut words = vec![BitmapWord(0); usize::from(total_rows).div_ceil(64)];
+    for &row in rows {
+        let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+        if let Some(word) = words.get_mut(idx / 64) {
+            word.0 |= 1_u64 << (idx % 64);
+        }
+    }
+    RowBitmap { words }
+}
+
+/// Test whether `row` is marked present in `bitmap`.
+#[inline]
+fn bitmap_contains(bitmap: &RowBitmap, row: RowNumber) -> RowPresence {
+    let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+    if bitmap
+        .words
+        .get(idx / 64)
+        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64))) != 0)
+    {
+        RowPresence::Present
+    } else {
+        RowPresence::Absent
+    }
+}
+
+/// One entry in a compact local partner hash index, sorted by `(key, row)`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct LocalEntry {
+    /// Single column word or composite key hash.
+    key: BandKey,
+    /// Partner row number in ascending encounter order.
+    row: RowNumber,
+}
+
+/// Compact sorted/hashed local lookup built over selective or multi-key partner rows.
+struct LocalHashIndex {
+    /// Partner rows grouped by `key` in ascending `RowNumber` order.
+    rows: Vec<RowNumber>,
+    /// Contiguous slice ranges inside `rows` per `BandKey`.
+    runs: FxHashMap<BandKey, RunRange>,
+}
+
+/// Hash one or more column cursors at `row` into a [`BandKey`], returning `None` if any word is absent.
+#[inline]
+fn hash_columns<C>(cols: &[&C], row: RowNumber) -> Option<BandKey>
+where
+    C: ryo_table::ColumnRead,
+{
+    match cols {
+        [] => None,
+        [only] => {
+            let word = u64::from(only.at(row));
+            (word != u64::MAX).then_some(BandKey(word))
+        }
+        many => {
+            let mut hasher = rustc_hash::FxHasher::default();
+            for col in many {
+                let word = u64::from(col.at(row));
+                if word == u64::MAX {
+                    return None;
+                }
+                hasher.write_u64(word);
+            }
+            Some(BandKey(hasher.finish()))
+        }
+    }
+}
+
+/// Build a [`LocalHashIndex`] over `partner_rows` keyed by `partner_cols`.
+fn build_local_index<C>(partner_cols: &[&C], partner_rows: &[RowNumber]) -> LocalHashIndex
+where
+    C: ryo_table::ColumnRead,
+{
+    let mut entries = Vec::with_capacity(partner_rows.len());
+    for &row in partner_rows {
+        if let Some(key) = hash_columns(partner_cols, row) {
+            entries.push(LocalEntry { key, row });
+        }
+    }
+    entries.sort_unstable();
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut runs = FxHashMap::default();
+    let mut start = 0_usize;
+    while let Some(first) = entries.get(start) {
+        let key = first.key;
+        let mut end = start + 1;
+        while entries.get(end).is_some_and(|next| next.key == key) {
+            end += 1;
+        }
+        let row_start = rows.len();
+        for entry in entries.get(start..end).unwrap_or(&[]) {
+            rows.push(entry.row);
+        }
+        let _prior = runs.insert(
+            key,
+            RunRange {
+                start: Count::from(row_start),
+                end: Count::from(rows.len()),
+            },
+        );
+        start = end;
+    }
+    LocalHashIndex { rows, runs }
+}
+
+/// Partner lookup strategy selected for one equijoin execution.
+enum PartnerProbe<'a, S, C> {
+    /// Probe `partner.rows_of(partner_col, key)` with optional pre-filtered row bitmap.
+    TableIndex {
+        /// Partner table reader.
+        partner: &'a S,
+        /// Partner join column.
+        partner_col: ColumnNumber,
+        /// Optional pre-filtered partner row bitmap (eliding `partner_checks`).
+        bitmap: Option<RowBitmap>,
+    },
+    /// Probe a local single-column or composite hash index built over filtered partner rows.
+    LocalIndex {
+        /// Driver-side cursors hashed in the same order as the partner index.
+        driver_cols: Vec<&'a C>,
+        /// Compact local partner index.
+        index: LocalHashIndex,
+    },
+}
+
 /// Bundled state for driving a pushed equijoin in either forward or reversed direction.
-struct EquijoinPlan<'a, S> {
+struct EquijoinPlan<'a, S, C> {
     /// Driving side.
     driver_side: BandSide,
     /// Partner side.
     partner_side: BandSide,
     /// Driving table reader.
     driver: &'a S,
-    /// Partner table reader probed via `rows_of`.
-    partner: &'a S,
-    /// Key column on `driver`.
+    /// Single-column driving key cursor (used for `PartnerProbe::TableIndex`).
     driving_col: ColumnNumber,
-    /// Key column on `partner`.
-    partner_col: ColumnNumber,
-    /// Single-source predicates on `driver`.
-    driver_preds: &'a [&'a Scalar],
-    /// Single-source predicates on `partner`.
-    partner_preds: &'a [&'a Scalar],
+    /// Compiled single-source checks on `driver` (empty when already prefiltered).
+    driver_checks: Vec<FlatCheck<'a, C>>,
+    /// Compiled single-source checks on `partner` (empty when satisfied by bitmap or local index).
+    partner_checks: Vec<FlatCheck<'a, C>>,
+    /// Compiled residual cross-source checks after stripping exact matched join equalities.
+    cross_checks: Vec<FlatCheck<'a, C>>,
     /// Pre-filtered driver rows when an indexable single-source predicate was available.
     driver_prefiltered: Option<Vec<RowNumber>>,
+    /// Chosen partner lookup strategy.
+    probe: PartnerProbe<'a, S, C>,
     /// Semi-join stop policy.
     stop: ProbeStop,
     /// Output ordering policy.
     order: OutputOrder,
 }
 
-/// Run a two-source equijoin with filter pushdown and smaller-side driving.
-fn run_equijoin_pushed<S, E>(
-    split: &SplitPair<'_>,
-    keys: EquijoinKeys,
+/// Resolve a slice of column cursors for `side` from `columns`.
+fn side_cursors<'a, C>(
+    columns: &'a [Vec<C>],
+    side: BandSide,
+    cols: &[ColumnNumber],
+) -> Option<Vec<&'a C>> {
+    let table = columns.get(usize::from(side_ordinal(side)))?;
+    let mut out = Vec::with_capacity(cols.len());
+    for &col in cols {
+        let Ok(idx) = usize::try_from(u32::from(col)) else {
+            return None;
+        };
+        out.push(table.get(idx)?);
+    }
+    Some(out)
+}
+
+/// Whether the chosen partner probe guarantees exact primary-key equality without hash collisions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyMatchKind {
+    /// Primary single-column join equality is collision-free and may be stripped from `cross`.
+    ExactSingle,
+    /// Composite hash lookup requires retaining join equalities in `cross` for exact verification.
+    HashedComposite,
+}
+
+/// Partner probe strategy paired with residual partner checks and key-match exactness.
+struct ChosenPartner<'a, S, C> {
+    /// Selected partner probe strategy.
+    probe: PartnerProbe<'a, S, C>,
+    /// Compiled partner checks not yet enforced by `probe`.
+    checks: Vec<FlatCheck<'a, C>>,
+    /// Whether the primary join equality can be stripped from `cross`.
+    key_match: KeyMatchKind,
+}
+
+/// Inputs to [`choose_partner_probe`] describing the oriented driver/partner sides.
+struct PartnerChoiceInput<'a, 'b, S> {
+    /// Join direction (`Forward` or `Reversed`).
+    direction: PairDirection,
+    /// Driving side.
+    driver_side: BandSide,
+    /// Partner side.
+    partner_side: BandSide,
+    /// Partner table reader.
+    partner: &'a S,
+    /// Primary driving join column.
+    driving_col: ColumnNumber,
+    /// Primary partner join column.
+    partner_col: ColumnNumber,
+    /// Partner single-source predicates after stripping bucketed columns.
+    partner_preds: &'b [&'a Scalar],
+    /// Pre-filtered partner rows if an indexed single-source predicate was available.
+    partner_prefiltered: Option<Vec<RowNumber>>,
+    /// Estimated surviving driver row count.
+    driver_est: Count,
+    /// Distinct non-`File` cross equalities available for composite local indexing.
+    non_file_pairs: &'b [CrossEquality],
+}
+
+/// Oriented join key column lists for driver and partner sides.
+struct OrientedKeyColumns {
+    /// Join key columns on the driving side.
+    driver: Vec<ColumnNumber>,
+    /// Matching join key columns on the partner side.
+    partner: Vec<ColumnNumber>,
+}
+
+/// Build column pairs in `(driver, partner)` orientation from `non_file_pairs`.
+fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> OrientedKeyColumns {
+    let (driver, partner) = pairs
+        .iter()
+        .map(|eq| match direction {
+            PairDirection::Forward => (eq.left, eq.right),
+            PairDirection::Reversed => (eq.right, eq.left),
+        })
+        .unzip();
+    OrientedKeyColumns { driver, partner }
+}
+
+/// Select the partner lookup strategy (`LocalIndex`, `TableIndex` with bitmap, or plain `TableIndex`).
+fn choose_partner_probe<'a, 'c, S, E>(
+    input: PartnerChoiceInput<'a, '_, S>,
+    columns: &'a [Vec<S::Cursor<'c>>],
+    eval: &mut E,
+) -> Result<Option<ChosenPartner<'a, S, S::Cursor<'c>>>, OperatorFault>
+where
+    S: TableRead + 'c,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let partner_total = usize::from(input.partner.rows());
+    let has_high_card_key = input
+        .non_file_pairs
+        .iter()
+        .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
+    if let Some(p_rows) = input.partner_prefiltered {
+        if p_rows.len().saturating_mul(2) <= partner_total {
+            let key_cols = if input.non_file_pairs.len() >= 2 {
+                oriented_pairs(input.direction, input.non_file_pairs)
+            } else {
+                OrientedKeyColumns {
+                    driver: vec![input.driving_col],
+                    partner: vec![input.partner_col],
+                }
+            };
+            if let (Some(d_cols), Some(p_cols)) = (
+                side_cursors(columns, input.driver_side, &key_cols.driver),
+                side_cursors(columns, input.partner_side, &key_cols.partner),
+            ) {
+                let key_match = if d_cols.len() == 1 {
+                    KeyMatchKind::ExactSingle
+                } else {
+                    KeyMatchKind::HashedComposite
+                };
+                let index = build_local_index(&p_cols, &p_rows);
+                return Ok(Some(ChosenPartner {
+                    probe: PartnerProbe::LocalIndex {
+                        driver_cols: d_cols,
+                        index,
+                    },
+                    checks: Vec::new(),
+                    key_match,
+                }));
+            }
+        }
+        let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
+        return Ok(Some(ChosenPartner {
+            probe: PartnerProbe::TableIndex {
+                partner: input.partner,
+                partner_col: input.partner_col,
+                bitmap: Some(bitmap),
+            },
+            checks: Vec::new(),
+            key_match: KeyMatchKind::ExactSingle,
+        }));
+    }
+    if input.non_file_pairs.len() >= 2
+        && !has_high_card_key
+        && partner_total > 0
+        && usize::from(input.driver_est).saturating_mul(4) >= partner_total
+    {
+        let p_rows = collect_filtered_rows(
+            input.partner,
+            input.partner_side,
+            input.partner_preds,
+            columns,
+            eval,
+        )?;
+        if p_rows.is_empty() {
+            return Ok(None);
+        }
+        let key_cols = oriented_pairs(input.direction, input.non_file_pairs);
+        if let (Some(d_cols), Some(p_cols)) = (
+            side_cursors(columns, input.driver_side, &key_cols.driver),
+            side_cursors(columns, input.partner_side, &key_cols.partner),
+        ) {
+            let index = build_local_index(&p_cols, &p_rows);
+            return Ok(Some(ChosenPartner {
+                probe: PartnerProbe::LocalIndex {
+                    driver_cols: d_cols,
+                    index,
+                },
+                checks: Vec::new(),
+                key_match: KeyMatchKind::HashedComposite,
+            }));
+        }
+    }
+    Ok(Some(ChosenPartner {
+        probe: PartnerProbe::TableIndex {
+            partner: input.partner,
+            partner_col: input.partner_col,
+            bitmap: None,
+        },
+        checks: compile_checks(input.partner_preds, columns),
+        key_match: KeyMatchKind::ExactSingle,
+    }))
+}
+
+/// Pre-filtered side estimates and predicates prior to choosing join direction.
+struct PreparedSides<'a> {
+    /// Left predicates after stripping any bucketed column.
+    left_preds: Vec<&'a Scalar>,
+    /// Right predicates after stripping any bucketed column.
+    right_preds: Vec<&'a Scalar>,
+    /// Pre-filtered left rows when an indexed single-source predicate existed.
+    left_indexed: Option<Vec<RowNumber>>,
+    /// Pre-filtered right rows when an indexed single-source predicate existed.
+    right_indexed: Option<Vec<RowNumber>>,
+    /// Chosen driving direction.
+    direction: PairDirection,
+    /// Semi-join stop policy.
+    stop: ProbeStop,
+}
+
+/// Pre-filter whichever sides carry an indexable single-source predicate and choose join direction.
+fn prepare_equijoin_sides<'a, S, E>(
+    split: &SplitPair<'a>,
     stop_on_first: Option<PairDirection>,
     sources: &PairSources<'_, S>,
+    ctx: PairContext<'_, S::Cursor<'_>>,
     eval: &mut E,
-    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
-) -> Result<(), OperatorFault>
+) -> Result<Option<PreparedSides<'a>>, OperatorFault>
 where
     S: TableRead,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let PairSources { lhs, rhs } = *sources;
+    let left_preds = strip_bucketed(&split.left, BandSide::Left, ctx.bucketed[0]);
+    let right_preds = strip_bucketed(&split.right, BandSide::Right, ctx.bucketed[1]);
     let left_indexed =
-        if !split.left.is_empty() && best_single_candidate(&split.left, BandSide::Left).is_some() {
-            let rows = collect_filtered_rows(lhs, BandSide::Left, &split.left, eval)?;
+        if !left_preds.is_empty() && best_single_candidate(&left_preds, BandSide::Left).is_some() {
+            let rows = collect_filtered_rows(lhs, BandSide::Left, &left_preds, ctx.columns, eval)?;
             if rows.is_empty() {
-                return Ok(());
+                return Ok(None);
             }
             Some(rows)
         } else {
             None
         };
-    let right_indexed = if !split.right.is_empty()
-        && best_single_candidate(&split.right, BandSide::Right).is_some()
+    let right_indexed = if !right_preds.is_empty()
+        && best_single_candidate(&right_preds, BandSide::Right).is_some()
     {
-        let rows = collect_filtered_rows(rhs, BandSide::Right, &split.right, eval)?;
+        let rows = collect_filtered_rows(rhs, BandSide::Right, &right_preds, ctx.columns, eval)?;
         if rows.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         Some(rows)
     } else {
@@ -1009,45 +1520,163 @@ where
     } else {
         ProbeStop::Exhaustive
     };
-    let plan = match direction {
-        PairDirection::Forward => EquijoinPlan {
-            driver_side: BandSide::Left,
-            partner_side: BandSide::Right,
-            driver: lhs,
-            partner: rhs,
-            driving_col: keys.left,
-            partner_col: keys.right,
-            driver_preds: &split.left,
-            partner_preds: &split.right,
-            driver_prefiltered: left_indexed,
-            stop,
-            order: OutputOrder::Direct,
-        },
-        PairDirection::Reversed => EquijoinPlan {
-            driver_side: BandSide::Right,
-            partner_side: BandSide::Left,
-            driver: rhs,
-            partner: lhs,
-            driving_col: keys.right,
-            partner_col: keys.left,
-            driver_preds: &split.right,
-            partner_preds: &split.left,
-            driver_prefiltered: right_indexed,
-            stop,
-            order: if stop == ProbeStop::Exhaustive {
+    Ok(Some(PreparedSides {
+        left_preds,
+        right_preds,
+        left_indexed,
+        right_indexed,
+        direction,
+        stop,
+    }))
+}
+
+/// Collect distinct non-`File` cross-source equality column pairs from `cross`.
+fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEquality> {
+    let mut pairs = Vec::new();
+    for &conj in cross {
+        if let Some(eq) = cross_equality(conj)
+            && eq.kind != CellKind::File
+            && !pairs
+                .iter()
+                .any(|prior: &CrossEquality| prior.left == eq.left && prior.right == eq.right)
+        {
+            pairs.push(eq);
+        }
+    }
+    pairs
+}
+
+/// Strip the exact primary join equality from `cross` when the partner lookup is collision-free.
+fn residual_cross_preds<'a>(
+    cross: &[&'a Scalar],
+    keys: EquijoinKeys,
+    key_match: KeyMatchKind,
+) -> Vec<&'a Scalar> {
+    if key_match == KeyMatchKind::ExactSingle {
+        cross
+            .iter()
+            .copied()
+            .filter(|conj| {
+                !cross_equality(conj)
+                    .is_some_and(|eq| eq.left == keys.left && eq.right == keys.right)
+            })
+            .collect()
+    } else {
+        cross.to_vec()
+    }
+}
+
+/// Run a two-source equijoin with filter pushdown, smaller-side driving, partner reuse,
+/// and composite local indexing when beneficial.
+fn run_equijoin_pushed<S, E>(
+    split: &SplitPair<'_>,
+    keys: EquijoinKeys,
+    stop_on_first: Option<PairDirection>,
+    sources: &PairSources<'_, S>,
+    ctx: PairContext<'_, S::Cursor<'_>>,
+    eval: &mut E,
+    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let Some(sides) = prepare_equijoin_sides(split, stop_on_first, sources, ctx, eval)? else {
+        return Ok(());
+    };
+    let PairSources { lhs, rhs } = *sources;
+    let (
+        driver_side,
+        partner_side,
+        driver,
+        partner,
+        driving_col,
+        partner_col,
+        driver_preds,
+        partner_preds,
+        driver_prefiltered,
+        partner_prefiltered,
+        order,
+    ) = match sides.direction {
+        PairDirection::Forward => (
+            BandSide::Left,
+            BandSide::Right,
+            lhs,
+            rhs,
+            keys.left,
+            keys.right,
+            sides.left_preds,
+            sides.right_preds,
+            sides.left_indexed,
+            sides.right_indexed,
+            OutputOrder::Direct,
+        ),
+        PairDirection::Reversed => (
+            BandSide::Right,
+            BandSide::Left,
+            rhs,
+            lhs,
+            keys.right,
+            keys.left,
+            sides.right_preds,
+            sides.left_preds,
+            sides.right_indexed,
+            sides.left_indexed,
+            if sides.stop == ProbeStop::Exhaustive {
                 OutputOrder::ReorderByLeft
             } else {
                 OutputOrder::Direct
             },
-        },
+        ),
     };
-    execute_equijoin_plan(split, plan, eval, emit)
+    let driver_est = driver_prefiltered
+        .as_ref()
+        .map_or_else(|| usize::from(driver.rows()), Vec::len);
+    let non_file_pairs = non_file_equalities(&split.cross);
+    let driver_checks = if driver_prefiltered.is_some() {
+        Vec::new()
+    } else {
+        compile_checks(&driver_preds, ctx.columns)
+    };
+    let Some(chosen) = choose_partner_probe(
+        PartnerChoiceInput {
+            direction: sides.direction,
+            driver_side,
+            partner_side,
+            partner,
+            driving_col,
+            partner_col,
+            partner_preds: &partner_preds,
+            partner_prefiltered,
+            driver_est: Count::from(driver_est),
+            non_file_pairs: &non_file_pairs,
+        },
+        ctx.columns,
+        eval,
+    )?
+    else {
+        return Ok(());
+    };
+    let residual_cross = residual_cross_preds(&split.cross, keys, chosen.key_match);
+    let plan = EquijoinPlan {
+        driver_side,
+        partner_side,
+        driver,
+        driving_col,
+        driver_checks,
+        partner_checks: chosen.checks,
+        cross_checks: compile_checks(&residual_cross, ctx.columns),
+        driver_prefiltered,
+        probe: chosen.probe,
+        stop: sides.stop,
+        order,
+    };
+    execute_equijoin_plan(plan, eval, emit)
 }
 
 /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
 fn execute_equijoin_plan<S, E>(
-    split: &SplitPair<'_>,
-    plan: EquijoinPlan<'_, S>,
+    plan: EquijoinPlan<'_, S, S::Cursor<'_>>,
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
@@ -1061,25 +1690,58 @@ where
 
     let mut visit_driver =
         |d_row: RowNumber, filter: DriverFilter, eval_fn: &mut E| -> Result<(), OperatorFault> {
-            if filter == DriverFilter::CheckDriver && !plan.driver_preds.is_empty() {
+            if filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
                 set_side(&mut cur, plan.driver_side, d_row);
-                if all_hold(plan.driver_preds, &cur, eval_fn)? != ConjunctVerdict::Holds {
+                if eval_checks(&plan.driver_checks, &cur, eval_fn)? != FlatVerdict::Holds {
                     return Ok(());
                 }
             }
-            let key = driving_key.at(d_row);
-            if u64::from(key) == u64::MAX {
-                return Ok(());
-            }
-            let p_rows = plan.partner.rows_of(plan.partner_col, key).0;
+            let (p_rows, bitmap) = match &plan.probe {
+                PartnerProbe::TableIndex {
+                    partner,
+                    partner_col,
+                    bitmap,
+                } => {
+                    let key = driving_key.at(d_row);
+                    if u64::from(key) == u64::MAX {
+                        return Ok(());
+                    }
+                    (partner.rows_of(*partner_col, key).0, bitmap.as_ref())
+                }
+                PartnerProbe::LocalIndex { driver_cols, index } => {
+                    let Some(key) = hash_columns(driver_cols, d_row) else {
+                        return Ok(());
+                    };
+                    let Some(range) = index.runs.get(&key) else {
+                        return Ok(());
+                    };
+                    let slice = index
+                        .rows
+                        .get(usize::from(range.start)..usize::from(range.end))
+                        .unwrap_or(&[]);
+                    (slice, None)
+                }
+            };
             if p_rows.is_empty() {
                 return Ok(());
             }
             set_side(&mut cur, plan.driver_side, d_row);
+            let check_partner = !plan.partner_checks.is_empty();
+            let check_cross = !plan.cross_checks.is_empty();
             for &p_row in p_rows {
+                if let Some(mask) = bitmap
+                    && bitmap_contains(mask, p_row) == RowPresence::Absent
+                {
+                    continue;
+                }
                 set_side(&mut cur, plan.partner_side, p_row);
-                if all_hold(plan.partner_preds, &cur, eval_fn)? != ConjunctVerdict::Holds
-                    || all_hold(&split.cross, &cur, eval_fn)? != ConjunctVerdict::Holds
+                if check_partner
+                    && eval_checks(&plan.partner_checks, &cur, eval_fn)? != FlatVerdict::Holds
+                {
+                    continue;
+                }
+                if check_cross
+                    && eval_checks(&plan.cross_checks, &cur, eval_fn)? != FlatVerdict::Holds
                 {
                     continue;
                 }
@@ -1120,6 +1782,7 @@ fn run_cartesian_pushed<S, E>(
     split: &SplitPair<'_>,
     stop_on_first: Option<PairDirection>,
     sources: &PairSources<'_, S>,
+    ctx: PairContext<'_, S::Cursor<'_>>,
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
@@ -1128,19 +1791,24 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let PairSources { lhs, rhs } = *sources;
-    let left_rows = collect_filtered_rows(lhs, BandSide::Left, &split.left, eval)?;
+    let left_preds = strip_bucketed(&split.left, BandSide::Left, ctx.bucketed[0]);
+    let left_rows = collect_filtered_rows(lhs, BandSide::Left, &left_preds, ctx.columns, eval)?;
     if left_rows.is_empty() {
         return Ok(());
     }
-    let right_rows = collect_filtered_rows(rhs, BandSide::Right, &split.right, eval)?;
+    let right_preds = strip_bucketed(&split.right, BandSide::Right, ctx.bucketed[1]);
+    let right_rows = collect_filtered_rows(rhs, BandSide::Right, &right_preds, ctx.columns, eval)?;
     if right_rows.is_empty() {
         return Ok(());
     }
+    let cross_checks = compile_checks(&split.cross, ctx.columns);
     if stop_on_first == Some(PairDirection::Reversed) {
         for &r_row in &right_rows {
             for &l_row in &left_rows {
                 let pair = [l_row, r_row];
-                if all_hold(&split.cross, &pair, eval)? == ConjunctVerdict::Holds {
+                if cross_checks.is_empty()
+                    || eval_checks(&cross_checks, &pair, eval)? == FlatVerdict::Holds
+                {
                     emit(pair, eval)?;
                     break;
                 }
@@ -1150,7 +1818,9 @@ where
         for &l_row in &left_rows {
             for &r_row in &right_rows {
                 let pair = [l_row, r_row];
-                if all_hold(&split.cross, &pair, eval)? == ConjunctVerdict::Holds {
+                if cross_checks.is_empty()
+                    || eval_checks(&cross_checks, &pair, eval)? == FlatVerdict::Holds
+                {
                     emit(pair, eval)?;
                     if stop_on_first.is_some() {
                         break;
@@ -1169,6 +1839,7 @@ pub(crate) fn run_pair_pushed<S, E>(
     args_probe: &ProbeMark,
     lhs: &S,
     rhs: &S,
+    ctx: PairContext<'_, S::Cursor<'_>>,
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
@@ -1189,19 +1860,32 @@ where
     };
     let sources = PairSources { lhs, rhs };
     match &select.candidates {
-        Candidates::Pair { left, right } => run_equijoin_pushed(
-            &split,
-            EquijoinKeys {
-                left: *left,
-                right: *right,
-            },
-            stop_on_first,
-            &sources,
-            eval,
-            emit,
-        ),
+        Candidates::Pair { left, right } => {
+            let file_only_in_single_file = ctx.phase == PairPhase::SingleFile
+                && split
+                    .cross
+                    .iter()
+                    .filter_map(|conj| cross_equality(conj))
+                    .all(|eq| eq.kind == CellKind::File);
+            if file_only_in_single_file {
+                run_cartesian_pushed(&split, stop_on_first, &sources, ctx, eval, emit)
+            } else {
+                run_equijoin_pushed(
+                    &split,
+                    EquijoinKeys {
+                        left: *left,
+                        right: *right,
+                    },
+                    stop_on_first,
+                    &sources,
+                    ctx,
+                    eval,
+                    emit,
+                )
+            }
+        }
         Candidates::All | Candidates::Literal { .. } | Candidates::Member { .. } => {
-            run_cartesian_pushed(&split, stop_on_first, &sources, eval, emit)
+            run_cartesian_pushed(&split, stop_on_first, &sources, ctx, eval, emit)
         }
     }
 }
@@ -1211,6 +1895,7 @@ pub(crate) fn run_pair<S, E>(
     select: &Selection,
     args_probe: &ProbeMark,
     inputs: &[S],
+    ctx: PairContext<'_, S::Cursor<'_>>,
     eval: &mut E,
     emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
 ) -> Result<BandHandled, OperatorFault>
@@ -1221,10 +1906,10 @@ where
     let [lhs, rhs] = inputs else {
         return Ok(BandHandled::Fallback);
     };
-    match try_run_band(select, args_probe, inputs, eval, emit)? {
+    match try_run_band(select, args_probe, inputs, ctx, eval, emit)? {
         BandHandled::Handled => Ok(BandHandled::Handled),
         BandHandled::Fallback => {
-            run_pair_pushed(select, args_probe, lhs, rhs, eval, emit)?;
+            run_pair_pushed(select, args_probe, lhs, rhs, ctx, eval, emit)?;
             Ok(BandHandled::Handled)
         }
     }

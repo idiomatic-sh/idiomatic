@@ -90,6 +90,8 @@ pub(crate) struct BucketScan<'a> {
     pub source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
     /// Bound select condition to inspect for kind/field literal constraints.
     pub condition: &'a crate::compare::types::Scalar,
+    /// Optional upper bound on total bucket rows when an upstream `Base` is already materialized.
+    pub max_bucket_rows: Option<Count>,
 }
 
 /// Collect the matching ordered tree position slices for a kind or field bucket scan.
@@ -165,6 +167,14 @@ where
     Ok(Some(slices))
 }
 
+/// Bucket-materialized table paired with the logical column already filtered by the tree bucket index.
+pub(crate) struct BucketedTable<T> {
+    /// Temporary table holding only the matching bucket rows.
+    pub table: T,
+    /// Logical column whose positive literal constraints are already satisfied.
+    pub column: ColumnNumber,
+}
+
 /// Materialize only the matching kind or field buckets of a native tree relation when `condition`
 /// constrains `syntax-tree.kind` or `syntax-child.field` to a finite set of literal spellings.
 pub(crate) fn materialize_bucket<S>(
@@ -172,7 +182,7 @@ pub(crate) fn materialize_bucket<S>(
     inputs: &impl PlanInputs<S>,
     resources: &mut impl Resources,
     scan: BucketScan<'_>,
-) -> Result<Option<S::Table>, OperatorFault>
+) -> Result<Option<BucketedTable<S::Table>>, OperatorFault>
 where
     S: Tables,
 {
@@ -185,6 +195,7 @@ where
         file,
         source_ordinal,
         condition,
+        max_bucket_rows,
     } = scan;
     if has_fallible(condition) == Fallibility::Fallible {
         return Ok(None);
@@ -219,6 +230,12 @@ where
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {
         return Ok(None);
     };
+    if let Some(budget) = max_bucket_rows {
+        let total: usize = slices.iter().map(|slice| slice.len()).sum();
+        if total >= usize::from(budget) {
+            return Ok(None);
+        }
+    }
     let table = match slices.as_slice() {
         [] => project(
             buffers,
@@ -254,7 +271,10 @@ where
             )?
         }
     };
-    Ok(Some(table))
+    Ok(Some(BucketedTable {
+        table,
+        column: logical_column,
+    }))
 }
 
 /// Project only the requested physical columns. Text interning can borrow a decoded spelling from

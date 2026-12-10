@@ -272,3 +272,154 @@ fn classify_band_extracts_equality_keys_and_inequality_bounds() {
     assert_eq!(shape.bounds.len(), 2);
     assert_eq!(shape.rest.len(), 0);
 }
+
+#[test]
+fn equijoin_reuses_selective_partner_prefilter_and_composite_keys_with_exact_parity() {
+    let lhs_shape = schema(&[
+        ("k1", CellKind::Number),
+        ("k2", CellKind::Number),
+        ("ltag", CellKind::Number),
+    ]);
+    let rhs_shape = schema(&[
+        ("k1", CellKind::Number),
+        ("k2", CellKind::Number),
+        ("rtag", CellKind::Number),
+    ]);
+    let lhs_rows: Vec<Vec<u64>> = (0..12_u64).map(|i| vec![i % 3, i % 2, i % 4]).collect();
+    let rhs_rows: Vec<Vec<u64>> = (0..20_u64)
+        .map(|j| vec![j % 3, j % 2, if j % 5 == 0 { 99 } else { j % 7 }])
+        .collect();
+    let lhs_table = TestTable::from_rows(
+        &lhs_shape,
+        &lhs_rows.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    );
+    let rhs_table = TestTable::from_rows(
+        &rhs_shape,
+        &rhs_rows.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    );
+
+    let condition = and(
+        and(
+            cmp(Comparator::Equal, col("a", "k1"), col("b", "k1")),
+            cmp(Comparator::Equal, col("a", "k2"), col("b", "k2")),
+        ),
+        and(
+            cmp(Comparator::Equal, col("a", "ltag"), num(1)),
+            cmp(Comparator::Equal, col("b", "rtag"), num(99)),
+        ),
+    );
+    let call = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written("a".to_owned().into()),
+            },
+            SelectSource {
+                step: 1.into(),
+                alias: SourceAlias::Written("b".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                SelectItem {
+                    name: "k1".to_owned().into(),
+                    value: col("a", "k1"),
+                },
+                SelectItem {
+                    name: "k2".to_owned().into(),
+                    value: col("a", "k2"),
+                },
+                SelectItem {
+                    name: "rtag".to_owned().into(),
+                    value: col("b", "rtag"),
+                },
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(condition.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let mut work = test_worker::restore(
+        &call,
+        [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
+        &[lhs_shape, rhs_shape],
+        vec![lhs_table, rhs_table],
+        Off,
+    )
+    .expect("selective composite equijoin binds");
+    let actual = match test_worker::execute(&mut work).expect("runs") {
+        NodeTable::Materialized(table) => table.rows_as_words(),
+        NodeTable::Empty => Vec::new(),
+        NodeTable::Absent => panic!("absent output"),
+    };
+    let mut expected = Vec::new();
+    for lhs_row in &lhs_rows {
+        if lhs_row[2] != 1 {
+            continue;
+        }
+        for rhs_row in &rhs_rows {
+            if rhs_row[2] == 99 && lhs_row[0] == rhs_row[0] && lhs_row[1] == rhs_row[1] {
+                expected.push(vec![lhs_row[0], lhs_row[1], rhs_row[2]]);
+            }
+        }
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn single_file_equijoin_skips_file_postings_index() {
+    let file_shape = schema(&[("file", CellKind::File), ("val", CellKind::Number)]);
+    let file_lhs = TestTable::from_rows(&file_shape, &[&[0, 1], &[0, 2]]);
+    let file_rhs = TestTable::from_rows(&file_shape, &[&[0, 2], &[0, 3]]);
+    let file_cond = and(
+        cmp(Comparator::Equal, col("a", "file"), col("b", "file")),
+        cmp(Comparator::Less, col("a", "val"), col("b", "val")),
+    );
+    let file_call = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written("a".to_owned().into()),
+            },
+            SelectSource {
+                step: 1.into(),
+                alias: SourceAlias::Written("b".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                SelectItem {
+                    name: "lv".to_owned().into(),
+                    value: col("a", "val"),
+                },
+                SelectItem {
+                    name: "rv".to_owned().into(),
+                    value: col("b", "val"),
+                },
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(file_cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let mut file_work = test_worker::restore(
+        &file_call,
+        [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
+        &[file_shape.clone(), file_shape],
+        vec![file_lhs, file_rhs.clone()],
+        Off,
+    )
+    .expect("file-only join binds");
+    let file_actual = match test_worker::execute(&mut file_work).expect("file-only join runs") {
+        NodeTable::Materialized(table) => table.rows_as_words(),
+        NodeTable::Empty => Vec::new(),
+        NodeTable::Absent => panic!("absent file-only output"),
+    };
+    assert_eq!(file_actual, vec![vec![1, 2], vec![1, 3], vec![2, 3]]);
+    assert!(
+        file_rhs.reader().postings()[0].get().is_none(),
+        "single-file join must not build a postings index on CellKind::File"
+    );
+}

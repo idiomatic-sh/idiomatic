@@ -556,3 +556,257 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     // 1 driving row + 1 keyed partner row = 2 (NOT 1 + 4 full tree rows!).
     assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 2);
 }
+
+#[test]
+fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_symbols::Intern as _;
+    use ryo_tree::TreeWrite as _;
+
+    let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let kind_words = ["root", "fn", "id", "call", "lit"]
+        .iter()
+        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .collect::<Vec<_>>();
+
+    let eq_kind = |name: &str| {
+        crate::PlanExpression::Compare(crate::RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
+                column: "kind".to_owned().into(),
+                alias: crate::SourceAlias::Unwritten,
+            })),
+            right: Box::new(crate::PlanExpression::Literal(crate::PlanConstant::Text(
+                name.to_owned().into(),
+            ))),
+        })
+    };
+    let base_call = crate::OperatorCall::Base(0.into());
+    let select_call = crate::OperatorCall::Select(crate::SelectArguments {
+        sources: vec![crate::SelectSource {
+            step: 0.into(),
+            alias: crate::SourceAlias::Unwritten,
+        }],
+        columns: crate::SelectedColumns::All,
+        condition: crate::RowCondition::Tested(
+            crate::PlanExpression::Or(crate::ExpressionPair {
+                left: Box::new(eq_kind("fn")),
+                right: Box::new(eq_kind("call")),
+            })
+            .into(),
+        ),
+        count: crate::CountMark::Unmarked,
+        probe: crate::ProbeMark::Unmarked,
+    });
+    let elem_cols = [0.into(), 1.into()];
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut work = builder::using_dictionary(
+        &[
+            (
+                &base_call,
+                &[PlanInput::Tree(TreeInput {
+                    catalog: ryo_relations::Relation::SyntaxTree,
+                    form: TreeForm::Elements,
+                    relation: 0.into(),
+                    slot: 0.into(),
+                    columns: &elem_cols,
+                })],
+            ),
+            (&select_call, &[PlanInput::Node(0.into())]),
+        ],
+        &[elem_shape],
+        Vec::new(),
+        recorder.clone(),
+        dict,
+    )
+    .expect("base + select binds");
+    work.input.grammar_kinds = TestTable::vocabulary(kind_words.iter().copied().map(Into::into));
+    work.input.extent = crate::NativeExtent::Whole;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 6.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.enter_node(1.into(), 1.into(), 0.into());
+    writer.token(2.into(), 2.into(), 0.into(), 1.into());
+    writer.leave_node(1.into());
+    writer.enter_node(3.into(), 1.into(), 1.into());
+    writer.token(2.into(), 0.into(), 1.into(), 2.into());
+    writer.token(4.into(), 0.into(), 2.into(), 3.into());
+    writer.leave_node(3.into());
+    writer.leave_node(3.into());
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let crate::NodeTable::Materialized(result) =
+        builder::execute(&mut work).expect("select over base runs")
+    else {
+        panic!("expected bucketed rows");
+    };
+    assert_eq!(
+        result.rows_as_words(),
+        vec![vec![1, kind_words[1]], vec![2, kind_words[3]]]
+    );
+    // Node 0 (Base) MUST NOT have been materialized!
+    assert!(matches!(
+        crate::run::service::rows(&work.worker, 0.into()),
+        crate::NodeRows::Absent
+    ));
+    let snap = recorder.snapshot().expect("recorded");
+    let pts = &snap.threads[&std::thread::current().id()].points;
+    assert!(!pts.contains_key("operators.kernel.base"));
+    assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 2);
+}
+
+#[test]
+fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_tree::TreeWrite as _;
+
+    let driver_shape = shape(&[("wanted", CellKind::Node)]);
+    let edge_shape = shape(&[("parent", CellKind::Node), ("child", CellKind::Node)]);
+    let base_call = crate::OperatorCall::Base(1.into());
+    let join_call = native_select(test_equal("wanted", "parent"), crate::ProbeMark::Unmarked);
+    let edge_cols = [0.into(), 1.into()];
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut work = builder::restore_graph(
+        &[
+            (
+                &base_call,
+                &[PlanInput::Tree(TreeInput {
+                    catalog: ryo_relations::Relation::SyntaxChild,
+                    form: TreeForm::Edges,
+                    relation: 1.into(),
+                    slot: 0.into(),
+                    columns: &edge_cols,
+                })],
+            ),
+            (
+                &join_call,
+                &[PlanInput::Supplied(0.into()), PlanInput::Node(0.into())],
+            ),
+        ],
+        &[driver_shape.clone(), edge_shape],
+        vec![TestTable::from_rows(&driver_shape, &[&[1]])],
+        recorder.clone(),
+    )
+    .expect("base + join binds");
+    work.input.extent = crate::NativeExtent::Whole;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 6.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.token(2.into(), 0.into(), 0.into(), 1.into());
+    writer.token(2.into(), 0.into(), 1.into(), 2.into());
+    writer.leave_node(2.into());
+    writer.token(2.into(), 0.into(), 2.into(), 3.into());
+    writer.leave_node(3.into());
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let crate::NodeTable::Materialized(result) =
+        builder::execute(&mut work).expect("partner join over base runs")
+    else {
+        panic!("expected joined rows");
+    };
+    assert_eq!(result.rows_as_words(), vec![vec![1, 1, 2], vec![1, 1, 3]]);
+    assert!(matches!(
+        crate::run::service::rows(&work.worker, 0.into()),
+        crate::NodeRows::Absent
+    ));
+    let snap = recorder.snapshot().expect("recorded");
+    let pts = &snap.threads[&std::thread::current().id()].points;
+    assert!(!pts.contains_key("operators.kernel.base"));
+    // 1 driving row + 2 matched child rows = 3 (NOT 1 + 4 all edges!).
+    assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 3);
+}
+
+#[test]
+fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_symbols::Intern as _;
+    use ryo_tree::TreeWrite as _;
+
+    let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut kind_words = Vec::with_capacity(30);
+    for idx in 0..30_usize {
+        kind_words.push(u64::from(u32::from(
+            dict.intern(format!("kind_{idx}").as_bytes().into()),
+        )));
+    }
+    let eq_kind = |idx: usize| {
+        crate::PlanExpression::Compare(crate::RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
+                column: "kind".to_owned().into(),
+                alias: crate::SourceAlias::Unwritten,
+            })),
+            right: Box::new(crate::PlanExpression::Literal(crate::PlanConstant::Text(
+                format!("kind_{idx}").into(),
+            ))),
+        })
+    };
+    let mut cond = eq_kind(1);
+    for idx in 2..=28 {
+        cond = crate::PlanExpression::Or(crate::ExpressionPair {
+            left: Box::new(cond),
+            right: Box::new(eq_kind(idx)),
+        });
+    }
+    let base_call = crate::OperatorCall::Base(0.into());
+    let select_call = crate::OperatorCall::Select(crate::SelectArguments {
+        sources: vec![crate::SelectSource {
+            step: 0.into(),
+            alias: crate::SourceAlias::Unwritten,
+        }],
+        columns: crate::SelectedColumns::All,
+        condition: crate::RowCondition::Tested(cond.into()),
+        count: crate::CountMark::Unmarked,
+        probe: crate::ProbeMark::Unmarked,
+    });
+    let elem_cols = [0.into(), 1.into()];
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut work = builder::using_dictionary(
+        &[
+            (
+                &base_call,
+                &[PlanInput::Tree(TreeInput {
+                    catalog: ryo_relations::Relation::SyntaxTree,
+                    form: TreeForm::Elements,
+                    relation: 0.into(),
+                    slot: 0.into(),
+                    columns: &elem_cols,
+                })],
+            ),
+            (&select_call, &[PlanInput::Node(0.into())]),
+        ],
+        &[elem_shape],
+        Vec::new(),
+        recorder.clone(),
+        dict,
+    )
+    .expect("28-leaf Or over Base binds");
+    work.input.grammar_kinds = TestTable::vocabulary(kind_words.iter().copied().map(Into::into));
+    work.input.extent = crate::NativeExtent::Whole;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 5.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(5.into(), 0.into(), 0.into(), 1.into());
+    writer.token(29.into(), 0.into(), 1.into(), 2.into());
+    writer.token(28.into(), 0.into(), 2.into(), 3.into());
+    writer.leave_node(3.into());
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let crate::NodeTable::Materialized(result) =
+        builder::execute(&mut work).expect("28-leaf Or select runs")
+    else {
+        panic!("expected bucketed rows");
+    };
+    assert_eq!(
+        result.rows_as_words(),
+        vec![vec![1, kind_words[5]], vec![3, kind_words[28]]]
+    );
+    assert!(matches!(
+        crate::run::service::rows(&work.worker, 0.into()),
+        crate::NodeRows::Absent
+    ));
+    let snap = recorder.snapshot().expect("recorded");
+    let pts = &snap.threads[&std::thread::current().id()].points;
+    assert!(!pts.contains_key("operators.kernel.base"));
+    assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 2);
+}

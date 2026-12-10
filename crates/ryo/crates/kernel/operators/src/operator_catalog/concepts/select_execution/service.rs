@@ -601,7 +601,7 @@ pub(crate) struct KeyPriority(pub u8);
 
 /// Whether a conjunct yielded a finite literal symbol constraint for a target column.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ColumnWordsMatch {
+pub(crate) enum ColumnWordsMatch {
     /// Conjunct constrained the column to literal symbol words appended to the buffer.
     Matched,
     /// Conjunct did not constrain the column to finite literal symbols.
@@ -770,6 +770,17 @@ fn column_member_words(
     }
 }
 
+/// Report whether `expr` is a positive symbol-literal constraint on `(source_ordinal, column)`
+/// already enforced by a `select_bucket` scan over that column.
+pub(crate) fn column_symbol_constraint(
+    expr: &Scalar,
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    column: ColumnNumber,
+) -> ColumnWordsMatch {
+    let mut scratch = Vec::new();
+    column_member_words(expr, source_ordinal, column, &mut scratch)
+}
+
 /// Intersect all positive symbol-literal constraints on `(source_ordinal, column)` across `conjuncts`.
 pub(crate) fn required_column_words(
     conjuncts: &[&Scalar],
@@ -796,12 +807,110 @@ pub(crate) fn required_column_words(
     allowed
 }
 
+/// Extract `(column, kind)` and all allowed literal words from a homogeneous `Scalar::Or` chain.
+fn or_candidate(
+    expr: &Scalar,
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+) -> Option<ScoredCandidate> {
+    let mut stack = vec![expr];
+    let mut target: Option<(ColumnNumber, CellKind)> = None;
+    let mut words = Vec::new();
+    while let Some(current) = stack.pop() {
+        match current {
+            Scalar::Or(left, right) => {
+                stack.push(right);
+                stack.push(left);
+            }
+            leaf @ (Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::And(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..)) => {
+                let scored = single_source_candidate(leaf, source_ordinal)?;
+                let (col, kind) = match leaf {
+                    Scalar::Compare(Comparator::Equal, lhs, rhs) => {
+                        match (lhs.as_ref(), rhs.as_ref()) {
+                            (Scalar::Column(src, column, kind), Scalar::Value(..))
+                            | (Scalar::Value(..), Scalar::Column(src, column, kind))
+                                if *src == source_ordinal =>
+                            {
+                                (*column, *kind)
+                            }
+                            _ => return None,
+                        }
+                    }
+                    Scalar::MemberSet(left, _, _, crate::compare::types::Membership::Inside)
+                    | Scalar::Member(left, _, crate::compare::types::Membership::Inside) => {
+                        let Scalar::Column(src, column, kind) = left.as_ref() else {
+                            return None;
+                        };
+                        if *src != source_ordinal {
+                            return None;
+                        }
+                        (*column, *kind)
+                    }
+                    Scalar::Column(..)
+                    | Scalar::Value(..)
+                    | Scalar::Compare(..)
+                    | Scalar::And(..)
+                    | Scalar::Or(..)
+                    | Scalar::Not(_)
+                    | Scalar::Member(..)
+                    | Scalar::MemberSet(..)
+                    | Scalar::Test(..)
+                    | Scalar::RejectedPattern(..)
+                    | Scalar::Call(..) => return None,
+                };
+                if let Some((prev_col, prev_kind)) = target {
+                    if prev_col != col || prev_kind != kind {
+                        return None;
+                    }
+                } else {
+                    target = Some((col, kind));
+                }
+                match scored.candidate {
+                    Candidates::Literal { key, .. } => {
+                        words.push(crate::compare::types::LiteralWord(u64::from(key)));
+                    }
+                    Candidates::Member { keys, .. } => {
+                        words.extend_from_slice(&keys);
+                    }
+                    Candidates::All | Candidates::Pair { .. } => return None,
+                }
+            }
+        }
+    }
+    let (column, col_kind) = target?;
+    words.sort_unstable();
+    words.dedup();
+    let priority = key_priority(col_kind);
+    Some(ScoredCandidate {
+        priority,
+        candidate: match words.as_slice() {
+            [only] => Candidates::Literal {
+                column,
+                key: only.0.into(),
+            },
+            _ => Candidates::Member {
+                column,
+                keys: words.into(),
+            },
+        },
+    })
+}
+
 /// Extract a single-source indexable literal or membership candidate from one conjunct.
 pub(crate) fn single_source_candidate(
     conjunct: &Scalar,
     source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
 ) -> Option<ScoredCandidate> {
     match conjunct {
+        Scalar::Or(..) => or_candidate(conjunct, source_ordinal),
         Scalar::Compare(Comparator::Equal, lhs, rhs) => {
             for (first, second) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
                 if let (Scalar::Column(src, column, col_kind), Scalar::Value(val_kind, key)) =
@@ -882,7 +991,6 @@ pub(crate) fn single_source_candidate(
         | Scalar::Value(..)
         | Scalar::Compare(..)
         | Scalar::And(..)
-        | Scalar::Or(..)
         | Scalar::Not(_)
         | Scalar::Member(..)
         | Scalar::MemberSet(..)

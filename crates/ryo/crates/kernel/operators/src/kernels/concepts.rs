@@ -3,6 +3,7 @@ pub(crate) mod band;
 pub(crate) mod binding;
 pub(crate) mod columns;
 pub(crate) mod execute;
+pub(crate) mod flat_eval;
 pub(crate) mod keyed;
 pub(crate) mod ordered_sets;
 pub(crate) mod partitions;

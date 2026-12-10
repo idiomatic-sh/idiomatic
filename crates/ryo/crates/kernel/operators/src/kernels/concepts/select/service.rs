@@ -329,8 +329,175 @@ pub(crate) fn all_selected_columns(
     Ok(fields)
 }
 
+/// Whether a single-source projection retains a guaranteed-unique per-file key column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyUniqueness {
+    /// Output rows are guaranteed unique without deduplication.
+    Unique,
+    /// Output rows may contain duplicates and require deduplication.
+    NonUnique,
+}
+
+/// Find the logical column ordinal of physical column `0` (`id`) in a `TreeForm::Elements` source.
+fn elements_id_column(
+    columns: &[ryo_table::ColumnNumber],
+    shape: &Shape,
+) -> Option<ryo_table::ColumnNumber> {
+    if columns.is_empty() {
+        (!ryo_table::table::service::columns(shape).is_empty()).then_some(0_u32.into())
+    } else {
+        let pos = columns.iter().position(|&col| u32::from(col) == 0)?;
+        let Ok(col) = u32::try_from(pos) else {
+            return None;
+        };
+        Some(ryo_table::ColumnNumber::from(col))
+    }
+}
+
+/// Map an upstream input's unique key column through `node.summary.columns`.
+fn mapped_unique_output(
+    node: &BoundNode,
+    input_ord: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    in_key: ryo_table::ColumnNumber,
+) -> Option<ryo_table::ColumnNumber> {
+    use crate::prepare::types::ColumnOrigin;
+    let target = usize::from(input_ord);
+    for (out_idx, origin) in node.summary.columns.iter().enumerate() {
+        if let ColumnOrigin::Input { input, column } = origin
+            && usize::from(*input) == target
+            && *column == in_key
+        {
+            let Ok(col) = u32::try_from(out_idx) else {
+                return None;
+            };
+            return Some(ryo_table::ColumnNumber::from(col));
+        }
+    }
+    None
+}
+
+/// Resolve a guaranteed per-file unique key column on input `input_ord` of `node`, tracing
+/// through row-preserving per-file operators back to `TreeForm::Elements` (`id` = physical col 0).
+fn source_unique_key(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    input_ord: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    depth: ryo_table::Count,
+) -> Option<ryo_table::ColumnNumber> {
+    use crate::prepare::types::{BoundSource, Producer, StepScope, TreeForm};
+    if usize::from(depth) >= 16 || node.lifetime != StepScope::PerFile {
+        return None;
+    }
+    let idx = usize::from(input_ord);
+    match (node.sources.get(idx), node.producers.get(idx)) {
+        (
+            Some(BoundSource::Tree {
+                form: TreeForm::Elements,
+                columns,
+                ..
+            }),
+            Some(Producer::Relation(_)),
+        ) => elements_id_column(columns, node.source_shapes.get(idx)?),
+        (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
+            let up = program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)?;
+            if up.lifetime != StepScope::PerFile || up.fault.is_some() {
+                return None;
+            }
+            let next_depth = ryo_table::Count::from(usize::from(depth) + 1);
+            match &up.call {
+                Call::Base(_) => source_unique_key(program, up, 0.into(), next_depth),
+                Call::Select(_) if up.producers.len() == 1 => {
+                    let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
+                    mapped_unique_output(up, 0.into(), in_key)
+                }
+                Call::Project(_) | Call::Antijoin(_) | Call::Order(_) | Call::Extend(_) => {
+                    let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
+                    mapped_unique_output(up, 0.into(), in_key)
+                }
+                Call::Difference(args) | Call::Intersection(args) => {
+                    let left_pos = args
+                        .written_inputs
+                        .0
+                        .iter()
+                        .position(|step| *step == args.left)?;
+                    let left_ord =
+                        crate::operator_catalog::concepts::tokens::types::SourceOrdinal::from(
+                            left_pos,
+                        );
+                    let in_key = source_unique_key(program, up, left_ord, next_depth)?;
+                    mapped_unique_output(up, left_ord, in_key)
+                }
+                Call::Select(_)
+                | Call::AsOf(_)
+                | Call::Axis(_)
+                | Call::Capture(_)
+                | Call::Closure(_)
+                | Call::Cycles(_)
+                | Call::FitsRendered(_)
+                | Call::Follow(_)
+                | Call::GroupCount(_)
+                | Call::GroupDigest(_)
+                | Call::GroupMax(_)
+                | Call::GroupMin(_)
+                | Call::GroupOrdinal(_)
+                | Call::OrderedDfs(_)
+                | Call::OrderedMatch(_)
+                | Call::Prefixes(_)
+                | Call::Rank(_)
+                | Call::RenderSyntax(_)
+                | Call::Replace(_)
+                | Call::Rows(_)
+                | Call::SourceMatches(_)
+                | Call::SpanBetween(_)
+                | Call::SpanBounds(_)
+                | Call::SubtreeClass(_)
+                | Call::Union(_)
+                | Call::Words(_)
+                | Call::Worklist(_) => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Report whether a single-source projection retains a guaranteed-unique per-file key column.
+fn preserves_unique_key(
+    program: &PreparedProgram,
+    node_id: PlanNodeId,
+    values: &[crate::compare::types::Scalar],
+) -> KeyUniqueness {
+    let Some(node) = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(node_id).0)
+    else {
+        return KeyUniqueness::NonUnique;
+    };
+    let Some(key_col) = source_unique_key(program, node, 0.into(), ryo_table::Count::from(0))
+    else {
+        return KeyUniqueness::NonUnique;
+    };
+    let kept = values.iter().any(|expr| {
+        matches!(
+            expr,
+            crate::compare::types::Scalar::Column(src, col, _)
+                if usize::from(*src) == 0 && *col == key_col
+        )
+    });
+    if kept {
+        KeyUniqueness::Unique
+    } else {
+        KeyUniqueness::NonUnique
+    }
+}
+
 /// Assemble a bound `Selection` from its bound condition, values, and deferred pattern fault.
 pub(crate) fn build_selection(
+    program: &PreparedProgram,
+    node: PlanNodeId,
     shapes: &[&Shape],
     condition: crate::compare::types::Scalar,
     values: Vec<crate::compare::types::Scalar>,
@@ -339,7 +506,8 @@ pub(crate) fn build_selection(
     let distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
         && values
             .iter()
-            .all(|value| matches!(value, crate::compare::types::Scalar::Column(..)));
+            .all(|value| matches!(value, crate::compare::types::Scalar::Column(..)))
+        && preserves_unique_key(program, node, &values) == KeyUniqueness::NonUnique;
     Selection {
         admission,
         candidates: crate::operator_catalog::concepts::select_execution::service::candidates(

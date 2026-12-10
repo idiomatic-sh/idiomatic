@@ -75,6 +75,26 @@ pub(crate) struct BandShape<'a> {
     pub rest: Vec<&'a Scalar>,
 }
 
+/// Whether a two-source select executes within a single file or across multiple files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PairPhase {
+    /// Per-file execution where every row in native file tables shares the same file word.
+    SingleFile,
+    /// Cross-file execution where rows may originate from different files.
+    CrossFile,
+}
+
+/// Execution context passed into two-source band and pushdown join executors.
+#[derive(Clone, Copy)]
+pub(crate) struct PairContext<'a, C> {
+    /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
+    pub columns: &'a [Vec<C>],
+    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
+    pub bucketed: [Option<ColumnNumber>; 2],
+    /// Single-file vs cross-file execution phase.
+    pub phase: PairPhase,
+}
+
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.
 pub(crate) struct SplitPair<'a> {
     /// Constant conjuncts referencing neither source.
