@@ -40,9 +40,9 @@ impl From<SourceDocument> for QueryModuleSource {
     }
 }
 
-/// Deterministic 64-bit content digest computed once when a catalog is built.
+/// Deterministic 256-bit SHA-256 content digest computed once when a catalog is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CatalogDigest(pub u64);
+pub(crate) struct CatalogDigest(pub [u64; 4]);
 
 /// Immutable module set shared across roots.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

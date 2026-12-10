@@ -2,9 +2,10 @@
 
 use super::interface::Load as _;
 use super::service::{
-    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, plan, programs, symbols,
+    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan,
+    programs, symbols,
 };
-use super::types::{LoadRequest, Programs, ProgramsPoint};
+use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleSource};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
 use crate::bind::types::{BindLanguage, BindRequest};
@@ -16,13 +17,20 @@ use instrumentation::{
     Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, outcome_literal,
 };
 use ryo_operators::{
-    AliasName, OperatorCall, PreparedProgram, RelationInput, RuleOrdinal, SelectArguments,
+    AliasName, CompareService, HostedNumber, KernelsService, OperatorCall, OperatorCatalogService,
+    PlanNodeId, PrepareService, PreparedProgram, RelationInput, RuleOrdinal, SelectArguments,
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, PlanError, PlanRelation, RelationSource, RuleCut, UnplannedRule,
+    BindingNumber, BindingSlice, ContextObservation, LowerParts, LowerService, ObservationProducer,
+    PlanError, PlanRelation, RelationSource, RuleCut, RuleRole, UnplannedRule,
 };
-use ryo_relations::{CatalogService, Relation, RelationName, TermsService};
+use ryo_relations::{
+    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
+    HostedRelation, Relation, RelationName, TermsService,
+};
+use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
+use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};
 use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn};
 use std::sync::atomic::Ordering;
@@ -257,7 +265,6 @@ fn load_enters_its_points() {
     let prepare = MockPrepare::default();
     lock(&prepare.answers).extend([
         Ok(PreparedProgram::default()),
-        Ok(PreparedProgram::default()),
         Ok(prepared_with_refused_rule(RuleOrdinal::from(1_u32))),
     ]);
     let svc = LoadService::<RecordingEnv>::new(
@@ -437,4 +444,404 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
         RelationInput::from(2_u32),
         "ProjectOnly rule base must retain its pack-wide RelationInput(2), not local index 0"
     );
+}
+
+/// Real production [`LoadEnv`] / [`BindEnv`] recording `Prepare::prepare` node counts.
+struct RealPrepareEnv;
+impl LoadEnv for RealPrepareEnv {
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Lower = LowerService<TestEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, EventKit>;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+impl BindEnv for RealPrepareEnv {
+    type Lower = LowerService<TestEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+/// Build a real [`LowerService`] with zero-cost instrumentation.
+fn real_lower() -> LowerService<TestEnv> {
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: ryo_plan::passes::service::PassesService::new(Off),
+        partition: ryo_plan::partition::service::PartitionService::new(Off),
+        instruments: Off,
+    })
+}
+
+/// Build a real [`LoadService`] whose `PrepareService` records events into `kit`.
+fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
+    LoadService::new(
+        ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off),
+        real_lower(),
+        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), kit),
+        TermsService,
+        Off,
+    )
+}
+
+/// Extract `(prepare_call_count, total_prepared_nodes)` from recorded `EventKit` events.
+fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
+    let events = lock(&kit.0);
+    let mut calls = 0_usize;
+    let mut nodes = 0_u64;
+    for ev in events.iter() {
+        if let Event::Leave(_, counts) = ev {
+            calls += 1;
+            for count in counts {
+                if count.name == count_literal(b"rows_out") {
+                    nodes += u64::from(count.value);
+                }
+            }
+        }
+    }
+    (calls, nodes)
+}
+
+/// Build a `QueryModuleCatalog` from `(name, source)` pairs.
+fn build_catalog(modules: &[(&str, &str)]) -> ryo_ryoql::QueryModuleCatalog {
+    let docs: Vec<_> = modules
+        .iter()
+        .map(|(name, text)| {
+            query_module_source_try_new(QueryView::from(*name), QueryView::from(*text))
+                .unwrap_or_else(|err| panic!("module source {name}: {err}"))
+        })
+        .collect();
+    query_module_catalog_try_new(docs).unwrap_or_else(|err| panic!("catalog: {err}"))
+}
+
+#[test]
+fn shared_prepared_program_deduplicates_fragment_nodes_across_rules() {
+    let fragment = "\
+output relation<file: file, span: span, name: string>;
+let fns = select file, span, name from \"function\";
+let non_empty = select file, span, name from fns where name != \"\";
+let projected = select file, span, name from non_empty where name != \"_ignored\";
+return projected;";
+    let catalog = build_catalog(&[("shared-fns", fragment)]);
+    let rule_queries = [
+        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"alpha\";\nemit hits subject \"file\" key(\"span\");",
+        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"beta\";\nemit hits subject \"file\" key(\"span\");",
+        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"gamma\";\nemit hits subject \"file\" key(\"span\");",
+        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"delta\";\nemit hits subject \"file\" key(\"span\");",
+    ];
+    let ids: Vec<_> = (0..rule_queries.len())
+        .map(|idx| rule_id(&format!("shared-{idx}")))
+        .collect();
+    let texts: Vec<_> = rule_queries
+        .iter()
+        .map(|src| RuleText::Written(QueryText::from((*src).to_owned())))
+        .collect();
+    let ordinals: Vec<_> = (0..rule_queries.len())
+        .map(|idx| RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .collect();
+
+    let shared_kit = EventKit::default();
+    let shared_svc = real_load_svc(shared_kit.clone());
+    let rule_sources: Vec<RuleSource<'_>> = ids
+        .iter()
+        .zip(&texts)
+        .zip(&ordinals)
+        .map(|((rule, text), &ordinal)| RuleSource {
+            rule,
+            role: RuleRole::Emits,
+            text,
+            parameters: &[],
+            observes: &[],
+            ordinal,
+            tables: &[],
+        })
+        .collect();
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rule_sources,
+    }];
+    let loaded = shared_svc.load(LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    });
+    assert!(loaded.refused.is_empty());
+
+    let (shared_calls, shared_nodes) = recorded_prepare_nodes(&shared_kit);
+    assert_eq!(shared_calls, 1, "entire pack prepares once into one graph");
+
+    let mut sum_individual_nodes = 0_u64;
+    for idx in 0..rule_queries.len() {
+        let solo_kit = EventKit::default();
+        let solo_svc = real_load_svc(solo_kit.clone());
+        let solo_source = [RuleSource {
+            rule: &ids[idx],
+            role: RuleRole::Emits,
+            text: &texts[idx],
+            parameters: &[],
+            observes: &[],
+            ordinal: RuleOrdinal::from(0_u32),
+            tables: &[],
+        }];
+        let solo_pack = [PackSource {
+            modules: &catalog,
+            rules: &solo_source,
+        }];
+        let solo = solo_svc.load(LoadRequest {
+            packs: &solo_pack,
+            hosted: &[],
+            languages: &[],
+        });
+        assert!(solo.refused.is_empty());
+        let (_, solo_nodes) = recorded_prepare_nodes(&solo_kit);
+        sum_individual_nodes += solo_nodes;
+    }
+
+    assert!(
+        shared_nodes < sum_individual_nodes,
+        "shared prepared graph ({shared_nodes} nodes) must share fragment subplans vs sum of individual plans ({sum_individual_nodes} nodes)"
+    );
+
+    let first_plan = plan(&loaded.programs, ordinals[0]);
+    let mut emit_nodes = Vec::new();
+    for &ord in &ordinals {
+        assert!(std::ptr::eq(first_plan, plan(&loaded.programs, ord)));
+        let em = emit(&loaded.programs, ord);
+        let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
+        let shape = ryo_operators::prepare::service::shape(first_plan, emit_node);
+        assert_eq!(ryo_table::table::service::columns(shape).len(), 2);
+        emit_nodes.push(emit_node);
+    }
+    emit_nodes.sort();
+    emit_nodes.dedup();
+    assert_eq!(
+        emit_nodes.len(),
+        ordinals.len(),
+        "each distinct rule keeps its own emit node inside the shared PreparedProgram"
+    );
+}
+
+/// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
+fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
+    let binder = BindService::<RealPrepareEnv>::new(
+        real_lower(),
+        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        CatalogService,
+        Off,
+    );
+    let lang = sample_language();
+    let workers: Vec<_> = ordinals
+        .iter()
+        .enumerate()
+        .map(|(idx, &ord)| ordinary_worker(ord, BindingNumber(Count::from(idx))))
+        .collect();
+    let mut dict = ryo_symbols::intern::service::seeded(symbols(loaded));
+    let bound = binder.bind(
+        loaded,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &workers,
+            kind_words: &[],
+        },
+        &mut dict,
+    );
+    for worker in &workers {
+        let Ok(_) = crate::bind::service::reads(&bound, worker.binding) else {
+            panic!("binding {:?} should succeed", worker.binding);
+        };
+    }
+}
+
+/// Construct a [`RuleSource`] with no parameters or tables.
+fn simple_rule_source<'a>(
+    id: &'a ryo_plan::RuleId,
+    role: RuleRole,
+    text: &'a RuleText,
+    observes: &'a [ContextObservation],
+    ordinal: RuleOrdinal,
+) -> RuleSource<'a> {
+    RuleSource {
+        rule: id,
+        role,
+        text,
+        parameters: &[],
+        observes,
+        ordinal,
+        tables: &[],
+    }
+}
+
+#[test]
+fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule() {
+    let catalog = build_catalog(&[]);
+    let hosted_decls = [HostedRelation {
+        name: HostRelationName::from("caller-allowlist".to_owned()),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from("name".to_owned()),
+            kind: HostKind::Text,
+        }],
+    }];
+    let texts = [
+        "let fns = select file, span, name from \"function\";\nlet allowed = select name from \"caller-allowlist\";\nlet hits = select f.file as file, f.span as span from fns as f join allowed as a on f.name = a.name;\nemit hits subject \"file\" key(\"span\");",
+        "let diags = select file, span from \"manifest-diagnostic\";\nemit diags subject \"file\" key(\"span\");",
+        "let fns = select file, span, name from \"function\";\nlet deps = select package from \"package-dependency\";\nlet hits = select f.file as file, f.span as span from fns as f join deps as d on f.name = d.package;\nemit hits subject \"file\" key(\"span\");",
+    ]
+    .map(|src| RuleText::Written(QueryText::from(src.to_owned())));
+    let ids = [
+        rule_id("file-local"),
+        rule_id("project-only"),
+        rule_id("split-cross-file"),
+    ];
+    let [r_file, r_proj, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
+    let sources = [
+        simple_rule_source(&ids[0], RuleRole::Emits, &texts[0], &[], r_file),
+        simple_rule_source(&ids[1], RuleRole::Emits, &texts[1], &[], r_proj),
+        simple_rule_source(&ids[2], RuleRole::Emits, &texts[2], &[], r_split),
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &sources,
+    }];
+    let kit = EventKit::default();
+    let loaded = real_load_svc(kit.clone()).load(LoadRequest {
+        packs: &packs,
+        hosted: &hosted_decls,
+        languages: &[],
+    });
+    assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
+    assert_eq!(recorded_prepare_nodes(&kit).0, 1);
+
+    let shared_plan = plan(&loaded.programs, r_file);
+    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_proj)));
+    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_split)));
+
+    assert!(matches!(cut(&loaded.programs, r_file), RuleCut::FileLocal));
+    assert!(matches!(
+        cut(&loaded.programs, r_proj),
+        RuleCut::ProjectOnly
+    ));
+    let RuleCut::Split(split_cut) = cut(&loaded.programs, r_split) else {
+        panic!("expected split rule to keep RuleCut::Split");
+    };
+    assert!(!split_cut.crossing.is_empty());
+    for crossing in &split_cut.crossing {
+        let node = PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+        assert_eq!(
+            ryo_operators::prepare::service::shape(shared_plan, node),
+            &crossing.shape
+        );
+    }
+
+    let base_names = |ord| {
+        let mut names: Vec<&str> = bases(&loaded.programs, ord)
+            .iter()
+            .map(|entry| entry.name.as_ref())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(base_names(r_file), vec!["caller-allowlist", "function"]);
+    assert_eq!(base_names(r_proj), vec!["manifest-diagnostic"]);
+    assert_eq!(base_names(r_split), vec!["function", "package-dependency"]);
+    assert_eq!(
+        hosted(&loaded.programs, r_file),
+        &[HostedNumber::from(0_u32)]
+    );
+    assert_eq!(hosted(&loaded.programs, r_proj), &[]);
+    assert_eq!(hosted(&loaded.programs, r_split), &[]);
+
+    assert_eq!(
+        coverage(&loaded.programs, r_file, BindingSlice::Ordinary)
+            .reads
+            .as_ref(),
+        &[RelationName::from("function".to_owned())]
+    );
+    assert_eq!(
+        coverage(&loaded.programs, r_proj, BindingSlice::Ordinary)
+            .reads
+            .as_ref(),
+        &[RelationName::from("manifest-diagnostic".to_owned())]
+    );
+    assert_eq!(
+        coverage(&loaded.programs, r_split, BindingSlice::Ordinary)
+            .reads
+            .as_ref(),
+        &[
+            RelationName::from("function".to_owned()),
+            RelationName::from("package-dependency".to_owned()),
+        ]
+    );
+
+    assert_real_bind_succeeds(&loaded.programs, &[r_file, r_proj, r_split]);
+}
+
+#[test]
+fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules() {
+    let catalog = build_catalog(&[]);
+    let texts = [
+        "let fns = select file, span, name from \"function\";\nlet empty = select file, span from fns where name = \"__never__\";\nobserve fns as \"exported_fns\";\nemit empty subject \"file\" key(\"span\");",
+        "let obs = select file, span, name from exported_fns;\nlet hits = select file, span from obs where name = \"target\";\nemit hits subject \"file\" key(\"span\");",
+        "let fns = select file, span, name from \"function\";\nlet deps = select package from \"package-dependency\";\nlet hits = select f.file as file, f.span as span from fns as f join deps as d on f.name = d.package;\nemit hits subject \"file\" key(\"span\");",
+    ]
+    .map(|src| RuleText::Written(QueryText::from(src.to_owned())));
+    let ids = [
+        rule_id("producer"),
+        rule_id("consumer"),
+        rule_id("split-peer"),
+    ];
+    let [r_prod, r_cons, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
+    let observes = [ContextObservation {
+        name: ObservationName::from("exported_fns".to_owned()),
+        columns: vec![
+            ColumnName::from("file".to_owned()),
+            ColumnName::from("span".to_owned()),
+            ColumnName::from("name".to_owned()),
+        ],
+        producers: vec![ObservationProducer {
+            rule: r_prod,
+            output: ObservationName::from("exported_fns".to_owned()),
+        }],
+    }];
+    let sources = [
+        simple_rule_source(&ids[0], RuleRole::Observed, &texts[0], &[], r_prod),
+        simple_rule_source(&ids[1], RuleRole::Emits, &texts[1], &observes, r_cons),
+        simple_rule_source(&ids[2], RuleRole::Emits, &texts[2], &[], r_split),
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &sources,
+    }];
+    let kit = EventKit::default();
+    let loaded = real_load_svc(kit.clone()).load(LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    });
+    assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
+    assert_eq!(recorded_prepare_nodes(&kit).0, 1);
+
+    let shared_plan = plan(&loaded.programs, r_cons);
+    assert!(std::ptr::eq(shared_plan, plan(&loaded.programs, r_split)));
+
+    let cons_emit = emit(&loaded.programs, r_cons);
+    let cons_node =
+        PlanNodeId::from(u32::try_from(usize::from(cons_emit.step)).unwrap_or(u32::MAX));
+    assert_eq!(
+        ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+            shared_plan,
+            cons_node
+        ))
+        .len(),
+        2
+    );
+    assert!(matches!(cut(&loaded.programs, r_cons), RuleCut::FileLocal));
+    let RuleCut::Split(split_cut) = cut(&loaded.programs, r_split) else {
+        panic!("expected split peer to keep RuleCut::Split");
+    };
+    assert!(!split_cut.crossing.is_empty());
+
+    assert_real_bind_succeeds(&loaded.programs, &[r_cons, r_split]);
 }

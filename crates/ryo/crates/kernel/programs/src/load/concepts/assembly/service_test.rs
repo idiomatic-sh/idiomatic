@@ -4,7 +4,7 @@
 use super::service::seed_dictionary;
 use crate::cases::{
     MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, assert_refused_ordinals, base, catalog_rel,
-    empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rule, rule_id,
+    empty_catalog, local_rule, lock, make_plan, plan_rel, prepared_with_refused_rules, rule_id,
     simple_rule,
 };
 use crate::load::interface::Load as _;
@@ -12,8 +12,8 @@ use crate::load::service::{LoadEnv, LoadService, absent_word, bases, emit, hoste
 use crate::load::types::{LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource};
 use instrumentation::Off;
 use ryo_operators::{
-    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RowsArguments,
-    RuleOrdinal, SharedRows, StepNumber,
+    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, RowsArguments, RuleOrdinal, SharedRows,
+    StepNumber,
 };
 use ryo_plan::{
     PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
@@ -267,7 +267,11 @@ fn compiles_each_pattern_once() {
     ];
     let plan_data = make_plan(vec![catalog_rel(Relation::Function)], rules, Vec::new());
     let loaded = load_emitting(plan_data, &[ord0, ord1], prepare.clone(), &[]);
-    assert!(loaded.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 2);
+    assert!(loaded.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 1);
+    assert!(std::ptr::eq(
+        plan(&loaded.programs, ord0),
+        plan(&loaded.programs, ord1)
+    ));
     assert_eq!(
         (
             bases(&loaded.programs, ord0).len(),
@@ -303,11 +307,10 @@ fn one_bad_rule_refuses_only_itself() {
     let (unp_a, orig_a, span_a) = adm_unplanned(o_a, 1, "frag-a", 1, 5);
     let (unp_b, orig_b, span_b) = adm_unplanned(o_b, 2, "frag-b", 20, 24);
     let prepare = MockPrepare::default();
-    lock(&prepare.answers).extend([
-        Ok(PreparedProgram::default()),
-        Err(OperatorFault::LiteralRowWidth),
-        Ok(prepared_with_refused_rule(RuleOrdinal::from(0_u32))),
-    ]);
+    lock(&prepare.answers).push_back(Ok(prepared_with_refused_rules(&[
+        RuleOrdinal::from(1_u32),
+        RuleOrdinal::from(2_u32),
+    ])));
     let plan_data = make_plan(
         vec![catalog_rel(Relation::Function)],
         vec![

@@ -1,6 +1,6 @@
 LOAD_SUMMARY	admitted=2	refused=0	absent=57
 LOAD_RULE	0	LOG015	bases=7	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=240	emit_subject=file	reads=comment,qualified-name,semantic-child,semantic-syntax,source-location,syntax-tree
-LOAD_RULE	1	RUF200	bases=1	hosted=0	cut=project-only	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=1	emit_subject=file	reads=manifest-diagnostic
+LOAD_RULE	1	RUF200	bases=1	hosted=0	cut=project-only	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=242	emit_subject=file	reads=manifest-diagnostic
 BIND_SUMMARY	bound=2	refused=0
 BIND_RULE	0	LOG015	cut=file-local	filled=qualified-name,source-location,comment	declared=indent-region	tree=fields,words	hosted=0	crossings=0	emit_col=1
 BIND_RULE	1	RUF200	cut=project-only	filled=	declared=	tree=	hosted=0	crossings=0	emit_col=0
