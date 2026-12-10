@@ -7,12 +7,12 @@ use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
-use crate::languages::connections;
+use crate::edge::Edge;
+use crate::languages::LanguageRegistry;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
 use crate::output::render::types::Format;
-use crate::resources::edge_at;
-use crate::resources::query::run::composition::{build, pool};
+use crate::resources::query::run::composition::{RunSettings, build, pool};
 
 /// Dependency, environment, and build directories at the root and nested, plus two source files.
 const FILES: [&str; 7] = [
@@ -34,18 +34,21 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         std::fs::create_dir_all(path.parent().expect("a parent directory")).expect("create dir");
         std::fs::write(path, "fn item() {}\n").expect("write source file");
     }
-    let registered = connections(&Off).expect("all nine languages link");
-    let languages = registered.languages();
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("all nine languages link");
     let root = RootPath::from(directory.path().to_string_lossy().into_owned());
-    let edge = edge_at(
+    let edge = Edge::new(
         root,
         WorkerCount::from(1_u32),
-        &languages,
+        registered,
         render(Format::Quiet, ProgressSlot::default()),
+        Off,
     );
-    let worker_pool = pool(&edge, Off);
-    let rows_use_case = build(&edge, &registered, MemoryBudget::Machine, worker_pool, Off)
-        .expect("query run composition builds");
+    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
+    let worker_pool = pool(settings.machine, Off);
+    let rows_use_case =
+        build(&settings, &edge.registered, worker_pool, Off).expect("query run composition builds");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
     ))
@@ -78,7 +81,9 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 /// The linked set declares the directories of the nine languages it links.
 #[test]
 fn the_linked_languages_declare_their_directories() {
-    let registered = connections(&Off).expect("all nine languages link");
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("all nine languages link");
     let languages = registered.languages();
     assert_eq!(
         languages.0.len(),

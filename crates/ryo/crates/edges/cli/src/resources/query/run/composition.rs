@@ -11,7 +11,9 @@ use ryo_engine::{
     ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts,
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
-use ryo_language::{LanguageConnection, LanguagePortService, Languages, SymbolTableService};
+use ryo_language::{
+    LanguageConnection, LanguagePortService, Languages, RootPath, SymbolTableService,
+};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -26,9 +28,10 @@ use ryo_programs::{BindService, LoadService};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::{
-    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryPort, Message, PathGlobsPort, RefusalPort,
-    RequestHosts, ResidentBudget, RowsError, SchedulerCrossFileSpread, SchedulerPort,
-    SessionReportPort, WorkersAsked,
+    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryBytes, MemoryPort, Message, PathGlobsPort,
+    Port, ReadFailure, RefusalPort, RequestHosts, ResidentBudget, RowsError,
+    SchedulerCrossFileSpread, SchedulerPort, SessionReportPort, SkippedDirectories, WorkerCount,
+    WorkersAsked,
 };
 use ryo_relations::{CatalogService, DescriptionService, RelationName, TermsService};
 use ryo_ryoql::check::service::CheckEnv;
@@ -40,11 +43,12 @@ use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
+use super::command::RunExecutor;
 use super::connections::{
-    CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, ProbedMemory,
-    SharedCheck, SharedLanguage, SharedLower, SharedScheduler, SharedScreen, SharedSyntax,
-    probe_memory,
+    CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
+    SharedLanguage, SharedLower, SharedMemory, SharedScheduler, SharedScreen, SharedSyntax,
 };
+use crate::output::render::interface::Render;
 
 /// Concrete store factory backed by `ryo_store`.
 type CliStores<I> = Stores<ColumnPoolService<I>, I>;
@@ -55,6 +59,33 @@ type CliRun<I> = RunService<KernelsService<CompareService<I>, I>, StopsService<I
 /// Concrete operator preparer shared by load and bind services.
 type CliPrepare<I> = PrepareService<KernelsService<CompareService<I>, I>, I>;
 
+/// Composition-time settings for one `query run` invocation, separated from per-execution
+/// [`ryo_query::RunRequest`].
+#[derive(Clone, Debug)]
+pub(crate) struct RunSettings {
+    /// Repository root directory where the corpus walk starts.
+    pub(crate) start: RootPath,
+    /// Directories skipped by the corpus walk and missing-contribution scans.
+    pub(crate) skipped: SkippedDirectories,
+    /// Worker count read from the host machine at process startup.
+    pub(crate) machine: WorkerCount,
+    /// Memory budget converted from `--memory-budget`.
+    pub(crate) memory: MemoryBudget,
+}
+
+impl RunSettings {
+    /// Derives composition settings from the process `edge` and `--memory-budget`.
+    #[must_use = "pass RunSettings into query run composition"]
+    pub(crate) fn from_edge<I>(edge: &crate::edge::Edge<I>, memory: MemoryBudget) -> Self {
+        Self {
+            start: edge.start.clone(),
+            skipped: edge.skipped.clone(),
+            machine: edge.machine,
+            memory,
+        }
+    }
+}
+
 /// One process-scoped worker pool handle shared by `RowsUseCase` and `CrossFileService`.
 #[derive(Debug)]
 pub(crate) struct Pool<S> {
@@ -62,18 +93,46 @@ pub(crate) struct Pool<S> {
     pub(crate) scheduler: Arc<S>,
 }
 
-/// Builds the run's single Rayon worker pool from `edge.machine`.
+/// Builds the run's single Rayon worker pool from `machine`.
 #[must_use = "pass Pool into composition::build"]
-pub(crate) fn pool<I>(edge: &crate::edge::Edge, kit: I) -> Pool<impl SchedulerPort + 'static>
+pub(crate) fn pool<I>(machine: WorkerCount, kit: I) -> Pool<impl SchedulerPort + 'static>
 where
     I: Instruments,
 {
-    let count = u32::from(edge.machine).max(1_u32);
+    let count = u32::from(machine).max(1_u32);
     let scheduler = Arc::new(ryo_query::outbound::scheduler::factory::rayon(
         WorkersAsked::from(count),
         kit,
     ));
     Pool { scheduler }
+}
+
+/// Result of probing the host memory budget once for a `query run` execution.
+#[derive(Debug)]
+struct ProbedMemory<M> {
+    /// Shared live memory handle.
+    shared: SharedMemory<M>,
+    /// Budget captured from the single host probe.
+    budget: MemoryBytes,
+}
+
+/// Probes the host memory budget once and returns the shared memory handle and captured budget.
+fn probe_memory<I>(
+    memory: MemoryBudget,
+    kit: I,
+) -> Result<ProbedMemory<impl MemoryPort + 'static>, RowsError>
+where
+    I: Instruments,
+{
+    let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit);
+    let budget = memory_port.budget().map_err(|err| RowsError::Io {
+        what: Port::Memory,
+        reason: ReadFailure::from(err.to_string()),
+    })?;
+    Ok(ProbedMemory {
+        shared: SharedMemory(Arc::new(memory_port)),
+        budget,
+    })
 }
 
 /// Static [`SyntaxEnv`] binding the CLI's injected kit `I`.
@@ -414,7 +473,7 @@ where
     }
 }
 
-/// Builds the complete `RowsPorts` bundle from `edge`, `registered`, `memory`, `pool`, and `kit`.
+/// Builds the complete `RowsPorts` bundle from `settings`, `registered`, `pool`, and `kit`.
 ///
 /// Exposed crate-privately so composition tests can verify the injected `Arc<S>` scheduler handle
 /// directly without starting a Rayon pool.
@@ -424,9 +483,8 @@ where
 /// Returns [`RowsError::Query`] if linked languages declare conflicting named relations, or
 /// [`RowsError::Io`] if probing the host memory budget fails.
 pub(crate) fn build_ports<I, S>(
-    edge: &crate::edge::Edge,
+    settings: &RunSettings,
     registered: &crate::languages::Registered,
-    memory: MemoryBudget,
     pool: Pool<S>,
     kit: I,
 ) -> Result<
@@ -456,7 +514,7 @@ where
     let ProbedMemory {
         shared: shared_memory,
         budget: captured_budget,
-    } = probe_memory(memory, kit.clone())?;
+    } = probe_memory(settings.memory, kit.clone())?;
     let resident_budget = ResidentBudget::new(shared_memory.clone(), captured_budget, kit.clone());
     let fixed_memory = FixedBudgetMemory {
         inner: shared_memory,
@@ -518,7 +576,7 @@ where
         spread: SchedulerCrossFileSpread::new(shared_scheduler.clone(), kit.clone()),
         budget: resident_budget,
         missing: CliMissingContribution {
-            skipped: edge.skipped.clone(),
+            skipped: settings.skipped.clone(),
             kit: kit.clone(),
         },
         instruments: kit.clone(),
@@ -530,9 +588,9 @@ where
         language,
         load,
         corpus: ryo_query::outbound::corpus::factory::ignore(
-            edge.start.clone(),
+            settings.start.clone(),
             Vec::new(),
-            edge.skipped.clone(),
+            settings.skipped.clone(),
             kit.clone(),
         ),
         path_globs: ryo_query::outbound::path_globs::factory::globset(kit.clone()),
@@ -552,9 +610,8 @@ where
 /// Returns [`RowsError`] if named relation schemas conflict or the host memory budget cannot be
 /// probed.
 pub(crate) fn build<I, S>(
-    edge: &crate::edge::Edge,
+    settings: &RunSettings,
     registered: &crate::languages::Registered,
-    memory: MemoryBudget,
     pool: Pool<S>,
     kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
@@ -562,6 +619,26 @@ where
     I: Instruments,
     S: SchedulerPort + 'static,
 {
-    let ports = build_ports(edge, registered, memory, pool, kit.clone())?;
+    let ports = build_ports(settings, registered, pool, kit.clone())?;
     Ok(RowsUseCaseImpl::new(ports, kit))
+}
+
+/// Composes one [`RunExecutor`] holding its pre-wired worker pool, [`RowsUseCase`], and `render`.
+///
+/// # Errors
+///
+/// Returns [`RowsError`] if named relation schemas conflict or the host memory budget cannot be
+/// probed.
+pub(crate) fn compose<'a, I>(
+    settings: &RunSettings,
+    registered: &crate::languages::Registered,
+    render: &'a dyn Render,
+    kit: I,
+) -> Result<RunExecutor<'a, impl RowsUseCase>, RowsError>
+where
+    I: Instruments,
+{
+    let worker_pool = pool(settings.machine, kit.clone());
+    let rows_use_case = build(settings, registered, worker_pool, kit)?;
+    Ok(RunExecutor::new(rows_use_case, render))
 }

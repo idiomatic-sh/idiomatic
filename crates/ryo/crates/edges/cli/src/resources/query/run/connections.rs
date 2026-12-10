@@ -1,4 +1,4 @@
-//! Connection wrappers, language reader openers, refusal/headings adapters, and memory probing
+//! Connection wrappers, language reader openers, and refusal/headings/memory adapters
 //! for `query run`.
 
 use core::fmt;
@@ -29,9 +29,8 @@ use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    CorpusPort as _, MemoryBudget, MemoryBytes, MemoryPort, Message, Port, QueryHeadingsError,
-    QueryHeadingsPort, ReadFailure, Refusal, RefusalPort, RequestHosts, RowsError, SchedulerError,
-    SchedulerPort, SkippedDirectories,
+    CorpusPort as _, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort,
+    Refusal, RefusalPort, RequestHosts, SchedulerError, SchedulerPort, SkippedDirectories,
 };
 use ryo_relations::{HostedRelation, KindVocabularies, RowWriter};
 use ryo_ryoql::syntax::errors::SyntaxError;
@@ -619,7 +618,7 @@ impl<I: Instruments> QueryHeadingsPort for CliHeadings<I> {
 
 /// Shareable handle wrapping one [`MemoryPort`] for `ResidentBudget` and `FixedBudgetMemory`.
 #[derive(Debug)]
-pub(crate) struct SharedMemory<M>(Arc<M>);
+pub(crate) struct SharedMemory<M>(pub(super) Arc<M>);
 
 impl<M> Clone for SharedMemory<M> {
     fn clone(&self) -> Self {
@@ -654,32 +653,4 @@ impl<M: MemoryPort> MemoryPort for FixedBudgetMemory<M> {
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
         self.inner.resident_bytes()
     }
-}
-
-/// Result of probing the host memory budget once for a `query run` execution.
-#[derive(Debug)]
-pub(super) struct ProbedMemory<M> {
-    /// Shared live memory handle.
-    pub(super) shared: SharedMemory<M>,
-    /// Budget captured from the single host probe.
-    pub(super) budget: MemoryBytes,
-}
-
-/// Probes the host memory budget once and returns the shared memory handle and captured budget.
-pub(super) fn probe_memory<I>(
-    memory: MemoryBudget,
-    kit: I,
-) -> Result<ProbedMemory<impl MemoryPort + 'static>, RowsError>
-where
-    I: Instruments,
-{
-    let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit);
-    let budget = memory_port.budget().map_err(|err| RowsError::Io {
-        what: Port::Memory,
-        reason: ReadFailure::from(err.to_string()),
-    })?;
-    Ok(ProbedMemory {
-        shared: SharedMemory(Arc::new(memory_port)),
-        budget,
-    })
 }

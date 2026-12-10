@@ -12,20 +12,30 @@ pub(crate) enum QueryCommand {
     Validate(validate::command::ValidateArguments),
 }
 
-/// Runs one `query` command with the edge, registered languages, and injected kit.
-pub(crate) fn run<I>(
-    command: QueryCommand,
-    edge: &crate::edge::Edge,
-    registered: &crate::languages::Registered,
-    kit: I,
-) -> crate::outcome::Outcome
-where
-    I: instrumentation::Instruments,
-{
-    match command {
-        QueryCommand::Run(arguments) => run::command::run(&arguments, edge, registered, kit),
-        QueryCommand::Validate(arguments) => {
-            validate::command::run(arguments, edge, registered.languages(), kit)
+/// Dispatches `query` subcommands using the pre-built process edge.
+pub(crate) struct QueryDispatcher<'a, I> {
+    /// Edge holding root, skips, worker count, render, registered languages, and kit.
+    edge: &'a crate::edge::Edge<I>,
+}
+
+impl<'a, I> QueryDispatcher<'a, I> {
+    /// Creates a `query` dispatcher bound to `edge`.
+    #[must_use = "invoke run() on QueryDispatcher"]
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I>) -> Self {
+        Self { edge }
+    }
+}
+
+impl<I: instrumentation::Instruments> QueryDispatcher<'_, I> {
+    /// Runs one `query` command with the dispatcher's edge.
+    pub(crate) fn run(&self, command: QueryCommand) -> crate::outcome::Outcome {
+        match command {
+            QueryCommand::Run(arguments) => {
+                run::command::RunCommand::new(self.edge).run(&arguments)
+            }
+            QueryCommand::Validate(arguments) => {
+                validate::composition::compose(self.edge).run(arguments)
+            }
         }
     }
 }

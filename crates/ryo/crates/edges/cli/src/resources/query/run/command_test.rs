@@ -20,16 +20,17 @@ use ryo_table::RowCount;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
 
-use super::command::{RunArguments, answered, answered_with};
-use super::composition::{Pool, build_ports};
+use super::command::{RunArguments, RunCommand, RunExecutor};
+use super::composition::{Pool, RunSettings, build_ports};
 use super::connections::CliRefusal;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::languages::connections;
+use crate::edge::Edge;
+use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
 use crate::output::render::types::Format;
-use crate::resources::{CommandLine, command, edge_at, run as cli_run};
+use crate::resources::{CliRunner, CommandLine, command};
 
 /// What a row gives the command: the command line, one argument at a time.
 type Input = Vec<&'static str>;
@@ -278,17 +279,18 @@ fn resolve_root(root: Option<&str>) -> (String, Option<tempfile::TempDir>) {
     }
 }
 
-/// Builds an [`crate::edge::Edge`] for `root` and `format` over linked languages.
-fn edge_of(root: String, format: Format) -> (crate::edge::Edge, crate::languages::Registered) {
-    let registered = connections(&Off).expect("all nine languages link");
-    let languages = registered.languages();
-    let edge = edge_at(
+/// Builds an [`Edge`] for `root` and `format` over linked languages.
+fn edge_of(root: String, format: Format) -> Edge<Off> {
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("all nine languages link");
+    Edge::new(
         RootPath::from(root),
         WorkerCount::from(1_u32),
-        &languages,
+        registered,
         render(format, ProgressSlot::default()),
-    );
-    (edge, registered)
+        Off,
+    )
 }
 
 /// Runs `query run` on one command line and returns its line count and stray count, or its outcome.
@@ -297,7 +299,7 @@ fn subject(line: Input) -> Result<Value, Failure> {
         .map_err(|_refused| Outcome::Failure)?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
-    let (edge, registered) = edge_of(resolved_root, format);
+    let edge = edge_of(resolved_root, format);
     let _checked = super::schemas::request(
         edge.start.as_ref().to_owned(),
         &parsed.arguments.text,
@@ -306,16 +308,9 @@ fn subject(line: Input) -> Result<Value, Failure> {
     .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
     let out = Box::new(Shared(Arc::clone(&printed)));
-    let ran = answered(
-        &parsed.arguments.text,
-        parsed.arguments.limit,
-        parsed.arguments.memory_budget,
-        &edge,
-        &registered,
-        Off,
-        out,
-    )
-    .map_err(|_failed| Outcome::Error);
+    let ran = RunCommand::new(&edge)
+        .answer(&parsed.arguments, out)
+        .map_err(|_failed| Outcome::Error);
     if matches!(ran, Err(Outcome::Error)) && format == Format::Json {
         assert!(
             printed.lock().map_or(true, |bytes| bytes.is_empty()),
@@ -358,7 +353,7 @@ fn printed(line: &[&'static str]) -> Printed {
             .map_err(|refused| refused.to_string())?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
-    let (edge, registered) = edge_of(resolved_root, format);
+    let edge = edge_of(resolved_root, format);
     let limit = parsed.arguments.limit;
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let out = Box::new(Shared(Arc::clone(&bytes)));
@@ -368,16 +363,9 @@ fn printed(line: &[&'static str]) -> Printed {
         limit,
     )
     .map_err(|refused| refused.to_string())?;
-    answered(
-        &parsed.arguments.text,
-        limit,
-        parsed.arguments.memory_budget,
-        &edge,
-        &registered,
-        Off,
-        out,
-    )
-    .map_err(|error| error.to_string())?;
+    RunCommand::new(&edge)
+        .answer(&parsed.arguments, out)
+        .map_err(|error| error.to_string())?;
     let text = bytes
         .lock()
         .map(|held| String::from_utf8_lossy(&held).into_owned())
@@ -524,15 +512,15 @@ fn query_run_names_no_sdk_type() {
         !command_src.contains("ryo_sdk"),
         "query run command.rs must name no SDK type"
     );
-    // Also exercise the public `command()` and `run()` entry points so every public item is live.
+    // Also exercise the public `command()` and `CliRunner` entry points so every public item is live.
     let tree = command();
     assert_eq!(tree.get_name(), "ryo", "root clap command is named ryo");
-    let code = cli_run(
+    let runner = CliRunner::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
-        CommandLine(vec!["ryo".into(), "--version".into()]),
         Off,
     );
+    let code = runner.run(CommandLine(vec!["ryo".into(), "--version".into()]));
     assert_eq!(
         code,
         std::process::ExitCode::SUCCESS,
@@ -588,11 +576,11 @@ impl SchedulerPort for RecordingScheduler {
 #[test]
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
-    let (edge, registered) = edge_of(SAMPLE.to_owned(), Format::Quiet);
+    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet);
+    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
     let ports = build_ports(
-        &edge,
-        &registered,
-        MemoryBudget::Machine,
+        &settings,
+        &edge.registered,
         Pool {
             scheduler: Arc::clone(&recording),
         },
@@ -709,7 +697,7 @@ struct FakeRows {
     /// Scripted answer returned on `rows()`.
     answer: Result<RunReport, RowsError>,
     /// Number of `rows()` calls observed.
-    calls: AtomicUsize,
+    calls: Arc<AtomicUsize>,
 }
 
 impl RowsUseCase for FakeRows {
@@ -738,21 +726,19 @@ fn query_run_crosses_lint_once() {
     report.total = RowCount::from(1_usize);
     report.shown = RowCount::from(1_usize);
 
+    let ok_calls = Arc::new(AtomicUsize::new(0_usize));
     let ok_fake = FakeRows {
         answer: Ok(report),
-        calls: AtomicUsize::new(0_usize),
+        calls: Arc::clone(&ok_calls),
     };
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let text_render = render(Format::Markdown, ProgressSlot::default());
-    answered_with(
-        &ok_fake,
-        request.clone(),
-        text_render.as_ref(),
-        Box::new(Shared(Arc::clone(&bytes))),
-    )
-    .expect("fixed report prints cleanly");
+    let ok_executor = RunExecutor::new(ok_fake, text_render.as_ref());
+    ok_executor
+        .answer(request.clone(), Box::new(Shared(Arc::clone(&bytes))))
+        .expect("fixed report prints cleanly");
     assert_eq!(
-        ok_fake.calls.load(Ordering::SeqCst),
+        ok_calls.load(Ordering::SeqCst),
         1_usize,
         "rows use case crossed exactly once on success"
     );
@@ -765,20 +751,18 @@ fn query_run_crosses_lint_once() {
     let expected_err = RowsError::Query {
         reason: Message::from("boom"),
     };
+    let err_calls = Arc::new(AtomicUsize::new(0_usize));
     let err_fake = FakeRows {
         answer: Err(expected_err.clone()),
-        calls: AtomicUsize::new(0_usize),
+        calls: Arc::clone(&err_calls),
     };
     let err_bytes = Arc::new(Mutex::new(Vec::new()));
-    let err = answered_with(
-        &err_fake,
-        request,
-        text_render.as_ref(),
-        Box::new(Shared(Arc::clone(&err_bytes))),
-    )
-    .expect_err("error propagates");
+    let err_executor = RunExecutor::new(err_fake, text_render.as_ref());
+    let err = err_executor
+        .answer(request, Box::new(Shared(Arc::clone(&err_bytes))))
+        .expect_err("error propagates");
     assert_eq!(
-        err_fake.calls.load(Ordering::SeqCst),
+        err_calls.load(Ordering::SeqCst),
         1_usize,
         "rows use case crossed exactly once on error"
     );
@@ -829,8 +813,9 @@ impl crate::output::render::interface::Render for CountingRender {
 /// the stream/pager when `rows()` refuses or fails.
 #[test]
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
-    let registered = connections(&Off).expect("linked languages register");
-    let languages = registered.languages();
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("linked languages register");
     let sample_root = RootPath::from(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(SAMPLE)
@@ -840,21 +825,22 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
 
     let fail_streams = Arc::new(AtomicUsize::new(0_usize));
     let fail_bytes = Arc::new(Mutex::new(Vec::new()));
-    let fail_edge = edge_at(
+    let fail_edge = Edge::new(
         sample_root.clone(),
         WorkerCount::from(1_u32),
-        &languages,
+        registered.clone(),
         Box::new(CountingRender {
             streams_opened: Arc::clone(&fail_streams),
             bytes: Arc::clone(&fail_bytes),
         }),
+        Off,
     );
     let bad_args = RunArguments {
         text: vec!["not valid ryoql".to_owned()],
         memory_budget: 0_u64,
         limit: 20_u64,
     };
-    let bad_outcome = super::command::run(&bad_args, &fail_edge, &registered, Off);
+    let bad_outcome = RunCommand::new(&fail_edge).run(&bad_args);
     assert_eq!(bad_outcome, Outcome::Error, "invalid query returns Error");
     assert_eq!(
         fail_streams.load(Ordering::SeqCst),
@@ -864,21 +850,22 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
 
     let ok_streams = Arc::new(AtomicUsize::new(0_usize));
     let ok_bytes = Arc::new(Mutex::new(Vec::new()));
-    let ok_edge = edge_at(
+    let ok_edge = Edge::new(
         sample_root,
         WorkerCount::from(1_u32),
-        &languages,
+        registered,
         Box::new(CountingRender {
             streams_opened: Arc::clone(&ok_streams),
             bytes: Arc::clone(&ok_bytes),
         }),
+        Off,
     );
     let ok_args = RunArguments {
         text: vec![FUNCTIONS.to_owned()],
         memory_budget: 0_u64,
         limit: 20_u64,
     };
-    let ok_outcome = super::command::run(&ok_args, &ok_edge, &registered, Off);
+    let ok_outcome = RunCommand::new(&ok_edge).run(&ok_args);
     assert_eq!(ok_outcome, Outcome::Success, "valid query returns Success");
     assert_eq!(
         ok_streams.load(Ordering::SeqCst),

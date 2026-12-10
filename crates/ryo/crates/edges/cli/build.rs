@@ -38,7 +38,7 @@ impl Registered {
     }
 
     /// Builds a [`Languages`] collection from the registered connections.
-    #[must_use = \"pass Languages to LanguagePortService or edge_at\"]
+    #[must_use = \"pass Languages to LanguagePortService or Edge::new\"]
     pub(crate) fn languages(&self) -> Languages {
         Languages(self.connections.to_vec())
     }
@@ -72,22 +72,36 @@ impl LanguageRegistration for CliRegistration {
     }
 }
 
-/// Registers every language provider this build links, in deterministic directory order.
-///
-/// # Errors
-///
-/// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-pub(crate) fn connections<I>(kit: &I) -> Result<Registered, FixedNamesError>
-where
-    I: Instruments,
-{
-    let mut registrar = CliRegistration::default();
+/// Registry binding the process instrumentation kit once to connect every linked language provider.
+#[derive(Clone, Debug)]
+pub(crate) struct LanguageRegistry<I> {
+    /// Measuring kit injected into every linked language registration.
+    kit: I,
+}
+
+impl<I> LanguageRegistry<I> {
+    /// Creates a language registry holding `kit`.
+    #[must_use = \"call connect() on LanguageRegistry to register the linked languages\"]
+    pub(crate) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> LanguageRegistry<I> {
+    /// Registers every language provider this build links, in deterministic directory order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
+    pub(crate) fn connect(&self) -> Result<Registered, FixedNamesError> {
+        let mut registrar = CliRegistration::default();
 ";
 
 /// The end of the generated file.
-const TAIL: &str = "    Ok(Registered {
-        connections: Arc::from(registrar.connections),
-    })
+const TAIL: &str = "        Ok(Registered {
+            connections: Arc::from(registrar.connections),
+        })
+    }
 }
 ";
 
@@ -129,7 +143,7 @@ fn main() -> Result<(), String> {
         }
         writeln!(
             text,
-            "    ryo_{name}::register(kit.clone(), &mut registrar)?;"
+            "        ryo_{name}::register(self.kit.clone(), &mut registrar)?;"
         )
         .map_err(|error| error.to_string())?;
     }

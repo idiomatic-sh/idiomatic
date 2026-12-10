@@ -2,8 +2,6 @@
 //! and the service's report becomes the answer printed.
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use instrumentation::Instruments;
-use ryo_operators::{OperatorCatalog as _, OperatorCatalogService};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::{ValidateReport, ValidateRequest};
 
@@ -62,24 +60,16 @@ pub(super) fn request(text: String) -> Result<ValidateRequest, ValidateSchemaErr
     ValidateArgumentsSchema { text }.try_into()
 }
 
-/// The answer printed for the service's report, spelling each operator through the catalog.
+/// The answer printed for the service's report, combining relation names with pre-spelled operators.
 #[must_use = "present AnswerSchema through crate::output::present"]
-pub(super) fn answer<I>(report: ValidateReport, kit: I) -> AnswerSchema
-where
-    I: Instruments,
-{
-    let catalog = OperatorCatalogService::new(kit);
+pub(super) fn answer(report: ValidateReport, operators: Vec<String>) -> AnswerSchema {
     AnswerSchema {
         relations: report
             .relations
             .into_iter()
             .map(|name| name.as_ref().to_owned())
             .collect(),
-        operators: report
-            .operators
-            .into_iter()
-            .map(|name| <&str>::from(catalog.word(name)).to_owned())
-            .collect(),
+        operators,
     }
 }
 

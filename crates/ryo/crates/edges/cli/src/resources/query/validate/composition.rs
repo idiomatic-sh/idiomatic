@@ -1,9 +1,9 @@
-//! Composes `query validate`'s [`ValidateUseCase`] directly from `ryo_validate`, `ryo_ryoql`,
-//! `ryo_plan`, and `ryo_language` with no sibling-command imports.
+//! Composes `query validate`'s [`ValidateCommand`] directly from `ryo_validate`, `ryo_ryoql`,
+//! `ryo_plan`, `ryo_operators`, and `ryo_language` with no sibling-command imports.
 
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_language::{LanguagePortService, Languages};
+use ryo_language::LanguagePortService;
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
@@ -15,6 +15,8 @@ use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
+
+use super::command::ValidateCommand;
 
 /// Static [`SyntaxEnv`] binding the CLI's injected measuring kit `I`.
 #[derive(Debug)]
@@ -50,12 +52,16 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
     type Instruments = I;
 }
 
-/// Builds a standalone `ValidateUseCase` over `languages` and `kit`.
-#[must_use = "invoke validate() on the returned ValidateUseCase"]
-pub(crate) fn build<I>(languages: Languages, kit: I) -> impl ValidateUseCase
+/// Builds a composed [`ValidateCommand`] over the edge's registered languages, render, and kit.
+#[must_use = "invoke run() or answer() on the returned ValidateCommand"]
+pub(crate) fn compose<I>(
+    edge: &crate::edge::Edge<I>,
+) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>>
 where
     I: Instruments,
 {
+    let kit = edge.kit.clone();
+    let languages = edge.registered.languages();
     let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
     let operators = OperatorCatalogService::new(kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
@@ -69,16 +75,17 @@ where
         catalog: CatalogService,
         description: DescriptionService,
         terms: TermsService,
-        operators,
+        operators: operators.clone(),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
     });
     let language = LanguagePortService::new(languages, kit.clone());
-    ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         language,
         kit,
-    )
+    );
+    ValidateCommand::new(validator, operators, edge.render.as_ref())
 }

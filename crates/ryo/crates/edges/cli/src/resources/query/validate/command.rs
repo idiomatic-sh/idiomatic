@@ -1,7 +1,9 @@
 //! `query validate`: parses, checks, composes, calls the service, presents.
 
 use crate::outcome::Outcome;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_operators::OperatorCatalog;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::{ValidateError, ValidateRequest};
 
 /// The arguments of `query validate`.
 #[derive(Clone, Debug, clap::Args)]
@@ -14,38 +16,75 @@ pub(crate) struct ValidateArguments {
     pub(super) text: String,
 }
 
-/// Checks the arguments, composes the validator with `languages` and `kit`, calls it once, and
-/// shapes its answer; when it cannot answer, prints the error and returns the exit outcome.
-pub(super) fn answer<I>(
-    arguments: ValidateArguments,
-    render: &dyn crate::output::render::interface::Render,
-    languages: ryo_language::Languages,
-    kit: I,
-) -> Result<impl crate::output::render::interface::Encoded, Outcome>
-where
-    I: instrumentation::Instruments,
-{
-    let request = super::schemas::request(arguments.text)
-        .map_err(|error| crate::output::fail(render, &error, Outcome::Failure))?;
-    super::composition::build(languages, kit.clone())
-        .validate(request)
-        .map(|report| super::schemas::answer(report, kit))
-        .map_err(|error| crate::output::fail(render, &error, Outcome::Error))
+/// Composed `query validate` command owning its validator use case, operator catalog, and render.
+pub(crate) struct ValidateCommand<'a, V, C> {
+    /// Pre-wired standalone validator use case.
+    validator: V,
+    /// Pre-wired operator catalog for spelling validated operator names.
+    operators: C,
+    /// Render adapter selected for this invocation.
+    render: &'a dyn crate::output::render::interface::Render,
 }
 
-/// Runs `query validate`: checks its arguments through its schemas, composes its service, calls it
-/// once, and prints the answer in the format `--format` chose.
-pub(crate) fn run<I>(
-    arguments: ValidateArguments,
-    edge: &crate::edge::Edge,
-    languages: ryo_language::Languages,
-    kit: I,
-) -> Outcome
+impl<'a, V, C> ValidateCommand<'a, V, C> {
+    /// Constructs a composed `query validate` command from its wired collaborators.
+    #[must_use = "invoke execute(), answer(), or run() on ValidateCommand"]
+    pub(crate) fn new(
+        validator: V,
+        operators: C,
+        render: &'a dyn crate::output::render::interface::Render,
+    ) -> Self {
+        Self {
+            validator,
+            operators,
+            render,
+        }
+    }
+}
+
+impl<V, C> ValidateCommand<'_, V, C>
 where
-    I: instrumentation::Instruments,
+    V: ValidateUseCase,
+    C: OperatorCatalog,
 {
-    match answer(arguments, edge.render.as_ref(), languages, kit) {
-        Ok(verdict) => crate::output::present(edge.render.as_ref(), &verdict, Outcome::Success),
-        Err(outcome) => outcome,
+    /// Executes `request` once through the composed validator and spells its report into an answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidateError`] when the query fails validation.
+    pub(super) fn execute(
+        &self,
+        request: ValidateRequest,
+    ) -> Result<super::schemas::AnswerSchema, ValidateError> {
+        let report = self.validator.validate(request)?;
+        let operators = report
+            .operators
+            .iter()
+            .copied()
+            .map(|name| <&str>::from(self.operators.word(name)).to_owned())
+            .collect();
+        Ok(super::schemas::answer(report, operators))
+    }
+
+    /// Checks `arguments`, executes the composed validator once, and shapes its answer; when it
+    /// cannot answer, prints the error and returns the exit outcome.
+    pub(super) fn answer(
+        &self,
+        arguments: ValidateArguments,
+    ) -> Result<impl crate::output::render::interface::Encoded, Outcome> {
+        let render = self.render;
+        let request = super::schemas::request(arguments.text)
+            .map_err(|error| crate::output::fail(render, &error, Outcome::Failure))?;
+        self.execute(request)
+            .map_err(|error| crate::output::fail(render, &error, Outcome::Error))
+    }
+
+    /// Runs `query validate`: checks its arguments through its schemas, calls its composed service
+    /// once, and prints the answer in the format `--format` chose.
+    pub(crate) fn run(&self, arguments: ValidateArguments) -> Outcome {
+        match self.answer(arguments) {
+            Ok(verdict) => crate::output::present(self.render, &verdict, Outcome::Success),
+            Err(outcome) => outcome,
+        }
     }
 }

@@ -25,7 +25,7 @@ impl Registered {
     }
 
     /// Builds a [`Languages`] collection from the registered connections.
-    #[must_use = "pass Languages to LanguagePortService or edge_at"]
+    #[must_use = "pass Languages to LanguagePortService or Edge::new"]
     pub(crate) fn languages(&self) -> Languages {
         Languages(self.connections.to_vec())
     }
@@ -59,26 +59,40 @@ impl LanguageRegistration for CliRegistration {
     }
 }
 
-/// Registers every language provider this build links, in deterministic directory order.
-///
-/// # Errors
-///
-/// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-pub(crate) fn connections<I>(kit: &I) -> Result<Registered, FixedNamesError>
-where
-    I: Instruments,
-{
-    let mut registrar = CliRegistration::default();
-    ryo_css::register(kit.clone(), &mut registrar)?;
-    ryo_go::register(kit.clone(), &mut registrar)?;
-    ryo_html::register(kit.clone(), &mut registrar)?;
-    ryo_json::register(kit.clone(), &mut registrar)?;
-    ryo_markdown::register(kit.clone(), &mut registrar)?;
-    ryo_python::register(kit.clone(), &mut registrar)?;
-    ryo_rust::register(kit.clone(), &mut registrar)?;
-    ryo_toml::register(kit.clone(), &mut registrar)?;
-    ryo_typescript::register(kit.clone(), &mut registrar)?;
-    Ok(Registered {
-        connections: Arc::from(registrar.connections),
-    })
+/// Registry binding the process instrumentation kit once to connect every linked language provider.
+#[derive(Clone, Debug)]
+pub(crate) struct LanguageRegistry<I> {
+    /// Measuring kit injected into every linked language registration.
+    kit: I,
+}
+
+impl<I> LanguageRegistry<I> {
+    /// Creates a language registry holding `kit`.
+    #[must_use = "call connect() on LanguageRegistry to register the linked languages"]
+    pub(crate) fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: Instruments> LanguageRegistry<I> {
+    /// Registers every language provider this build links, in deterministic directory order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
+    pub(crate) fn connect(&self) -> Result<Registered, FixedNamesError> {
+        let mut registrar = CliRegistration::default();
+        ryo_css::register(self.kit.clone(), &mut registrar)?;
+        ryo_go::register(self.kit.clone(), &mut registrar)?;
+        ryo_html::register(self.kit.clone(), &mut registrar)?;
+        ryo_json::register(self.kit.clone(), &mut registrar)?;
+        ryo_markdown::register(self.kit.clone(), &mut registrar)?;
+        ryo_python::register(self.kit.clone(), &mut registrar)?;
+        ryo_rust::register(self.kit.clone(), &mut registrar)?;
+        ryo_toml::register(self.kit.clone(), &mut registrar)?;
+        ryo_typescript::register(self.kit.clone(), &mut registrar)?;
+        Ok(Registered {
+            connections: Arc::from(registrar.connections),
+        })
+    }
 }

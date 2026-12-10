@@ -1,10 +1,14 @@
 //! What `query validate` promises its caller, one row of `CASES` for each case it has.
 
 use instrumentation::Off;
+use ryo_language::RootPath;
+use ryo_query::WorkerCount;
 
-use super::command::{ValidateArguments, answer};
+use super::command::ValidateArguments;
+use super::composition::compose;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::languages::connections;
+use crate::edge::Edge;
+use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
@@ -76,10 +80,18 @@ fn subject(line: Input) -> Result<Value, Failure> {
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
     let quiet = render(Format::Quiet, ProgressSlot::default());
-    let languages = connections(&Off)
-        .expect("all nine languages link")
-        .languages();
-    answer(parsed.arguments, quiet.as_ref(), languages, Off)
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("all nine languages link");
+    let edge = Edge::new(
+        RootPath::from(".".to_owned()),
+        WorkerCount::from(1_u32),
+        registered,
+        quiet,
+        Off,
+    );
+    compose(&edge)
+        .answer(parsed.arguments)
         .map(|verdict| verdict.to_string().lines().count())
 }
 

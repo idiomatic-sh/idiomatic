@@ -1,9 +1,9 @@
-//! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::run` entry
-//! over generated inputs for `query run` and `query validate`.
+//! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::CliRunner`
+//! entry over generated inputs for `query run` and `query validate`.
 
 use divan::{Bencher, black_box};
 use instrumentation::Off;
-use ryo_cli::resources::{CommandLine, run};
+use ryo_cli::resources::{CliRunner, CommandLine};
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ fn generated_repo(count: usize) -> Option<tempfile::TempDir> {
     Some(dir)
 }
 
-/// Benchmarks `query run` through `resources::run` over 4 and 16 generated files.
+/// Benchmarks `query run` through `CliRunner::run` over 4 and 16 generated files.
 #[divan::bench(args = [4_usize, 16_usize])]
 fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
     let Some(dir) = generated_repo(count) else {
@@ -39,18 +39,11 @@ fn query_run_entry(bencher: Bencher<'_, '_>, count: usize) {
         OsString::from("--text"),
         OsString::from(FUNCTION_QUERY),
     ];
-    let here = RootPath::from(root_text);
-    bencher.bench_local(|| {
-        black_box(run(
-            here.clone(),
-            WorkerCount::from(1_u32),
-            CommandLine(args.clone()),
-            Off,
-        ))
-    });
+    let runner = CliRunner::new(RootPath::from(root_text), WorkerCount::from(1_u32), Off);
+    bencher.bench_local(|| black_box(runner.run(CommandLine(args.clone()))));
 }
 
-/// Benchmarks `query validate` through `resources::run` over 1 and 4 repeated queries.
+/// Benchmarks `query validate` through `CliRunner::run` over 1 and 4 repeated queries.
 #[divan::bench(args = [1_usize, 4_usize])]
 fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
     let args = vec![
@@ -61,15 +54,14 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
         OsString::from("--text"),
         OsString::from(FUNCTION_QUERY),
     ];
-    let here = RootPath::from(".".to_owned());
+    let runner = CliRunner::new(
+        RootPath::from(".".to_owned()),
+        WorkerCount::from(1_u32),
+        Off,
+    );
     bencher.bench_local(|| {
         for _ in 0_usize..repeats {
-            let _code = black_box(run(
-                here.clone(),
-                WorkerCount::from(1_u32),
-                CommandLine(args.clone()),
-                Off,
-            ));
+            let _code = black_box(runner.run(CommandLine(args.clone())));
         }
     });
 }
