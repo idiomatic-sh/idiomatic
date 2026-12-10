@@ -43,4 +43,4 @@ Never wait for the user to ask "what's the pessimistic take?" or "are we confide
 - **Structural ceilings & architectural tensions:** where the current design could plateau (perf, memory, complexity, migration cost) and what paradigm shift would be needed to break past it.
 - **Velocity & tooling drag:** where process, ceremony, noisy lint/rule baselines, or unmerged PR stack debt are actively slowing progress.
 - **Blind spots & ungated regressions:** what is *not* yet automatically enforced or measured end-to-end and could silently regress.
-- **Concrete mitigations:** specific actions the team can take now to account for each risk rather than discovering it late.
+- **Concrete mitigations baked into the plan:** whenever you identify a risk and its mitigation, bake the mitigation directly into the execution plan and deliverables upfront — never leave it as a passive footnote or afterthought.
