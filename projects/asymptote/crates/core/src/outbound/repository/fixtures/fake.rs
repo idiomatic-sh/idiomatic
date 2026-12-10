@@ -24,7 +24,6 @@ pub struct RepositoryFake {
     /// The introductions.
     pub introduced: Vec<Introduction>,
     /// The lock's files at the merge base.
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - a field of the fake a scene sets, beside the others it sets from other files; the fake keeps one visibility for every field (clippy::partial_pub_fields)
     pub at_base: Vec<TrackedFile>,
     /// The lock's files at any other revision.
     pub at_other: Vec<TrackedFile>,

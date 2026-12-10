@@ -30,8 +30,8 @@ pub enum Against {
     WorkingTree,
     /// The working-tree lock, selecting targeted tools against the staged Git index.
     Staged,
-    /// What `<rev>`'s branch accepted: the union of its lock at the merge base with the working tree and at its tip,
-    /// so only what this branch introduced is new.
+    /// The working-tree lock, selecting targeted tools whose target or lock records changed from the merge base
+    /// with `<rev>` to `HEAD`, plus untargeted tools.
     Since(Revision),
 }
 

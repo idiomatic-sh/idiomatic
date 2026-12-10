@@ -1,0 +1,6 @@
+version = 1
+parents = ["da8fe9ed8c77c785d1727a7ae6a50de62a002e6540f1db94ec0833839672e551"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/pub-item-unreferenced-elsewhere", path = "crates/core/src/outbound/repository/fixtures/fake.rs", level = "error", fingerprint = "af97eaf9c4684ec1" },
+]

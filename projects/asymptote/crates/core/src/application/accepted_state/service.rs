@@ -9,14 +9,14 @@ use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::manifest::types::Pathspec;
-use asymptote_values::domain::operations::service::fold;
+use asymptote_values::domain::operations::service::{changed_tools, fold};
 use asymptote_values::domain::operations::types::{
-    Folded, Operation, OperationId, Record, Revision,
+    Folded, LockChanges, Operation, OperationId, Record, Revision,
 };
 use asymptote_values::domain::renames::service::{
-    history_start, introduced_by, on_branch, operation_of, project,
+    history_start, introduced_by, operation_of, project,
 };
-use asymptote_values::domain::renames::types::{Basis, Head, HistoryStart, Projection, Rename};
+use asymptote_values::domain::renames::types::{Basis, Head, Projection, Rename};
 use asymptote_values::domain::violations::types::RepoPath;
 
 /// Loads accepted state and prepares rename projections without publishing anything.
@@ -123,30 +123,31 @@ impl AcceptedState {
         ))
     }
 
-    /// Accepted records of a comparison branch, carried to the current working tree.
-    pub(crate) fn since(
-        &self,
-        head: &Revision,
-        revision: &Revision,
-        base: &Revision,
-    ) -> Result<Vec<Record>, AcceptedStateError> {
-        let worktree = self.repository.renames_to_worktree(head)?.0;
-        let records = on_branch(self.held_at(base)?, self.held_at(revision)?);
-        let history = absent_is_empty(
-            self.repository
-                .rename_history(&HistoryStart::After(base.clone()), head),
-        )?
-        .0;
-        Ok(
-            project(records, head, &history, &worktree, Basis::Branch, &|key| {
-                self.lock.id(key)
-            })
-            .records,
-        )
+    /// The glob matching every file in the lock's operation directory, relative to the product.
+    pub(crate) fn glob(&self) -> Pathspec {
+        Pathspec(format!("{}/**", self.lock.directory().0.trim_end_matches('/')).into())
     }
 
-    /// The records the lock held at `revision`, read from git's object store rather than the working tree.
-    fn held_at(&self, revision: &Revision) -> Result<Vec<Record>, AcceptedStateError> {
+    /// The tools whose accepted or performance records changed between `base` and the working tree.
+    /// When `base`'s lock cannot be read or folded (for instance in a shallow clone), falls back to
+    /// selecting every eligible tool so a lockfile edit is never left unverified.
+    pub(crate) fn changed_tools_since(
+        &self,
+        base: &Head,
+    ) -> Result<LockChanges, AcceptedStateError> {
+        let current = self.folded()?;
+        let prior = match base {
+            Head::Commit(revision) => match self.folded_at(revision) {
+                Ok(folded) => folded,
+                Err(_) => return Ok(LockChanges::All),
+            },
+            Head::Detached => Folded::default(),
+        };
+        Ok(changed_tools(&prior, &current))
+    }
+
+    /// The lock as `revision` held it, read from git's object store rather than the working tree.
+    fn folded_at(&self, revision: &Revision) -> Result<Folded, AcceptedStateError> {
         let files = self
             .repository
             .read_all_at(revision, &self.lock.directory())?
@@ -159,7 +160,7 @@ impl AcceptedState {
                 Ok((id, operation))
             })
             .collect::<Result<BTreeMap<OperationId, Operation>, AcceptedStateError>>()?;
-        Ok(fold(&operations)?.records)
+        Ok(fold(&operations)?)
     }
 }
 

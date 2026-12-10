@@ -16,11 +16,11 @@ pub enum ChangedPaths {
     Staged,
     /// A committed branch diff from its merge base to its tip.
     Commits {
-        /// Their common ancestor. Both selection and the accepted baseline use this commit.
+        /// Their common ancestor. Both target selection and lock-change detection compare from this commit.
         merge_base: Revision,
         /// The checked branch's HEAD.
         head: Revision,
-        /// The resolved revision whose accepted findings check compares against.
+        /// The resolved comparison revision.
         against: Revision,
     },
 }

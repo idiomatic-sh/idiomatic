@@ -124,3 +124,19 @@ Feature: check
         | input        | expected |
         | failing-test | Undetermined; ran lint+bench+unit; regressed 0 unseeded 0 improved 0 resolved 0; best 100; operations 1 |
         | test-group   | Undetermined; ran unit; regressed 0 unseeded 0 improved 0 resolved 0; best -; operations 0 |
+
+  Rule: check --diff <ref> scopes runs to changed targets or lock records and judges against the working-tree lock
+
+    @succeeds
+    Scenario Outline: diff checks respect working-tree ratchets and lockfile edits
+      When the diff product "<input>" is checked against "main"
+      Then check answers "<expected>"
+
+      Examples:
+        | input            | expected                                 |
+        | target-scoped    | Pass; ran alpha; 0 new 0 resolved        |
+        | unratcheted      | Changed; ran alpha; 1 new 0 resolved     |
+        | ratcheted-up     | Pass; ran alpha; 0 new 0 resolved        |
+        | unresolved-stale | Changed; ran alpha; 0 new 1 resolved     |
+        | ratcheted-down   | Pass; ran alpha; 0 new 0 resolved        |
+        | lock-only-edit   | Changed; ran alpha; 0 new 1 resolved     |

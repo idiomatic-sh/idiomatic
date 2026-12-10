@@ -23,7 +23,7 @@ use asymptote_values::domain::manifest::types::{
     Fix, Output, Pathspec, ProductRoot, Running, Target, Tool,
 };
 use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
-use asymptote_values::domain::operations::types::{Operation, Record};
+use asymptote_values::domain::operations::types::{LockChanges, Operation};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
@@ -181,20 +181,20 @@ impl CheckUseCaseImpl {
         completed(&tool.id, violations, inventory, measurements)
     }
 
-    /// Select the requested comparison and ask the accepted-state operation to prepare it.
-    fn accepted(
-        &self,
-        head: &Head,
-        changes: Option<&ChangedPaths>,
-    ) -> Result<Vec<Record>, CheckError> {
-        match changes {
-            Some(ChangedPaths::Commits {
-                merge_base,
-                head: tip,
-                against,
-            }) => Ok(self.ports.accepted.since(tip, against, merge_base)?),
-            Some(ChangedPaths::Staged | ChangedPaths::Files(_) | ChangedPaths::WorkingTree)
-            | None => Ok(self.ports.accepted.current(head)?),
+    /// Which tools' lock records changed across `diff`, when the lock directory itself moved.
+    fn lock_changes(&self, diff: &ChangedPaths, head: &Head) -> Result<LockChanges, CheckError> {
+        match diff {
+            ChangedPaths::Commits { merge_base, .. } => Ok(self
+                .ports
+                .accepted
+                .changed_tools_since(&Head::Commit(merge_base.clone()))?),
+            ChangedPaths::WorkingTree | ChangedPaths::Staged => {
+                Ok(self.ports.accepted.changed_tools_since(head)?)
+            }
+            ChangedPaths::Files(_) => match self.ports.accepted.changed_tools_since(head)? {
+                LockChanges::None => Ok(LockChanges::All),
+                other @ (LockChanges::Tools(_) | LockChanges::All) => Ok(other),
+            },
         }
     }
 
@@ -303,18 +303,27 @@ impl CheckUseCase for CheckUseCaseImpl {
         let mut tools = Vec::new();
         let mut excluded = Vec::new();
         let eligible = |tool: &Tool| selects(&request.groups, &tool.groups) == Running::Runs;
-        let matched = if let Some(diff) = &changes {
-            let targets = super::service::targets(&manifest.tools, &request.groups);
-            self.ports.repository.matching_targets(diff, &targets)?
+        let (matched, lock_changed) = if let Some(diff) = &changes {
+            let lock_glob = self.ports.accepted.glob();
+            let mut targets = super::service::targets(&manifest.tools, &request.groups);
+            let _inserted = targets.0.insert(lock_glob.clone());
+            let matched = self.ports.repository.matching_targets(diff, &targets)?;
+            let lock_changed = if matched.0.contains(&lock_glob) {
+                self.lock_changes(diff, &head)?
+            } else {
+                LockChanges::None
+            };
+            (matched, lock_changed)
         } else {
-            Targets::default()
+            (Targets::default(), LockChanges::None)
         };
         for tool in &manifest.tools {
+            let lock_selected = super::service::lock_runs(&lock_changed, &tool.id) == Running::Runs;
             let selected = eligible(tool)
                 && match (&changes, &tool.target) {
                     (None, _) | (Some(ChangedPaths::Commits { .. }), Target::Always) => true,
-                    (Some(_), Target::Glob(target)) => matched.0.contains(target),
-                    (Some(_), Target::Always) => false,
+                    (Some(_), Target::Glob(target)) => matched.0.contains(target) || lock_selected,
+                    (Some(_), Target::Always) => lock_selected,
                 };
             if selected {
                 tools.push(tool.clone());
@@ -339,7 +348,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             .collect();
         let runs: Vec<Run> = scanned.iter().map(|scanned| scanned.run.clone()).collect();
         let answered = super::service::answered(&scanned);
-        let mut accepted = self.accepted(&head, changes.as_ref())?;
+        let mut accepted = self.ports.accepted.current(&head)?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;

@@ -10,9 +10,11 @@ use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::outbound::lock::fixtures::fake::LockFake;
 use crate::outbound::lock::interface::LockPort as _;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
+use crate::outbound::repository::types::TrackedFile;
 use asymptote_values::domain::operations::types::{
-    Count, Day, Operation, OperationId, Provenance, Reason, Record,
+    Count, Day, LockChanges, Operation, OperationId, OperationText, Provenance, Reason, Record,
 };
+use asymptote_values::domain::renames::types::Head;
 use asymptote_values::domain::violations::types::{
     Fingerprint, Key, Level, MessageText, RepoPath, RuleId, Standing, ToolId,
 };
@@ -26,6 +28,12 @@ enum Scene {
     Unmoved,
     /// A record accepted at `src/a.rs`, which the working tree no longer holds.
     Gone,
+    /// Working-tree lock matches the base revision's lock.
+    LockUnchanged,
+    /// Working-tree lock adds a record for `lint` over the base revision's lock.
+    LockAdded,
+    /// Base revision's lock cannot be parsed: selection fails closed to all tools.
+    LockUnreadableBase,
 }
 type Input = Scene;
 /// The heads of the fold before the change and after it, and how often git's rename detection was asked.
@@ -55,6 +63,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scene::Gone,
         expect: Expect::Value(std::borrow::Cow::Borrowed("1 record, renames asked 1")),
+    },
+    Case {
+        name: CaseName("an_unchanged_lock_reports_no_changed_tools"),
+        word: Word::Succeeds,
+        input: || Scene::LockUnchanged,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("none")),
+    },
+    Case {
+        name: CaseName("an_added_lock_record_reports_only_its_tool"),
+        word: Word::Succeeds,
+        input: || Scene::LockAdded,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("tools lint")),
+    },
+    Case {
+        name: CaseName("an_unreadable_base_lock_falls_back_to_all_tools"),
+        word: Word::Succeeds,
+        input: || Scene::LockUnreadableBase,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("all")),
     },
     Case {
         name: CaseName("an_invalid_graph_is_refused"),
@@ -104,6 +130,43 @@ fn record(lock: &LockFake) -> Record {
 }
 
 fn subject(scene: Input) -> Result<Value, Failure> {
+    if let Scene::LockUnchanged | Scene::LockAdded | Scene::LockUnreadableBase = scene {
+        let mut lock = LockFake::default();
+        let entry = operation(Vec::new(), vec![record(&lock)]);
+        let digest = "0".repeat(64);
+        let id = OperationId(digest.clone().into());
+        if matches!(scene, Scene::LockUnchanged) {
+            let _prior = lock.elsewhere.insert(id, entry.clone());
+        }
+        lock.append(&entry)?;
+        let base_files = if matches!(scene, Scene::LockAdded) {
+            Vec::new()
+        } else {
+            vec![TrackedFile {
+                path: RepoPath(format!(".asymptote/operations/{digest}.lock").into()),
+                text: OperationText::default(),
+            }]
+        };
+        let repository = Arc::new(RepositoryFake {
+            at_base: base_files,
+            ..RepositoryFake::default()
+        });
+        let base = Head::Commit(repository.base.clone());
+        let service = AcceptedState::new(Arc::new(lock), repository);
+        let answer = match service.changed_tools_since(&base)? {
+            LockChanges::None => "none".to_owned(),
+            LockChanges::All => "all".to_owned(),
+            LockChanges::Tools(tools) => format!(
+                "tools {}",
+                tools
+                    .iter()
+                    .map(|tool| &*tool.0)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        };
+        return Ok(std::borrow::Cow::Owned(answer));
+    }
     let lock = Arc::new(LockFake::default());
     if let Scene::Unmoved | Scene::Gone = scene {
         lock.append(&operation(Vec::new(), vec![record(&lock)]))?;
@@ -132,7 +195,12 @@ fn subject(scene: Input) -> Result<Value, Failure> {
     );
     let first = service.folded()?;
     match scene {
-        Scene::Empty | Scene::Unmoved | Scene::Gone => {}
+        Scene::Empty
+        | Scene::Unmoved
+        | Scene::Gone
+        | Scene::LockUnchanged
+        | Scene::LockAdded
+        | Scene::LockUnreadableBase => {}
         // The seeded operation's id is not needed: the service reads the lock back through the same fake.
         Scene::Changed => lock.append(&operation(Vec::new(), Vec::new()))?,
         Scene::Invalid => {

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::service::{changes, earliest, introduced_by, on_branch, operation_of, project, split};
+use super::service::{changes, earliest, introduced_by, operation_of, project, split};
 use super::types::{Basis, Introduction, Parent, Rename, RenameEvent};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::operations::types::{
@@ -22,8 +22,6 @@ enum Question {
     Before,
     /// A rename in the working tree carries it.
     Worktree,
-    /// The union of two branches' records keeps the larger count and both reasons.
-    Branch,
     /// A carried projection is added at the new path and removed at the old; an unmatched one only removed.
     Persisted,
     /// A file that is no operation names none.
@@ -52,12 +50,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Worktree,
         expect: Expect::Value(std::borrow::Cow::Borrowed("c.rs")),
-    },
-    Case {
-        name: CaseName("a_branch_union_keeps_the_larger_count_and_both_reasons"),
-        word: Word::Succeeds,
-        input: || Question::Branch,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("2:one|two")),
     },
     Case {
         name: CaseName("a_carried_projection_moves_and_an_unmatched_one_is_dropped"),
@@ -175,19 +167,6 @@ fn told(question: Input) -> Result<String, Failure> {
             &[],
         ),
         Question::Worktree => carried_to(&[], &[rename("a.rs", "c.rs")]),
-        Question::Branch => {
-            let united = on_branch(
-                vec![record("a.rs", 1, "one")],
-                vec![record("a.rs", 2, "two")],
-            );
-            let first = united.first().ok_or(())?;
-            let reasons = first
-                .reasons
-                .iter()
-                .map(|reason| &*reason.0)
-                .collect::<Vec<_>>();
-            format!("{}:{}", first.count.0, reasons.join("|"))
-        }
         Question::Persisted => {
             let moved = project(
                 vec![record("a.rs", 1, "one"), record("x.rs", 1, "one")],

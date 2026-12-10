@@ -59,3 +59,18 @@ pub(super) fn targets(
             .collect(),
     )
 }
+
+/// Whether `changes` to the lock require `tool` to run.
+pub(super) fn lock_runs(
+    changes: &asymptote_values::domain::operations::types::LockChanges,
+    tool: &ToolId,
+) -> asymptote_values::domain::manifest::types::Running {
+    use asymptote_values::domain::manifest::types::Running;
+    use asymptote_values::domain::operations::types::LockChanges;
+    match changes {
+        LockChanges::None => Running::Skips,
+        LockChanges::Tools(tools) if tools.contains(tool) => Running::Runs,
+        LockChanges::Tools(_) => Running::Skips,
+        LockChanges::All => Running::Runs,
+    }
+}
