@@ -10,15 +10,15 @@ use crate::scan::concepts::file_relations::types::{
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileBytes;
-use rustc_hash::FxHashMap;
+use crate::scan::types::{FileBytes, HostSource};
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
-use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram};
+use ryo_operators::{PlanNodeId, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::{FileId, LanguageName, Symbol};
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, RowCount, Tables};
 use ryo_tree::{FileTree, Presence};
+use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.
 pub(crate) struct LentFile<'a, F>
@@ -97,8 +97,10 @@ where
     pub group: &'a PreparedGroup,
     /// Lightweight store handle.
     pub reader_store: &'a S,
-    /// Host tables by number.
-    pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Group host tables keyed by [`HostSource`].
+    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    /// Host sources declared for the active binding.
+    pub binding_hosted: &'a [HostSource],
     /// Language-declared named tables.
     pub named_tables: &'a [NamedEntry<S::Table>],
     /// Language-declared named table refusals.

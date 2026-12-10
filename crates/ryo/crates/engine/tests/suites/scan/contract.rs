@@ -1249,3 +1249,91 @@ fn split_rule_crossing_bound_filters_carried_rows_strictly_below_unfiltered_tabl
     });
     log.assert_all_balanced();
 }
+
+#[test]
+fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stale_scratch() {
+    let log = PointLog::default();
+    let tree_shape = catalog_shape(Relation::SyntaxTree);
+    let rule = split_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_glob_any("text", "target_fn")),
+            select_where(0_usize, col_glob_any("text", "call_x")),
+            project_cols(1_usize, &["file", "span"]),
+        ],
+        &[0_usize, 1_usize, 2_usize],
+        &[1_usize, 2_usize],
+        &tree_shape,
+        3_usize,
+        "file",
+        0_u32,
+        &[],
+    );
+    let programs = build_mixed_programs(
+        &[catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let paths = [
+        SourcePath::from("src/clean_absent.ext"),
+        SourcePath::from("src/syntax_err.ext"),
+    ];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 1_usize,
+        unclaimed_count: 0_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        let enabled = [enabled_rule(
+            session.places[0],
+            SyntaxGate::AnySyntax,
+            RowKeeping::EveryRow,
+            0_u32,
+        )];
+        let perm = ExecutablePermission::NotExecutable;
+
+        // File 0 (clean parse): `target_fn` exists, `call_x` absent -> Verdict::Absent populates
+        // `ScreenScratch::absent` with crossing 1 = Absent.
+        let (res0, _) = session.scan_claimed(
+            0_u32,
+            b"target_fn helper_fn",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res0.status.expect("clean partial-absent split scan ok");
+        assert_eq!(session.sink.carried_blocks, 1_usize);
+        assert_eq!(session.sink.carried_rows, 1_usize);
+
+        // File 1 (recovered parse on the SAME ScanScratch): `checks` is suppressed so `Verdict::Run`
+        // runs; both `target_fn` and `call_x` are present and NEITHER crossing may be dropped by
+        // stale `ScreenScratch::absent` left over from File 0.
+        let blocks_before = session.sink.carried_blocks;
+        let rows_before = session.sink.carried_rows;
+        let (res1, _) = session.scan_claimed(
+            1_u32,
+            b"target_fn call_x",
+            perm,
+            SelectionNumber::from(0_u32),
+            &enabled,
+            ProjectNotes::Unwanted,
+        );
+        res1.status.expect("recovered split scan ok");
+        assert_eq!(
+            session.sink.carried_blocks - blocks_before,
+            2_usize,
+            "recovered file must carry BOTH crossings without dropping crossing 1 from stale scratch.absent"
+        );
+        assert_eq!(
+            session.sink.carried_rows - rows_before,
+            2_usize,
+            "recovered file must carry 1 row per crossing (2 total)"
+        );
+    });
+    log.assert_all_balanced();
+}

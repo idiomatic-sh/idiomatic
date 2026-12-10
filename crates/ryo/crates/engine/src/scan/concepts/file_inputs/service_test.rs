@@ -16,7 +16,6 @@ use crate::scan::types::FileBytes;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
 use instrumentation::Off;
-use rustc_hash::FxHashMap;
 use ryo_language::{
     ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
     FillExtent, FillerSentence, NamedRequest, PartialRows, RenderOutcome, RenderRequest,
@@ -199,7 +198,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = FileTree::default();
-    let hosted = FxHashMap::default();
+    let hosted = BTreeMap::new();
 
     let inputs = FileInputs {
         file: FileId::from(0_u32),
@@ -233,6 +232,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
             word_cache: &word_cache_cell,
         }),
         hosted: &hosted,
+        binding_hosted: &[],
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
@@ -368,7 +368,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = FileTree::default();
-    let hosted = FxHashMap::default();
+    let hosted = BTreeMap::new();
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
         let mut facts = ModeFacts { mode };
@@ -422,6 +422,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             cache: &cache,
             provider: None,
             hosted: &hosted,
+            binding_hosted: &[],
             named_tables: &[],
             named_errors: &[],
             project_tables: &[],
@@ -547,7 +548,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         Count::from(CatalogService.all().len()),
         FillCompleteness::Complete,
     );
-    let hosted = FxHashMap::default();
+    let hosted = BTreeMap::new();
     let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
 
     let mut file_inputs = FileInputs::<_, NoFactSource> {
@@ -571,6 +572,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         cache: &cache,
         provider: None,
         hosted: &hosted,
+        binding_hosted: &[],
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
@@ -716,7 +718,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
             Count::from(CatalogService.all().len()),
             FillCompleteness::Complete,
         ),
-        FxHashMap::default(),
+        BTreeMap::new(),
         ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
     );
     let mut file_inputs = FileInputs::<_, NoFactSource> {
@@ -740,6 +742,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         cache: &cache,
         provider: None,
         hosted: &hosted,
+        binding_hosted: &[],
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],

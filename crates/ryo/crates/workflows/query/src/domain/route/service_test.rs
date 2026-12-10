@@ -210,3 +210,152 @@ fn request_hosts_fills_file_number_and_text_columns() {
         "signed number -1 encodes verbatim as u64::MAX without confusion"
     );
 }
+
+fn build_proved_sliceable_programs() -> ryo_programs::Programs {
+    use ryo_operators::{
+        OperatorCall, PlanNodeId, RelationInput, RuleOrdinal, StepNumber, StepScope,
+    };
+    use ryo_plan::{
+        BindingSlice, Cut, EmitSubject, FileSlice, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleCut, RuleEmit, RuleSlice,
+    };
+    use ryo_programs::{
+        Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+        ProgramBase, RuleCoverage, programs,
+    };
+    use ryo_relations::{Catalog as _, CatalogService, Relation, RelationName};
+    use ryo_symbols::TextId;
+    use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+    use std::collections::HashMap;
+
+    let shape = Shape::from(
+        CatalogService
+            .columns(Relation::ModuleIdentity)
+            .iter()
+            .map(|&col| ShapeColumn {
+                name: ColumnName::from(<&str>::from(CatalogService.column_name(col)).to_owned()),
+                kind: CatalogService.kind(col),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let empty_cov = |emit| RuleCoverage {
+        emit,
+        frontiers: Box::new([]),
+        reads: Box::new([]),
+        negative_file: Box::new([]),
+        negative_project: Box::new([]),
+    };
+    let split_rule = PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: vec![ColumnName::from("file".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::Split(Cut {
+            crossing: Vec::new(),
+            steps: vec![StepScope::CrossFile],
+            emit: StepScope::CrossFile,
+        }),
+        slice: RuleSlice::Sliced(FileSlice {
+            relations: vec![Relation::ModuleIdentity],
+            steps: vec![StepScope::PerFile],
+        }),
+        scopes: vec![StepScope::CrossFile],
+    };
+    let plan = Plan {
+        indices: HashMap::from([(RuleOrdinal::from(0_u32), Count::from(0_usize))]),
+        relations: vec![PlanRelation {
+            name: RelationName::from("module-identity".to_owned()),
+            source: RelationSource::Catalog(Relation::ModuleIdentity),
+            shape,
+        }],
+        rules: vec![split_rule],
+        unplanned: Vec::new(),
+    };
+    let entry = LoadEntry {
+        rule: RuleOrdinal::from(0_u32),
+        result: Ok(AdmittedRule {
+            plan: ryo_operators::PreparedProgram::default(),
+            bases: Box::new([ProgramBase {
+                name: RelationName::from("module-identity".to_owned()),
+                input: RelationInput::from(0_u32),
+                node: PlanNodeId::from(0_u32),
+            }]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Proved,
+            },
+            coverage: vec![
+                (BindingSlice::Ordinary, empty_cov(StepScope::CrossFile)),
+                (BindingSlice::FileSlice, empty_cov(StepScope::PerFile)),
+            ],
+        }),
+    };
+    programs(
+        FrozenDictionary::default(),
+        TextId::from(0_u32),
+        vec![plan],
+        vec![entry],
+    )
+}
+
+#[test]
+fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rules() {
+    use super::concepts::engine_plan::service::{build_slot_plan, slice_candidate_ordinals};
+    use ryo_engine::{BindingLayout, ProjectReach};
+    use ryo_operators::RuleOrdinal;
+    use ryo_plan::BindingSlice;
+    use ryo_table::Count;
+
+    let loaded = build_proved_sliceable_programs();
+    let paths = [FilePath::from("pkg/mod.ext".to_owned())];
+    assert_eq!(
+        slice_candidate_ordinals(Count::from(1_usize), &loaded),
+        vec![RuleOrdinal::from(0_u32)],
+        "LayoutUse::Proved cross-file rule with PerFile FileSlice coverage must be a slice candidate"
+    );
+
+    let per_file_plan = build_slot_plan(
+        &paths,
+        Vec::new(),
+        Count::from(1_usize),
+        &loaded,
+        &[ProjectReach::PerFile],
+    );
+    assert!(
+        per_file_plan.closed_rules.is_empty(),
+        "Proved + PerFile rule must run 100% during Scan with zero closed_rules"
+    );
+    assert_eq!(
+        per_file_plan.scan_bindings[0].slice,
+        BindingSlice::FileSlice
+    );
+    assert_eq!(
+        per_file_plan.scan_bindings[0].layout,
+        BindingLayout::Selected(Count::from(0_usize))
+    );
+
+    let whole_plan = build_slot_plan(
+        &paths,
+        Vec::new(),
+        Count::from(1_usize),
+        &loaded,
+        &[ProjectReach::WholeProject],
+    );
+    assert_eq!(
+        whole_plan.closed_rules.len(),
+        1_usize,
+        "WholeProject reach must safely fall back to CrossFile closed_rules"
+    );
+    assert_eq!(whole_plan.scan_bindings[0].slice, BindingSlice::Ordinary);
+    assert_eq!(
+        whole_plan.scan_bindings[0].layout,
+        BindingLayout::NoneNeeded
+    );
+}

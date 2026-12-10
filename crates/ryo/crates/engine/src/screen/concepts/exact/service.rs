@@ -51,10 +51,19 @@ const EDGE_CHILD_COLUMN: u32 = 1_u32;
 /// Physical column index of `field` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
 const EDGE_FIELD_COLUMN: u32 = 3_u32;
 
-/// Traced own-tree origin of a column, recording the exact `(node, input)` branch path to its leaf.
+/// One `(node, input)` branch hop traversed backwards through `ColumnOrigin::Input`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BranchHop {
+    /// Plan node visited at this hop.
+    node: PlanNodeId,
+    /// Input ordinal selected at `node`.
+    input: InputNumber,
+}
+
+/// Traced own-tree origin of a column, recording the exact branch path to its leaf.
 struct TreeColumnOrigin {
-    /// Sequence of `(node, input)` hops traversed backwards through `ColumnOrigin::Input`.
-    path: Vec<(PlanNodeId, InputNumber)>,
+    /// Sequence of branch hops traversed backwards through `ColumnOrigin::Input`.
+    path: Vec<BranchHop>,
     /// Tree leaf form (`Elements` or `Edges`).
     form: TreeForm,
     /// Physical column ordinal in the originating tree relation.
@@ -405,7 +414,7 @@ where
         let mut visited = FxHashSet::default();
         let mut path = Vec::new();
         while visited.insert((node, input, column)) {
-            path.push((node, input));
+            path.push(BranchHop { node, input });
             let sources = ryo_operators::prepare::service::sources(plan, node);
             match sources.get(usize::from(input)) {
                 Some(BoundSource::Tree {
@@ -431,7 +440,9 @@ where
                 }
                 Some(BoundSource::Node(upstream)) => {
                     let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
-                    let col_idx = usize::try_from(u32::from(column)).ok()?;
+                    let Ok(col_idx) = usize::try_from(u32::from(column)) else {
+                        return None;
+                    };
                     match up_summary.columns.get(col_idx) {
                         Some(ColumnOrigin::Input {
                             input: up_in,

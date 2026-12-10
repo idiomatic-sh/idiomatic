@@ -341,7 +341,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
-    let hosted = FxHashMap::default();
+    let hosted = BTreeMap::new();
     let tree = FileTree::default();
     let empty_tree = FileTree::default();
     let mut facts = LazyCheckFacts { fills: 0_usize };

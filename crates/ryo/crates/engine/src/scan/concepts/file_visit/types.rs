@@ -13,7 +13,7 @@ use crate::screen::types::{ScreenScratch, Screens};
 use core::fmt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, SourcePath, Symbols};
-use ryo_operators::{FileBuffers, HostedNumber, TextCarriage};
+use ryo_operators::{FileBuffers, TextCarriage};
 use ryo_plan::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::Relation;
@@ -213,15 +213,12 @@ where
     pub reader_store: S,
     /// Dedicated buffers holding job-referenced host tables populated at `open`.
     pub host_buffers: FileBuffers<S>,
-    /// Ungrouped filled host tables and per-source refusals for demand-time refusal lookup.
-    pub host_tables: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
-    /// Per-group owned host tables interned into each group's base dictionary.
+    /// Per-source host refusals for demand-time refusal lookup (no throwaway `Ok` tables kept).
+    pub host_refusals: BTreeMap<HostSource, FileRefusal>,
+    /// Per-group owned host tables interned into each group's base dictionary (single owner, refcount 1).
     pub group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
-    /// Per-group hosted lookup adapted by [`HostedNumber`] for screening and rule dispatch.
-    pub group_host_by_number:
-        BTreeMap<GroupKey, FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>>,
     /// Shared empty host-table map borrowed when a group references no host tables.
-    pub empty_hosts: FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    pub empty_hosts: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Per-group mutable worker states.
     pub groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.

@@ -197,6 +197,17 @@ pub trait PipelineEnv: Send + Sync {
 /// Owned per-file project population shared between `CrossFile` and `Scan`.
 type SlotPopulation<E> = <<E as PipelineEnv>::Scan as ScanWorkers>::Project;
 
+/// Prepared per-file project population paired with its slot execution plan.
+struct PlannedSlot<E>
+where
+    E: PipelineEnv,
+{
+    /// Populated per-file project tables for the slot.
+    population: SlotPopulation<E>,
+    /// Execution plan specifying scan bindings and closed cross-file rules.
+    plan: SlotExecutionPlan,
+}
+
 /// All concrete collaborators handed once into [`PipelineService::new`].
 pub struct PipelineParts<E: PipelineEnv> {
     /// Per-file scan engine.
@@ -1901,7 +1912,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         physical_project: &PhysicalProject<'a, E::Corpus>,
         project_authority: ProjectAuthority<'_>,
         root_check: ProjectRoot,
-    ) -> (SlotPopulation<E>, SlotExecutionPlan) {
+    ) -> PlannedSlot<E> {
         let rule_count = slot.specs.len();
         let slice_candidates = slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
         let population = self.parts.cross_file.project_population(
@@ -1929,7 +1940,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             &loaded.programs,
             &project_reach,
         );
-        (population, plan)
+        PlannedSlot { population, plan }
     }
 
     /// Executes steps 4 through 7 for one admitted slot with resident `Programs`.
@@ -1964,7 +1975,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         };
         let project_authority = resolve_project_authority(&slot.listed);
         let root_check = self.resolve_root_check(&slot.listed);
-        let (population, plan) = self.plan_slot_with_population(
+        let PlannedSlot { population, plan } = self.plan_slot_with_population(
             slot,
             loaded,
             &physical_project,

@@ -151,6 +151,149 @@ pub(crate) fn split_planned_rule(
     }
 }
 
+/// Builds a local rule joining `SyntaxChild` (`parent = r.id`) with `SyntaxTree` (`kind = "function"`),
+/// then filtering the projected child `field = "name"` — verifying child-field filters never intersect
+/// with parent-node kind domains.
+pub(crate) fn build_parent_edge_child_field_rule() -> PlannedRule {
+    use crate::program_builder::{base, col_glob_any, select_where};
+    use ryo_operators::{
+        AliasName, CountMark, ProbeMark, RowCondition, SelectArguments, SelectItem, SelectSource,
+        SelectedColumns, SharedItems,
+    };
+
+    let aliased = |alias: &str, name: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            column: ColumnName::from(name.to_owned()),
+            alias: SourceAlias::Written(AliasName::from(alias.to_owned())),
+        })
+    };
+    let join_roles = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(1_usize),
+                alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+            },
+            SelectSource {
+                step: StepNumber::from(2_usize),
+                alias: SourceAlias::Written(AliasName::from("r".to_owned())),
+            },
+        ],
+        columns: SelectedColumns::Items(SharedItems::from(vec![
+            SelectItem {
+                name: ColumnName::from("parent".to_owned()),
+                value: aliased("l", "parent"),
+            },
+            SelectItem {
+                name: ColumnName::from("child".to_owned()),
+                value: aliased("l", "child"),
+            },
+            SelectItem {
+                name: ColumnName::from("field".to_owned()),
+                value: aliased("l", "field"),
+            },
+            SelectItem {
+                name: ColumnName::from("file".to_owned()),
+                value: aliased("l", "file"),
+            },
+        ])),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(aliased("l", "parent")),
+                right: Box::new(aliased("r", "id")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let steps = vec![
+        base(0_u32),
+        base(1_u32),
+        select_where(0_usize, col_glob_any("kind", "function")),
+        join_roles,
+        select_where(3_usize, col_glob_any("field", "name")),
+    ];
+    let scopes = vec![StepScope::PerFile; steps.len()];
+    PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps,
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(4_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: vec![ColumnName::from("child".to_owned())],
+            subject_column: ColumnNumber::from(3_u32),
+        }),
+        cut: RuleCut::FileLocal,
+        slice: RuleSlice::Unsliced,
+        scopes,
+    }
+}
+
+/// Builds a split rule over `Relation::Function` whose crossing 0 projects columns in reversed order
+/// `["span", "file", "name", "id"]` with a `CrossingKey` on crossing output column 2 (`name`, raw col 1).
+pub(crate) fn build_reordered_fact_keyed_split_rule() -> PlannedRule {
+    use crate::program_builder::{base, catalog_shape};
+    use ryo_plan::{CrossingKey, KeyBytes};
+    use ryo_relations::Relation;
+    use ryo_table::{CellKind, ShapeColumn};
+
+    let _raw_shape = catalog_shape(Relation::Function);
+    let reversed_shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("name".to_owned()),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from("id".to_owned()),
+            kind: CellKind::Node,
+        },
+    ]);
+    let all_cols: Box<[ColumnNumber]> = (0_u32..4_u32).map(ColumnNumber::from).collect();
+    let steps = vec![
+        base(0_u32),
+        project_cols(0_usize, &["span", "file", "name", "id"]),
+        project_cols(1_usize, &["file", "span"]),
+    ];
+    let scopes = vec![StepScope::PerFile, StepScope::PerFile, StepScope::CrossFile];
+    PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps,
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(2_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: Vec::new(),
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::Split(Cut {
+            steps: scopes.clone(),
+            crossing: vec![Crossing {
+                step: StepNumber::from(1_usize),
+                columns: ColumnSet(all_cols),
+                keys: vec![CrossingKey {
+                    // Output col 2 is `name`, whose raw catalog column in `Relation::Function` is 1!
+                    column: ColumnNumber::from(2_u32),
+                    text: KeyBytes::from(TextBytes::from(b"target_fn".as_slice())),
+                }],
+                bound: CrossingBound::All,
+                subject: SubjectScope::AllRows,
+                shape: reversed_shape,
+            }],
+            emit: StepScope::CrossFile,
+        }),
+        slice: RuleSlice::Unsliced,
+        scopes,
+    }
+}
+
 /// Maps one step of a split rule to its `PlanInput` list on the cross-file side.
 fn split_step_inputs<'p>(
     planned: &PlannedRule,

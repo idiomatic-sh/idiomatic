@@ -6,17 +6,17 @@ use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, ScanFile};
+use crate::scan::types::{FileBytes, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
-use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, FillCompleteness, SourcePath, Symbols};
-use ryo_operators::{FileBuffers, HostedNumber};
+use ryo_operators::FileBuffers;
 use ryo_relations::{FileId, LanguageName, Relation, Symbol};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// Screening verdict assigned to one enabled binding of a visited file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,8 +166,8 @@ where
     pub vocab: FieldVocabulary,
     /// Lightweight store handle.
     pub reader_store: &'a S,
-    /// Host tables by number.
-    pub hosted: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Host tables keyed by [`HostSource`].
+    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
 }
 
 /// Reusable scratch slices updated per group during field and position word projection.

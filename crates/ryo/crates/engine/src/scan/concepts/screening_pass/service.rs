@@ -176,6 +176,7 @@ where
         cache,
         provider,
         hosted: inputs.hosted,
+        binding_hosted: &[],
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
@@ -546,7 +547,7 @@ where
             vocab,
             reader_store: &core.reader_store,
             hosted: core
-                .group_host_by_number
+                .group_host_tables
                 .get(&key)
                 .unwrap_or(&core.empty_hosts),
         };

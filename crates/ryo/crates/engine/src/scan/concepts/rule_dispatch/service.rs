@@ -304,10 +304,14 @@ where
             paths: shared.paths,
             catalog: &shared.catalog,
             reader_store: state.reader_store,
-            host_by_number: state
-                .group_host_by_number
+            host_tables: state
+                .group_host_tables
                 .get(&key)
                 .unwrap_or(state.empty_hosts),
+            binding_hosted: shared
+                .bindings
+                .get(usize::from(enabled.binding.0))
+                .map_or(&[][..], |spec| spec.hosted.as_ref()),
         };
         let mut muts = RuleMutable {
             worker_group,
@@ -532,7 +536,8 @@ where
             catalog: target.catalog,
             group: target.group,
             reader_store: target.reader_store,
-            hosted: target.host_by_number,
+            hosted: target.host_tables,
+            binding_hosted: target.binding_hosted,
             named_tables: named_tables_ref,
             named_errors: named_errors_ref,
             project_tables: project_map,
@@ -578,6 +583,7 @@ where
 
         for (c_idx, crossing) in split_cut.crossing.iter().enumerate() {
             if partials.is_empty()
+                && matches!(target.verdict, Verdict::Absent | Verdict::DeferredEmpty)
                 && muts
                     .worker_group
                     .screen_scratch
@@ -853,21 +859,6 @@ where
     {
         let mut out = match demand {
             NodeDemand::Column { step, column, keys } => {
-                let mut key_words = Vec::with_capacity(keys.len());
-                for key in keys {
-                    match worker_group
-                        .dictionary
-                        .find(ryo_plan::partition::service::bytes(&key.text))
-                    {
-                        TextLookup::Found(word) => {
-                            key_words.push(KeyWordTest {
-                                column: key.column,
-                                word: CellWord::from(u64::from(u32::from(word))),
-                            });
-                        }
-                        TextLookup::Missing => return Ok(Vec::new()),
-                    }
-                }
                 let step_node =
                     ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, *step);
                 let run_req = NodeRunRequest {
@@ -883,6 +874,21 @@ where
                 };
                 if !partials.is_empty() || usize::from(rows) == 0_usize {
                     return Ok(Vec::new());
+                }
+                let mut key_words = Vec::with_capacity(keys.len());
+                for key in keys {
+                    match worker_group
+                        .dictionary
+                        .find(ryo_plan::partition::service::bytes(&key.text))
+                    {
+                        TextLookup::Found(word) => {
+                            key_words.push(KeyWordTest {
+                                column: key.column,
+                                word: CellWord::from(u64::from(u32::from(word))),
+                            });
+                        }
+                        TextLookup::Missing => return Ok(Vec::new()),
+                    }
                 }
                 let limit = extent_limit(cx.eval_ctx.tree, NodeExtent::Embedded);
                 extract_filtered_node_ids(

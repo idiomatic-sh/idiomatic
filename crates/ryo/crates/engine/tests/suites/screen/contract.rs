@@ -6,7 +6,9 @@ use crate::program_builder::{
 };
 use crate::recorder::PointLog;
 use crate::rule_builder::{
-    build_mixed_programs, col_eq_text, col_matches, expr_and, project_cols, split_planned_rule,
+    build_mixed_programs, build_parent_edge_child_field_rule,
+    build_reordered_fact_keyed_split_rule, col_eq_text, col_matches, expr_and, project_cols,
+    split_planned_rule,
 };
 use crate::screen_fixture::{
     FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
@@ -618,6 +620,209 @@ fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
         populated_verdicts,
         [Verdict::Skip, Verdict::Run],
         "populated engine relation must run while language-filled Function skips on unclaimed files"
+    );
+    log.assert_all_balanced();
+}
+
+fn build_parent_child_tree(
+    parent_kind: u16,
+    child_kind: u16,
+    child_field: u16,
+) -> ryo_tree::FileTree {
+    use ryo_table::Offset;
+    use ryo_tree::{FieldCode, KindBits, TreeWrite as _};
+
+    let mut tree = ryo_tree::FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+    writer.enter_node(
+        KindBits::from(parent_kind),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    writer.enter_node(
+        KindBits::from(child_kind),
+        FieldCode::from(child_field),
+        Offset::from(2_u32),
+    );
+    writer.leave_node(Offset::from(6_u32));
+    writer.leave_node(Offset::from(8_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    tree
+}
+
+fn check_single_binding<S>(
+    service: &S,
+    screens: &Screens,
+    binding: BindingNumber,
+    file: &FakeScreenFile,
+    scratch: &mut ScreenScratch,
+) -> Verdict
+where
+    S: crate::subject::Screen,
+{
+    let mut verdicts = [Verdict::Run];
+    service.contents(screens, &[binding], file, scratch, &mut verdicts);
+    service.checks(screens, &[binding], file, scratch, &mut verdicts);
+    verdicts[0]
+}
+
+#[test]
+fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_parent_kind() {
+    let log = PointLog::default();
+    let service = screen_service(log.clone());
+    let rule = build_parent_edge_child_field_rule();
+    let programs = build_mixed_programs(
+        &[
+            catalog_plan_relation(Relation::SyntaxTree),
+            catalog_plan_relation(Relation::SyntaxChild),
+        ],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let lang = linked_language(
+        "alpha",
+        &KIND_NAMES,
+        &[Relation::SyntaxTree, Relation::SyntaxChild],
+    );
+    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [
+        available_offer(Relation::SyntaxTree),
+        available_offer(Relation::SyntaxChild),
+    ];
+    let (kinds, fields) = (demo_kinds(), demo_fields());
+    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let reqs = ScreenRequirements::for_programs(&programs);
+    let screens = service.prepare_screens(
+        &programs,
+        &reqs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        ScreenTarget::Claimed(&screen_lang),
+        &mut owner_dict,
+    );
+    let frozen_owner = ryo_symbols::intern::service::freeze(owner_dict);
+    let binding = BindingNumber(Count::from(0_usize));
+    let mut scratch = ScreenScratch::default();
+
+    let matching_file = FakeScreenFile::new(
+        build_parent_child_tree(KIND_FUNC, KIND_CALL, FIELD_NAME),
+        b"fn call()",
+        "src/match.ext",
+        ryo_symbols::intern::service::layer(&frozen_owner),
+        None,
+    );
+    assert_eq!(
+        check_single_binding(&service, &screens, binding, &matching_file, &mut scratch),
+        Verdict::Run,
+        "function parent with name-field call child MUST return Verdict::Run, NEVER Skip"
+    );
+
+    let non_matching_file = FakeScreenFile::new(
+        build_parent_child_tree(KIND_FUNC, KIND_CALL, 0_u16),
+        b"fn other",
+        "src/skip.ext",
+        ryo_symbols::intern::service::layer(&frozen_owner),
+        None,
+    );
+    assert_eq!(
+        check_single_binding(
+            &service,
+            &screens,
+            binding,
+            &non_matching_file,
+            &mut scratch
+        ),
+        Verdict::Skip,
+        "function parent without any name-field child must still be soundly skipped"
+    );
+    log.assert_all_balanced();
+}
+
+#[test]
+fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_column() {
+    use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
+
+    let log = PointLog::default();
+    let service = screen_service(log.clone());
+    let rule = build_reordered_fact_keyed_split_rule();
+    let programs = build_mixed_programs(
+        &[catalog_plan_relation(Relation::Function)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    let lang = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let (bound, mut owner_dict) = bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+    let offers = [available_offer(Relation::Function)];
+    let (kinds, fields) = (demo_kinds(), demo_fields());
+    let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
+    let reqs = ScreenRequirements::for_programs(&programs);
+    let screens = service.prepare_screens(
+        &programs,
+        &reqs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        ScreenTarget::Claimed(&screen_lang),
+        &mut owner_dict,
+    );
+    let TextLookup::Found(target_word) = owner_dict.find(TextBytes::from(b"target_fn".as_slice()))
+    else {
+        panic!("bind_programs must have interned crossing key `target_fn` into owner_dict");
+    };
+    let other_word = owner_dict.intern(TextBytes::from(b"other_fn".as_slice()));
+    let frozen_owner = ryo_symbols::intern::service::freeze(owner_dict);
+    let binding = BindingNumber(Count::from(0_usize));
+    let mut scratch = ScreenScratch::default();
+
+    // Matching file: raw Function row [id=0, name=target_word, file=0, span=0].
+    let mut matching_file = FakeScreenFile::new(
+        build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
+        b"target_fn",
+        "src/match.ext",
+        ryo_symbols::intern::service::layer(&frozen_owner),
+        None,
+    );
+    matching_file.set_fact_rows(
+        Relation::Function,
+        &[[
+            CellWord::from(0_u64),
+            CellWord::from(u64::from(u32::from(target_word))),
+            CellWord::from(0_u64),
+            CellWord::from(0_u64),
+        ]],
+    );
+    assert_eq!(
+        check_single_binding(&service, &screens, binding, &matching_file, &mut scratch),
+        Verdict::Run,
+        "reordered split crossing BoundKey must check raw catalog col 1 (`name`), never falsely pruning a matching file"
+    );
+
+    // Non-matching file: raw col 1 (`name`) = other_word, while raw col 2 (`file`) holds target_word.
+    let mut non_matching_file = FakeScreenFile::new(
+        build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
+        b"other_fn",
+        "src/miss.ext",
+        ryo_symbols::intern::service::layer(&frozen_owner),
+        None,
+    );
+    non_matching_file.set_fact_rows(
+        Relation::Function,
+        &[[
+            CellWord::from(0_u64),
+            CellWord::from(u64::from(u32::from(other_word))),
+            CellWord::from(u64::from(u32::from(target_word))),
+            CellWord::from(0_u64),
+        ]],
+    );
+    assert_eq!(
+        check_single_binding(
+            &service,
+            &screens,
+            binding,
+            &non_matching_file,
+            &mut scratch
+        ),
+        Verdict::DeferredEmpty,
+        "non-matching raw catalog col 1 (`name`) must soundly prune even when raw col 2 equals target_word"
     );
     log.assert_all_balanced();
 }

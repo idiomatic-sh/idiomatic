@@ -640,7 +640,7 @@ where
                 classify_band(&select.condition, BandSide::Left),
             ) {
                 (Some(shape_rhs), Some(shape_lhs)) => {
-                    if usize::from(sources.rhs.rows()) < usize::from(sources.lhs.rows()) {
+                    if usize::from(sources.lhs.rows()) < usize::from(sources.rhs.rows()) {
                         shape_lhs
                     } else {
                         shape_rhs

@@ -9,11 +9,12 @@ use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, PartialRead, ScanCounters,
 };
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{BindingLayout, EnabledRule, FileBytes, RequestPlace, ScanFile};
+use crate::scan::types::{
+    BindingLayout, EnabledRule, FileBytes, HostSource, RequestPlace, ScanFile,
+};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
-use ryo_operators::HostedNumber;
 use ryo_plan::BindingNumber;
 use ryo_relations::LanguageName;
 use ryo_table::{Count, Tables};
@@ -140,8 +141,10 @@ where
     pub catalog: &'a CatalogSnapshot,
     /// Worker reader store handle.
     pub reader_store: &'a S,
-    /// Worker-resident hosted tables.
-    pub host_by_number: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Worker-resident hosted tables for the owning group.
+    pub host_tables: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    /// Host sources declared for the active binding.
+    pub binding_hosted: &'a [HostSource],
 }
 
 /// Mutable per-rule outputs split-borrowed from [`RuleDispatchState`].
@@ -177,10 +180,10 @@ where
     /// Lightweight store handle.
     pub reader_store: &'a S,
     /// Per-group host tables populated at worker open.
-    pub group_host_by_number:
-        &'a BTreeMap<GroupKey, FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>>,
+    pub group_host_tables:
+        &'a BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
     /// Empty fallback host map when a group has no host tables.
-    pub empty_hosts: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    pub empty_hosts: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Staged carry batches keyed by group.
     pub group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
     /// Monotonic block counter across all carry batches for this file.

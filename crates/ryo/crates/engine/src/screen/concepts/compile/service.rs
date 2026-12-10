@@ -1313,6 +1313,78 @@ where
         witness
     }
 
+    /// Resolves split-crossing `BoundKey`s through `ColumnOrigin::Input` provenance to raw
+    /// catalog columns on `fact_slot`, returning a disjunctive `NeedId` only when every key maps
+    /// to a symbol column of `fact_slot`.
+    fn crossing_keys_need(
+        &self,
+        state: &mut CompileState,
+        input: CompileInput<'_>,
+        cross_node: PlanNodeId,
+        fact_slot: FactSlot,
+        keys: &[ryo_programs::BoundKey],
+    ) -> Option<NeedId> {
+        let cross_summary = ryo_operators::prepare::service::summary(input.plan, cross_node);
+        let cross_shape = ryo_operators::prepare::service::shape(input.plan, cross_node);
+        let cross_cols = ryo_table::table::service::columns(cross_shape);
+        let mut resolved_filters = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Ok(col_idx) = usize::try_from(u32::from(key.column)) else {
+                return None;
+            };
+            if cross_cols.get(col_idx).map(|col| col.kind) != Some(CellKind::Symbol) {
+                return None;
+            }
+            let ColumnOrigin::Input {
+                input: up_in,
+                column: up_col,
+            } = cross_summary.columns.get(col_idx)?
+            else {
+                return None;
+            };
+            let provenance = self.exact.trace_column_provenance(
+                input.plan,
+                cross_node,
+                *up_in,
+                *up_col,
+                &input.target.offers,
+            );
+            let ColumnProvenance::FactColumn {
+                relation,
+                column: raw_col,
+            } = provenance
+            else {
+                return None;
+            };
+            if state.fact_by_relation.get(&relation) != Some(&fact_slot) {
+                return None;
+            }
+            resolved_filters.push(FactColumnFilter {
+                column: raw_col,
+                literals: vec![key.word].into_boxed_slice(),
+            });
+        }
+        let mut keys_need = NEED_EMPTY;
+        for filter in resolved_filters {
+            let f_dom = add_domain_inst(
+                &mut state.program,
+                ScreenDomain::Fact {
+                    slot: fact_slot,
+                    filter: Some(filter),
+                },
+            );
+            let f_need = add_need_inst(&mut state.program, ScreenNeed::Some(f_dom));
+            keys_need = add_need_inst(
+                &mut state.program,
+                ScreenNeed::Either {
+                    left: keys_need,
+                    right: f_need,
+                },
+            );
+        }
+        Some(keys_need)
+    }
+
     /// Compiles a split rule's crossing roots and optional single-origin domain roots.
     fn compile_split_binding(
         &self,
@@ -1336,28 +1408,9 @@ where
             if let Some(bound_cross) = bound_crossings.get(cross_idx)
                 && !bound_cross.keys.is_empty()
                 && let Some(fact_slot) = witness.fact_slot
+                && let Some(keys_need) =
+                    self.crossing_keys_need(state, input, cross_node, fact_slot, &bound_cross.keys)
             {
-                let mut keys_need = NEED_EMPTY;
-                for key in &bound_cross.keys {
-                    let f_dom = add_domain_inst(
-                        &mut state.program,
-                        ScreenDomain::Fact {
-                            slot: fact_slot,
-                            filter: Some(FactColumnFilter {
-                                column: key.column,
-                                literals: vec![key.word].into_boxed_slice(),
-                            }),
-                        },
-                    );
-                    let f_need = add_need_inst(&mut state.program, ScreenNeed::Some(f_dom));
-                    keys_need = add_need_inst(
-                        &mut state.program,
-                        ScreenNeed::Either {
-                            left: keys_need,
-                            right: f_need,
-                        },
-                    );
-                }
                 witness.need = add_need_inst(
                     &mut state.program,
                     ScreenNeed::Both {

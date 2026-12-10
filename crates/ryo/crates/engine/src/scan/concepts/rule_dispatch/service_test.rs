@@ -301,7 +301,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         groups: &mut core.groups,
         empty_tree: &core.empty_tree,
         reader_store: &core.reader_store,
-        group_host_by_number: &core.group_host_by_number,
+        group_host_tables: &core.group_host_tables,
         empty_hosts: &core.empty_hosts,
         group_batches: &mut batches,
         next_block: &mut next_block,

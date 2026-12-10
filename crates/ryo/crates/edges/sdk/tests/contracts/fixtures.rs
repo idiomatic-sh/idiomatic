@@ -172,6 +172,8 @@ impl Fillers for DemoWalk {
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
             Coverage::Answers
+        } else if relation == Relation::ModuleIdentity || relation == Relation::FilePackage {
+            Coverage::Elsewhere
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
@@ -409,6 +411,8 @@ impl Fillers for BetaWalk {
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
             Coverage::Answers
+        } else if relation == Relation::ModuleIdentity || relation == Relation::FilePackage {
+            Coverage::Elsewhere
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
@@ -726,6 +730,91 @@ where
     Ok(bundle)
 }
 
+/// Cross-file [`ProjectEngine`] emitting per-file `ModuleIdentityRow`s (`BadMod` vs `good_mod`)
+/// to prove `BindingSlice::FileSlice` executes 100% inside `Scan` with zero cross-file handover.
+pub(crate) struct ModuleIdProjectEngine;
+
+impl ProjectEngine for ModuleIdProjectEngine {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::ModuleIdentity {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        request: &ProjectRequest,
+        symbols: &mut ryo_language::Symbols,
+        out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        use ryo_language::{ModuleIdentityRow, SymbolTable as _, SymbolTableService};
+
+        for (idx, path) in request.files.iter().enumerate() {
+            if std::path::Path::new(path.as_ref())
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
+            {
+                let mod_name = if path.as_ref().contains("bad") {
+                    "BadMod"
+                } else {
+                    "good_mod"
+                };
+                let intern = |tbl: &mut ryo_language::Symbols, text: &str| {
+                    SymbolTableService.intern_derived(
+                        tbl,
+                        ByteSlice::from(&[][..]),
+                        NameText::from(text),
+                    )
+                };
+                Rows::<ModuleIdentityRow>::write(
+                    out,
+                    ModuleIdentityRow {
+                        file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                        path: intern(symbols, path.as_ref()),
+                        module_name: intern(symbols, mod_name),
+                        package_name: intern(symbols, "pkg"),
+                        package_root_name: intern(symbols, "pkg"),
+                    },
+                );
+            }
+        }
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+}
+
 /// Registers `DemoWalk` paired with [`ObservingProjectEngine`] for cross-file & B1 tests.
 pub(crate) fn observing_demo_registrations<K>() -> Result<LanguageRegistrations<K>, String>
 where
@@ -743,6 +832,28 @@ where
             LanguageBuild::from(String::from("0.1.0")),
             numbered,
             ObservingProjectEngine,
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(bundle)
+}
+
+/// Registers `DemoWalk` paired with [`ModuleIdProjectEngine`] for `FileSlice` per-file proof tests.
+pub(crate) fn module_id_demo_registrations<K>() -> Result<LanguageRegistrations<K>, String>
+where
+    K: Instruments,
+{
+    let mut bundle = LanguageRegistrations::<K>::default();
+    let walk = DemoWalk {
+        uses_project: true,
+        ..DemoWalk::default()
+    };
+    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let _ordinal = bundle
+        .register(
+            LanguageName::from(String::from("demo")),
+            LanguageBuild::from(String::from("0.1.0")),
+            numbered,
+            ModuleIdProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)

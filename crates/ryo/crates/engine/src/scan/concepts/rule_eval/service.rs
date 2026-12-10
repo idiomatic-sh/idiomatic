@@ -232,6 +232,7 @@ where
         cache,
         provider,
         hosted: ctx.hosted,
+        binding_hosted: ctx.binding_hosted,
         named_tables: ctx.named_tables,
         named_errors: ctx.named_errors,
         project_tables: ctx.project_tables,

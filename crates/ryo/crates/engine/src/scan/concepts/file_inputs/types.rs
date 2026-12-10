@@ -6,9 +6,8 @@ use crate::scan::concepts::file_relations::types::{
 };
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileBytes;
+use crate::scan::types::{FileBytes, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
-use rustc_hash::FxHashMap;
 use ryo_language::{FillCompleteness, SourcePath};
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
@@ -18,6 +17,7 @@ use ryo_table::{CellWord, ReservedWords, Tables};
 use ryo_tree::FileTree;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::BTreeMap;
 
 /// Whether a fill runs eagerly between screening passes or lazily on first use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,8 +166,10 @@ where
     pub cache: &'a FileFactCache<S>,
     /// Optional lent provider for claimed files with available reads.
     pub provider: Option<LentProvider<'a, 'f, F>>,
-    /// Host tables populated at worker open, indexed by `HostedNumber`.
-    pub hosted: &'a FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
+    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    /// Host sources bound to the active rule, resolving each [`ryo_operators::HostedNumber`] to its supplier.
+    pub binding_hosted: &'a [HostSource],
     /// Language-declared named tables read for this file.
     pub named_tables: &'a [NamedEntry<S::Table>],
     /// Per-schema named relation errors.

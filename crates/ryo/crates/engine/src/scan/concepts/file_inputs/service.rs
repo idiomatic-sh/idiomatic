@@ -492,6 +492,19 @@ where
     }
 }
 
+impl<S, F> FileInputs<'_, '_, S, F>
+where
+    S: Tables,
+    F: FactAccess,
+{
+    /// Resolves `number` through the active binding's declared [`HostSource`]s so distinct
+    /// suppliers sharing a [`HostedNumber`] in the same load never collide.
+    fn hosted_entry(&self, number: HostedNumber) -> Option<&Result<S::Table, FileRefusal>> {
+        let source = self.binding_hosted.iter().find(|src| src.table == number)?;
+        self.hosted.get(source)
+    }
+}
+
 impl<S, F> PlanInputs<S> for FileInputs<'_, '_, S, F>
 where
     S: Tables,
@@ -538,7 +551,7 @@ where
                 Some(entry) => FactRows::Lent(entry.value.clone()),
                 None => FactRows::Refused(OperatorFault::MissingInput),
             },
-            InputSource::Hosted(number) => match self.hosted.get(&number) {
+            InputSource::Hosted(number) => match self.hosted_entry(number) {
                 Some(Ok(table)) => FactRows::Lent(table.clone()),
                 Some(Err(err)) => FactRows::Refused(record_refusal(self.refusal_out, err)),
                 None => FactRows::Refused(OperatorFault::MissingInput),
@@ -596,7 +609,7 @@ where
     }
 
     fn hosted(&self, number: HostedNumber) -> HeldRows<S::Table> {
-        match self.hosted.get(&number) {
+        match self.hosted_entry(number) {
             Some(Ok(table)) => HeldRows::Held(table.clone()),
             Some(Err(_)) | None => HeldRows::Withheld(u32::from(number).into()),
         }

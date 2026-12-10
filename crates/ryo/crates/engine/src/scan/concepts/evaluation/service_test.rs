@@ -54,7 +54,7 @@ use ryo_programs::{
     RuleReads,
 };
 use ryo_relations::{Catalog as _, CatalogService, FileId, Relation, TermsService};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
     TableFill, TableWrite as _, WorkerShare,
@@ -562,7 +562,28 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
 
     let (id_file2, fresh_word) = translate_word(&mut scratch, key, b"fresh_in_file2");
     assert_eq!(id_file1, id_file2);
-    assert_ne!(fresh_word, stale_word);
+    let wg = scratch
+        .core_mut()
+        .expect("core")
+        .groups
+        .get(&key)
+        .expect("group");
+    let fresh_id = ryo_symbols::TextId::from(u32::try_from(u64::from(fresh_word)).expect("u32 id"));
+    assert_eq!(
+        wg.dictionary.text(fresh_id),
+        TextBytes::from(&b"fresh_in_file2"[..]),
+        "reset must flush file_word_cache so the same file-local TextId maps to the fresh word"
+    );
+    assert_eq!(
+        wg.dictionary
+            .find(TextBytes::from(&b"stale_from_file1"[..])),
+        ryo_symbols::TextLookup::Missing,
+        "reset must clear ephemeral dictionary entries back to base so dictionary memory stays bounded across files"
+    );
+    assert_eq!(
+        fresh_word, stale_word,
+        "ephemeral dictionary slot must be reclaimed after per-file reset"
+    );
 }
 
 #[expect(

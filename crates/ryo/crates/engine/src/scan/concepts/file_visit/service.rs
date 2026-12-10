@@ -146,11 +146,6 @@ where
                 ryo_operators::run::service::ended(&mut group.buffers);
                 ryo_operators::run::service::request_ended(&mut group.buffers);
             }
-            for (_, entry) in core.host_tables {
-                if let Ok(table) = entry {
-                    ryo_operators::run::service::release(&mut core.host_buffers, table);
-                }
-            }
             for (_, group_tables) in core.group_host_tables {
                 for (_, entry) in group_tables {
                     if let Ok(table) = entry {
@@ -610,10 +605,9 @@ where
             locator: WorkerLocator::new(self.locate.clone()),
             reader_store,
             host_buffers,
-            host_tables: opened_hosts.host_tables,
+            host_refusals: opened_hosts.host_refusals,
             group_host_tables: opened_hosts.group_host_tables,
-            group_host_by_number: opened_hosts.group_host_by_number,
-            empty_hosts: FxHashMap::default(),
+            empty_hosts: BTreeMap::new(),
             groups: opened_hosts.groups,
             empty_tree,
             visit_tree,
@@ -649,13 +643,10 @@ where
 {
     /// Finalized per-group worker states with host text cells frozen in each group's base dictionary.
     groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
-    /// Ungrouped host tables plus per-source refusal entries for demand resolution.
-    host_tables: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
-    /// Owned per-group host tables released back to `host_buffers` on worker close.
+    /// Per-source refusal entries for demand-time refusal resolution.
+    host_refusals: BTreeMap<HostSource, FileRefusal>,
+    /// Owned per-group host tables (single owner) released back to `host_buffers` on worker close.
     group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
-    /// Per-group host lookup maps indexed by [`ryo_operators::HostedNumber`].
-    group_host_by_number:
-        BTreeMap<GroupKey, FxHashMap<ryo_operators::HostedNumber, Result<S::Table, FileRefusal>>>,
 }
 
 /// Fills job-referenced host tables into each prepared group's base dictionary before freezing it,
@@ -686,9 +677,8 @@ where
         }
     }
     let mut groups: BTreeMap<GroupKey, GroupWorkerState<S>> = BTreeMap::new();
-    let mut host_tables = BTreeMap::new();
+    let mut host_refusals = BTreeMap::new();
     let mut group_host_tables = BTreeMap::new();
-    let mut group_host_by_number = BTreeMap::new();
     let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
     for SeededGroup {
         key,
@@ -707,16 +697,13 @@ where
                 host_buffers,
                 &mut base_dict,
             );
-            let mut by_number = FxHashMap::default();
             for (&src, res) in &tables {
                 let _inserted = filled_sources.insert(src);
-                let _old = by_number.insert(src.table, res.clone());
                 if let Err(err) = res {
-                    let _entry = host_tables.entry(src).or_insert_with(|| Err(err.clone()));
+                    let _entry = host_refusals.entry(src).or_insert_with(|| err.clone());
                 }
             }
             let _old_tables = group_host_tables.insert(key, tables);
-            let _old_by_num = group_host_by_number.insert(key, by_number);
         }
         let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
         let dictionary = ryo_symbols::intern::service::layer(&base_frozen);
@@ -740,21 +727,27 @@ where
         .filter(|src| !filled_sources.contains(src))
         .collect();
     if !ungrouped_sources.is_empty() {
-        let mut host_dict =
+        let mut scratch_dict =
             ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
         let extra = fill_job_host_tables(
             &ungrouped_sources,
             shared.state().hosted,
             host_buffers,
-            &mut host_dict,
+            &mut scratch_dict,
         );
-        host_tables.extend(extra);
+        for (src, res) in extra {
+            match res {
+                Ok(table) => ryo_operators::run::service::release(host_buffers, table),
+                Err(err) => {
+                    let _entry = host_refusals.entry(src).or_insert(err);
+                }
+            }
+        }
     }
     OpenedWorkerHosts {
         groups,
-        host_tables,
+        host_refusals,
         group_host_tables,
-        group_host_by_number,
     }
 }
 
@@ -814,15 +807,12 @@ struct ResolvedBinding<'s> {
 }
 
 /// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
-fn resolve_binding_for_demand<'s, S, H>(
+fn resolve_binding_for_demand<'s, H>(
     shared: &'s FrozenScan<'s, H>,
-    host_tables: &BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     binding: BindingPlace,
-) -> Result<ResolvedBinding<'s>, FileRefusal>
-where
-    S: Tables,
-{
+) -> Result<ResolvedBinding<'s>, FileRefusal> {
     let binding_spec = shared
         .state()
         .bindings
@@ -833,10 +823,7 @@ where
     if let Some(refusal) = binding_spec
         .hosted
         .iter()
-        .find_map(|src| match host_tables.get(src) {
-            Some(Err(err)) => Some(err.clone()),
-            Some(Ok(_)) | None => None,
-        })
+        .find_map(|src| host_refusals.get(src).cloned())
     {
         return Err(refusal);
     }
@@ -861,15 +848,12 @@ where
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-pub(crate) fn compute_file_demand<S, H>(
+pub(crate) fn compute_file_demand<H>(
     shared: &FrozenScan<'_, H>,
-    host_tables: &BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     rules: EnabledRules<'_>,
-) -> FileDemand
-where
-    S: Tables,
-{
+) -> FileDemand {
     let mut demand = FileDemand::default();
     let mut seen_relations: FxHashSet<Relation> = FxHashSet::default();
     let mut named_by_name: BTreeMap<AnswerText, &'static FileRelation> = BTreeMap::new();
@@ -888,19 +872,18 @@ where
         } else {
             Presence::Absent
         };
-        let resolved =
-            resolve_binding_for_demand::<S, H>(shared, host_tables, language, enabled.binding)
-                .and_then(|found| {
-                    accumulate_binding_demand(
-                        found.group,
-                        found.binding,
-                        lang_decls,
-                        &mut seen_relations,
-                        &mut named_by_name,
-                        &mut demand,
-                    )
-                    .map_err(FileRefusal::Unbound)
-                });
+        let resolved = resolve_binding_for_demand(shared, host_refusals, language, enabled.binding)
+            .and_then(|found| {
+                accumulate_binding_demand(
+                    found.group,
+                    found.binding,
+                    lang_decls,
+                    &mut seen_relations,
+                    &mut named_by_name,
+                    &mut demand,
+                )
+                .map_err(FileRefusal::Unbound)
+            });
         if let Err(refusal) = resolved {
             demand.initial_refusals.push(InitialRefusal {
                 rule_index: Count::from(rule_idx),
@@ -936,7 +919,7 @@ where
         language,
         selection: rules.selection,
     };
-    common_demands.entry(key).or_insert_with(|| {
-        compute_file_demand::<S, H>(core.shared, &core.host_tables, language, rules)
-    })
+    common_demands
+        .entry(key)
+        .or_insert_with(|| compute_file_demand(core.shared, &core.host_refusals, language, rules))
 }

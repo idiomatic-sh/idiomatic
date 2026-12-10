@@ -609,8 +609,10 @@ where
         worker_group
             .fact_cache
             .release_all(&mut worker_group.buffers);
-        if worker_group.lines_interned == Presence::Present {
-            let base_count = ryo_symbols::intern::service::base(&worker_group.dictionary).count();
+        let base_count = ryo_symbols::intern::service::base(&worker_group.dictionary).count();
+        if worker_group.lines_interned == Presence::Present
+            || worker_group.dictionary.count() > base_count
+        {
             ryo_symbols::intern::service::clear(&mut worker_group.dictionary);
             worker_group.file_word_cache.clear_all();
             worker_group.named_word_cache.clear_all();
@@ -849,7 +851,7 @@ where
             groups: &mut core.groups,
             empty_tree: &core.empty_tree,
             reader_store: &core.reader_store,
-            group_host_by_number: &core.group_host_by_number,
+            group_host_tables: &core.group_host_tables,
             empty_hosts: &core.empty_hosts,
             group_batches: &mut group_batches,
             next_block: &mut next_block,

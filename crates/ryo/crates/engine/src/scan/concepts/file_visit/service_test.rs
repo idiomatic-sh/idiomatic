@@ -136,7 +136,6 @@ impl Instruments for RecordingInstruments {
 
 #[test]
 fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    type TestStore = Store;
     let frozen = FrozenScan::<()> {
         bindings: &[],
         languages: &[],
@@ -153,7 +152,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let demand = compute_file_demand::<TestStore, ()>(
+    let demand = compute_file_demand::<()>(
         &frozen,
         &BTreeMap::new(),
         FileLanguage::Unclaimed,

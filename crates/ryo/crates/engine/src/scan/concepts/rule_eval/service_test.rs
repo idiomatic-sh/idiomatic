@@ -309,7 +309,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             value: right_tbl,
         },
     ];
-    let hosted = FxHashMap::default();
+    let hosted = BTreeMap::new();
     let tree = FileTree::default();
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
@@ -329,6 +329,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         group: &group,
         reader_store: &reader_store,
         hosted: &hosted,
+        binding_hosted: &[],
         named_tables: &named_tables,
         named_errors: &[],
         project_tables: &[],

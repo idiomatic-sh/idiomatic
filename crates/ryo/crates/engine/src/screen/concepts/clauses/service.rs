@@ -456,6 +456,8 @@ fn reset_contents_scratch(clause_table: &ClauseTable, scratch: &mut ScreenScratc
         Count::from(clause_table.word_clauses.len()),
     );
     scratch.eval.distinct_words.clear();
+    scratch.absent.clear();
+    scratch.exact.clear();
 }
 
 /// Applies the contents exclusion decision for one binding and returns whether it survives.

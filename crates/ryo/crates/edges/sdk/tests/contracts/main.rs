@@ -6,7 +6,8 @@ use core::num::NonZeroUsize;
 use fixtures::{
     CountingScheduler, DemoWalk, OBSERVED_MANIFEST_PATH, PARTIAL_SYNTAX_MARKER,
     RecordingInstruments, RecordingReport, demo_registrations, glob_of,
-    multi_language_registrations, observing_demo_registrations, root_path,
+    module_id_demo_registrations, multi_language_registrations, observing_demo_registrations,
+    root_path,
 };
 use ryo::query::cache::KeptRun as _;
 use ryo::query::{
@@ -1736,5 +1737,74 @@ fn filesystem_executable_rules_emit_for_both_true_and_false() {
             "lib.demo"
         ))))],
         "executable = false rule must emit only lib.demo"
+    );
+}
+
+#[test]
+fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_findings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let query_text = "let raw_ids = select file, \"module-name\" as name from \"module-identity\";\nlet ids = select file from raw_ids where name = \"BadMod\";\nlet nodes = select id, file, span from \"function\";\nlet hits = select l.id as id, l.file as file, l.span as span from nodes as l join ids as r on l.file = r.file;\nemit hits subject file key(id);";
+    let id = rule_id("bad_mod_fn").expect("rule id");
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(
+        id,
+        NamedQuery {
+            query: query_of(query_text).expect("query parses"),
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let sources = vec![
+        CaseSource {
+            path: FilePath::from(String::from("pkg/bad.demo")),
+            text: SourceText::from(String::from("fn_alpha\n")),
+            executable: ExecutablePermission::PosixNotExecutable,
+        },
+        CaseSource {
+            path: FilePath::from(String::from("pkg/good.demo")),
+            text: SourceText::from(String::from("fn_beta\n")),
+            executable: ExecutablePermission::PosixNotExecutable,
+        },
+    ];
+    let instruments = RecordingInstruments::default();
+    let linter = Linter::new(
+        module_id_demo_registrations().expect("module_id demo registrations"),
+        WorkerPool::current_thread(instruments.clone()),
+        cache::off(),
+    );
+    let req = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::default(),
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Given(sources),
+        beside: Vec::new(),
+    };
+    let answers = linter.lint(vec![req]);
+    let report = answers[0]
+        .as_ref()
+        .expect("FileSlice module-identity rule must succeed");
+    assert_eq!(report.rows.len(), 1_usize);
+    assert_eq!(
+        report.rows[0].subject,
+        Slot::Value(Cell::File(FilePath::from(String::from("pkg/bad.demo"))))
+    );
+    let completed = instruments
+        .completed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        !completed.iter().any(|name| name == "execute.carry.gather"),
+        "Proved FileSlice rule must run 100% during Scan with zero carry gathers; completed={completed:?}"
     );
 }
