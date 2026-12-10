@@ -25,7 +25,7 @@ use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_engine::{CrossFile, ProjectPopulation, Scan};
+use ryo_engine::{CrossFile, ProjectPopulation, RowKeeping, Scan};
 use ryo_language::LanguagePort;
 use ryo_plan::RuleId;
 use ryo_ryoql::RyoQlQuery;
@@ -135,19 +135,22 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
     /// Builds a [`RowsUseCaseImpl`] from its injected ports and measurement kit.
     #[must_use = "invoke rows() on the constructed RowsUseCaseImpl"]
     pub fn new(ports: RowsPorts<E>, instruments: E::Instruments) -> Self {
-        let pipeline = PipelineService::new(PipelineParts {
-            scan: ports.scan,
-            cross_file: ports.cross_file,
-            language: ports.language,
-            load: ports.load,
-            corpus: ports.corpus,
-            path_globs: ports.path_globs,
-            cache: ports.cache,
-            session_report: ports.session_report,
-            refusal: ports.refusal,
-            scheduler: ports.scheduler,
-            instruments: instruments.clone(),
-        });
+        let pipeline = PipelineService::new_with_row_keeping(
+            PipelineParts {
+                scan: ports.scan,
+                cross_file: ports.cross_file,
+                language: ports.language,
+                load: ports.load,
+                corpus: ports.corpus,
+                path_globs: ports.path_globs,
+                cache: ports.cache,
+                session_report: ports.session_report,
+                refusal: ports.refusal,
+                scheduler: ports.scheduler,
+                instruments: instruments.clone(),
+            },
+            RowKeeping::EveryRow,
+        );
         Self {
             pipeline,
             memory: ports.memory,

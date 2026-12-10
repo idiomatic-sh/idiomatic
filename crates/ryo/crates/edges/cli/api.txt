@@ -1,0 +1,13 @@
+pub mod ryo_cli
+pub mod ryo_cli::resources
+pub struct ryo_cli::resources::CommandLine(pub alloc::vec::Vec<std::ffi::os_str::OsString>)
+impl core::clone::Clone for ryo_cli::resources::CommandLine
+pub fn ryo_cli::resources::CommandLine::clone(&self) -> Self
+impl core::cmp::Eq for ryo_cli::resources::CommandLine
+impl core::cmp::PartialEq for ryo_cli::resources::CommandLine
+pub fn ryo_cli::resources::CommandLine::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ryo_cli::resources::CommandLine
+pub fn ryo_cli::resources::CommandLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo_cli::resources::CommandLine
+pub fn ryo_cli::resources::command() -> clap_builder::builder::command::Command
+pub fn ryo_cli::resources::run<I: instrumentation::interface::Instruments>(ryo_language::author::types::RootPath, ryo_query::outbound::scheduler::types::WorkerCount, ryo_cli::resources::CommandLine, I) -> std::process::ExitCode

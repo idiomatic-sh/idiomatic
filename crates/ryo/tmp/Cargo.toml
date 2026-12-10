@@ -3,7 +3,7 @@
 # move this workspace's members, lock and settings there, switch build, CI and release
 # jobs to it, and remove tmp/ and its references. See README.md for the checks.
 [workspace]
-members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface", "../crates/languages/adapters/rust", "../crates/languages/adapters/python", "../crates/languages/adapters/json", "../crates/languages/adapters/toml", "../crates/languages/adapters/markdown", "../crates/languages/adapters/go", "../crates/languages/adapters/css", "../crates/languages/adapters/html", "../crates/languages/adapters/typescript", "../crates/engine", "../crates/workflows/validate", "../crates/workflows/query", "../crates/edges/sdk"]
+members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface", "../crates/languages/adapters/rust", "../crates/languages/adapters/python", "../crates/languages/adapters/json", "../crates/languages/adapters/toml", "../crates/languages/adapters/markdown", "../crates/languages/adapters/go", "../crates/languages/adapters/css", "../crates/languages/adapters/html", "../crates/languages/adapters/typescript", "../crates/engine", "../crates/workflows/validate", "../crates/workflows/query", "../crates/edges/sdk", "../crates/edges/cli"]
 resolver = "3"
 
 [workspace.package]
@@ -48,6 +48,14 @@ sysinfo = { version = "=0.39.6", default-features = false, features = ["system"]
 tempfile = "=3.27.0"
 toml = "=1.1.4"
 tracing = "=0.1.44"
+anstream = "=1.0.0"
+clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
+indicatif = "=0.18.6"
+mimalloc = { version = "=0.1.52", default-features = false, features = ["v2"] }
+snapbox = { version = "=0.6.24", features = ["cmd"] }
+tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }
+trycmd = "=0.15.11"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

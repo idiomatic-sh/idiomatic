@@ -499,14 +499,20 @@ where
                         words: values.into_boxed_slice(),
                     });
                 }
-                Ok(retain_candidates(
+                let mut retained = retain_candidates(
                     typed_rows,
                     emit.rows,
                     emit.bound.subject,
                     &emit.bound.key,
                     columns,
                     dict,
-                ))
+                );
+                if emit.rows == RowKeeping::EveryRow && emit.origin == NodeOrigin::InCell {
+                    retained.sort_by(|left, right| {
+                        compare_typed_rows(&left.words, &right.words, columns, dict)
+                    });
+                }
+                Ok(retained)
             })?
         };
         emit_candidates(buffers, shape, candidates, place)

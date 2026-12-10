@@ -44,9 +44,9 @@ use crate::domain::answer_codec::types::{
 use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::route::concepts::engine_plan::service::{
-    accumulate_scan_counters, build_routed_shards, build_rule_packs, build_scan_targets,
-    build_screen_languages, build_slot_plan, file_language_for, prepare_languages,
-    slice_candidate_ordinals,
+    accumulate_scan_counters, build_routed_shards_with_keeping, build_rule_packs,
+    build_scan_targets, build_screen_languages, build_slot_plan_with_keeping, file_language_for,
+    prepare_languages, slice_candidate_ordinals,
 };
 use crate::domain::route::concepts::engine_plan::types::{
     OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles, SlotExecutionPlan,
@@ -83,20 +83,22 @@ use ryo_engine::{
     CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
     FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
     JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
-    ProjectReach, ProjectRoot, RequestFile, RequestPlace, Scan, ScanBinding, ScanCounters,
-    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber,
-    TransferVocabulary, WorkerState as _,
+    ProjectReach, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan, ScanBinding,
+    ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
+    SelectionNumber, TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageNaming, LanguageNumber, LanguagePort, ManifestReading, ObservedEntries,
-    ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
-    ToolMessage,
+    ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness, ProjectSearchScope,
+    RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::RuleRole;
-use ryo_programs::{LinkedLanguage, Programs, absent_word, symbols as program_symbols};
-use ryo_relations::FileId;
+use ryo_programs::{
+    LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
+};
+use ryo_relations::{Catalog as _, CatalogService, FileId, NameRef, Relation, RelationLookup};
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
 use ryo_table::{Count, PackTables, WorkerShare};
@@ -247,6 +249,8 @@ pub struct PipelineService<E: PipelineEnv> {
     parts: PipelineParts<E>,
     /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
     session: SessionCache,
+    /// Per-rule duplicate-key retention policy (`OnePerKey` for lint, `EveryRow` for rows).
+    row_keeping: RowKeeping,
 }
 
 impl<E: PipelineEnv> fmt::Debug for PipelineService<E> {
@@ -996,9 +1000,16 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Builds a [`PipelineService`] from its injected collaborators and empty [`SessionCache`].
     #[must_use = "call execute() on the constructed PipelineService"]
     pub fn new(parts: PipelineParts<E>) -> Self {
+        Self::new_with_row_keeping(parts, RowKeeping::OnePerKey)
+    }
+
+    /// Builds a [`PipelineService`] with an explicit [`RowKeeping`] policy.
+    #[must_use = "call execute() on the constructed PipelineService"]
+    pub(crate) fn new_with_row_keeping(parts: PipelineParts<E>, row_keeping: RowKeeping) -> Self {
         Self {
             parts,
             session: SessionCache::default(),
+            row_keeping,
         }
     }
 
@@ -1878,13 +1889,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                 RouteFileLength(ByteLength::from(len))
             })
             .collect();
-        let routed = build_routed_shards(
+        let routed = build_routed_shards_with_keeping(
             &lengths,
             &slot.specs,
             selected_per_rule,
             programs,
             scan_bindings,
             ShardBudget::from(MAX_SCAN_SHARDS),
+            self.row_keeping,
         );
         self.parts.instruments.leave(
             route_start,
@@ -1933,12 +1945,13 @@ impl<E: PipelineEnv> PipelineService<E> {
                 population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
             })
             .collect();
-        let plan = build_slot_plan(
+        let plan = build_slot_plan_with_keeping(
             slot.listed.paths.as_ref(),
             slot.listed.request.hosted.clone(),
             Count::from(rule_count),
             &loaded.programs,
             &project_reach,
+            self.row_keeping,
         );
         PlannedSlot { population, plan }
     }
@@ -2032,6 +2045,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             &loaded.programs,
             &shard_outputs.file_outcomes,
             &closed_answers_list,
+            &file_languages,
             &observation_log,
         )
     }
@@ -2044,6 +2058,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         loaded_programs: &Programs,
         file_outcomes: &[FileOutcomes<<E::Scan as ScanWorkers>::Store>],
         closed_answers_list: &[CrossFileAnswer<<E::Scan as ScanWorkers>::Store>],
+        file_languages: &[FileLanguage],
         observation_log: &DiskObservationLog,
     ) -> Result<ExecutedSlotReport, PipelineError> {
         let decode_start = self
@@ -2065,16 +2080,54 @@ impl<E: PipelineEnv> PipelineService<E> {
                 });
             }
         };
-        let unread: Vec<Unread> = slot
+        let connections = self.parts.language.connections();
+        let needs_language = (0_usize..slot.specs.len()).any(|rule_idx| {
+            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+            program_bases(loaded_programs, ordinal).iter().any(|base| {
+                !matches!(
+                    CatalogService.relation_named(NameRef::from(base.name.as_ref())),
+                    RelationLookup::Found(
+                        Relation::FilesystemFile
+                            | Relation::FilesystemExecutable
+                            | Relation::FilesystemReadFailure
+                            | Relation::FilesystemLineCount
+                            | Relation::FilesystemLine
+                    )
+                )
+            })
+        });
+        let mut unread: Vec<Unread> = slot
             .files
             .iter()
-            .filter_map(|held| {
-                held.failure.as_ref().map(|failure| Unread {
-                    path: held.path.clone(),
-                    reason: ReadFailure::from(failure.reason.clone()),
-                })
+            .zip(file_languages.iter())
+            .filter_map(|(held, file_lang)| {
+                if let Some(failure) = &held.failure {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(failure.reason.clone()),
+                    })
+                } else if needs_language
+                    && slot.listed.request.source_language == SourceLanguage::Recognized
+                    && *file_lang == FileLanguage::Unclaimed
+                    && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
+                    && !connections.iter().any(|connection| {
+                        connection
+                            .project()
+                            .primary_role(SourcePath::from(held.path.as_ref()))
+                            == PrimaryFileRole::Configuration
+                    })
+                {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(String::new()),
+                    })
+                } else {
+                    None
+                }
             })
             .collect();
+        unread.sort_by(|left, right| left.path.cmp(&right.path));
+        unread.dedup();
         let report = QueryReport {
             rows: decoded.rows,
             unread,

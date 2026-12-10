@@ -228,7 +228,8 @@ pub fn slice_candidate_ordinals(rule_count: Count, programs: &Programs) -> Vec<R
     candidates
 }
 
-/// Builds host tables, scan bindings, and cross-file schedule for one admitted slot.
+/// Builds host tables, scan bindings, and cross-file schedule for one admitted slot using
+/// [`RowKeeping::OnePerKey`].
 #[must_use = "use the slot execution plan for scan and cross-file phases"]
 pub fn build_slot_plan(
     canonical_paths: &[FilePath],
@@ -236,6 +237,27 @@ pub fn build_slot_plan(
     rule_count: Count,
     programs: &Programs,
     project_reach: &[ProjectReach],
+) -> SlotExecutionPlan {
+    build_slot_plan_with_keeping(
+        canonical_paths,
+        hosted,
+        rule_count,
+        programs,
+        project_reach,
+        RowKeeping::OnePerKey,
+    )
+}
+
+/// Builds host tables, scan bindings, and cross-file schedule for one admitted slot with explicit
+/// [`RowKeeping`] policy (`OnePerKey` for lint findings, `EveryRow` for tabular rows).
+#[must_use = "use the slot execution plan for scan and cross-file phases"]
+pub(crate) fn build_slot_plan_with_keeping(
+    canonical_paths: &[FilePath],
+    hosted: Vec<HostRelation>,
+    rule_count: Count,
+    programs: &Programs,
+    project_reach: &[ProjectReach],
+    rows: RowKeeping,
 ) -> SlotExecutionPlan {
     let rules_len = usize::from(rule_count);
     let mut path_index: BTreeMap<FilePath, FileId> = BTreeMap::new();
@@ -294,7 +316,7 @@ pub fn build_slot_plan(
             closed_rules.push(ClosedRule {
                 binding: place,
                 rule: ordinal,
-                rows: RowKeeping::OnePerKey,
+                rows,
             });
         }
     }
@@ -309,7 +331,7 @@ pub fn build_slot_plan(
 }
 
 /// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
-/// worker shards.
+/// worker shards using [`RowKeeping::OnePerKey`].
 ///
 /// Project-only rules (`RuleCut::ProjectOnly`) that remain on `BindingSlice::Ordinary` are
 /// evaluated in the cross-file phase and omitted from per-file selections.
@@ -321,6 +343,29 @@ pub fn build_routed_shards(
     programs: &Programs,
     scan_bindings: &[ScanBinding],
     shard_budget: ShardBudget,
+) -> RoutedShards {
+    build_routed_shards_with_keeping(
+        file_lengths,
+        specs,
+        selected_per_rule,
+        programs,
+        scan_bindings,
+        shard_budget,
+        RowKeeping::OnePerKey,
+    )
+}
+
+/// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
+/// worker shards with explicit [`RowKeeping`] policy.
+#[must_use = "dispatch the routed shards to the worker scheduler"]
+pub(crate) fn build_routed_shards_with_keeping(
+    file_lengths: &[RouteFileLength],
+    specs: &[AdmittedRuleSpec],
+    selected_per_rule: &[SelectedRuleFiles],
+    programs: &Programs,
+    scan_bindings: &[ScanBinding],
+    shard_budget: ShardBudget,
+    rows: RowKeeping,
 ) -> RoutedShards {
     let file_count = file_lengths.len();
     let mut route_files = Vec::with_capacity(file_count);
@@ -347,7 +392,7 @@ pub fn build_routed_shards(
                 enabled.push(EnabledRule {
                     binding: BindingPlace(Count::from(rule_idx)),
                     syntax: gate,
-                    rows: RowKeeping::OnePerKey,
+                    rows,
                     request: RequestPlace::from(0_u32),
                 });
             }

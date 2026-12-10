@@ -59,7 +59,14 @@ fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> S
             if raw == NULL_CELL_WORD {
                 Slot::Nothing
             } else {
-                Slot::Value(Cell::Node(NodeId::from(raw)))
+                let file_word = CellWord::from(raw >> 32_u32);
+                let position = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+                match words.path(file_word) {
+                    AnswerWord::Known(path) => {
+                        Slot::Value(Cell::Symbol(CellSymbol::from(format!("{path}#{position}"))))
+                    }
+                    AnswerWord::Unknown => Slot::Value(Cell::Node(NodeId::from(raw))),
+                }
             }
         }
         CellKind::Span => {

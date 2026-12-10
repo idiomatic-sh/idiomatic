@@ -301,7 +301,7 @@ fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot
         Err(error) => {
             return Err(CorpusError::Unreadable {
                 path: FilePath::from(root.as_ref().to_owned()),
-                reason: ReadFailure::from(error.to_string()),
+                reason: ReadFailure::from(format!("{}: {error}", root.as_ref())),
             });
         }
     }

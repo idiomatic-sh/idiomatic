@@ -85,7 +85,7 @@ pub(crate) const OUTCOME_OPEN_ERROR: &[u8] = b"open_error";
 pub(crate) const CANNOT_READ_FILE: &str = "cannot read the file";
 
 /// Refusal text when a root path is not a directory during a walked inventory.
-pub(crate) const ROOT_NOT_DIRECTORY: &str = "root is not a directory";
+pub(crate) const ROOT_NOT_DIRECTORY: &str = "it is a file, not a directory";
 
 /// Refusal text when an in-memory corpus has no entry for a requested path.
 pub(crate) const FILE_NOT_IN_CORPUS: &str = "file not found in memory corpus";

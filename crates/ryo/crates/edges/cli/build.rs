@@ -1,0 +1,149 @@
+//! Writes `src/languages.rs`, the one file that links the nine language crates, from the directories
+//! of `../../languages/adapters`: every language crate is always linked and verified against
+//! `Cargo.toml` so no language is listed by hand and none is forgotten. The file is kept in the
+//! repository as it is written, and rewritten only when it changes.
+
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+
+/// The directory of the language adapter crates, from this crate's.
+const LANGUAGES: &str = "../../languages/adapters";
+
+/// The head of the generated file, matching the `languages` template of the command line spec.
+const HEAD: &str = "// this file is the command line's one registry of languages, generated from the directories of `../../languages/adapters`: it is the edge's composition of them.
+//! The language providers this build links, one per adapter directory: each is linked for its
+//! registration, which discovery finds, and is named nowhere else.
+
+use instrumentation::Instruments;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
+    Languages, NumberedWalk, ProjectEngine,
+};
+use std::sync::Arc;
+
+/// Paired language connections registered once from the nine linked providers.
+#[derive(Clone, Debug)]
+pub(crate) struct Registered {
+    /// Registered language connections in deterministic provider order.
+    connections: Arc<[LanguageConnection]>,
+}
+
+impl Registered {
+    /// Borrows the registered language connections slice in provider order.
+    #[must_use = \"pass registered connections to LanguagePortService or RegisteredOpeners\"]
+    pub(crate) fn shared(&self) -> Arc<[LanguageConnection]> {
+        Arc::clone(&self.connections)
+    }
+
+    /// Builds a [`Languages`] collection from the registered connections.
+    #[must_use = \"pass Languages to LanguagePortService or edge_at\"]
+    pub(crate) fn languages(&self) -> Languages {
+        Languages(self.connections.to_vec())
+    }
+}
+
+/// Collector implementing [`LanguageRegistration`] to erase each provider's checked walk and
+/// project engine into a [`LanguageConnection`] in registration order.
+#[derive(Default)]
+struct CliRegistration {
+    /// Accumulated language connections.
+    connections: Vec<LanguageConnection>,
+}
+
+impl LanguageRegistration for CliRegistration {
+    type Registered = ();
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        build: LanguageBuild,
+        walk: NumberedWalk<W, I>,
+        project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        self.connections
+            .push(LanguageConnection::new(name, build, walk, project));
+    }
+}
+
+/// Registers every language provider this build links, in deterministic directory order.
+///
+/// # Errors
+///
+/// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
+pub(crate) fn connections<I>(kit: &I) -> Result<Registered, FixedNamesError>
+where
+    I: Instruments,
+{
+    let mut registrar = CliRegistration::default();
+";
+
+/// The end of the generated file.
+const TAIL: &str = "    Ok(Registered {
+        connections: Arc::from(registrar.connections),
+    })
+}
+";
+
+/// Discovers every language adapter crate and regenerates `src/languages.rs` when needed.
+pub(crate) fn main() -> Result<(), String> {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo archives carry the generated registry, but not sibling provider sources.
+    // Keep directory discovery mandatory in a checkout; only Cargo's normalized package
+    // can use the already generated file without rewriting packaged sources.
+    let listing = std::fs::read_dir(crate_dir.join(LANGUAGES));
+    let packaged = listing
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    if packaged && crate_dir.join("Cargo.toml.orig").is_file() {
+        let _: std::fs::Metadata = std::fs::metadata(crate_dir.join("src/languages.rs"))
+            .map_err(|error| error.to_string())?;
+        return writeln!(
+            std::io::stdout().lock(),
+            "cargo::rerun-if-changed=src/languages.rs"
+        )
+        .map_err(|error| error.to_string());
+    }
+    let manifest =
+        std::fs::read_to_string(crate_dir.join("Cargo.toml")).map_err(|error| error.to_string())?;
+    let mut names: Vec<String> = listing
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut text = HEAD.to_owned();
+    for name in &names {
+        let dep_prefix = format!("ryo_{name} = ");
+        if !manifest.lines().any(|line| line.starts_with(&dep_prefix)) {
+            return Err(format!(
+                "`{LANGUAGES}/{name}` has no dependency `ryo_{name}` in edges/cli/Cargo.toml"
+            ));
+        }
+        writeln!(
+            text,
+            "    ryo_{name}::register(kit.clone(), &mut registrar)?;"
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    text.push_str(TAIL);
+    let file = crate_dir.join("src/languages.rs");
+    let written = match std::fs::read_to_string(&file) {
+        Ok(written) => Some(written),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if written.as_deref() != Some(text.as_str()) {
+        std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    }
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "cargo::rerun-if-changed={LANGUAGES}").map_err(|error| error.to_string())?;
+    writeln!(out, "cargo::rerun-if-changed=Cargo.toml").map_err(|error| error.to_string())
+}
