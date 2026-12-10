@@ -108,6 +108,27 @@ where
         }
     }
 }
+/// Release materialized file-local node tables whose static final consumer turn has finished.
+/// Protected nodes, empty markers, and request-wide constants are preserved.
+pub fn release_frame_nodes<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    for &node in nodes {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        if state.protected.get(ordinal) == Some(&super::types::Retention::Complete) {
+            continue;
+        }
+        if let Some(slot) = state.frame.get_mut(ordinal)
+            && matches!(slot, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
+            && let TableHandle::Owned(table) = handle
+        {
+            state.store.release(table);
+        }
+    }
+}
 /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
 pub fn with_restricted_frame<S, R>(
     buffers: &mut FileBuffers<S>,

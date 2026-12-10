@@ -4,8 +4,8 @@
 //! (`FileVisitService::open_core`), worker scratch lifecycle, locator helpers, and demand resolution.
 
 use super::types::{
-    FileDemand, FrozenScan, GroupKey, GroupWorkerState, InitialRefusal, PreparedGroup, ScanScratch,
-    ScanScratchCore, ScanScratchSplit, SelectionKey, WorkerLocator,
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, InitialRefusal, PreparedGroup,
+    ReleaseSchedule, ScanScratch, ScanScratchCore, ScanScratchSplit, SelectionKey, WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
@@ -30,8 +30,8 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Coverage, FileRelation, FillCompleteness};
-use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, TextCarriage};
-use ryo_plan::{BindingNumber, RuleCut, WorkerRule};
+use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
+use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
 use ryo_relations::{Catalog, Expansions, NameRef, Relation, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
@@ -378,6 +378,7 @@ where
         }
         let asked_first_index =
             build_asked_first_index(&bound, Count::from(places.len()), screens.asked_first());
+        let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
         let requirement_programs = screens.requirement_programs();
         let frozen_dict = ryo_symbols::intern::service::freeze(dict);
         self.instruments.leave(bind_start, &[]);
@@ -396,6 +397,7 @@ where
             cut_places,
             crossings,
             asked_first_index,
+            release_schedule,
             requirement_bindings: Count::from(requirement_bindings),
             requirement_programs,
         })
@@ -901,6 +903,146 @@ pub(crate) fn compute_file_demand<H>(
     }
     demand.named = named_by_name.into_values().collect();
     demand
+}
+
+/// Recursively collects step ordinals referenced by a [`NodeDemand`] tree.
+fn collect_demand_nodes(
+    bound: &ryo_programs::BoundPrograms,
+    binding: BindingNumber,
+    demand: &NodeDemand,
+    out: &mut Vec<PlanNodeId>,
+) {
+    match demand {
+        NodeDemand::Column { step, .. } => {
+            out.push(ryo_programs::node(bound, binding, *step));
+        }
+        NodeDemand::Children(inner, _)
+        | NodeDemand::Below(inner, _)
+        | NodeDemand::Above(inner, _) => collect_demand_nodes(bound, binding, inner, out),
+        NodeDemand::Union(parts) => {
+            for part in parts {
+                collect_demand_nodes(bound, binding, part, out);
+            }
+        }
+    }
+}
+
+/// Precomputes the static last-consumer `BindingNumber` turn for every per-file plan node in `bound`.
+fn build_release_schedule(
+    bound: &ryo_programs::BoundPrograms,
+    binding_count: Count,
+) -> ReleaseSchedule {
+    let count = usize::from(binding_count);
+    let plan = ryo_programs::bound_plan(bound);
+    let total_nodes = ryo_operators::prepare::service::node_count(plan);
+    if count <= 1_usize || total_nodes == 0_usize {
+        return ReleaseSchedule::default();
+    }
+
+    let mut last_turn: Vec<Option<usize>> = vec![None; total_nodes];
+    let mut visited_turn: Vec<usize> = vec![usize::MAX; total_nodes];
+    let mut stack: Vec<PlanNodeId> = Vec::new();
+
+    for turn in 0..count {
+        let binding_num = BindingNumber(Count::from(turn));
+        if ryo_programs::reads(bound, binding_num).is_err() {
+            continue;
+        }
+        stack.clear();
+        match ryo_programs::bound_cut(bound, binding_num) {
+            RuleCut::FileLocal => {
+                stack.push(ryo_programs::bound_emit(bound, binding_num).node);
+            }
+            RuleCut::Split(cut) => {
+                for crossing in &cut.crossing {
+                    stack.push(ryo_programs::node(bound, binding_num, crossing.step));
+                    match &crossing.bound {
+                        CrossingBound::All => {}
+                        CrossingBound::BelowAncestorDomain(step) => {
+                            stack.push(ryo_programs::node(bound, binding_num, *step));
+                        }
+                        CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
+                            collect_demand_nodes(bound, binding_num, nodes, &mut stack);
+                        }
+                    }
+                }
+            }
+            RuleCut::ProjectOnly => continue,
+        }
+
+        while let Some(nid) = stack.pop() {
+            let Ok(idx) = usize::try_from(u32::from(nid)) else {
+                continue;
+            };
+            if visited_turn.get(idx).copied() == Some(turn) {
+                continue;
+            }
+            if let Some(mark) = visited_turn.get_mut(idx) {
+                *mark = turn;
+            } else {
+                continue;
+            }
+            if let Some(slot) = last_turn.get_mut(idx) {
+                *slot = Some(turn);
+            }
+            for &src in ryo_operators::prepare::service::inputs(plan, nid) {
+                stack.push(src);
+            }
+            for src in ryo_operators::prepare::service::sources(plan, nid) {
+                if let BoundSource::Node(prior) = src {
+                    stack.push(*prior);
+                }
+            }
+        }
+    }
+
+    let mut counts = vec![0_usize; count];
+    let mut scheduled_total = 0_usize;
+    for (idx, &maybe_turn) in last_turn.iter().enumerate() {
+        if let Some(turn) = maybe_turn
+            && turn + 1_usize < count
+            && let Ok(raw) = u32::try_from(idx)
+            && ryo_operators::prepare::service::scope(plan, PlanNodeId::from(raw))
+                == StepScope::PerFile
+            && let Some(bucket) = counts.get_mut(turn)
+        {
+            *bucket += 1_usize;
+            scheduled_total += 1_usize;
+        }
+    }
+    if scheduled_total == 0_usize {
+        return ReleaseSchedule::default();
+    }
+
+    let mut offsets = Vec::with_capacity(count + 1_usize);
+    let mut acc = 0_usize;
+    offsets.push(0_usize);
+    for bucket in &counts {
+        acc += *bucket;
+        offsets.push(acc);
+    }
+    let mut cursor = offsets[..count].to_vec();
+    let mut nodes = vec![PlanNodeId::from(0_u32); scheduled_total];
+    for (idx, &maybe_turn) in last_turn.iter().enumerate() {
+        if let Some(turn) = maybe_turn
+            && turn + 1_usize < count
+            && let Ok(raw) = u32::try_from(idx)
+        {
+            let nid = PlanNodeId::from(raw);
+            if ryo_operators::prepare::service::scope(plan, nid) == StepScope::PerFile
+                && let Some(pos) = cursor.get_mut(turn)
+                && let Some(slot) = nodes.get_mut(*pos)
+            {
+                *slot = nid;
+                *pos += 1_usize;
+            }
+        }
+    }
+
+    ReleaseSchedule {
+        nodes: nodes.into_boxed_slice(),
+        offsets: offsets.into_boxed_slice(),
+    }
 }
 
 /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without

@@ -90,6 +90,19 @@ pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundN
 pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
     &bound_node(program, node).call
 }
+/// Number of bound nodes in `program`.
+#[must_use = "the node count bounds valid plan node ordinals"]
+pub fn node_count(program: &PreparedProgram) -> usize {
+    program.as_ref().nodes.len()
+}
+/// Storage scope of `node` (`PerFile` vs `CrossFile`).
+///
+/// # Panics
+/// Panics if the node ordinal is outside this program.
+#[must_use = "the scope indicates whether the node lives in the per-file frame"]
+pub fn scope(program: &PreparedProgram, node: PlanNodeId) -> crate::prepare::types::StepScope {
+    bound_node(program, node).lifetime
+}
 /// Node-valued inputs in the call's written order.
 ///
 /// # Panics

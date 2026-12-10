@@ -54,6 +54,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
         asked_first_index: AskedFirstIndex::default(),
+        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(1_usize),
         requirement_programs: Count::from(0_usize),
     }
