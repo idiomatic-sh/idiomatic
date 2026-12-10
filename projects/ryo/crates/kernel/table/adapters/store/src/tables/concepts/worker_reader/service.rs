@@ -244,11 +244,13 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
                 rooms.find_in_piece(block, column, key, hit)
             }
             ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Population(pop) => inner
-                    .context
-                    .population
-                    .find_in_population(pop, column, key, hit),
-                TableStorage::Owned(_) | TableStorage::Filled(_) => {
+                TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
+                    inner
+                        .context
+                        .population
+                        .find_in_population(pop, column, key, hit)
+                }
+                TableStorage::Owned(_) | TableStorage::Filled(_) | TableStorage::Population(_) => {
                     for &row in self.rows_of(column, key).0 {
                         if hit(row) == RowHit::Hit {
                             return RowHit::Hit;
