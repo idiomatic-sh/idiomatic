@@ -1,22 +1,29 @@
 //! `Tables` implementation for the paired fake test table store in `tests/support/tables/fake.rs`.
 
 use super::{Store, TestReader, TestTable, TestWriter};
+use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{
-    CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount, Shape,
-    StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
+    CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
+    RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
 };
+use std::collections::BTreeSet;
+
+/// Extracts the ordered [`CellKind`] vector for `shape`.
+fn shape_kinds(shape: &Shape) -> Vec<CellKind> {
+    shape_columns(shape).iter().map(|col| col.kind).collect()
+}
 
 impl Tables for Store {
     type Reader<'t>
-        = TestReader
+        = TestReader<'t>
     where
         Self: 't;
 
-    fn read<'t>(&self, _table: &'t Self::Table) -> Self::Reader<'t>
+    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
     where
         Self: 't,
     {
-        TestReader
+        TestReader(table)
     }
 
     type Prepared = Shape;
@@ -25,59 +32,104 @@ impl Tables for Store {
     type Answers = TestTable;
     type AnswerWriter = TestWriter;
     type Pieces<'t>
-        = core::iter::Empty<TestReader>
+        = core::iter::Once<TestReader<'t>>
     where
         Self: 't;
     type Validated = TestTable;
-    type DistinctKeys = core::iter::Empty<CellWord>;
+    type DistinctKeys = std::vec::IntoIter<CellWord>;
 
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared {
         shape.clone()
     }
 
-    fn write(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        TestWriter::default()
+    fn write(&mut self, shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
+        TestWriter {
+            kinds: shape_kinds(shape),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        }
     }
 
-    fn write_prefix(&mut self, _shape: &Self::Prepared, _source: &impl StoredRead) -> Self::Writer {
-        TestWriter::default()
+    fn write_prefix(&mut self, shape: &Self::Prepared, source: &impl StoredRead) -> Self::Writer {
+        let mut writer = TestWriter {
+            kinds: shape_kinds(shape),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        };
+        let row_total = usize::from(source.rows());
+        let width = usize::from(source.width());
+        for row_idx in 0_usize..row_total {
+            if let Ok(raw_row) = u32::try_from(row_idx) {
+                let row = RowNumber::from(raw_row);
+                let cells: Vec<CellWord> = (0_usize..width)
+                    .filter_map(|col_idx| u32::try_from(col_idx).ok())
+                    .map(|raw_col| source.cell(row, ColumnNumber::from(raw_col)))
+                    .collect();
+                writer.rows.push((cells, 0_u32, 0_u32));
+            }
+        }
+        writer
     }
 
-    fn write_retained(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
-        TestWriter::default()
+    fn write_retained(&mut self, shape: &Self::Prepared, _room: RowCount) -> Self::Writer {
+        TestWriter {
+            kinds: shape_kinds(shape),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        }
     }
 
-    fn write_filled(&mut self, _shape: &Self::Prepared) -> Self::Filler {
-        TestWriter::default()
+    fn write_filled(&mut self, shape: &Self::Prepared) -> Self::Filler {
+        TestWriter {
+            kinds: shape_kinds(shape),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        }
     }
 
-    fn filled(&mut self, _fill: Self::Filler) -> Result<Self::Validated, TableError> {
-        Ok(TestTable::default())
+    fn filled(&mut self, fill: Self::Filler) -> Result<Self::Validated, TableError> {
+        Ok(fill.into_table())
     }
 
-    fn raw<'t>(&self, _slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
+    fn raw<'t>(&self, slot: &'t Self::Validated) -> impl TableColumns + Copy + 't + use<'t>
     where
         Self: 't,
     {
-        TestReader
+        TestReader(slot)
     }
 
     fn bind_words(&mut self, _slot: &Self::Validated, _make: impl FnOnce() -> WordMap) {}
 
-    fn bound(&self, _slot: &Self::Validated) -> Self::Table {
-        TestTable::default()
+    fn bound(&self, slot: &Self::Validated) -> Self::Table {
+        slot.clone()
     }
 
-    fn distinct(&mut self, table: Self::Table) -> Self::Table {
+    fn distinct(&mut self, mut table: Self::Table) -> Self::Table {
+        let mut seen = BTreeSet::new();
+        table.rows.retain(|row| seen.insert(row.0.clone()));
         table
     }
 
-    fn each_key(&self, _table: &Self::Table, _column: ColumnNumber) -> Self::DistinctKeys {
-        core::iter::empty()
+    fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
+        let mut seen = BTreeSet::new();
+        let mut keys = Vec::new();
+        for row_idx in 0_usize..table.rows.len() {
+            if let Ok(raw_row) = u32::try_from(row_idx) {
+                let word = table.cell(RowNumber::from(raw_row), column);
+                if seen.insert(u64::from(word)) {
+                    keys.push(word);
+                }
+            }
+        }
+        keys.into_iter()
     }
 
-    fn same_rows(&self, _left: &Self::Table, _right: &Self::Table) -> PopulationEquality {
-        PopulationEquality::Same
+    fn same_rows(&self, left: &Self::Table, right: &Self::Table) -> PopulationEquality {
+        if left.kinds == right.kinds && left.rows == right.rows {
+            PopulationEquality::Same
+        } else {
+            PopulationEquality::Different
+        }
     }
 
     fn release(&mut self, _table: Self::Table) {}
@@ -93,26 +145,35 @@ impl Tables for Store {
 
     fn population(
         &mut self,
-        _shape: &Self::Prepared,
-        _pieces: &[&Self::Packed],
+        shape: &Self::Prepared,
+        pieces: &[&Self::Packed],
     ) -> Result<Self::Table, TableError> {
-        Ok(TestTable::default())
+        let kinds = shape_kinds(shape);
+        let mut rows = Vec::new();
+        for piece in pieces {
+            rows.extend(piece.rows.iter().cloned());
+        }
+        Ok(TestTable { kinds, rows })
     }
 
-    fn write_answers(&mut self, _shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {
-        TestWriter::default()
+    fn write_answers(&mut self, shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {
+        TestWriter {
+            kinds: shape_kinds(shape),
+            columns: Vec::new(),
+            rows: Vec::new(),
+        }
     }
 
     fn pieces<'t>(
         &self,
-        _table: &'t Self::Table,
+        table: &'t Self::Table,
         _column: ColumnNumber,
         _key: CellWord,
     ) -> Self::Pieces<'t>
     where
         Self: 't,
     {
-        core::iter::empty()
+        core::iter::once(TestReader(table))
     }
 
     fn reach(&self, _table: &Self::Table, _column: ColumnNumber) -> KeyReach {

@@ -222,3 +222,197 @@ fn observed_entries_cache_respects_bound_constant() {
             .is_empty()
     );
 }
+
+#[test]
+fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
+    let dir = contract_dir();
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let adapter = CorpusIgnoreAdapter::new(
+        root.clone(),
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+
+    let traversal = FilePath::from(String::from("../escape.txt"));
+    let absolute = FilePath::from(String::from("/etc/passwd"));
+    for bad in [&traversal, &absolute] {
+        assert!(
+            matches!(
+                adapter.read(CorpusEntry::Listed(bad)),
+                Err(CorpusError::Unreadable { .. })
+            ),
+            "read must reject escaping/absolute path {bad:?}"
+        );
+        assert!(
+            matches!(adapter.stat(bad), Err(CorpusError::Unreadable { .. })),
+            "stat must reject escaping/absolute path {bad:?}"
+        );
+        assert!(
+            adapter.executable(bad).is_err(),
+            "executable must reject escaping/absolute path {bad:?}"
+        );
+        assert_eq!(
+            adapter.observe_entry(Path::new(bad.as_ref())),
+            ObservedEntryState::Unknown,
+            "observe_entry must reject escaping/absolute path {bad:?} as Unknown"
+        );
+        assert_eq!(
+            adapter
+                .missing_contribution(&OriginatingRoot::from(root.clone()), bad)
+                .as_ref(),
+            "path must be relative and stay within root",
+            "missing_contribution must refuse escaping/absolute path {bad:?}"
+        );
+    }
+
+    // Reading a directory via Listed must fail cleanly as Unreadable (M13).
+    let subdir = FilePath::from(String::from("a"));
+    assert!(
+        matches!(
+            adapter.read(CorpusEntry::Listed(&subdir)),
+            Err(CorpusError::Unreadable { .. })
+        ),
+        "reading a directory must fail cleanly as Unreadable"
+    );
+}
+
+#[test]
+fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_abort_walk() {
+    let parent = TempDir::new().expect("create parent temp dir");
+    fs::write(parent.path().join(".gitignore"), b"*\n").expect("write parent wildcard gitignore");
+
+    let child = parent.path().join("project");
+    fs::create_dir_all(child.join(".git")).expect("create child/.git");
+    fs::create_dir_all(child.join("sub")).expect("create child/sub");
+    fs::write(child.join("keep.txt"), b"hello").expect("write keep.txt");
+    fs::write(child.join("sub/nested.txt"), b"world").expect("write nested.txt");
+    // Reversed character range `[z-a]` in `.gitignore` triggers a real globset/ignore parse error
+    // without aborting the walk (B6).
+    fs::write(child.join("sub/.gitignore"), b"[z-a]\n").expect("write bad gitignore");
+
+    let root = RootPath::from(child.to_string_lossy().into_owned());
+    let adapter = CorpusIgnoreAdapter::new(
+        root,
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+    let walked = adapter
+        .inventory(CorpusListing::Walked)
+        .expect("walk must succeed despite parent gitignore and malformed child gitignore");
+    let CorpusInventory::Walked(inputs) = walked else {
+        panic!("expected Walked inventory");
+    };
+    let available: Vec<&str> = inputs
+        .iter()
+        .filter_map(|input| match input {
+            CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path.as_ref()),
+            CorpusInput::Available(OwnedCorpusEntry::Listed(_))
+            | CorpusInput::ReadFailed { .. }
+            | CorpusInput::Unreadable { .. } => None,
+        })
+        .collect();
+    assert!(
+        available.contains(&"keep.txt") && available.contains(&"sub/nested.txt"),
+        "parent .gitignore must not hide child corpus files; got {available:?}"
+    );
+    let unreadable_count = inputs
+        .iter()
+        .filter(|input| matches!(input, CorpusInput::Unreadable { .. }))
+        .count();
+    assert!(
+        unreadable_count >= 1_usize,
+        "malformed .gitignore must surface as per-entry CorpusInput::Unreadable"
+    );
+}
+
+#[cfg(unix)]
+fn check_unix_non_utf8_and_fifo() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct RestorePermissions(std::path::PathBuf);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            drop(fs::set_permissions(
+                &self.0,
+                fs::Permissions::from_mode(0o755_u32),
+            ));
+        }
+    }
+
+    let dir = TempDir::new().expect("create unix temp dir");
+    fs::write(dir.path().join("good.txt"), b"ok").expect("write good.txt");
+
+    // Unreadable subdirectory must emit CorpusInput::Unreadable without aborting walk (B6).
+    let locked_dir = dir.path().join("locked_subdir");
+    fs::create_dir_all(&locked_dir).expect("create locked_subdir");
+    fs::write(locked_dir.join("hidden.txt"), b"secret").expect("write hidden.txt");
+    fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o000_u32))
+        .expect("chmod 000 locked_subdir");
+    let _restore = RestorePermissions(locked_dir.clone());
+
+    // Non-UTF-8 filename emits CorpusInput::Unreadable without failing walk (M12).
+    let non_utf8_name = OsString::from_vec(vec![b'b', b'a', b'd', 0xff_u8, b'.', b't', b'x', b't']);
+    fs::write(dir.path().join(non_utf8_name), b"bytes").expect("write non-utf8 file");
+
+    // Named FIFO must be rejected immediately by `read` without blocking (M13).
+    let fifo_path = dir.path().join("pipe.fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("invoke mkfifo");
+    assert!(status.success(), "mkfifo must succeed");
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let adapter = CorpusIgnoreAdapter::new(
+        root,
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+    let walked = adapter
+        .inventory(CorpusListing::Walked)
+        .expect("walk with unreadable dir and non-utf8 file succeeds");
+    let CorpusInventory::Walked(inputs) = walked else {
+        panic!("expected Walked inventory");
+    };
+    assert!(
+        inputs.iter().any(|input| matches!(
+            input,
+            CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) if entry.path.as_ref() == "good.txt"
+        )),
+        "good.txt must still be discovered"
+    );
+    assert!(
+        inputs.iter().any(|input| matches!(
+            input,
+            CorpusInput::Unreadable { path, .. } if path.as_ref().contains("locked_subdir")
+        )),
+        "unreadable subdirectory must surface as per-entry CorpusInput::Unreadable: {inputs:?}"
+    );
+    assert!(
+        inputs.iter().any(|input| matches!(
+            input,
+            CorpusInput::Unreadable { reason, .. } if reason.as_ref().contains("UTF-8")
+        )),
+        "non-UTF-8 path must surface as CorpusInput::Unreadable: {inputs:?}"
+    );
+    let fifo_rel = FilePath::from(String::from("pipe.fifo"));
+    assert!(
+        matches!(
+            adapter.read(CorpusEntry::Listed(&fifo_rel)),
+            Err(CorpusError::Unreadable { .. })
+        ),
+        "FIFO must fail immediately as Unreadable without hanging"
+    );
+}
+
+#[cfg(not(unix))]
+fn check_unix_non_utf8_and_fifo() {}
+
+#[test]
+fn non_utf8_paths_and_non_regular_files_fail_cleanly() {
+    check_unix_non_utf8_and_fifo();
+}

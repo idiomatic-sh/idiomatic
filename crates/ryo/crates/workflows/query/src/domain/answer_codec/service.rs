@@ -1,10 +1,11 @@
 //! Pure binary framing for cached scope/file answer payloads and pure SHA-256 key derivation.
 
 use super::constants::{
-    DIGEST_KEY_BYTES, FILE_KEY_DOMAIN, SCOPE_KEY_DOMAIN, SHA256_INIT, SHA256_K, TAG_CELL_FILE,
-    TAG_CELL_FLAG, TAG_CELL_NODE, TAG_CELL_NUMBER, TAG_CELL_SPAN, TAG_CELL_SYMBOL, TAG_PLACE_AT,
-    TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER, TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED,
-    TAG_SLOT_NOTHING,
+    CODEC_HEADER, DIGEST_KEY_BYTES, FILE_KEY_DOMAIN, SCOPE_KEY_DOMAIN, SHA256_INIT, SHA256_K,
+    TAG_CELL_FILE, TAG_CELL_FLAG, TAG_CELL_NODE, TAG_CELL_NUMBER, TAG_CELL_SPAN, TAG_CELL_SYMBOL,
+    TAG_OBSERVED_DIRECTORY, TAG_OBSERVED_FILE, TAG_OBSERVED_MISSING, TAG_OBSERVED_OTHER,
+    TAG_OBSERVED_UNKNOWN, TAG_PLACE_AT, TAG_PLACE_MISSING, TAG_SKIP_EXCLUDED, TAG_SKIP_OTHER,
+    TAG_SKIP_SYNTAX, TAG_SKIP_UNCLAIMED, TAG_SLOT_NOTHING,
 };
 use super::errors::AnswerCodecError;
 use super::types::{
@@ -16,7 +17,7 @@ use crate::domain::decode::types::{
     Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, RowKey, SkipDetail, SkipReason,
     Skipped, Slot, Unknown, UnknownExplanation,
 };
-use ryo_language::FilePath;
+use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::{RuleId, WrittenText};
 use ryo_relations::NodeId;
 use ryo_table::{ByteSpan, ColumnName, Offset, RowCount};
@@ -205,6 +206,18 @@ impl FrameWriter {
             }
         }
     }
+
+    /// Encodes one [`ObservedEntryState`].
+    fn write_observed_state(&mut self, state: ObservedEntryState) {
+        let tag = match state {
+            ObservedEntryState::File => TAG_OBSERVED_FILE,
+            ObservedEntryState::Directory => TAG_OBSERVED_DIRECTORY,
+            ObservedEntryState::Other => TAG_OBSERVED_OTHER,
+            ObservedEntryState::Missing => TAG_OBSERVED_MISSING,
+            ObservedEntryState::Unknown => TAG_OBSERVED_UNKNOWN,
+        };
+        self.write_tag(DiscriminantTag(tag));
+    }
 }
 
 /// Decodes one [`Slot`] from `cursor`.
@@ -265,6 +278,21 @@ fn decode_skip_reason(cursor: &mut FrameCursor<'_>) -> Result<SkipReason, Answer
     }
 }
 
+/// Decodes one [`ObservedEntryState`] from `cursor`.
+fn decode_observed_state(
+    cursor: &mut FrameCursor<'_>,
+) -> Result<ObservedEntryState, AnswerCodecError> {
+    let tag = cursor.read_tag()?;
+    match tag.0 {
+        TAG_OBSERVED_FILE => Ok(ObservedEntryState::File),
+        TAG_OBSERVED_DIRECTORY => Ok(ObservedEntryState::Directory),
+        TAG_OBSERVED_OTHER => Ok(ObservedEntryState::Other),
+        TAG_OBSERVED_MISSING => Ok(ObservedEntryState::Missing),
+        TAG_OBSERVED_UNKNOWN => Ok(ObservedEntryState::Unknown),
+        _ => Err(AnswerCodecError::InvalidTag { tag }),
+    }
+}
+
 /// Decodes one [`RuleId`] from `cursor`.
 fn decode_rule_id(cursor: &mut FrameCursor<'_>) -> Result<RuleId, AnswerCodecError> {
     let raw = String::from(cursor.read_text()?);
@@ -275,6 +303,7 @@ fn decode_rule_id(cursor: &mut FrameCursor<'_>) -> Result<RuleId, AnswerCodecErr
 #[must_use = "store or transmit the encoded scope payload bytes"]
 pub fn encode_payload(payload: &ScopePayload) -> EncodedPayload {
     let mut writer = FrameWriter::default();
+    writer.buf.0.extend_from_slice(&CODEC_HEADER);
 
     writer.write_count(RowCount::from(payload.emitted_rows.len()));
     for row in &payload.emitted_rows {
@@ -312,6 +341,12 @@ pub fn encode_payload(payload: &ScopePayload) -> EncodedPayload {
         writer.write_bytes(EncodedSlice(unread.failure.as_ref().as_bytes()));
     }
 
+    writer.write_count(RowCount::from(payload.observed_entries.len()));
+    for obs in &payload.observed_entries {
+        writer.write_bytes(EncodedSlice(obs.path.as_ref().as_bytes()));
+        writer.write_observed_state(obs.state);
+    }
+
     writer.buf
 }
 
@@ -319,10 +354,15 @@ pub fn encode_payload(payload: &ScopePayload) -> EncodedPayload {
 ///
 /// # Errors
 ///
-/// Returns [`AnswerCodecError`] if the byte buffer is truncated, contains invalid discriminant
-/// tags, invalid UTF-8, or an invalid rule identifier.
+/// Returns [`AnswerCodecError`] if the byte buffer is truncated, has an invalid header or version,
+/// contains invalid discriminant tags, invalid UTF-8, an invalid rule identifier, or leftover
+/// trailing bytes.
 pub fn decode_payload(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCodecError> {
     let mut cursor = FrameCursor::new(bytes);
+    let header = cursor.read_exact(RowCount::from(CODEC_HEADER.len()))?;
+    if header.0 != CODEC_HEADER {
+        return Err(AnswerCodecError::InvalidHeader);
+    }
 
     let row_count = usize::from(cursor.read_count()?);
     let mut emitted_rows = Vec::with_capacity(row_count.min(1024_usize));
@@ -381,11 +421,24 @@ pub fn decode_payload(bytes: EncodedSlice<'_>) -> Result<ScopePayload, AnswerCod
         unread_files.push(UnreadRecord { path, failure });
     }
 
+    let observed_count = usize::from(cursor.read_count()?);
+    let mut observed_entries = Vec::with_capacity(observed_count.min(1024_usize));
+    for _ in 0_usize..observed_count {
+        let path = FilePath::from(String::from(cursor.read_text()?));
+        let state = decode_observed_state(&mut cursor)?;
+        observed_entries.push(EntryObservation { path, state });
+    }
+
+    if !cursor.rest.0.is_empty() {
+        return Err(AnswerCodecError::TrailingBytes);
+    }
+
     Ok(ScopePayload {
         emitted_rows,
         skipped_rules,
         partial_unknowns,
         unread_files,
+        observed_entries,
     })
 }
 
@@ -582,6 +635,7 @@ pub fn derive_file_key(seed: &FileKeySeed) -> DigestKey {
     hasher.update_field(EncodedSlice(seed.path.as_ref().as_bytes()));
     hasher.update_field(EncodedSlice(&seed.mode.0.to_le_bytes()));
     hasher.update_field(EncodedSlice(&[seed.executable.0]));
+    hasher.update_field(EncodedSlice(&[seed.read_state.0]));
     hasher.update_field(EncodedSlice(&seed.content.0));
     hasher.finalize_key()
 }
@@ -589,23 +643,34 @@ pub fn derive_file_key(seed: &FileKeySeed) -> DigestKey {
 /// Derives a deterministic 16-byte scope key from a [`ScopeKeySeed`].
 #[must_use = "use the derived scope digest key for scope cache lookups"]
 pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
+    let ScopeKeySeed {
+        languages,
+        source_language,
+        root,
+        rules,
+        globs,
+        hosted,
+        project_digest,
+        files,
+    } = seed;
+
     let mut hasher = Sha256Hasher::new();
     hasher.update_field(EncodedSlice(SCOPE_KEY_DOMAIN));
 
-    let lang_count = u64::try_from(seed.languages.len()).unwrap_or(u64::MAX);
+    let lang_count = u64::try_from(languages.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&lang_count.to_le_bytes()));
-    for language in &seed.languages {
+    for language in languages {
         hasher.update_field(EncodedSlice(language.name.as_ref().as_bytes()));
         hasher.update_field(EncodedSlice(language.build.as_ref().as_bytes()));
         hasher.update_field(EncodedSlice(language.configuration.as_ref().as_bytes()));
     }
 
-    hasher.update_field(EncodedSlice(seed.source_language.as_ref().as_bytes()));
-    hasher.update_field(EncodedSlice(seed.root.as_ref().as_bytes()));
+    hasher.update_field(EncodedSlice(source_language.as_ref().as_bytes()));
+    hasher.update_field(EncodedSlice(root.as_ref().as_bytes()));
 
-    let rule_count = u64::try_from(seed.rules.len()).unwrap_or(u64::MAX);
+    let rule_count = u64::try_from(rules.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&rule_count.to_le_bytes()));
-    for rule in &seed.rules {
+    for rule in rules {
         hasher.update_field(EncodedSlice(rule.id.as_ref().as_bytes()));
         hasher.update_field(EncodedSlice(rule.root_id.as_ref().as_bytes()));
         hasher.update_field(EncodedSlice(rule.root_text.as_ref().as_bytes()));
@@ -613,15 +678,23 @@ pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
         hasher.update_field(EncodedSlice(&rule.params_digest.0));
     }
 
-    let glob_count = u64::try_from(seed.globs.len()).unwrap_or(u64::MAX);
+    let glob_count = u64::try_from(globs.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&glob_count.to_le_bytes()));
-    for glob in &seed.globs {
+    for glob in globs {
         hasher.update_field(EncodedSlice(glob.as_ref().as_bytes()));
     }
 
-    let file_count = u64::try_from(seed.files.len()).unwrap_or(u64::MAX);
+    let hosted_count = u64::try_from(hosted.len()).unwrap_or(u64::MAX);
+    hasher.update_field(EncodedSlice(&hosted_count.to_le_bytes()));
+    for relation_digest in hosted {
+        hasher.update_field(EncodedSlice(&relation_digest.0));
+    }
+
+    hasher.update_field(EncodedSlice(&project_digest.0));
+
+    let file_count = u64::try_from(files.len()).unwrap_or(u64::MAX);
     hasher.update_field(EncodedSlice(&file_count.to_le_bytes()));
-    for file in &seed.files {
+    for file in files {
         let file_key = derive_file_key(file);
         hasher.update_field(EncodedSlice(&file_key.0));
     }

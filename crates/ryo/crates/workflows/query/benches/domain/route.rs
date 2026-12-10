@@ -4,12 +4,14 @@ use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus
 use instrumentation::Instruments;
 use ryo_engine::ExecutablePermission;
 use ryo_language::FilePath;
+use ryo_query::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow};
 use ryo_query::domain::route::service::{
     build_request_hosts, file_weight, merge_overlays, pack_shards,
 };
 use ryo_query::domain::route::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, SourceText,
 };
+use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -76,11 +78,33 @@ where
             .map(|rf| file_weight(rf.length, rf.distinct_bindings).0)
             .sum();
         let shards = pack_shards(&route_files, ShardBudget::from(2_usize));
-        let hosts = build_request_hosts(Vec::new(), BTreeMap::new());
+        let bins: Vec<String> = shards
+            .iter()
+            .map(|shard| {
+                let ids: Vec<String> = shard.files.iter().map(|idx| idx.0.to_string()).collect();
+                format!("[{}]", ids.join(","))
+            })
+            .collect();
+        let hosts = build_request_hosts(
+            vec![HostRelation {
+                name: HostRelationName::from("replay_meta".to_owned()),
+                columns: vec![HostedColumn {
+                    name: HostColumnName::from("files".to_owned()),
+                    kind: HostKind::Number,
+                }],
+                rows: vec![HostRow {
+                    cells: vec![HostCell::Number(HostNumber::from(
+                        i64::try_from(state.fixture.files.len()).unwrap_or(i64::MAX),
+                    ))],
+                }],
+            }],
+            BTreeMap::new(),
+        );
         Ok(vec![format!(
-            "query.route\tmerged={}\tshards={}\tweight={total_weight}\thosts={}",
+            "query.route\tmerged={}\tshards={}\tbins={}\tweight={total_weight}\thosts={}",
             merged.paths.len(),
             shards.len(),
+            bins.join(";"),
             hosts.relations.len()
         )])
     }

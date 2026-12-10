@@ -2,9 +2,10 @@
 
 use super::super::errors::PathGlobsError;
 use super::super::interface::PathGlobsPort;
-use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobRefusal, GlobSchema};
+use crate::outbound::path_globs::types::{
+    Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
+};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::FilePath;
 
 /// Local zero-cost `Instruments` implementation for `path_globs` unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -156,13 +157,13 @@ impl PathGlobsPort for PathGlobsFake {
 
     fn select(
         &self,
-        paths: &[FilePath],
+        paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
         out: &mut Vec<GlobPathOrdinal>,
     ) {
         out.clear();
-        for (index, path) in paths.iter().enumerate() {
+        for (index, path) in paths.as_ref().iter().enumerate() {
             let text = path.as_ref();
             let matched_all = includes
                 .iter()

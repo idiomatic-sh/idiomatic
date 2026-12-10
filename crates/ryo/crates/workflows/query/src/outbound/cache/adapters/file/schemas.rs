@@ -1,11 +1,10 @@
 //! Wire schema and checked conversions for on-disk `findings.bin`.
 
-use super::constants::{CHECKSUM_BYTES, U64_BYTES};
+use super::constants::{CACHE_FILE_HEADER, CHECKSUM_BYTES, U64_BYTES};
 use crate::outbound::cache::constants::{KEPT_KEY_BYTES, MAX_KEPT_SCOPES};
 use crate::outbound::cache::types::{
     BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes, RecordWriter,
 };
-use std::collections::BTreeMap;
 
 /// Non-bare byte length wrapper for schema framing helpers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +34,8 @@ pub(super) enum KeptFileSchemaError {
     TooShort,
     /// Leading `blake3` checksum did not match the body bytes.
     ChecksumMismatch,
+    /// Body header bytes did not match [`CACHE_FILE_HEADER`].
+    InvalidHeader,
     /// Payload ended early or contained unexpected trailing bytes.
     Truncated,
     /// Build identity bytes were not valid UTF-8.
@@ -83,6 +84,8 @@ pub(super) fn decode_file_bytes(
 #[must_use = "use the encoded cache bytes for persistence or comparison"]
 fn encode_file_schema(build: &BuildIdentity, kept: &Kept) -> CacheFileBytesSchema {
     let mut body = RecordWriter::default();
+    body.0.extend_from_slice(&CACHE_FILE_HEADER);
+
     let build_bytes = build.0.as_bytes();
     push_len(&mut body, LengthSchema(build_bytes.len()));
     body.0.extend_from_slice(build_bytes);
@@ -94,12 +97,6 @@ fn encode_file_schema(build: &BuildIdentity, kept: &Kept) -> CacheFileBytesSchem
         body.0.extend_from_slice(&entry.key.0);
         push_len(&mut body, LengthSchema(entry.scope.whole.0.len()));
         body.0.extend_from_slice(&entry.scope.whole.0);
-        push_len(&mut body, LengthSchema(entry.scope.files.len()));
-        for (file_key, file_record) in &entry.scope.files {
-            body.0.extend_from_slice(&file_key.0);
-            push_len(&mut body, LengthSchema(file_record.0.len()));
-            body.0.extend_from_slice(&file_record.0);
-        }
     }
 
     let digest = blake3::hash(&body.0);
@@ -124,6 +121,11 @@ fn decode_file_schema(
     }
     let mut cursor = CursorSchema(tail);
 
+    let header = take_slice(&mut cursor, LengthSchema(CACHE_FILE_HEADER.len()))?;
+    if header.0 != CACHE_FILE_HEADER {
+        return Err(KeptFileSchemaError::InvalidHeader);
+    }
+
     let build_len = take_len(&mut cursor)?;
     let build_slice = take_slice(&mut cursor, build_len)?;
     let build_str =
@@ -139,19 +141,10 @@ fn decode_file_schema(
         let key = take_key(&mut cursor)?;
         let whole_len = take_len(&mut cursor)?;
         let whole_bytes = take_slice(&mut cursor, whole_len)?;
-        let file_count = take_len(&mut cursor)?;
-        let mut files = BTreeMap::new();
-        for _file_index in 0_usize..file_count.0 {
-            let file_key = take_key(&mut cursor)?;
-            let record_len = take_len(&mut cursor)?;
-            let record_bytes = take_slice(&mut cursor, record_len)?;
-            let _prev = files.insert(file_key, KeptRecord::from(record_bytes.0.to_vec()));
-        }
         scopes.push(KeptEntry {
             key,
             scope: KeptScope {
                 whole: KeptRecord::from(whole_bytes.0.to_vec()),
-                files,
             },
         });
     }

@@ -123,8 +123,93 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
     );
     assert_eq!(
         decoded.get(1_usize).map(|row| (&row.subject, row.place)),
-        Some((&Slot::Nothing, Place::Missing)),
-        "null sentinel and (0, 0) decode to Nothing and Place::Missing"
+        Some((
+            &Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
+            Place::Missing,
+        )),
+        "u64::MAX on CellKind::Number decodes as integer -1, and (0, 0) decodes to Place::Missing"
+    );
+    assert_eq!(
+        decoded
+            .get(1_usize)
+            .and_then(|row| row.columns.get(2_usize))
+            .map(|col| &col.value),
+        Some(&Slot::Nothing),
+        "u64::MAX on CellKind::Span decodes as Slot::Nothing"
+    );
+}
+
+#[test]
+fn decodes_negative_one_number_distinct_from_null_sentinels() {
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("num".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("sym".to_owned()),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let emit = PlanEmit {
+        step: StepNumber::from(0_usize),
+        subject: EmitSubject::from("num".to_owned()),
+        key: vec![ColumnName::from("num".to_owned())],
+        subject_column: ColumnNumber::from(0_u32),
+    };
+    let table = MockAnswers {
+        kinds: vec![
+            CellKind::Number,
+            CellKind::File,
+            CellKind::Symbol,
+            CellKind::Span,
+            CellKind::Number,
+            CellKind::Number,
+        ],
+        rows: vec![vec![
+            (-1_i64).cast_unsigned(),
+            u64::from(u32::MAX),
+            u64::from(u32::MAX),
+            u64::MAX,
+            1_u64,
+            1_u64,
+        ]],
+    };
+    let decoded = decode_answers(
+        &rule_id("r_neg"),
+        &emit,
+        &shape,
+        &table,
+        &AnswerWords::new(),
+    );
+    let row = decoded.first().expect("one decoded row");
+    assert_eq!(
+        row.subject,
+        Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
+        "integer -1 must never decode as Slot::Nothing"
+    );
+    assert_eq!(
+        row.columns.get(1_usize).map(|col| &col.value),
+        Some(&Slot::Nothing),
+        "NO_FILE sentinel decodes as Nothing"
+    );
+    assert_eq!(
+        row.columns.get(2_usize).map(|col| &col.value),
+        Some(&Slot::Nothing),
+        "NO_SYMBOL sentinel decodes as Nothing"
+    );
+    assert_eq!(
+        row.columns.get(3_usize).map(|col| &col.value),
+        Some(&Slot::Nothing),
+        "NO_SPAN sentinel decodes as Nothing"
     );
 }
 

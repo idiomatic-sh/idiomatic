@@ -30,10 +30,11 @@ where
 pub struct SharedPoolConnection(Result<Arc<ThreadPool>, SchedulerError>);
 
 impl SharedPoolConnection {
-    /// Builds a shared Rayon thread pool sized once from `workers` (minimum one thread).
+    /// Builds a shared Rayon thread pool sized once from `workers` (`0` selects Rayon's default
+    /// thread count per [`WorkersAsked`]).
     #[must_use = "pass the constructed SharedPoolConnection into scheduler::factory::rayon_over"]
     pub fn new(workers: WorkersAsked) -> Self {
-        let count = usize::try_from(u32::from(workers).max(1_u32)).unwrap_or(1_usize);
+        let count = usize::try_from(u32::from(workers)).unwrap_or(1_usize);
         let pool = ThreadPoolBuilder::new()
             .num_threads(count)
             .build()
@@ -49,6 +50,40 @@ impl PoolConnection for SharedPoolConnection {
     fn pool(&self) -> Result<&ThreadPool, SchedulerError> {
         match &self.0 {
             Ok(pool) => Ok(pool.as_ref()),
+            Err(error) => Err(error.clone()),
+        }
+    }
+}
+
+/// Owned Rayon thread-pool connection used internally by [`crate::outbound::scheduler::factory::rayon`].
+#[derive(Debug)]
+pub(crate) struct OwnedPoolConnection(Result<ThreadPool, SchedulerError>);
+
+impl OwnedPoolConnection {
+    /// Builds an owned Rayon pool sized once from `workers` (`0` selects Rayon's default count).
+    #[must_use = "pass the constructed OwnedPoolConnection into SchedulerRayonOverAdapter"]
+    pub(crate) fn new(workers: WorkersAsked) -> Self {
+        let requested = usize::try_from(u32::from(workers)).unwrap_or(1_usize);
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(requested)
+            .build()
+            .map_err(|error| SchedulerError::Unavailable {
+                reason: SchedulerFailure::from(error.to_string()),
+            });
+        Self(pool)
+    }
+
+    /// Builds a connection retaining a scripted pool error for unit testing.
+    #[cfg(test)]
+    pub(crate) const fn refused(error: SchedulerError) -> Self {
+        Self(Err(error))
+    }
+}
+
+impl PoolConnection for OwnedPoolConnection {
+    fn pool(&self) -> Result<&ThreadPool, SchedulerError> {
+        match &self.0 {
+            Ok(pool) => Ok(pool),
             Err(error) => Err(error.clone()),
         }
     }

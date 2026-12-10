@@ -12,7 +12,7 @@ use crate::outbound::path_globs::errors::PathGlobsError;
 use crate::outbound::path_globs::interface::PathGlobsPort;
 use crate::outbound::path_globs::types::{
     Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, PathGlobsCount, PathGlobsOutcome,
-    PathGlobsPoint,
+    PathGlobsPoint, SortedPaths,
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -344,14 +344,15 @@ impl<I: Instruments> PathGlobsPort for PathGlobsGlobsetAdapter<I> {
 
     fn select(
         &self,
-        paths: &[FilePath],
+        paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
         out: &mut Vec<GlobPathOrdinal>,
     ) {
+        let slice = paths.as_ref();
         let start = self.instruments.enter(PathGlobsPoint::Select.into());
-        let paths_in = u64::try_from(paths.len()).unwrap_or(u64::MAX);
-        select_indices(paths, includes, exclude, out);
+        let paths_in = u64::try_from(slice.len()).unwrap_or(u64::MAX);
+        select_indices(slice, includes, exclude, out);
         let selected_out = u64::try_from(out.len()).unwrap_or(u64::MAX);
         self.instruments
             .outcome(PathGlobsPoint::Select.into(), PathGlobsOutcome::Ok.into());

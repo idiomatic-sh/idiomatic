@@ -28,7 +28,6 @@ workload = "Replay vscode glob-filtered and cross-file query execution across al
 "query.cache.memory" = 1
 "query.corpus.ignore" = 1
 "query.corpus.memory" = 1
-"query.scheduler.rayon" = 1
 "query.scheduler.rayon_over" = 1
 "query.scheduler.sequential" = 1
 "query.session_report.check_session_line" = 1
@@ -43,7 +42,7 @@ sha256 = "6975e957fe43cf676cd95cc6b095af8f2f180da0916a546faac37265fe469303"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "79509ae86c45f69e5ad003f4245dad9331d02834bbb06edb08bd3b72e71e0646"
+sha256 = "2ea150cb2a9031590673f6f9f19052196faf7855e9f95a6c6a19ca30f5139991"
 
 [[points]]
 operation = "query.budget"
@@ -70,7 +69,7 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
@@ -89,7 +88,7 @@ counts = {}
 operation = "query.cache.file"
 point = "cache.read"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { loaded = 1 }
 
 [[points]]
@@ -108,14 +107,14 @@ counts = {}
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.read"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { loaded = 1 }
 
 [[points]]
@@ -265,21 +264,21 @@ outcomes = { ok = 1 }
 operation = "query.path_globs"
 point = "path_globs.compile"
 calls = 2
-counts = { globs_in = 1 }
+counts = { globs_in = 2 }
 outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.path_globs"
 point = "path_globs.parse"
-calls = 1
+calls = 2
 counts = {}
-outcomes = { ok = 1 }
+outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.path_globs"
 point = "path_globs.select"
 calls = 1
-counts = { paths_in = 3, selected_out = 3 }
+counts = { paths_in = 3, selected_out = 2 }
 outcomes = { ok = 1 }
 
 [[points]]
@@ -884,32 +883,6 @@ counts = {}
 outcomes = { recorded = 1 }
 
 [[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.off_owner_job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.on_owner"
-calls = 1
-counts = {}
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.spread"
-calls = 1
-counts = { jobs_in = 3, workers_out = 2 }
-outcomes = { ran = 1 }
-
-[[points]]
 operation = "query.scheduler.rayon_over"
 point = "scheduler.job"
 calls = 3
@@ -980,5 +953,24 @@ outcomes = { dropped = 1 }
 operation = "query.spread"
 point = "query.spread.cross_file"
 calls = 1
+counts = { shards_in = 2 }
+outcomes = { completed = 1 }
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.job"
+calls = 2
 counts = {}
-outcomes = { empty = 1 }
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.off_owner_job"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.spread"
+calls = 1
+counts = { jobs_in = 2, workers_out = 2 }
+outcomes = { ran = 1 }

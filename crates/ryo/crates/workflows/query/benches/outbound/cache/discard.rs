@@ -6,7 +6,6 @@ use ryo_query::outbound::cache::factory::discard as discard_cache;
 use ryo_query::outbound::cache::interface::CachePort as _;
 use ryo_query::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 /// Prepared state for [`DiscardReplay`].
@@ -46,21 +45,23 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let adapter = discard_cache(state.kit.clone());
-        let mut files = BTreeMap::new();
-        for (ix, file) in state.fixture.files.iter().enumerate() {
-            let mut key = [0_u8; 16];
-            key[0] = u8::try_from(ix).unwrap_or(u8::MAX);
-            let _prev = files.insert(KeptKey::from(key), KeptRecord::from(file.bytes()));
-        }
-        let kept = Kept {
-            scopes: vec![KeptEntry {
-                key: KeptKey::from([1_u8; 16]),
-                scope: KeptScope {
-                    whole: KeptRecord::from(b"whole".to_vec()),
-                    files,
-                },
-            }],
-        };
+        let scopes: Vec<KeptEntry> = state
+            .fixture
+            .files
+            .iter()
+            .enumerate()
+            .map(|(ix, file)| {
+                let mut key = [0_u8; 16];
+                key[0] = u8::try_from(ix).unwrap_or(u8::MAX);
+                KeptEntry {
+                    key: KeptKey::from(key),
+                    scope: KeptScope {
+                        whole: KeptRecord::from(file.bytes()),
+                    },
+                }
+            })
+            .collect();
+        let kept = Kept { scopes };
         adapter
             .keep(&kept)
             .map_err(|err| ReplayError::new(err.to_string()))?;

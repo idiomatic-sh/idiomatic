@@ -8,6 +8,41 @@ use core::fmt;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
+use ryo_language::FilePath;
+
+/// Strictly sorted, deduplicated repository-relative paths required by
+/// [`super::interface::PathGlobsPort::select`].
+///
+/// The inner vector is private so unsorted slices cannot bypass canonical sorting:
+///
+/// ```compile_fail
+/// use ryo_query::outbound::path_globs::types::SortedPaths;
+/// let _ = SortedPaths(Vec::new());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SortedPaths(Vec<FilePath>);
+
+impl From<Vec<FilePath>> for SortedPaths {
+    fn from(mut paths: Vec<FilePath>) -> Self {
+        paths.sort();
+        paths.dedup();
+        Self(paths)
+    }
+}
+
+impl AsRef<[FilePath]> for SortedPaths {
+    #[inline]
+    fn as_ref(&self) -> &[FilePath] {
+        self.0.as_slice()
+    }
+}
+
+impl From<SortedPaths> for Vec<FilePath> {
+    #[inline]
+    fn from(value: SortedPaths) -> Self {
+        value.0
+    }
+}
 
 /// Zero-based index into a sorted path slice returned by [`super::interface::PathGlobsPort::select`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

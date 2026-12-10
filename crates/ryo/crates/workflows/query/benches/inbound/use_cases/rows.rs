@@ -13,7 +13,7 @@ use ryo_query::RunRequest;
 use ryo_query::domain::decode::types::RowLimit;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
-use ryo_query::outbound::cache::factory::file as file_cache;
+use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CachePort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
 use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
@@ -204,24 +204,49 @@ where
     }
 }
 
-/// Measure `RowsUseCase::rows` growth at `size` files on disk.
+/// Measure `RowsUseCase::rows` cold execution growth at `size` files on disk (using `discard_cache`
+/// so every benchmark iteration executes the full pipeline rather than hitting a warm cache).
 pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
-    let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
     for ix in 0..usize::from(size) {
-        let path = dir.path().join(format!("mod_{ix}.py"));
-        std::fs::write(path, format!("def f_{ix}():\n    return {ix}\n"))
+        let path = dir.path().join(format!("mod_{ix:04}.txt"));
+        std::fs::write(path, format!("line_a_{ix}\nline_b_{ix}\n"))
             .map_err(|err| ReplayError::new(err.to_string()))?;
     }
-    let uc = make_rows_use_case(dir.path(), cache_dir.path(), InnerOff);
+    let root_str = dir.path().to_string_lossy().into_owned();
+    let conn = CheckSessionLineConnection::new();
+    let uc = RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
+        RowsPorts {
+            scan: ReplayScan::default(),
+            cross_file: ReplayCrossFile,
+            language: ReplayLanguage,
+            load: programs_load(ReplayProgramsLoad, InnerOff),
+            corpus: ignore_corpus(
+                RootPath::from(root_str),
+                Vec::new(),
+                SkippedDirectories::default(),
+                InnerOff,
+            ),
+            path_globs: globset_globs(InnerOff),
+            cache: discard_cache(InnerOff),
+            session_report: check_session_line(conn, InnerOff),
+            refusal: unspanned_refusal(InnerOff),
+            scheduler: sequential_scheduler(InnerOff),
+            memory: sysinfo_memory(
+                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
+                InnerOff,
+            ),
+            headings: empty_headings(InnerOff),
+        },
+        InnerOff,
+    );
     let request = RunRequest {
         root: dir.path().to_path_buf(),
         queries: vec![make_query("filesystem.line-count")],
         limit: RowLimit::from(usize::from(size)),
     };
-    bencher.bench_local(|| {
-        uc.rows(request.clone())
-            .map_or(0, |report| report.rows.len())
-    });
+    bencher
+        .with_inputs(|| request.clone())
+        .bench_local_values(|req| uc.rows(req).map_or(0, |report| report.rows.len()));
     Ok(())
 }

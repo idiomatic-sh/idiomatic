@@ -36,9 +36,16 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
     let connection = CheckSessionLineConnection::new();
     let adapter = SessionReportCheckSessionLineAdapter::new(connection.clone(), recorder.clone());
 
-    for round_index in 0_usize..(TALLY_BUFFER + 10_usize) {
+    let total_rounds = TALLY_BUFFER + 10_usize;
+    for round_index in 0_usize..total_rounds {
         let mut reasons = BTreeMap::new();
-        if round_index == TALLY_BUFFER + 9_usize {
+        if round_index == 0_usize {
+            let _: Option<Count> = reasons.insert(
+                SessionFailureReason::from(String::from("early\nline\tbreak\rerror")),
+                Count::from(1_usize),
+            );
+        }
+        if round_index == total_rounds - 1_usize {
             let _: Option<Count> = reasons.insert(
                 SessionFailureReason::from(String::from("permission denied")),
                 Count::from(2_usize),
@@ -82,12 +89,19 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         .write(&mut out)
         .expect("write via connection succeeds");
     let text = String::from_utf8(out).expect("valid UTF-8 report");
+    assert!(
+        text.contains("UNANSWERED\t1\tearly line break error\n"),
+        "early evicted round reason must persist in cumulative totals with newlines/tabs sanitized: {text}"
+    );
     assert!(text.contains("UNANSWERED\t2\tpermission denied\n"));
     assert!(text.contains("ADMISSION_EPOCH reused_binding_entries=16\n"));
     assert!(text.contains(&format!(
-        "TM_ROUND_COUNTS epochs={TALLY_BUFFER} bulk_screen_files=17\n"
+        "TM_ROUND_COUNTS epochs={total_rounds} bulk_screen_files=17\n"
     )));
-    assert!(text.contains("CHECK_SESSION live calls="));
+    assert!(text.contains(&format!(
+        "CHECK_SESSION live calls={}",
+        total_rounds * 2_usize
+    )));
     assert!(text.contains("prep=0.000000"));
     assert!(text.contains("visit_projects=15"));
 

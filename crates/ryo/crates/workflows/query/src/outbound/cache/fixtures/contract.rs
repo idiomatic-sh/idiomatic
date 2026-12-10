@@ -3,7 +3,6 @@
 use super::super::constants::MAX_KEPT_SCOPES;
 use super::super::interface::CachePort;
 use super::super::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
-use std::collections::BTreeMap;
 
 /// Verifies the baseline `CachePort` contract honored by every store (retaining or discard).
 pub(crate) fn check(adapter: &impl CachePort) {
@@ -13,13 +12,10 @@ pub(crate) fn check(adapter: &impl CachePort) {
         "fresh store must answer empty Kept"
     );
 
-    let mut files = BTreeMap::new();
-    let _prev = files.insert(KeptKey([2_u8; 16]), KeptRecord::from(vec![10_u8, 20_u8]));
     let entry = KeptEntry {
         key: KeptKey([1_u8; 16]),
         scope: KeptScope {
             whole: KeptRecord::from(vec![1_u8, 2_u8, 3_u8]),
-            files,
         },
     };
     let updates = Kept {
@@ -51,14 +47,12 @@ pub(crate) fn check_retaining(adapter: &impl CachePort) {
                 key: first_key,
                 scope: KeptScope {
                     whole: KeptRecord::from(vec![1_u8]),
-                    files: BTreeMap::new(),
                 },
             },
             KeptEntry {
                 key: second_key,
                 scope: KeptScope {
                     whole: KeptRecord::from(vec![2_u8]),
-                    files: BTreeMap::new(),
                 },
             },
         ],
@@ -71,7 +65,6 @@ pub(crate) fn check_retaining(adapter: &impl CachePort) {
         key: first_key,
         scope: KeptScope {
             whole: KeptRecord::from(vec![9_u8, 9_u8]),
-            files: BTreeMap::new(),
         },
     };
     adapter
@@ -90,7 +83,6 @@ pub(crate) fn check_retaining(adapter: &impl CachePort) {
             key: KeptKey([seed; 16]),
             scope: KeptScope {
                 whole: KeptRecord::from(vec![seed]),
-                files: BTreeMap::new(),
             },
         })
         .collect();

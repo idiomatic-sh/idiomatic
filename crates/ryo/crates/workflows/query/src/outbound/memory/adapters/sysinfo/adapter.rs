@@ -1,5 +1,6 @@
 //! `sysinfo`-backed implementation of [`MemoryPort`].
 
+use super::constants::{PROCESS_MISSING_MESSAGE, REFRESH_EMPTY_MESSAGE};
 use crate::outbound::memory::constants::BASIS_POINTS_FULL;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::memory::interface::MemoryPort;
@@ -55,7 +56,7 @@ pub(super) fn resolve_budget(
         }
         MemoryBudget::FractionOfTotal(basis_points) => {
             let total_bytes = u64::from(total);
-            if total_bytes == 0_u64 {
+            if total_bytes == 0_u64 || u64::from(available) == 0_u64 {
                 return Err(MemoryError::NoneAvailable);
             }
             let bps = u16::from(basis_points);
@@ -68,7 +69,7 @@ pub(super) fn resolve_budget(
                     available: total,
                 });
             }
-            Ok(computed)
+            Ok(computed.min(available))
         }
     }
 }
@@ -90,9 +91,19 @@ impl<I: Instruments> MemoryPort for MemorySysinfoAdapter<I> {
         } else {
             let mut system = System::new();
             system.refresh_memory();
-            let available = MemoryBytes::from(system.available_memory());
-            let total = MemoryBytes::from(system.total_memory());
-            resolve_budget(self.asked, available, total)
+            let mut available = system.available_memory();
+            let mut total = system.total_memory();
+            if let Some(limits) = system.cgroup_limits()
+                && limits.total_memory > 0_u64
+            {
+                total = total.min(limits.total_memory);
+                available = available.min(limits.free_memory);
+            }
+            resolve_budget(
+                self.asked,
+                MemoryBytes::from(available),
+                MemoryBytes::from(total),
+            )
         };
         let outcome = match &result {
             Ok(_) => MemoryOutcome::Ok,
@@ -114,12 +125,18 @@ impl<I: Instruments> MemoryPort for MemorySysinfoAdapter<I> {
                     true,
                     ProcessRefreshKind::nothing().with_memory(),
                 );
-                let bytes = if refreshed == 0_usize {
-                    0_u64
+                if refreshed == 0_usize {
+                    Err(MemoryError::Unreadable {
+                        reason: MemoryFailure::from(String::from(REFRESH_EMPTY_MESSAGE)),
+                    })
                 } else {
-                    system.process(pid).map_or(0_u64, sysinfo::Process::memory)
-                };
-                Ok(MemoryBytes::from(bytes))
+                    match system.process(pid) {
+                        Some(process) => Ok(MemoryBytes::from(process.memory())),
+                        None => Err(MemoryError::Unreadable {
+                            reason: MemoryFailure::from(String::from(PROCESS_MISSING_MESSAGE)),
+                        }),
+                    }
+                }
             }
             Err(reason) => Err(MemoryError::Unreadable {
                 reason: MemoryFailure::from(reason.to_owned()),

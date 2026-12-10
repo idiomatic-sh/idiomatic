@@ -7,9 +7,10 @@ use super::types::RunRequest;
 use super::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
-use crate::domain::decode::types::{Cell, CellNumber, QueryPlurality, RowLimit, Slot};
+use crate::domain::decode::types::{Cell, CellNumber, CellSymbol, QueryPlurality, RowLimit, Slot};
 use crate::domain::route::types::RequestHosts;
 use crate::outbound::cache::fixtures::fake::CacheFake;
+use crate::outbound::cache::interface::CachePort as _;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::types::{
     CorpusFile, FileExecutable, FileSize, OwnedFileBytes, ReadFailure,
@@ -547,12 +548,13 @@ fn sample_query() -> RyoQlQuery {
     .expect("sample query must parse")
 }
 
-/// Builds a `RowsUseCaseImpl` over the supplied test doubles.
-fn build_rows(
+/// Builds a `RowsUseCaseImpl` over the supplied test doubles and an explicit cache double.
+fn build_rows_with_cache(
     rows_per_file: usize,
     files: Vec<&str>,
     memory: SequenceMemory,
     headings: SequenceHeadings,
+    cache: CacheFake,
 ) -> RowsUseCaseImpl<TestRowsEnv> {
     let corpus_files: Vec<CorpusFile> = files
         .into_iter()
@@ -570,7 +572,7 @@ fn build_rows(
             load: RowsKernelLoad,
             corpus: CorpusFake::from_files(corpus_files),
             path_globs: PathGlobsFake,
-            cache: CacheFake::new(),
+            cache,
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
@@ -579,6 +581,16 @@ fn build_rows(
         },
         Recorder::default(),
     )
+}
+
+/// Builds a `RowsUseCaseImpl` over the supplied test doubles.
+fn build_rows(
+    rows_per_file: usize,
+    files: Vec<&str>,
+    memory: SequenceMemory,
+    headings: SequenceHeadings,
+) -> RowsUseCaseImpl<TestRowsEnv> {
+    build_rows_with_cache(rows_per_file, files, memory, headings, CacheFake::new())
 }
 
 #[test]
@@ -723,6 +735,7 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
         "exceeding budget before run must fail with MemoryBudgetExceeded"
     );
 
+    let cache = CacheFake::new();
     let over_after = SequenceMemory::new(
         Ok(MemoryBytes::from(500_u64)),
         vec![
@@ -731,7 +744,13 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
         ],
     );
     let headings_after = SequenceHeadings::new(vec![Ok(vec![Heading::from("line_count")])]);
-    let uc_after = build_rows(1_usize, vec!["a.txt"], over_after, headings_after);
+    let uc_after = build_rows_with_cache(
+        1_usize,
+        vec!["a.txt"],
+        over_after,
+        headings_after,
+        cache.clone(),
+    );
     let err_after = uc_after.rows(RunRequest {
         root: PathBuf::from("/repo"),
         queries: vec![sample_query()],
@@ -747,6 +766,53 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
             })
         ),
         "exceeding budget after run must fail with MemoryBudgetExceeded"
+    );
+    let cached = cache.read().expect("cache read succeeds");
+    assert!(
+        cached.scopes.is_empty(),
+        "post-run MemoryBudgetExceeded must suppress cache publication"
+    );
+}
+
+#[test]
+fn rows_with_twelve_queries_preserves_exact_input_order() {
+    let query_count = 12_usize;
+    let memory = SequenceMemory::new(
+        Ok(MemoryBytes::from(1000_u64)),
+        vec![
+            Ok(MemoryBytes::from(100_u64)),
+            Ok(MemoryBytes::from(150_u64)),
+        ],
+    );
+    let headings = SequenceHeadings::new(
+        std::iter::repeat_with(|| Ok(vec![Heading::from("lines")]))
+            .take(query_count)
+            .collect(),
+    );
+    let uc = build_rows(1_usize, vec!["a.txt"], memory, headings);
+    let report = uc
+        .rows(RunRequest {
+            root: PathBuf::from("/repo"),
+            queries: vec![sample_query(); query_count],
+            limit: RowLimit::from(11_usize),
+        })
+        .expect("12-query rows run must succeed");
+    assert_eq!(report.total, RowCount::from(12_usize));
+    assert_eq!(report.shown, RowCount::from(11_usize));
+    let rule_labels: Vec<String> = report
+        .rows
+        .iter()
+        .map(|row| match row.cells.first() {
+            Some(Slot::Value(Cell::Symbol(CellSymbol(text)))) => text.to_string(),
+            other => panic!("expected rule symbol cell, got {other:?}"),
+        })
+        .collect();
+    let expected: Vec<String> = (1_usize..=11_usize)
+        .map(|idx| format!("{idx:02}"))
+        .collect();
+    assert_eq!(
+        rule_labels, expected,
+        "10+ queries must stay in exact input order rather than lexicographic 1, 10, 11, 2"
     );
 }
 

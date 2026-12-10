@@ -9,9 +9,10 @@ use instrumentation::recording::Recorder;
 use ryo_engine::{
     AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
     CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
-    Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
-    RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanWorkers,
-    SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+    Handovers, JobRules, MissingContribution, OpenCounters, PartialCause, PartialRead,
+    PartialRelation, ProjectInputs, ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters,
+    ScanFile, ScanInputs, ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile,
+    WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
@@ -54,8 +55,8 @@ use ryo_query::{
     SessionReportPort, SourceLanguage, SourceText, Spread,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, Relation, RelationName,
-    RowWriter, TermsService,
+    CatalogService, DescriptionService, HostedRelation, KindVocabularies, Missing, Relation,
+    RelationName, RowWriter, TermsService,
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
@@ -80,8 +81,8 @@ enum BddScanMode {
     /// Emit one numeric row per scanned file carrying its byte length (or `rows_per_file` rows).
     #[default]
     EmitRows,
-    /// Report `RuleAnswer::SyntaxRejected` for every scanned file.
-    SyntaxRejected,
+    /// Report `RuleAnswer::SyntaxRejected` on `a.txt` and a partial unknown on other files.
+    SyntaxRejectedAndPartial,
 }
 
 /// Cucumber world shared across `query` and `rows` acceptance steps.
@@ -91,10 +92,14 @@ struct Behavior {
     query_requests: Vec<QueryRequest>,
     /// Observed results from the last `query` run.
     query_results: Vec<Result<QueryReport, QueryError>>,
+    /// Cold-run emitted rows captured for exact warm-hit equality checks.
+    cold_rows: Vec<ryo_query::EmittedRow>,
     /// Shared in-memory kept scopes surviving across reruns in a scenario.
     kept_scopes: Arc<Mutex<BTreeMap<KeptKey, KeptScope>>>,
-    /// Optional cache lookup error injected for failure scenarios.
+    /// Optional cache lookup error injected for degraded-miss scenarios.
     lookup_error: Option<CacheError>,
+    /// Whether the BDD scheduler should fail with `SchedulerError::NoWorkers`.
+    fail_scheduler: bool,
     /// Optional spanned refusal returned by `RefusalPort`.
     spanned_refusal: Option<Refusal>,
     /// Scan mode active for `query` scenarios.
@@ -219,7 +224,24 @@ impl Scan for BddScan {
                         partial: Vec::new(),
                     }
                 }
-                BddScanMode::SyntaxRejected => RuleAnswer::SyntaxRejected,
+                BddScanMode::SyntaxRejectedAndPartial => {
+                    if <&str>::from(file.path) == "a.txt" {
+                        RuleAnswer::SyntaxRejected
+                    } else {
+                        RuleAnswer::Rows {
+                            rows: BddAnswers {
+                                kinds: vec![CellKind::Number],
+                                rows: vec![(vec![CellWord::from(byte_len)], 1_u32, 1_u32)],
+                            },
+                            words: AnswerWords::new(),
+                            partial: vec![PartialRead {
+                                relation: PartialRelation::Catalog(Relation::FilesystemLineCount),
+                                cause: PartialCause::from("incomplete facts".to_owned()),
+                                lacking: Missing::Any,
+                            }],
+                        }
+                    }
+                }
             };
             findings.rules.push(RuleOutcome {
                 binding: enabled.binding,
@@ -298,6 +320,11 @@ impl CrossFile for BddCrossFile {
             type Instruments = Recorder;
         }
         let rec = Recorder::default();
+        let run = RunService::new(
+            KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+            StopsService::new(rec.clone()),
+            rec.clone(),
+        );
         let service = CrossFileService::new(CrossFileParts::<BddCrossFileEnv> {
             language: BddLanguage,
             stores: BddStore,
@@ -305,11 +332,7 @@ impl CrossFile for BddCrossFile {
             description: DescriptionService,
             operators: OperatorCatalogService::new(rec.clone()),
             symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                StopsService::new(rec.clone()),
-                rec.clone(),
-            ),
+            run,
             locate: LocateService::new(rec.clone()),
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
@@ -550,6 +573,15 @@ struct BddCorpus {
     files: BTreeMap<FilePath, CorpusFile>,
 }
 
+/// Builds a `Given` stamp for one in-memory `CorpusFile`.
+fn given_stamp(file: &CorpusFile) -> Stamp {
+    Stamp {
+        origin: FileOrigin::Given,
+        size: FileSize::from(u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX)),
+        executable: file.executable,
+    }
+}
+
 impl CorpusPort for BddCorpus {
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
         match listing {
@@ -563,13 +595,7 @@ impl CorpusPort for BddCorpus {
                     .map(|file| {
                         CorpusInput::Available(OwnedCorpusEntry::Stamped(StampedEntry {
                             path: file.path.clone(),
-                            stamp: Stamp {
-                                origin: FileOrigin::Given,
-                                size: FileSize::from(
-                                    u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX),
-                                ),
-                                executable: file.executable,
-                            },
+                            stamp: given_stamp(file),
                         }))
                     })
                     .collect(),
@@ -590,11 +616,7 @@ impl CorpusPort for BddCorpus {
         };
         Ok(FileVersion {
             bytes: file.bytes.clone(),
-            stamp: Stamp {
-                origin: FileOrigin::Given,
-                size: FileSize::from(u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX)),
-                executable: file.executable,
-            },
+            stamp: given_stamp(file),
         })
     }
 
@@ -612,11 +634,7 @@ impl CorpusPort for BddCorpus {
         };
         Ok(FileStat::Found(StampedEntry {
             path: path.clone(),
-            stamp: Stamp {
-                origin: FileOrigin::Given,
-                size: FileSize::from(u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX)),
-                executable: file.executable,
-            },
+            stamp: given_stamp(file),
         }))
     }
 
@@ -658,13 +676,13 @@ impl PathGlobsPort for BddGlobs {
 
     fn select(
         &self,
-        paths: &[FilePath],
+        paths: &ryo_query::outbound::path_globs::types::SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
         out: &mut Vec<GlobPathOrdinal>,
     ) {
         out.clear();
-        for (idx, path) in paths.iter().enumerate() {
+        for (idx, path) in paths.as_ref().iter().enumerate() {
             let text = path.as_ref();
             let matched_inc = includes
                 .iter()
@@ -693,15 +711,16 @@ impl CachePort for BddCache {
         if let Some(err) = &self.lookup_error {
             return Err(err.clone());
         }
-        let guard = self.scopes.lock().unwrap_or_else(PoisonError::into_inner);
-        let scopes = guard
+        let scopes = self
+            .scopes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .map(|(key, scope)| KeptEntry {
-                key: *key,
+            .map(|(&key, scope)| KeptEntry {
+                key,
                 scope: scope.clone(),
             })
             .collect();
-        drop(guard);
         Ok(Kept { scopes })
     }
 
@@ -710,7 +729,6 @@ impl CachePort for BddCache {
         for entry in &updates.scopes {
             let _prev = guard.insert(entry.key, entry.scope.clone());
         }
-        drop(guard);
         Ok(())
     }
 }
@@ -738,7 +756,10 @@ impl RefusalPort for BddRefusal {
 
 /// Inline sequential `SchedulerPort` for BDD.
 #[derive(Clone, Copy, Debug, Default)]
-struct BddScheduler;
+struct BddScheduler {
+    /// Whether `spread` should fail with `SchedulerError::NoWorkers`.
+    fail: bool,
+}
 
 impl SchedulerPort for BddScheduler {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
@@ -747,6 +768,9 @@ impl SchedulerPort for BddScheduler {
         T: Send,
         F: Fn(JobNumber, J) -> T + Sync,
     {
+        if self.fail {
+            return Err(SchedulerError::NoWorkers);
+        }
         let mut values = Vec::with_capacity(jobs.len());
         for (idx, job) in jobs.into_iter().enumerate() {
             values.push(work(
@@ -846,41 +870,34 @@ impl RowsEnv for BddRowsEnv {
 
 /// Builds a valid minimal RyoQL query projecting `lines`.
 fn line_count_query() -> Option<RyoQlQuery> {
-    let parsed = RyoQlQuery::try_from(QueryView::from(
+    RyoQlQuery::try_from(QueryView::from(
         "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
-    ));
-    assert!(parsed.is_ok(), "line_count query must parse");
-    parsed.ok()
+    ))
+    .ok()
 }
 
 /// Builds a syntactically broken RyoQL query.
 fn broken_query() -> Option<RyoQlQuery> {
-    let parsed = RyoQlQuery::try_from(QueryView::from("let broken = ???;"));
-    assert!(parsed.is_ok(), "broken query must wrap");
-    parsed.ok()
+    RyoQlQuery::try_from(QueryView::from("let broken = ???;")).ok()
 }
 
 /// Builds a single-entry rule map from `name` and an optional parsed query.
 fn single_rule_map(name: &str, query: Option<RyoQlQuery>) -> BTreeMap<RuleId, NamedQuery> {
-    let parsed_id = RuleId::try_from(WrittenText::from(name.to_owned()));
-    assert!(parsed_id.is_ok(), "rule id must be valid");
     let mut rules = BTreeMap::new();
-    if let (Ok(id), Some(inner)) = (parsed_id, query) {
-        let _prev = rules.insert(id, named_query(inner));
+    if let (Ok(id), Some(inner)) = (RuleId::try_from(WrittenText::from(name.to_owned())), query) {
+        let _prev = rules.insert(
+            id,
+            NamedQuery {
+                observations: Vec::new(),
+                query: inner,
+                applicability: QueryApplicability::Always,
+                parameters: BTreeMap::new(),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+        );
     }
     rules
-}
-
-/// Builds a [`NamedQuery`] with default settings.
-fn named_query(query: RyoQlQuery) -> NamedQuery {
-    NamedQuery {
-        observations: Vec::new(),
-        query,
-        applicability: QueryApplicability::Always,
-        parameters: BTreeMap::new(),
-        include: Vec::new(),
-        exclude: Vec::new(),
-    }
 }
 
 /// Builds a [`QueryRequest`] over in-memory given sources.
@@ -937,7 +954,9 @@ fn bdd_query_run(world: &mut Behavior) {
             refusal: BddRefusal {
                 answer: world.spanned_refusal.clone(),
             },
-            scheduler: BddScheduler,
+            scheduler: BddScheduler {
+                fail: world.fail_scheduler,
+            },
         },
         Recorder::default(),
     );
@@ -949,18 +968,21 @@ fn bdd_query_run(world: &mut Behavior) {
 /// Executes `world.rows_queries` through a `RowsUseCaseImpl`.
 fn bdd_rows_run(world: &mut Behavior) {
     let budget_calls = Arc::new(AtomicUsize::new(0_usize));
-    let mut files = BTreeMap::new();
-    for path in &world.rows_files {
-        let fp = FilePath::from(path.clone());
-        let _prev = files.insert(
-            fp.clone(),
-            CorpusFile {
-                executable: ExecutablePermission::PosixNotExecutable,
-                path: fp,
-                bytes: OwnedFileBytes::from(b"data".as_slice()),
-            },
-        );
-    }
+    let files = world
+        .rows_files
+        .iter()
+        .map(|path| {
+            let fp = FilePath::from(path.clone());
+            (
+                fp.clone(),
+                CorpusFile {
+                    executable: ExecutablePermission::PosixNotExecutable,
+                    path: fp,
+                    bytes: OwnedFileBytes::from(b"data".as_slice()),
+                },
+            )
+        })
+        .collect();
     let uc = RowsUseCaseImpl::<BddRowsEnv>::new(
         RowsPorts {
             scan: BddScan {
@@ -976,12 +998,12 @@ fn bdd_rows_run(world: &mut Behavior) {
             corpus: BddCorpus { files },
             path_globs: BddGlobs,
             cache: BddCache {
-                scopes: Arc::new(Mutex::new(BTreeMap::new())),
+                scopes: Arc::default(),
                 lookup_error: None,
             },
             session_report: BddSessionReport,
             refusal: BddRefusal { answer: None },
-            scheduler: BddScheduler,
+            scheduler: BddScheduler { fail: false },
             memory: BddMemory {
                 budget: world
                     .rows_budget

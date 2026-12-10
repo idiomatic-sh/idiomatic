@@ -6,13 +6,14 @@
     reason = "integration points test fails fast when setup or scripted doubles encounter unexpected calls"
 )]
 
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_engine::{
-    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers, CrossFileEnv,
-    CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers,
-    FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
-    ProjectPopulation, RuleAnswer, RuleBudget as _, RuleOutcome, Scan, ScanCounters, ScanFile,
-    ScanInputs, ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+    AnswerWords, BudgetCheck, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileAnswers,
+    CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink,
+    FileAnswers, FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
+    ProjectInputs, ProjectPopulation, RuleAnswer, RuleBudget as _, RuleOutcome, Scan, ScanCounters,
+    ScanFile, ScanInputs, ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile,
+    WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
@@ -75,10 +76,11 @@ use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
 use ryo_tree::LocateService;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, ThreadId};
 use tempfile::TempDir;
 
 /// Witness wrapper implementing [`QueryUseCase`] for `entry-traits-witnessed`.
@@ -101,42 +103,74 @@ enum RecordedEvent {
     Answered(PointName, OutcomeName),
 }
 
-/// Shared recording measurement kit verifying every point enter/leave pair.
+/// Shared internal recording state with per-thread LIFO nesting validation.
+#[derive(Default)]
+struct RecordingState {
+    /// Ordered events recorded across all threads.
+    events: Vec<RecordedEvent>,
+    /// Per-thread active span stack enforcing strict LIFO nesting.
+    stacks: Vec<(ThreadId, Vec<PointName>)>,
+}
+
+/// Shared recording measurement kit verifying per-thread LIFO nesting for every point.
 #[derive(Clone, Default)]
-struct TestInstruments(Arc<Mutex<Vec<RecordedEvent>>>);
+struct TestInstruments(Arc<Mutex<RecordingState>>);
 
 impl TestInstruments {
-    /// Returns a snapshot of all recorded events.
+    /// Returns a snapshot of all recorded events and asserts every thread's stack is empty.
     fn snapshot(&self) -> Vec<RecordedEvent> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (tid, stack) in &guard.stacks {
+            assert!(
+                stack.is_empty(),
+                "unclosed spans remain on thread {tid:?}: {stack:?}"
+            );
+        }
+        guard.events.clone()
     }
 }
 
 impl Instruments for TestInstruments {
-    type Start = PointName;
+    type Start = (ThreadId, PointName);
 
-    fn enter(&self, point: PointName) -> PointName {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(RecordedEvent::Entered(point));
-        point
+    fn enter(&self, point: PointName) -> Self::Start {
+        let tid = thread::current().id();
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, stack)) = guard.stacks.iter_mut().find(|(id, _)| *id == tid) {
+            stack.push(point);
+        } else {
+            guard.stacks.push((tid, vec![point]));
+        }
+        guard.events.push(RecordedEvent::Entered(point));
+        (tid, point)
     }
 
-    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(RecordedEvent::Left(start));
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        let (expected_tid, point) = start;
+        let current_tid = thread::current().id();
+        assert_eq!(
+            current_tid, expected_tid,
+            "span {point:?} entered on {expected_tid:?} but left on {current_tid:?}"
+        );
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let top = guard
+            .stacks
+            .iter_mut()
+            .find(|(id, _)| *id == current_tid)
+            .and_then(|(_, stack)| stack.pop());
+        assert_eq!(
+            top,
+            Some(point),
+            "LIFO nesting violated on {current_tid:?}: expected {point:?}, popped {top:?}"
+        );
+        guard.events.push(RecordedEvent::Left(point));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .events
             .push(RecordedEvent::Answered(point, outcome));
     }
 }
@@ -794,7 +828,10 @@ fn exercise_spread_point(kit: &TestInstruments) {
         bindings: &[],
         registered_work: Count::from(0_usize),
     };
-    let _ans = service.cross_file(run, Handovers(Vec::new()), &mut retained);
+    let ans = service
+        .cross_file(run, Handovers(Vec::new()), &mut retained)
+        .expect("cross-file spread run succeeds");
+    assert!(ans.rules.is_empty(), "empty run produces zero rule answers");
 }
 
 /// Exercises `RowsUseCase` on both within-budget and over-budget paths.
@@ -883,56 +920,51 @@ fn exercise_rows_points(
     );
 }
 
-/// Verifies every declared measuring point was entered and strictly balanced.
-fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
-    let expected_points: &[PointName] = &[
-        const { point_literal(b"query.call") },
-        const { point_literal(b"query.query") },
-        const { point_literal(b"query.query.admit") },
-        const { point_literal(b"query.query.globs") },
-        const { point_literal(b"query.query.kept") },
-        const { point_literal(b"query.query.load") },
-        const { point_literal(b"query.query.route") },
-        const { point_literal(b"query.query.job") },
-        const { point_literal(b"query.query.read") },
-        const { point_literal(b"query.query.cross_file") },
-        const { point_literal(b"query.query.keep") },
-        const { point_literal(b"query.query.decode") },
-        const { point_literal(b"query.rows") },
-        const { point_literal(b"query.rows.memory") },
-        const { point_literal(b"query.budget.check") },
-        const { point_literal(b"query.spread.cross_file") },
-        const { point_literal(b"cache.read") },
-        const { point_literal(b"cache.read.io") },
-        const { point_literal(b"cache.read.decode") },
-        const { point_literal(b"cache.keep") },
-        const { point_literal(b"cache.keep.encode") },
-        const { point_literal(b"cache.keep.io") },
-        const { point_literal(b"corpus.inventory") },
-        const { point_literal(b"corpus.inventory.walk") },
-        const { point_literal(b"corpus.read") },
-        const { point_literal(b"corpus.root") },
-        const { point_literal(b"corpus.stat") },
-        const { point_literal(b"corpus.executable") },
-        const { point_literal(b"corpus.observe_entry") },
-        const { point_literal(b"corpus.observed") },
-        const { point_literal(b"corpus.missing_contribution") },
-        const { point_literal(b"load.groups") },
-        const { point_literal(b"load.group") },
-        const { point_literal(b"memory.budget") },
-        const { point_literal(b"memory.resident_bytes") },
-        const { point_literal(b"path_globs.compile") },
-        const { point_literal(b"path_globs.parse") },
-        const { point_literal(b"path_globs.select") },
-        const { point_literal(b"query_headings.resolve") },
-        const { point_literal(b"refusal.explain") },
-        const { point_literal(b"scheduler.on_owner") },
-        const { point_literal(b"scheduler.spread") },
-        const { point_literal(b"scheduler.job") },
-        const { point_literal(b"scheduler.off_owner_job") },
-        const { point_literal(b"session_report.round") },
-    ];
+/// Collects every `const *POINT*` byte-string literal declared under `src/**/constants.rs`
+/// so the points suite never drifts from the crate's declared measuring constants.
+fn discover_declared_point_literals() -> BTreeSet<String> {
+    fn walk(dir: &Path, out: &mut BTreeSet<String>) {
+        let entries = fs::read_dir(dir).expect("read src directory");
+        for entry in entries {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.file_name().and_then(|name| name.to_str()) == Some("constants.rs") {
+                let text = fs::read_to_string(&path).expect("read constants.rs");
+                for stmt in text.split(';') {
+                    let compact = stmt.replace('\n', " ");
+                    let Some((_, after_const)) = compact.split_once("const ") else {
+                        continue;
+                    };
+                    let Some((ident, rhs)) = after_const.split_once(':') else {
+                        continue;
+                    };
+                    let name = ident.trim();
+                    if (name.starts_with("POINT_") || name.ends_with("_POINT"))
+                        && let Some((_, after_b)) = rhs.split_once("b\"")
+                        && let Some((literal, _)) = after_b.split_once('"')
+                    {
+                        let _inserted = out.insert(literal.to_owned());
+                    }
+                }
+            } else {
+                // Non-constants source file; skip.
+            }
+        }
+    }
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = BTreeSet::new();
+    walk(&src_dir, &mut found);
+    assert!(
+        !found.is_empty(),
+        "must discover declared POINT constants under src/"
+    );
+    found
+}
 
+/// Verifies every declared measuring point was entered and strictly balanced (LIFO per thread).
+fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
+    let expected_points = discover_declared_point_literals();
     let events = kit.snapshot();
     let mut enters: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut leaves: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -948,17 +980,16 @@ fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
         }
     }
 
-    for &point in expected_points {
-        let name = <&'static str>::from(point);
-        let entered = enters.get(name).copied().unwrap_or(0_usize);
-        let left = leaves.get(name).copied().unwrap_or(0_usize);
+    for name in &expected_points {
+        let entered = enters.get(name.as_str()).copied().unwrap_or(0_usize);
+        let left = leaves.get(name.as_str()).copied().unwrap_or(0_usize);
         assert!(
             entered > 0_usize,
-            "declared measuring point {point:?} was never entered"
+            "declared measuring point {name:?} was never entered"
         );
         assert_eq!(
             entered, left,
-            "measuring point {point:?} had unbalanced enter ({entered}) vs leave ({left})"
+            "measuring point {name:?} had unbalanced enter ({entered}) vs leave ({left})"
         );
     }
     for (point, entered) in &enters {
@@ -967,7 +998,128 @@ fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
             *entered, left,
             "recorded measuring point {point:?} had unbalanced enter ({entered}) vs leave ({left})"
         );
+        assert!(
+            expected_points.contains(*point),
+            "entered undeclared measuring point {point:?}"
+        );
     }
+}
+
+/// Verifies warm cache replay outcomes (`cache.read=loaded`, `query.query.kept=found`, zero `query.query.job`).
+fn assert_warm_cache_hit_outcomes(
+    repo_dir: &Path,
+    cache_dir: &Path,
+    rules: BTreeMap<RuleId, NamedQuery>,
+    cold_rows: &[ryo_query::EmittedRow],
+) {
+    let warm_kit = TestInstruments::default();
+    let uc2 = build_query_use_case(repo_dir, cache_dir, &warm_kit);
+    let warm_report = uc2
+        .query(vec![disk_request(repo_dir, rules)])
+        .remove(0_usize)
+        .expect("warm query succeeds");
+    assert_eq!(
+        warm_report.rows, cold_rows,
+        "warm query must return exact same rows as cold query"
+    );
+    let warm_events = warm_kit.snapshot();
+    assert!(
+        warm_events.iter().any(|ev| matches!(
+            ev,
+            RecordedEvent::Answered(point, outcome)
+                if <&'static str>::from(*point) == "cache.read"
+                    && <&'static str>::from(*outcome) == "loaded"
+        )),
+        "warm hit must record cache.read=loaded"
+    );
+    assert!(
+        warm_events.iter().any(|ev| matches!(
+            ev,
+            RecordedEvent::Answered(point, outcome)
+                if <&'static str>::from(*point) == "query.query.kept"
+                    && <&'static str>::from(*outcome) == "found"
+        )),
+        "warm hit must record query.query.kept=found"
+    );
+    assert!(
+        !warm_events.iter().any(|ev| matches!(
+            ev,
+            RecordedEvent::Entered(point) if <&'static str>::from(*point) == "query.query.job"
+        )),
+        "warm hit must enter zero query.query.job spans"
+    );
+}
+
+/// Exercises remaining outbound adapter measuring points (budget, spread, rayon, globset, corpus).
+fn exercise_outbound_points(repo_dir: &Path, kit: &TestInstruments) {
+    let budget_svc = ResidentBudget::new(
+        sysinfo_memory(
+            MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
+            kit.clone(),
+        ),
+        MemoryBytes::from(u64::MAX),
+        kit.clone(),
+    );
+    let budget_check = budget_svc
+        .check(RuleOrdinal::from(0_u32))
+        .expect("budget check within u64::MAX succeeds");
+    assert_eq!(
+        budget_check,
+        BudgetCheck::Fits,
+        "resident memory must fit inside u64::MAX budget"
+    );
+
+    exercise_spread_point(kit);
+
+    let multi_sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
+    let spread_out = multi_sched
+        .spread(vec![1_usize, 2_usize], |_job, item| item * 10_usize)
+        .expect("rayon spread succeeds");
+    assert_eq!(
+        spread_out.values,
+        vec![10_usize, 20_usize],
+        "rayon spread must return ordered mapped values"
+    );
+
+    let globs_port = globset_globs(kit.clone());
+    let sample_glob = Glob::try_from(GlobSchema::from("*.txt".to_owned())).expect("valid glob");
+    globs_port.parse(&sample_glob).expect("glob parses");
+
+    let rows_root = RootPath::from(repo_dir.to_string_lossy().into_owned());
+    let corpus_port = ignore_corpus(
+        rows_root.clone(),
+        Vec::new(),
+        SkippedDirectories::default(),
+        kit.clone(),
+    );
+    let sample_path = FilePath::from("a.txt".to_owned());
+    let stat = corpus_port.stat(&sample_path).expect("stat succeeds");
+    assert!(
+        matches!(stat, ryo_query::outbound::corpus::types::FileStat::Found(_)),
+        "a.txt must be found by stat"
+    );
+    let exec = corpus_port
+        .executable(&sample_path)
+        .expect("executable succeeds");
+    assert_eq!(
+        exec,
+        ryo_query::outbound::corpus::types::FileExecutable::PosixNotExecutable,
+        "regular text file must report PosixNotExecutable"
+    );
+    let missing = corpus_port.missing_contribution(
+        &OriginatingRoot::from(rows_root),
+        &FilePath::from("missing.txt".to_owned()),
+    );
+    assert!(
+        !missing.as_ref().is_empty(),
+        "missing_contribution returns non-empty diagnostic"
+    );
+    let mut observed_count = 0_usize;
+    corpus_port.observed(|_path, _state| observed_count += 1_usize);
+    assert_eq!(
+        observed_count, 0_usize,
+        "fresh ignore corpus with no observe_entry calls must report zero observations"
+    );
 }
 
 #[test]
@@ -999,28 +1151,28 @@ fn every_declared_measuring_point_is_entered_and_strictly_balanced() {
     );
 
     let uc1 = build_query_use_case(repo_dir.path(), cache_dir.path(), &kit);
-    assert!(
-        uc1.query(vec![disk_request(repo_dir.path(), rules.clone())])
-            .first()
-            .is_some_and(Result::is_ok),
-        "cold query succeeds"
-    );
+    let cold_report = uc1
+        .query(vec![disk_request(repo_dir.path(), rules.clone())])
+        .remove(0_usize)
+        .expect("cold query succeeds");
+    assert!(!cold_report.rows.is_empty(), "cold query emits rows");
 
-    let uc2 = build_query_use_case(repo_dir.path(), cache_dir.path(), &kit);
-    assert!(
-        uc2.query(vec![disk_request(repo_dir.path(), rules.clone())])
-            .first()
-            .is_some_and(Result::is_ok),
-        "warm query succeeds"
+    assert_warm_cache_hit_outcomes(
+        repo_dir.path(),
+        cache_dir.path(),
+        rules.clone(),
+        &cold_report.rows,
     );
 
     fs::write(repo_dir.path().join("b.txt"), "edited file content!\n").expect("edit b.txt");
     let uc3 = build_query_use_case(repo_dir.path(), cache_dir.path(), &kit);
-    assert!(
-        uc3.query(vec![disk_request(repo_dir.path(), rules)])
-            .first()
-            .is_some_and(Result::is_ok),
-        "edited query succeeds"
+    let edited_report = uc3
+        .query(vec![disk_request(repo_dir.path(), rules)])
+        .remove(0_usize)
+        .expect("edited query succeeds");
+    assert_ne!(
+        edited_report.rows, cold_report.rows,
+        "edited file must recompute updated rows"
     );
 
     let mut broken_rules = BTreeMap::new();
@@ -1038,43 +1190,6 @@ fn every_declared_measuring_point_is_entered_and_strictly_balanced() {
     );
 
     exercise_rows_points(repo_dir.path(), cache_dir.path(), local_q, &kit);
-
-    let budget_svc = ResidentBudget::new(
-        sysinfo_memory(
-            MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
-            kit.clone(),
-        ),
-        MemoryBytes::from(u64::MAX),
-        kit.clone(),
-    );
-    let _budget_check = budget_svc.check(RuleOrdinal::from(0_u32));
-
-    exercise_spread_point(&kit);
-
-    let multi_sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
-    let _off_owner = multi_sched.spread(vec![1_usize, 2_usize], |_job, item| item);
-
-    let globs_port = globset_globs(kit.clone());
-    let sample_glob = Glob::try_from(GlobSchema::from("*.txt".to_owned())).expect("valid glob");
-    globs_port.parse(&sample_glob).expect("glob parses");
-
-    let rows_root = RootPath::from(repo_dir.path().to_string_lossy().into_owned());
-    let corpus_port = ignore_corpus(
-        rows_root.clone(),
-        Vec::new(),
-        SkippedDirectories::default(),
-        kit.clone(),
-    );
-    let sample_path = FilePath::from("a.txt".to_owned());
-    let _stat = corpus_port.stat(&sample_path).expect("stat succeeds");
-    let _exec = corpus_port
-        .executable(&sample_path)
-        .expect("executable succeeds");
-    let _missing = corpus_port.missing_contribution(
-        &OriginatingRoot::from(rows_root),
-        &FilePath::from("missing.txt".to_owned()),
-    );
-    corpus_port.observed(|_path, _state| {});
-
+    exercise_outbound_points(repo_dir.path(), &kit);
     assert_all_points_entered_and_balanced(&kit);
 }

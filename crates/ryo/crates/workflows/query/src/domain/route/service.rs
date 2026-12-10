@@ -8,7 +8,7 @@ use crate::domain::admit::types::{HostCell, HostRelation};
 use ryo_engine::{FileRefusal, HostTables};
 use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
-use ryo_relations::{FileId, HostKind, NO_FILE};
+use ryo_relations::{FileId, HostKind, NO_FILE, NO_SYMBOL};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
 use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableFill};
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,7 +156,9 @@ impl HostTables for RequestHosts {
                         let text_id = words.intern(TextBytes::from(text.as_ref().as_bytes()));
                         CellWord::from(u64::from(u32::from(text_id)))
                     }
-                    _ => CellWord::from(u64::MAX),
+                    (_, HostKind::File) => CellWord::from(u64::from(u32::from(NO_FILE))),
+                    (_, HostKind::Text) => CellWord::from(u64::from(u32::from(NO_SYMBOL))),
+                    (_, HostKind::Number) => CellWord::from(0_u64),
                 };
                 column_cells.push(word);
             }

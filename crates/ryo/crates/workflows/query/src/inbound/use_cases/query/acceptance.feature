@@ -38,12 +38,18 @@ Feature: query
 
   @succeeds
   Scenario: syntax skips and partial unknowns are preserved
-    Given a query harness configured to report syntax skips
+    Given a query harness configured to report syntax skips and partial unknowns
     When query runs the batch
-    Then the first report contains 1 skipped entry
+    Then the first report contains 1 skipped entry and 1 partial unknown
+
+  @succeeds
+  Scenario: unreadable cache store degrades to miss and succeeds
+    Given a query harness backed by an unreadable cache store
+    When query runs the batch
+    Then the first report contains 1 emitted rows
 
   @fails
-  Scenario: unreadable cache store fails runnable requests
-    Given a query harness backed by an unreadable cache store
+  Scenario: unavailable scheduler fails runnable requests
+    Given a query harness backed by an unavailable scheduler
     When query runs the batch
     Then slot 0 fails with QueryError Execution

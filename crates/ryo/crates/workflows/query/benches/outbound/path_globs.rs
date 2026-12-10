@@ -5,6 +5,7 @@ use instrumentation::Instruments;
 use ryo_language::FilePath;
 use ryo_query::outbound::path_globs::factory::globset as globset_globs;
 use ryo_query::outbound::path_globs::interface::PathGlobsPort as _;
+use ryo_query::outbound::path_globs::types::SortedPaths;
 use ryo_query::{Glob, GlobSchema};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
@@ -55,25 +56,44 @@ where
                 .map_err(|err| ReplayError::new(err.to_string()))?;
             globs.push(glob);
         }
+        let mut excludes = Vec::new();
+        for pattern in &state.fixture.excludes {
+            let glob = Glob::try_from(GlobSchema::from(pattern.clone()))
+                .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+            adapter
+                .parse(&glob)
+                .map_err(|err| ReplayError::new(err.to_string()))?;
+            excludes.push(glob);
+        }
         let compiled = adapter
             .compile(&globs)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let empty_exclude = adapter
-            .compile(&[])
+        let compiled_exclude = adapter
+            .compile(&excludes)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let paths: Vec<FilePath> = state
-            .fixture
-            .files
-            .iter()
-            .map(|file| FilePath::from(file.path.clone()))
-            .collect();
+        let paths = SortedPaths::from(
+            state
+                .fixture
+                .files
+                .iter()
+                .map(|file| FilePath::from(file.path.clone()))
+                .collect::<Vec<_>>(),
+        );
         let mut selected = Vec::new();
-        adapter.select(&paths, &[&compiled], &empty_exclude, &mut selected);
-        let ordinals: Vec<String> = selected.iter().map(|ord| ord.0.to_string()).collect();
+        adapter.select(&paths, &[&compiled], &compiled_exclude, &mut selected);
+        let selected_paths: Vec<&str> = selected
+            .iter()
+            .filter_map(|ord| {
+                usize::try_from(ord.0)
+                    .ok()
+                    .and_then(|idx| paths.as_ref().get(idx))
+                    .map(AsRef::as_ref)
+            })
+            .collect();
         Ok(vec![format!(
-            "query.path_globs\tmatched={}\tordinals={}",
+            "query.path_globs\tmatched={}\tpaths={}",
             selected.len(),
-            ordinals.join(",")
+            selected_paths.join(",")
         )])
     }
 

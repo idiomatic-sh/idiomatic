@@ -1,8 +1,7 @@
 //! What the `path_globs` outbound port promises to the query workflow.
 
 use super::errors::PathGlobsError;
-use super::types::{Glob, GlobPathOrdinal};
-use ryo_language::FilePath;
+use super::types::{Glob, GlobPathOrdinal, SortedPaths};
 
 /// Compiles, validates, and evaluates path glob filters against sorted repository path slices.
 pub trait PathGlobsPort: Send + Sync {
@@ -28,7 +27,7 @@ pub trait PathGlobsPort: Send + Sync {
     /// `exclude` (empty exclude set matches none).
     fn select(
         &self,
-        paths: &[FilePath],
+        paths: &SortedPaths,
         includes: &[&Self::Compiled],
         exclude: &Self::Compiled,
         out: &mut Vec<GlobPathOrdinal>,

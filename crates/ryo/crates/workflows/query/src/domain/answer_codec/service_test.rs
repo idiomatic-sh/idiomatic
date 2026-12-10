@@ -1,19 +1,20 @@
 //! Unit tests for pure cached answer framing and deterministic key derivation.
 
+use super::constants::CODEC_HEADER;
 use super::errors::AnswerCodecError;
 use super::service::{
     decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
 };
 use super::types::{
-    DiscriminantTag, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits, ScopeKeySeed,
-    ScopeLanguageSeed, ScopePayload, SeedText, UnreadRecord,
+    ContentDigest, DiscriminantTag, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits,
+    ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, SeedText, UnreadRecord,
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
     Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, RowKey, SkipReason, Skipped, Slot,
     Unknown, UnknownExplanation,
 };
-use ryo_language::FilePath;
+use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::{RuleId, WrittenText};
 use ryo_relations::NodeId;
 use ryo_table::{ByteSpan, ColumnName, Offset};
@@ -74,11 +75,49 @@ fn round_trips_complete_scope_payload() {
             path: FilePath::from("src/d.txt".to_owned()),
             failure: SeedText::from("permission denied"),
         }],
+        observed_entries: vec![
+            EntryObservation {
+                path: FilePath::from("manifest.txt".to_owned()),
+                state: ObservedEntryState::File,
+            },
+            EntryObservation {
+                path: FilePath::from("missing.txt".to_owned()),
+                state: ObservedEntryState::Missing,
+            },
+        ],
     };
 
     let bytes = encode_payload(&payload);
     let decoded = decode_payload(EncodedSlice(&bytes.0));
     assert_eq!(decoded, Ok(payload), "payload must round-trip identically");
+
+    // Trailing leftover bytes must be rejected.
+    let mut with_trailing = bytes.0.clone();
+    with_trailing.push(0_u8);
+    assert_eq!(
+        decode_payload(EncodedSlice(&with_trailing)),
+        Err(AnswerCodecError::TrailingBytes),
+        "trailing bytes after final field must be rejected"
+    );
+
+    // Wrong magic must be rejected.
+    let mut bad_magic = bytes.0.clone();
+    bad_magic[0] = b'X';
+    assert_eq!(
+        decode_payload(EncodedSlice(&bad_magic)),
+        Err(AnswerCodecError::InvalidHeader),
+        "wrong magic header must be rejected"
+    );
+
+    // Altered revision byte in header must be rejected.
+    let mut bad_revision = bytes.0;
+    bad_revision[CODEC_HEADER.len() - 1_usize] =
+        CODEC_HEADER[CODEC_HEADER.len() - 1_usize].wrapping_add(1_u8);
+    assert_eq!(
+        decode_payload(EncodedSlice(&bad_revision)),
+        Err(AnswerCodecError::InvalidHeader),
+        "mismatched header revision byte must be rejected"
+    );
 }
 
 #[test]
@@ -89,8 +128,10 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
         "empty buffer is truncated"
     );
 
+    let header = || Vec::from(CODEC_HEADER);
+
     // 1 row, valid rule id "r1", followed by invalid slot tag 99.
-    let mut bad_tag = Vec::new();
+    let mut bad_tag = header();
     bad_tag.extend_from_slice(&1_u64.to_le_bytes());
     bad_tag.extend_from_slice(&2_u64.to_le_bytes());
     bad_tag.extend_from_slice(b"r1");
@@ -106,7 +147,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     );
 
     // 1 row with invalid UTF-8 bytes in the rule identifier.
-    let mut bad_utf8 = Vec::new();
+    let mut bad_utf8 = header();
     bad_utf8.extend_from_slice(&1_u64.to_le_bytes());
     bad_utf8.extend_from_slice(&2_u64.to_le_bytes());
     bad_utf8.extend_from_slice(&[0xff_u8, 0xfe_u8]);
@@ -119,7 +160,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     );
 
     // 1 row with an empty rule identifier string (rejected by RuleId::try_from).
-    let mut bad_rule = Vec::new();
+    let mut bad_rule = header();
     bad_rule.extend_from_slice(&1_u64.to_le_bytes());
     bad_rule.extend_from_slice(&0_u64.to_le_bytes());
     assert!(
@@ -132,11 +173,12 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
 }
 
 #[test]
-fn scope_and_file_keys_change_on_single_byte_or_mode_edit() {
+fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit() {
     let base_file = FileKeySeed {
         path: FilePath::from("a.txt".to_owned()),
         mode: FileModeBits::from(0o644_u32),
         executable: ExecutableFlagTag::from(0_u8),
+        read_state: ReadStateTag::from(0_u8),
         content: digest_bytes(EncodedSlice(b"hello")),
     };
     let edited_file = FileKeySeed {
@@ -146,6 +188,14 @@ fn scope_and_file_keys_change_on_single_byte_or_mode_edit() {
     let mode_file = FileKeySeed {
         mode: FileModeBits::from(0o755_u32),
         executable: ExecutableFlagTag::from(1_u8),
+        ..base_file.clone()
+    };
+    let missing_file = FileKeySeed {
+        read_state: ReadStateTag::from(1_u8),
+        ..base_file.clone()
+    };
+    let too_large_file = FileKeySeed {
+        read_state: ReadStateTag::from(4_u8),
         ..base_file.clone()
     };
 
@@ -159,6 +209,11 @@ fn scope_and_file_keys_change_on_single_byte_or_mode_edit() {
         derive_file_key(&mode_file),
         "permission edit must change file key"
     );
+    assert_ne!(
+        derive_file_key(&missing_file),
+        derive_file_key(&too_large_file),
+        "distinct read-failure kinds must produce distinct file keys"
+    );
 
     let seed_a = ScopeKeySeed {
         languages: vec![ScopeLanguageSeed {
@@ -170,20 +225,53 @@ fn scope_and_file_keys_change_on_single_byte_or_mode_edit() {
         root: SeedText::from("/repo"),
         rules: Vec::new(),
         globs: vec![SeedText::from("**/*")],
+        hosted: vec![digest_bytes(EncodedSlice(b"owners:alice"))],
+        project_digest: digest_bytes(EncodedSlice(b"project-a")),
         files: vec![base_file],
     };
     let seed_b = ScopeKeySeed {
         files: vec![edited_file],
         ..seed_a.clone()
     };
+    let seed_hosted = ScopeKeySeed {
+        hosted: vec![digest_bytes(EncodedSlice(b"owners:bob"))],
+        ..seed_a.clone()
+    };
+    let seed_project = ScopeKeySeed {
+        project_digest: ContentDigest([0xAA_u8; 32]),
+        ..seed_a.clone()
+    };
+    let key_a = derive_scope_key(&seed_a);
+    let file_key_a = derive_file_key(&seed_a.files[0]);
     assert_eq!(
-        derive_scope_key(&seed_a),
-        derive_scope_key(&seed_a),
-        "scope key is deterministic"
+        file_key_a.0,
+        [
+            0x5e, 0x2c, 0x42, 0xbb, 0x90, 0xbf, 0xab, 0xb0, 0x7e, 0xaa, 0x30, 0xa7, 0xe0, 0x40,
+            0x9a, 0x67,
+        ],
+        "golden file key digest must stay stable across builds"
+    );
+    assert_eq!(
+        key_a.0,
+        [
+            0xbe, 0x74, 0x94, 0x4c, 0xa3, 0x0a, 0x46, 0x2f, 0x30, 0x31, 0x6d, 0x98, 0xca, 0x20,
+            0xa6, 0x05,
+        ],
+        "golden scope key digest must stay stable across builds"
     );
     assert_ne!(
-        derive_scope_key(&seed_a),
+        key_a,
         derive_scope_key(&seed_b),
         "single-file content edit invalidates scope key"
+    );
+    assert_ne!(
+        key_a,
+        derive_scope_key(&seed_hosted),
+        "hosted relation row edit invalidates scope key"
+    );
+    assert_ne!(
+        key_a,
+        derive_scope_key(&seed_project),
+        "project authority edit invalidates scope key"
     );
 }

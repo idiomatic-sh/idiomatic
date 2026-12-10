@@ -9,8 +9,21 @@ use crate::outbound::scheduler::types::{
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rayon::ThreadPool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
+
+/// RAII guard that sets a shared abort flag if a worker unwinds via panic, stopping sibling
+/// workers from pulling additional jobs from the queue.
+struct AbortOnUnwind<'a>(&'a AtomicBool);
+
+impl Drop for AbortOnUnwind<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 /// RAII span guard ensuring every entered instrumentation point leaves cleanly even on unwind.
 struct SpanGuard<'a, I: Instruments> {
@@ -117,6 +130,7 @@ where
         let active = pool.current_num_threads().max(1_usize).min(total);
         let caller_thread = thread::current().id();
         let queue = Mutex::new(jobs.into_iter().enumerate());
+        let aborted = AtomicBool::new(false);
         let mut buckets: Vec<Vec<(usize, T)>> =
             std::iter::repeat_with(Vec::new).take(active).collect();
         let instruments = &self.instruments;
@@ -124,8 +138,13 @@ where
             for bucket in &mut buckets {
                 let queue_ref = &queue;
                 let work_ref = &work;
+                let aborted_ref = &aborted;
                 scope.spawn(move |_| {
+                    let _abort_guard = AbortOnUnwind(aborted_ref);
                     loop {
+                        if aborted_ref.load(Ordering::Relaxed) {
+                            break;
+                        }
                         let next = queue_ref
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)

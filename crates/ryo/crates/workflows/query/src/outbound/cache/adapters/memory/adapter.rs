@@ -10,7 +10,7 @@ use instrumentation::{
 };
 use std::sync::PoisonError;
 
-/// In-process [`CachePort`] adapter keeping at most [`KEPT_SCOPES`] scopes.
+/// In-process [`CachePort`] adapter keeping at most [`MAX_KEPT_SCOPES`] scopes.
 #[derive(Debug)]
 pub(crate) struct CacheMemoryAdapter<I> {
     /// Bounded retained scopes owned by this adapter instance.
@@ -62,19 +62,30 @@ impl<I: Instruments> CachePort for CacheMemoryAdapter<I> {
             .inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let before = guard.clone();
+        let mut changed = false;
         for entry in &updates.scopes {
-            guard.retain(|existing| existing.key != entry.key);
+            if let Some(pos) = guard.iter().position(|existing| existing.key == entry.key) {
+                let is_last = pos + 1_usize == guard.len();
+                let same_scope = guard
+                    .get(pos)
+                    .is_some_and(|existing| existing.scope == entry.scope);
+                if is_last && same_scope {
+                    continue;
+                }
+                let _removed = guard.remove(pos);
+            }
             guard.push(entry.clone());
+            changed = true;
         }
         if guard.len() > KEPT_SCOPES {
             let excess = guard.len() - KEPT_SCOPES;
             let _drained = guard.drain(..excess);
+            changed = true;
         }
-        let outcome = if *guard == before {
-            CacheOutcome::Unchanged
-        } else {
+        let outcome = if changed {
             CacheOutcome::Written
+        } else {
+            CacheOutcome::Unchanged
         };
         let count = guard.len();
         drop(guard);

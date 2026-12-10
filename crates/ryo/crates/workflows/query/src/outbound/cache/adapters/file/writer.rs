@@ -1,23 +1,53 @@
-//! Disk I/O, atomic persistence, build identification, and key/record framing for the file cache.
+//! Disk I/O, advisory file locking, atomic persistence, and build identification for the file cache.
 
-use super::constants::{FINDINGS_FILE, NOT_A_DIRECTORY_MESSAGE};
-#[cfg(test)]
-use crate::outbound::cache::constants::KEPT_KEY_BYTES;
+use super::constants::{
+    FINDINGS_FILE, LOCK_FILE, NOT_A_DIRECTORY_MESSAGE, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+};
+use super::types::RawReadOutcome;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, Kept, KeptRecord, RecordBytes,
 };
-#[cfg(test)]
-use crate::outbound::cache::types::{
-    KeptKey, KeyField, KeyWriter, RecordNumber, RecordOffset, RecordReader, RecordTag,
-    RecordTruncated, RecordWriter,
-};
 use object::Object as _;
-use std::fs::{File, create_dir_all, metadata, read};
+use std::fs::{File, OpenOptions, create_dir_all, metadata, read};
 use std::io::{ErrorKind, Write as _};
 use std::path::PathBuf;
-use tempfile::NamedTempFile;
+use tempfile::Builder;
+
+/// Applies shared-readable POSIX file mode (`0o644`) to `builder` on Unix hosts.
+#[cfg(unix)]
+fn apply_shared_permissions(builder: &mut Builder<'_, '_>) {
+    use super::constants::SHARED_CACHE_FILE_MODE;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let _: &mut Builder<'_, '_> =
+        builder.permissions(Permissions::from_mode(SHARED_CACHE_FILE_MODE));
+}
+
+/// Leaves default platform permissions on non-Unix hosts.
+#[cfg(not(unix))]
+fn apply_shared_permissions(_builder: &mut Builder<'_, '_>) {}
+
+/// Syncs `directory` on Unix hosts so the atomic rename is durable across power loss.
+#[cfg(unix)]
+fn sync_cache_dir(directory: &CacheDirectory) -> Result<(), CacheError> {
+    let dir_handle = File::open(&directory.0).map_err(|err| CacheError::Unwritable {
+        directory: directory.clone(),
+        reason: CacheFailure::from(err.to_string()),
+    })?;
+    dir_handle.sync_all().map_err(|err| CacheError::Unwritable {
+        directory: directory.clone(),
+        reason: CacheFailure::from(err.to_string()),
+    })
+}
+
+/// Directory `fsync` is unsupported on non-Unix hosts; treat as a no-op after atomic persist.
+#[cfg(not(unix))]
+fn sync_cache_dir(_directory: &CacheDirectory) -> Result<(), CacheError> {
+    Ok(())
+}
 
 /// Resolves the build identity once from `build`, inspecting the running executable if requested.
 ///
@@ -57,20 +87,14 @@ pub(super) fn running_build() -> Result<BuildIdentity, CacheError> {
     Ok(BuildIdentity::from(digest.to_hex().to_string()))
 }
 
-/// Reads raw bytes from `<directory>/findings.bin`, returning `None` when the file is absent.
-///
-/// # Errors
-///
-/// Returns [`CacheError::Unreadable`] when the file cannot be read for a reason other than absence.
-pub(super) fn read_raw_file(directory: &CacheDirectory) -> Result<Option<KeptRecord>, CacheError> {
+/// Reads raw bytes from `<directory>/findings.bin`, distinguishing absence from read failures so
+/// callers can degrade unreadable files to an empty cache snapshot with distinct telemetry.
+pub(super) fn read_raw_file(directory: &CacheDirectory) -> RawReadOutcome {
     let findings_path = findings_file_path(directory);
     match read(&findings_path) {
-        Ok(bytes) => Ok(Some(KeptRecord::from(bytes))),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(CacheError::Unreadable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        }),
+        Ok(bytes) => RawReadOutcome::Found(KeptRecord::from(bytes)),
+        Err(err) if err.kind() == ErrorKind::NotFound => RawReadOutcome::Missing,
+        Err(_) => RawReadOutcome::Unreadable,
     }
 }
 
@@ -92,6 +116,31 @@ pub(super) fn ensure_cache_dir(directory: &CacheDirectory) -> Result<(), CacheEr
         directory: directory.clone(),
         reason: CacheFailure::from(err.to_string()),
     })
+}
+
+/// Acquires an exclusive advisory lock on `<directory>/findings.lock` for the duration of the
+/// returned [`File`] guard, serializing concurrent read-merge-write cycles across processes.
+///
+/// # Errors
+///
+/// Returns [`CacheError::Unwritable`] if the lock file cannot be opened or locked.
+pub(super) fn acquire_write_lock(directory: &CacheDirectory) -> Result<File, CacheError> {
+    let lock_path = directory.0.join(LOCK_FILE);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        })?;
+    file.lock().map_err(|err| CacheError::Unwritable {
+        directory: directory.clone(),
+        reason: CacheFailure::from(err.to_string()),
+    })?;
+    Ok(file)
 }
 
 /// Merges `updates` into `target` in order, moving updated keys to most recent and capping at 8.
@@ -126,7 +175,8 @@ pub(super) fn validate_directory_readable(directory: &CacheDirectory) -> Result<
     }
 }
 
-/// Writes `encoded` to an exclusive temp file inside `directory`, syncs, atomically renames, and syncs `directory`.
+/// Writes `encoded` to an exclusive temp file inside `directory`, sets shared-readable mode, syncs,
+/// atomically renames over `findings.bin`, and syncs `directory` on Unix.
 ///
 /// # Errors
 ///
@@ -136,10 +186,15 @@ pub(super) fn persist_atomic(
     encoded: RecordBytes<'_>,
 ) -> Result<(), CacheError> {
     let findings_path = findings_file_path(directory);
-    let mut temp = NamedTempFile::new_in(&directory.0).map_err(|err| CacheError::Unwritable {
-        directory: directory.clone(),
-        reason: CacheFailure::from(err.to_string()),
-    })?;
+    let mut builder = Builder::new();
+    let _: &mut Builder<'_, '_> = builder.prefix(TEMP_FILE_PREFIX).suffix(TEMP_FILE_SUFFIX);
+    apply_shared_permissions(&mut builder);
+    let mut temp = builder
+        .tempfile_in(&directory.0)
+        .map_err(|err| CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        })?;
     temp.write_all(encoded.0)
         .map_err(|err| CacheError::Unwritable {
             directory: directory.clone(),
@@ -157,113 +212,11 @@ pub(super) fn persist_atomic(
             directory: directory.clone(),
             reason: CacheFailure::from(err.error.to_string()),
         })?;
-    let dir_handle = File::open(&directory.0).map_err(|err| CacheError::Unwritable {
-        directory: directory.clone(),
-        reason: CacheFailure::from(err.to_string()),
-    })?;
-    dir_handle
-        .sync_all()
-        .map_err(|err| CacheError::Unwritable {
-            directory: directory.clone(),
-            reason: CacheFailure::from(err.to_string()),
-        })?;
+    sync_cache_dir(directory)?;
     Ok(())
 }
 
 /// Returns `<directory>/findings.bin`.
 fn findings_file_path(directory: &CacheDirectory) -> PathBuf {
     directory.0.join(FINDINGS_FILE)
-}
-
-/// Appends one length-prefixed field into `writer`.
-#[cfg(test)]
-pub(super) fn write_key_field(writer: &mut KeyWriter, field: KeyField<'_>) {
-    let length = u64::try_from(field.0.len()).unwrap_or(u64::MAX);
-    writer.0.extend_from_slice(&length.to_le_bytes());
-    writer.0.extend_from_slice(field.0);
-}
-
-/// Hashes all framed fields in `writer` with `blake3` and returns the 16-byte [`KeptKey`].
-#[cfg(test)]
-#[must_use = "use the computed 16-byte KeptKey digest"]
-pub(super) fn finish_key(writer: &KeyWriter) -> KeptKey {
-    let digest = blake3::hash(&writer.0);
-    let mut key = [0_u8; KEPT_KEY_BYTES];
-    if let Some(prefix) = digest.as_bytes().get(..KEPT_KEY_BYTES) {
-        key.copy_from_slice(prefix);
-    }
-    KeptKey(key)
-}
-
-/// Appends an 8-byte little-endian [`RecordNumber`] to `writer`.
-#[cfg(test)]
-pub(super) fn write_record_number(writer: &mut RecordWriter, number: RecordNumber) {
-    writer.0.extend_from_slice(&number.0.to_le_bytes());
-}
-
-/// Appends a single [`RecordTag`] discriminant byte to `writer`.
-#[cfg(test)]
-pub(super) fn write_record_tag(writer: &mut RecordWriter, tag: RecordTag) {
-    writer.0.push(tag.0);
-}
-
-/// Appends a length-prefixed byte slice to `writer`.
-#[cfg(test)]
-pub(super) fn write_record_bytes(writer: &mut RecordWriter, bytes: RecordBytes<'_>) {
-    let length = u64::try_from(bytes.0.len()).unwrap_or(u64::MAX);
-    writer.0.extend_from_slice(&length.to_le_bytes());
-    writer.0.extend_from_slice(bytes.0);
-}
-
-/// Finalizes `writer` into an owned [`KeptRecord`].
-#[cfg(test)]
-#[must_use = "use the finalized KeptRecord bytes"]
-pub(super) fn finish_record(writer: RecordWriter) -> KeptRecord {
-    KeptRecord::from(writer.0)
-}
-
-/// Reads one [`RecordTag`] byte from `reader`.
-#[cfg(test)]
-pub(super) fn read_record_tag(reader: &mut RecordReader<'_>) -> Result<RecordTag, RecordTruncated> {
-    let Some(&byte) = reader.bytes.0.get(reader.offset.0) else {
-        return Err(RecordTruncated);
-    };
-    reader.offset = RecordOffset(reader.offset.0 + 1_usize);
-    Ok(RecordTag(byte))
-}
-
-/// Reads an 8-byte little-endian [`RecordNumber`] from `reader`.
-#[cfg(test)]
-pub(super) fn read_record_number(
-    reader: &mut RecordReader<'_>,
-) -> Result<RecordNumber, RecordTruncated> {
-    let end = reader
-        .offset
-        .0
-        .checked_add(8_usize)
-        .ok_or(RecordTruncated)?;
-    let slice = reader
-        .bytes
-        .0
-        .get(reader.offset.0..end)
-        .ok_or(RecordTruncated)?;
-    let array: [u8; 8] = slice.try_into().map_err(|_err| RecordTruncated)?;
-    reader.offset = RecordOffset(end);
-    Ok(RecordNumber(u64::from_le_bytes(array)))
-}
-
-/// Reads a length-prefixed [`RecordBytes`] slice in place from `reader`.
-#[cfg(test)]
-pub(super) fn read_record_bytes<'r>(
-    reader: &mut RecordReader<'r>,
-) -> Result<RecordBytes<'r>, RecordTruncated> {
-    let length = usize::try_from(read_record_number(reader)?.0).map_err(|_err| RecordTruncated)?;
-    let end = reader.offset.0.checked_add(length).ok_or(RecordTruncated)?;
-    let slice = reader
-        .bytes
-        .0
-        .get(reader.offset.0..end)
-        .ok_or(RecordTruncated)?;
-    reader.offset = RecordOffset(end);
-    Ok(RecordBytes(slice))
 }

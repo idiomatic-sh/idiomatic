@@ -1,12 +1,12 @@
 //! What the schemas of this adapter accept and refuse, one row of `CASES` for each input.
 
+use super::super::constants::CACHE_FILE_HEADER;
 use super::{KeptFileSchemaError, decode_file_bytes, encode_file_bytes};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::types::{
     BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes,
 };
-use std::collections::BTreeMap;
 
 /// Input payload and expected build identity for one schema round-trip or corruption case.
 struct SchemaCaseInput {
@@ -38,16 +38,10 @@ type Failure = KeptFileSchemaError;
 
 /// Builds a synthetic scope entry keyed by `seed`.
 fn sample_entry(seed: u8) -> KeptEntry {
-    let mut files = BTreeMap::new();
-    let _prev = files.insert(
-        KeptKey([seed.wrapping_add(1_u8); 16]),
-        KeptRecord::from(vec![seed, seed.wrapping_add(2_u8)]),
-    );
     KeptEntry {
         key: KeptKey([seed; 16]),
         scope: KeptScope {
             whole: KeptRecord::from(vec![seed; 4]),
-            files,
         },
     }
 }
@@ -164,10 +158,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(KeptFileSchemaError::BuildMismatch),
     },
     Case {
+        name: CaseName("invalid_magic_header_refused"),
+        word: Word::Refuses,
+        input: || {
+            let body = Vec::from(*b"NOPE\x01");
+            Input {
+                bytes: frame_body(&body),
+                build: BuildIdentity::from("build-one"),
+            }
+        },
+        expect: Expect::Error(KeptFileSchemaError::InvalidHeader),
+    },
+    Case {
+        name: CaseName("altered_header_revision_refused"),
+        word: Word::Refuses,
+        input: || {
+            let mut body = Vec::from(CACHE_FILE_HEADER);
+            let last = body.len() - 1_usize;
+            body[last] = body[last].wrapping_add(1_u8);
+            Input {
+                bytes: frame_body(&body),
+                build: BuildIdentity::from("build-one"),
+            }
+        },
+        expect: Expect::Error(KeptFileSchemaError::InvalidHeader),
+    },
+    Case {
         name: CaseName("invalid_utf8_build_refused"),
         word: Word::Refuses,
         input: || {
-            let mut body = Vec::new();
+            let mut body = Vec::from(CACHE_FILE_HEADER);
             body.extend_from_slice(&2_u64.to_le_bytes());
             body.extend_from_slice(&[0xff_u8, 0xfe_u8]);
             Input {

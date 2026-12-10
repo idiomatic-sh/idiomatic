@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 /// Runs the shared `SessionReportPort` contract against any implementation.
 pub(crate) fn check(adapter: &impl SessionReportPort) {
     let mut reasons = BTreeMap::new();
-    let _: Option<Count> = reasons.insert(
-        SessionFailureReason::from(String::from("missing file")),
+    let prev = reasons.insert(
+        SessionFailureReason::from(String::from("missing file\ninjected")),
         Count::from(1_usize),
     );
+    assert!(prev.is_none(), "distinct reason key inserted once");
     let tally = RoundTally {
         calls: Count::from(2_usize),
         requests: Count::from(4_usize),
@@ -20,6 +21,9 @@ pub(crate) fn check(adapter: &impl SessionReportPort) {
         reasons,
         ..RoundTally::default()
     };
+    assert_eq!(usize::from(tally.calls), 2_usize);
+    assert_eq!(usize::from(tally.requests), 4_usize);
+    assert_eq!(tally.reasons.len(), 1_usize);
     adapter.round(&RoundTally::default());
     adapter.round(&tally);
 }

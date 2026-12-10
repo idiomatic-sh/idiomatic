@@ -28,7 +28,6 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.cache.memory" = 1
 "query.corpus.ignore" = 1
 "query.corpus.memory" = 1
-"query.scheduler.rayon" = 1
 "query.scheduler.rayon_over" = 1
 "query.scheduler.sequential" = 1
 "query.session_report.check_session_line" = 1
@@ -43,7 +42,7 @@ sha256 = "8ad7eaf752a10f64aed65cb2627aa2dbe335858f16979b8c4a40833173474950"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "d8bb3c555f4025d2ec5c899d9d4cc7295eb18ffc801bb402f8f9791d5f4bf43e"
+sha256 = "397c75b9f8e338a79d5bdd4762f51c8ad3dc5faf263525c94224a749c8072977"
 
 [[points]]
 operation = "query.budget"
@@ -70,7 +69,7 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
@@ -89,7 +88,7 @@ counts = {}
 operation = "query.cache.file"
 point = "cache.read"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { loaded = 1 }
 
 [[points]]
@@ -108,14 +107,14 @@ counts = {}
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { written = 1 }
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.read"
 calls = 1
-counts = { scopes = 1 }
+counts = { scopes = 3 }
 outcomes = { loaded = 1 }
 
 [[points]]
@@ -804,32 +803,6 @@ counts = {}
 outcomes = { recorded = 1 }
 
 [[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.off_owner_job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.on_owner"
-calls = 1
-counts = {}
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.scheduler.rayon"
-point = "scheduler.spread"
-calls = 1
-counts = { jobs_in = 3, workers_out = 2 }
-outcomes = { ran = 1 }
-
-[[points]]
 operation = "query.scheduler.rayon_over"
 point = "scheduler.job"
 calls = 3
@@ -900,5 +873,24 @@ outcomes = { dropped = 1 }
 operation = "query.spread"
 point = "query.spread.cross_file"
 calls = 1
+counts = { shards_in = 2 }
+outcomes = { completed = 1 }
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.job"
+calls = 2
 counts = {}
-outcomes = { empty = 1 }
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.off_owner_job"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.spread"
+point = "scheduler.spread"
+calls = 1
+counts = { jobs_in = 2, workers_out = 2 }
+outcomes = { ran = 1 }

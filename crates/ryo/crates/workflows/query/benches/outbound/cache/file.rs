@@ -9,7 +9,6 @@ use ryo_query::outbound::cache::types::{
     KeptScope,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use tempfile::TempDir;
 
@@ -63,34 +62,38 @@ where
             },
             state.kit.clone(),
         );
-        let mut files = BTreeMap::new();
-        for (ix, file) in state.fixture.files.iter().enumerate() {
-            let mut key = [0_u8; 16];
-            key[0] = u8::try_from(ix).unwrap_or(u8::MAX);
-            let _prev = files.insert(KeptKey::from(key), KeptRecord::from(file.bytes()));
-        }
-        let kept = Kept {
-            scopes: vec![KeptEntry {
-                key: KeptKey::from([2_u8; 16]),
-                scope: KeptScope {
-                    whole: KeptRecord::from(b"whole".to_vec()),
-                    files,
-                },
-            }],
-        };
+        let scopes: Vec<KeptEntry> = state
+            .fixture
+            .files
+            .iter()
+            .enumerate()
+            .map(|(ix, file)| {
+                let mut key = [0_u8; 16];
+                key[0] = u8::try_from(ix).unwrap_or(u8::MAX);
+                key[1] = 2_u8;
+                KeptEntry {
+                    key: KeptKey::from(key),
+                    scope: KeptScope {
+                        whole: KeptRecord::from(file.bytes()),
+                    },
+                }
+            })
+            .collect();
+        let kept = Kept { scopes };
         adapter
             .keep(&kept)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let read_back = adapter
             .read()
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let file_count: usize = read_back
+        let total_bytes: usize = read_back
             .scopes
             .iter()
-            .map(|entry| entry.scope.files.len())
+            .map(|entry| entry.scope.whole.0.len())
             .sum();
+        let exact_match = read_back == kept;
         Ok(vec![format!(
-            "query.cache.file\tscopes={}\tfiles={file_count}",
+            "query.cache.file\tscopes={}\tbytes={total_bytes}\tmatch={exact_match}",
             read_back.scopes.len()
         )])
     }

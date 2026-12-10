@@ -230,15 +230,19 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
 
         self.check_memory_within(budget, &planned.rule_ids)?;
 
-        let mut answers = self.pipeline.execute(vec![planned.query_request]);
+        let checked = self
+            .pipeline
+            .execute_checked(vec![planned.query_request], || {
+                self.check_memory_within(budget, &planned.rule_ids)
+            });
+        let mut answers = checked.results;
         let Some(first) = answers.pop() else {
             return Err(RowsError::Evaluate {
                 reason: Message::from(EMPTY_PIPELINE_RESULT_MESSAGE),
             });
         };
         let report = first.map_err(|err| RowsError::from_pipeline(err, plurality))?;
-
-        self.check_memory_within(budget, &planned.rule_ids)?;
+        checked.publish_gate?;
 
         Ok(build_run_report(
             &heading_names,

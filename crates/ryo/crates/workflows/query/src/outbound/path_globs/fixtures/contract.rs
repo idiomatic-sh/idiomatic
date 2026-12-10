@@ -1,7 +1,7 @@
 //! Shared behavioral contract that every `PathGlobsPort` adapter and fake must pass.
 
 use super::super::interface::PathGlobsPort;
-use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema};
+use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema, SortedPaths};
 use ryo_language::FilePath;
 
 /// Runs the shared `PathGlobsPort` contract against any implementation.
@@ -24,13 +24,14 @@ pub(crate) fn check(adapter: &impl PathGlobsPort) {
         ])
         .expect("exclude glob compiles");
 
-    let paths = vec![
+    let paths = SortedPaths::from(vec![
+        FilePath::from(String::from("tests/a.txt")),
         FilePath::from(String::from("README.md")),
+        FilePath::from(String::from("src/nested/test_mod.txt")),
         FilePath::from(String::from("src/lib.txt")),
         FilePath::from(String::from("src/nested/mod.txt")),
-        FilePath::from(String::from("src/nested/test_mod.txt")),
-        FilePath::from(String::from("tests/a.txt")),
-    ];
+        FilePath::from(String::from("src/lib.txt")),
+    ]);
 
     let mut out = vec![GlobPathOrdinal::from(99_u32)];
     adapter.select(&paths, &[&empty], &empty, &mut out);

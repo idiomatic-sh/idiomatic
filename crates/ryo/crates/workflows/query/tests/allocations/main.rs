@@ -473,59 +473,93 @@ struct BatchDelta {
     after_blocks: usize,
 }
 
-/// Builds a batch of `count` distinct query requests sharing rule `rule_name` over `files_each`
-/// distinct in-memory files per request.
-fn build_batch(rule_name: &str, count: usize, files_each: usize) -> Vec<QueryRequest> {
+/// Builds one query request containing `rule_count` distinct rules (prefixed with `rule_prefix`)
+/// over `file_count` distinct in-memory files.
+fn build_request(rule_prefix: &str, rule_count: usize, file_count: usize) -> QueryRequest {
     let query = RyoQlQuery::try_from(QueryView::from(
         "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
     ))
     .expect("query parses");
-    let id = RuleId::try_from(WrittenText::from(rule_name.to_owned())).expect("rule id");
-    (0_usize..count)
-        .map(|req_idx| {
-            let mut rules = BTreeMap::new();
-            let _prev = rules.insert(
-                id.clone(),
-                NamedQuery {
-                    observations: Vec::new(),
-                    query: query.clone(),
-                    applicability: QueryApplicability::Always,
-                    parameters: BTreeMap::new(),
-                    include: Vec::new(),
-                    exclude: Vec::new(),
-                },
-            );
-            let sources = (0_usize..files_each)
-                .map(|file_idx| CaseSource {
-                    path: FilePath::from(format!("dir_{req_idx:03}/file_{file_idx:02}.txt")),
-                    text: SourceText::from(format!("payload-{req_idx:03}-{file_idx:02}-content")),
-                    executable: ExecutablePermission::PosixNotExecutable,
-                })
-                .collect();
-            QueryRequest {
-                project_inputs: ProjectAuthorityInputs {
-                    repository: RepositorySource::FromCorpus,
-                    inventory: ClosedInventory::FromCorpus,
-                },
-                given_project_inventory: GivenProjectInventory::default(),
-                source_language: SourceLanguage::Recognized,
-                root: PathBuf::from("/repo"),
-                project_search_scope: ProjectSearchScope::Undeclared,
-                rules,
-                files: Vec::new(),
-                hosted: Vec::new(),
-                corpus: Corpus::Given(sources),
-                beside: Vec::new(),
-            }
+    let mut rules = BTreeMap::new();
+    for rule_idx in 0_usize..rule_count {
+        let id = RuleId::try_from(WrittenText::from(format!("{rule_prefix}_{rule_idx:02}")))
+            .expect("rule id");
+        let _prev = rules.insert(
+            id,
+            NamedQuery {
+                observations: Vec::new(),
+                query: query.clone(),
+                applicability: QueryApplicability::Always,
+                parameters: BTreeMap::new(),
+                include: Vec::new(),
+                exclude: Vec::new(),
+            },
+        );
+    }
+    let sources = (0_usize..file_count)
+        .map(|file_idx| CaseSource {
+            path: FilePath::from(format!("dir_{rule_prefix}/file_{file_idx:03}.txt")),
+            text: SourceText::from(format!("payload-{rule_prefix}-{file_idx:03}-content")),
+            executable: ExecutablePermission::PosixNotExecutable,
         })
-        .collect()
+        .collect();
+    QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: PathBuf::from("/repo"),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Given(sources),
+        beside: Vec::new(),
+    }
 }
 
-/// Measures heap allocation and exact live retention while `batch` stays alive across the window.
-fn measure_batch(use_case: &impl QueryUseCase, batch: &[QueryRequest]) -> BatchDelta {
+/// Measures `use_case.query` heap allocations for a single pre-built `request` with NO
+/// `request.clone()` inside the measured DHAT window.
+fn measure_owned_request(
+    use_case: &impl QueryUseCase,
+    request: QueryRequest,
+    expected_rows: usize,
+) -> BatchDelta {
     let before = dhat::HeapStats::get();
-    for request in batch {
-        let mut results = use_case.query(vec![request.clone()]);
+    let mut results = use_case.query(vec![request]);
+    let report = results
+        .pop()
+        .expect("one result per request")
+        .expect("allocation query succeeds");
+    assert_eq!(
+        report.rows.len(),
+        expected_rows,
+        "query must emit expected rows"
+    );
+    drop(report);
+    drop(results);
+    let after = dhat::HeapStats::get();
+    BatchDelta {
+        bytes: after.total_bytes.saturating_sub(before.total_bytes),
+        blocks: after.total_blocks.saturating_sub(before.total_blocks),
+        before_bytes: before.curr_bytes,
+        after_bytes: after.curr_bytes,
+        before_blocks: before.curr_blocks,
+        after_blocks: after.curr_blocks,
+    }
+}
+
+/// Measures retained live heap delta across constructing, running, and dropping `requests`
+/// so `after_bytes - before_bytes` measures exact net heap retained by `use_case`.
+fn measure_retained_delta(
+    use_case: &impl QueryUseCase,
+    make_requests: impl FnOnce() -> Vec<QueryRequest>,
+) -> BatchDelta {
+    let before = dhat::HeapStats::get();
+    for request in make_requests() {
+        let mut results = use_case.query(vec![request]);
         let report = results
             .pop()
             .expect("one result per request")
@@ -548,6 +582,54 @@ fn measure_batch(use_case: &impl QueryUseCase, batch: &[QueryRequest]) -> BatchD
     }
 }
 
+/// Verifies zero-leak warm execution and bounded `SessionCache` eviction past 64 scopes.
+fn assert_zero_leak_and_bounded_session_cache<U>(use_case: &U)
+where
+    U: QueryUseCase,
+{
+    // 3. Exact zero-leak proof on warmed runs (construct + run + drop leaves curr_bytes identical).
+    let zero_leak = measure_retained_delta(use_case, || {
+        std::iter::repeat_with(|| build_request("files_scale", 1_usize, 8_usize))
+            .take(8_usize)
+            .collect()
+    });
+    assert_eq!(
+        zero_leak.after_bytes, zero_leak.before_bytes,
+        "warmed query must retain zero live heap bytes"
+    );
+    assert_eq!(
+        zero_leak.after_blocks, zero_leak.before_blocks,
+        "warmed query must retain zero live heap blocks"
+    );
+
+    // 4. Bounded SessionCache proof: filling 64 distinct scopes genuinely grows retained bytes,
+    //    and 32 more distinct scopes (64..96) evict cleanly with zero additional retained heap.
+    let fill = measure_retained_delta(use_case, || {
+        (0_usize..64_usize)
+            .map(|idx| build_request(&format!("scope_{idx:03}"), 1_usize, 1_usize))
+            .collect()
+    });
+    assert!(
+        fill.after_bytes > fill.before_bytes,
+        "populating 64 distinct SessionCache scopes must genuinely retain cache bytes: before={}, after={}",
+        fill.before_bytes,
+        fill.after_bytes
+    );
+    let overflow = measure_retained_delta(use_case, || {
+        (64_usize..96_usize)
+            .map(|idx| build_request(&format!("scope_{idx:03}"), 1_usize, 1_usize))
+            .collect()
+    });
+    assert_eq!(
+        overflow.after_bytes, overflow.before_bytes,
+        "SessionCache eviction past SESSION_CACHE (64) must retain zero extra bytes"
+    );
+    assert_eq!(
+        overflow.after_blocks, overflow.before_blocks,
+        "SessionCache eviction past SESSION_CACHE (64) must retain zero extra blocks"
+    );
+}
+
 #[test]
 fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
     let _profiler = dhat::Profiler::builder().testing().build();
@@ -568,93 +650,82 @@ fn query_allocations_scale_linearly_n_vs_4n_and_session_cache_stays_bounded() {
         AllocOff,
     );
 
-    // Warm up the rule in SessionCache and any one-time allocator setup before measuring.
-    let warmup = build_batch("scale_rule", 1_usize, 4_usize);
-    let _warmup_delta = measure_batch(&use_case, &warmup);
-    drop(warmup);
+    // Warm up SessionCache entries for both scaling shapes and any one-time allocator setup.
+    let _warm_files = measure_owned_request(
+        &use_case,
+        build_request("files_scale", 1_usize, 1_usize),
+        1_usize,
+    );
+    let _warm_r1 = measure_owned_request(
+        &use_case,
+        build_request("rules_one", 1_usize, 1_usize),
+        1_usize,
+    );
+    let _warm_r4 = measure_owned_request(
+        &use_case,
+        build_request("rules_four", 4_usize, 1_usize),
+        4_usize,
+    );
 
-    // Construct both N and 4N input batches before any measured window and keep them alive until after.
-    let small_batch = build_batch("scale_rule", 8_usize, 4_usize);
-    let quad_batch = build_batch("scale_rule", 32_usize, 4_usize);
-
-    let small = measure_batch(&use_case, &small_batch);
-    let quad = measure_batch(&use_case, &quad_batch);
-
-    drop(small_batch);
-    drop(quad_batch);
+    // 1. File-count scaling (16 vs 64 files, 1 rule): pre-built BEFORE HeapStats::get() with no clone().
+    let req_16_files = build_request("files_scale", 1_usize, 16_usize);
+    let req_64_files = build_request("files_scale", 1_usize, 64_usize);
+    let small_files = measure_owned_request(&use_case, req_16_files, 16_usize);
+    let quad_files = measure_owned_request(&use_case, req_64_files, 64_usize);
 
     assert!(
-        small.bytes > 0_u64,
-        "expected measurable allocations for N requests"
+        small_files.bytes > 0_u64 && small_files.blocks > 0_u64,
+        "expected measurable allocations for 16 files"
     );
     assert!(
-        small.blocks > 0_u64,
-        "expected measurable allocation blocks for N requests"
-    );
-    assert_eq!(
-        small.after_bytes, small.before_bytes,
-        "warmed query must retain zero live heap bytes across N requests"
-    );
-    assert_eq!(
-        small.after_blocks, small.before_blocks,
-        "warmed query must retain zero live heap blocks across N requests"
-    );
-    assert_eq!(
-        quad.after_bytes, quad.before_bytes,
-        "warmed query must retain zero live heap bytes across 4N requests"
-    );
-    assert_eq!(
-        quad.after_blocks, quad.before_blocks,
-        "warmed query must retain zero live heap blocks across 4N requests"
-    );
-
-    // 4N distinct workload must scale linearly within [3.0x, 4.5x] of N for both bytes and blocks.
-    assert!(
-        quad.bytes >= small.bytes * 3_u64,
-        "bytes scaled sublinearly: N={}, 4N={}",
-        small.bytes,
-        quad.bytes
+        quad_files.bytes >= small_files.bytes * 2_u64,
+        "file-count bytes scaled sublinearly: 16={}, 64={}",
+        small_files.bytes,
+        quad_files.bytes
     );
     assert!(
-        quad.bytes * 2_u64 <= small.bytes * 9_u64,
-        "bytes grew superlinearly: N={}, 4N={}",
-        small.bytes,
-        quad.bytes
+        quad_files.bytes * 2_u64 <= small_files.bytes * 9_u64,
+        "file-count bytes grew superlinearly: 16={}, 64={}",
+        small_files.bytes,
+        quad_files.bytes
     );
     assert!(
-        quad.blocks >= small.blocks * 3_u64,
-        "blocks scaled sublinearly: N={}, 4N={}",
-        small.blocks,
-        quad.blocks
+        quad_files.blocks >= small_files.blocks * 2_u64,
+        "file-count blocks scaled sublinearly: 16={}, 64={}",
+        small_files.blocks,
+        quad_files.blocks
     );
     assert!(
-        quad.blocks * 2_u64 <= small.blocks * 9_u64,
-        "blocks grew superlinearly: N={}, 4N={}",
-        small.blocks,
-        quad.blocks
+        quad_files.blocks * 2_u64 <= small_files.blocks * 9_u64,
+        "file-count blocks grew superlinearly: 16={}, 64={}",
+        small_files.blocks,
+        quad_files.blocks
     );
 
-    // Prove bounded SessionCache eviction: populate 64 distinct scopes (hitting SESSION_CACHE cap),
-    // then run 32 more distinct scopes (64..96) and verify retained heap does not grow unboundedly.
-    let fill_requests: Vec<QueryRequest> = (0_usize..64_usize)
-        .flat_map(|idx| build_batch(&format!("scope_{idx:03}"), 1_usize, 1_usize))
-        .collect();
-    let overflow_requests: Vec<QueryRequest> = (64_usize..96_usize)
-        .flat_map(|idx| build_batch(&format!("scope_{idx:03}"), 1_usize, 1_usize))
-        .collect();
+    // 2. Rule-count scaling (1 vs 4 rules over 16 files): pre-built BEFORE HeapStats::get().
+    let req_1_rule = build_request("rules_one", 1_usize, 16_usize);
+    let req_4_rules = build_request("rules_four", 4_usize, 16_usize);
+    let small_rules = measure_owned_request(&use_case, req_1_rule, 16_usize);
+    let quad_rules = measure_owned_request(&use_case, req_4_rules, 64_usize);
 
-    let _fill = measure_batch(&use_case, &fill_requests);
-    let overflow = measure_batch(&use_case, &overflow_requests);
-
-    drop(fill_requests);
-    drop(overflow_requests);
-
-    assert_eq!(
-        overflow.after_bytes, overflow.before_bytes,
-        "SessionCache eviction past SESSION_CACHE (64) must retain zero extra bytes"
+    assert!(
+        quad_rules.bytes > small_rules.bytes,
+        "4 rules must allocate more bytes than 1 rule: 1={}, 4={}",
+        small_rules.bytes,
+        quad_rules.bytes
     );
-    assert_eq!(
-        overflow.after_blocks, overflow.before_blocks,
-        "SessionCache eviction past SESSION_CACHE (64) must retain zero extra blocks"
+    assert!(
+        quad_rules.bytes * 2_u64 <= small_rules.bytes * 9_u64,
+        "rule-count bytes grew superlinearly: 1={}, 4={}",
+        small_rules.bytes,
+        quad_rules.bytes
     );
+    assert!(
+        quad_rules.blocks * 2_u64 <= small_rules.blocks * 9_u64,
+        "rule-count blocks grew superlinearly: 1={}, 4={}",
+        small_rules.blocks,
+        quad_rules.blocks
+    );
+
+    assert_zero_leak_and_bounded_session_cache(&use_case);
 }

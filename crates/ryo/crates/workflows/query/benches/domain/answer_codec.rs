@@ -8,8 +8,8 @@ use ryo_query::domain::answer_codec::service::{
     decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
 };
 use ryo_query::domain::answer_codec::types::{
-    EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits, ScopeKeySeed, ScopePayload,
-    SeedText, UnreadRecord,
+    EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits, ReadStateTag, ScopeKeySeed,
+    ScopePayload, SeedText, UnreadRecord,
 };
 use ryo_query::domain::decode::types::{Cell, CellNumber, EmittedColumn, EmittedRow, RowKey, Slot};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -68,6 +68,7 @@ where
                 path: FilePath::from(file.path.clone()),
                 mode: FileModeBits::from(0o644_u32),
                 executable: ExecutableFlagTag::from(0_u8),
+                read_state: ReadStateTag::from(0_u8),
                 content,
             };
             let fk = derive_file_key(&seed);
@@ -95,6 +96,8 @@ where
             source_language: SeedText::from("replay_lang"),
             root: SeedText::from("corpus"),
             rules: Vec::new(),
+            hosted: Vec::new(),
+            project_digest: digest_bytes(EncodedSlice(&[])),
             globs: state
                 .fixture
                 .globs
@@ -111,6 +114,7 @@ where
                 path: FilePath::from("missing.tmp".to_owned()),
                 failure: SeedText::from("absent"),
             }],
+            observed_entries: Vec::new(),
         };
         let encoded = encode_payload(&payload);
         let decoded = decode_payload(EncodedSlice(&encoded.0))

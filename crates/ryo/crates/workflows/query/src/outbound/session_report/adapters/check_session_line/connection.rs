@@ -4,11 +4,9 @@ use super::constants::{
     PREFIX_ADMISSION_EPOCH, PREFIX_CHECK_SESSION_LIVE, PREFIX_TM_ROUND_COUNTS, PREFIX_UNANSWERED,
     TALLY_BUFFER, ZERO_TIME,
 };
-use super::types::TallyBuffer;
+use super::types::{CumulativeSessionTotals, MultiCallEpoch, TallyBuffer};
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
-#[cfg(test)]
 use ryo_table::Count;
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::{Arc, PoisonError};
 
@@ -23,8 +21,46 @@ pub struct CheckSessionLineConnection {
     pub(super) buffer: Arc<TallyBuffer>,
 }
 
-/// Appends `tally` into `buffer`, evicting the oldest snapshot when at [`TALLY_BUFFER`].
+/// Sanitizes a session failure reason for single-line tab-delimited output by replacing CR/LF/TAB.
+fn sanitize_reason(reason: &SessionFailureReason) -> SessionFailureReason {
+    let cleaned: String = reason
+        .as_ref()
+        .chars()
+        .map(|ch| {
+            if ch == '\n' || ch == '\r' || ch == '\t' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    SessionFailureReason::from(cleaned)
+}
+
+/// Appends `tally` into `buffer`, updating cumulative totals and evicting the oldest snapshot when
+/// at [`TALLY_BUFFER`].
 pub(super) fn push_tally(buffer: &TallyBuffer, tally: &RoundTally) {
+    {
+        let mut totals = buffer
+            .cumulative
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let round_calls = usize::from(tally.calls);
+        totals.rounds = Count::from(usize::from(totals.rounds).saturating_add(1_usize));
+        totals.calls = Count::from(usize::from(totals.calls).saturating_add(round_calls));
+        totals.requests =
+            Count::from(usize::from(totals.requests).saturating_add(usize::from(tally.requests)));
+        totals.refused =
+            Count::from(usize::from(totals.refused).saturating_add(usize::from(tally.refused)));
+        if round_calls > 1_usize {
+            totals.multi_call_epoch = MultiCallEpoch::MultiCall;
+        }
+        for (reason, count) in &tally.reasons {
+            let prev = totals.reasons.get(reason).copied().unwrap_or_default();
+            let next = Count::from(usize::from(prev).saturating_add(usize::from(*count)));
+            let _old = totals.reasons.insert(reason.clone(), next);
+        }
+    }
     let mut guard = buffer
         .history
         .lock()
@@ -35,66 +71,57 @@ pub(super) fn push_tally(buffer: &TallyBuffer, tally: &RoundTally) {
     guard.push_back(tally.clone());
 }
 
-/// Formats all buffered tallies in `buffer` into `writer` with zero legacy timings.
+/// Formats cumulative totals and the latest tally in `buffer` into `writer` with zero legacy timings.
 pub(super) fn write_buffer<W>(buffer: &TallyBuffer, writer: &mut W) -> io::Result<()>
 where
     W: Write,
 {
-    let snapshot: Vec<RoundTally> = {
+    let latest: RoundTally = {
         let guard = buffer
             .history
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        guard.iter().cloned().collect()
+        guard.back().cloned().unwrap_or_default()
     };
+    let totals: CumulativeSessionTotals = buffer
+        .cumulative
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
 
-    let mut total_calls = 0_usize;
-    let mut total_requests = 0_usize;
-    let mut total_refused = 0_usize;
-    let mut multi_call_epoch = false;
-    let mut reasons: BTreeMap<SessionFailureReason, usize> = BTreeMap::new();
-
-    for entry in &snapshot {
-        let round_calls = usize::from(entry.calls);
-        total_calls = total_calls.saturating_add(round_calls);
-        total_requests = total_requests.saturating_add(usize::from(entry.requests));
-        total_refused = total_refused.saturating_add(usize::from(entry.refused));
-        if round_calls > 1_usize {
-            multi_call_epoch = true;
-        }
-        for (reason, count) in &entry.reasons {
-            let slot = reasons.entry(reason.clone()).or_insert(0_usize);
-            *slot = slot.saturating_add(usize::from(*count));
-        }
-    }
-
-    let latest = snapshot.last().cloned().unwrap_or_default();
-
-    for (reason, count) in &reasons {
-        writeln!(writer, "{PREFIX_UNANSWERED}\t{count}\t{reason}")?;
+    for (reason, count) in &totals.reasons {
+        let clean = sanitize_reason(reason);
+        writeln!(
+            writer,
+            "{PREFIX_UNANSWERED}\t{}\t{clean}",
+            usize::from(*count)
+        )?;
     }
     writeln!(
         writer,
         "{PREFIX_ADMISSION_EPOCH} reused_binding_entries={}",
         usize::from(latest.reused_binding_entries)
     )?;
-    if multi_call_epoch {
+    if totals.multi_call_epoch == MultiCallEpoch::MultiCall {
         writeln!(
             writer,
             "{PREFIX_TM_ROUND_COUNTS} epochs={} bulk_screen_files={}",
-            snapshot.len(),
+            usize::from(totals.rounds),
             usize::from(latest.bulk_screen_files)
         )?;
     }
     writeln!(
         writer,
-        "{PREFIX_CHECK_SESSION_LIVE} calls={total_calls} requests={total_requests} \
-         failed_calls={total_refused} programs={} bindings={} sources={} reads={} parses={} \
+        "{PREFIX_CHECK_SESSION_LIVE} calls={} requests={} \
+         failed_calls={} programs={} bindings={} sources={} reads={} parses={} \
          distinct_pairs={} skipped={} evaluated={} productive={} empty={} refused={} \
          prep={ZERO_TIME} read_parse={ZERO_TIME} first={ZERO_TIME} second={ZERO_TIME} \
          project={ZERO_TIME} assembly={ZERO_TIME} admission={ZERO_TIME} \
          bound_proofs={ZERO_TIME} literal_positions={} certified_pairs={} \
          requirement_programs={} requirement_bindings={} visit_projects={}",
+        usize::from(totals.calls),
+        usize::from(totals.requests),
+        usize::from(totals.refused),
         usize::from(latest.programs),
         usize::from(latest.bindings),
         usize::from(latest.sources),

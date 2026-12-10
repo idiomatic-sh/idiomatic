@@ -10,8 +10,8 @@ use ryo_table::{
     TableError, TableFill, TableRead, TableWrite, WorkerShare,
 };
 
-/// Minimal stored answer rows backing fake `Scan` and `CrossFile` outputs.
-#[derive(Clone, Debug, Default)]
+/// Real in-memory stored rows backing test `Scan` and `CrossFile` tables.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestTable {
     /// Payload column kinds.
     pub kinds: Vec<CellKind>,
@@ -50,52 +50,68 @@ impl StoredRead for TestTable {
     }
 }
 
-/// Minimal column cursor for [`TestReader`].
+/// Borrowed column cursor reading real cells from [`TestTable`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TestCursor;
+pub(crate) struct TestCursor<'t> {
+    /// Backing table.
+    table: &'t TestTable,
+    /// Zero-based column ordinal.
+    column: ColumnNumber,
+}
 
-impl ColumnRead for TestCursor {
-    fn at(&self, _row: RowNumber) -> CellWord {
-        CellWord::from(u64::MAX)
+impl ColumnRead for TestCursor<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
+        self.table.cell(row, self.column)
     }
 }
 
-/// Minimal empty table reader for [`Store`].
+/// Borrowed table reader exposing real rows and columns of [`TestTable`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TestReader;
+pub(crate) struct TestReader<'t>(pub(crate) &'t TestTable);
 
-impl StoredRead for TestReader {
+impl StoredRead for TestReader<'_> {
     fn width(&self) -> Count {
-        Count::from(0_usize)
+        Count::from(self.0.kinds.len())
     }
 
-    fn kind(&self, _column: ColumnNumber) -> CellKind {
-        CellKind::Number
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        self.0.kind(column)
     }
 
     fn rows(&self) -> RowCount {
-        RowCount::from(0_usize)
+        self.0.rows()
     }
 
-    fn cell(&self, _row: RowNumber, _column: ColumnNumber) -> CellWord {
-        CellWord::from(u64::MAX)
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        self.0.cell(row, column)
     }
 }
 
-impl TableColumns for TestReader {
+impl TableColumns for TestReader<'_> {
     type Cursor<'c>
-        = TestCursor
+        = TestCursor<'c>
     where
         Self: 'c;
 
-    fn column(&self, _column: ColumnNumber) -> Self::Cursor<'_> {
-        TestCursor
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
+        TestCursor {
+            table: self.0,
+            column,
+        }
     }
 }
 
-impl TableRead for TestReader {
-    fn matching(&self, _column: ColumnNumber, _key: CellWord, into: &mut Vec<RowNumber>) {
+impl TableRead for TestReader<'_> {
+    fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>) {
         into.clear();
+        for row_idx in 0_usize..self.0.rows.len() {
+            if let Ok(raw) = u32::try_from(row_idx) {
+                let row = RowNumber::from(raw);
+                if self.0.cell(row, column) == key {
+                    into.push(row);
+                }
+            }
+        }
     }
 
     fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
@@ -104,19 +120,61 @@ impl TableRead for TestReader {
 
     fn find(
         &self,
-        _column: ColumnNumber,
-        _key: CellWord,
-        _hit: impl FnMut(RowNumber) -> RowHit,
+        column: ColumnNumber,
+        key: CellWord,
+        mut hit: impl FnMut(RowNumber) -> RowHit,
     ) -> RowHit {
+        for row_idx in 0_usize..self.0.rows.len() {
+            if let Ok(raw) = u32::try_from(row_idx) {
+                let row = RowNumber::from(raw);
+                if self.0.cell(row, column) == key && hit(row) == RowHit::Hit {
+                    return RowHit::Hit;
+                }
+            }
+        }
         RowHit::Miss
     }
 }
 
-/// Minimal writer/filler for [`Store`] that also records filled columns for host-table tests.
+/// Real in-memory writer/filler for [`Store`] recording rows, columns, and answer locations.
 #[derive(Default)]
 pub(crate) struct TestWriter {
-    /// Captured column buffers pushed via [`TableFill::column`].
+    /// Declared column kinds for the table being built.
+    pub kinds: Vec<CellKind>,
+    /// Captured column buffers pushed via [`TableFill::column`] or [`TableWrite::column`].
     pub columns: Vec<Vec<CellWord>>,
+    /// Captured row buffers pushed via [`TableWrite::row`] or [`AnswerWrite::answer`].
+    pub rows: Vec<(Vec<CellWord>, u32, u32)>,
+}
+
+impl TestWriter {
+    /// Converts accumulated rows or column buffers into a finished [`TestTable`].
+    pub(crate) fn into_table(self) -> TestTable {
+        if !self.rows.is_empty() || self.columns.is_empty() {
+            return TestTable {
+                kinds: self.kinds,
+                rows: self.rows,
+            };
+        }
+        let row_count = self.columns.first().map_or(0_usize, Vec::len);
+        let mut rows = Vec::with_capacity(row_count);
+        for row_idx in 0_usize..row_count {
+            let cells: Vec<CellWord> = self
+                .columns
+                .iter()
+                .map(|col| {
+                    col.get(row_idx)
+                        .copied()
+                        .unwrap_or(CellWord::from(u64::MAX))
+                })
+                .collect();
+            rows.push((cells, 0_u32, 0_u32));
+        }
+        TestTable {
+            kinds: self.kinds,
+            rows,
+        }
+    }
 }
 
 impl TableFill for TestWriter {
@@ -132,36 +190,58 @@ impl TableFill for TestWriter {
 impl TableWrite for TestWriter {
     type Table = TestTable;
 
-    fn row(&mut self, _cells: &[CellWord]) {}
-
-    fn column(&mut self, _cells: Vec<CellWord>) {}
-
-    fn gather(
-        &mut self,
-        _from: &impl TableColumns,
-        _rows: &[RowNumber],
-        _columns: &[ColumnNumber],
-    ) {
+    fn row(&mut self, cells: &[CellWord]) {
+        self.rows.push((cells.to_vec(), 0_u32, 0_u32));
     }
 
-    fn append(&mut self, _from: &impl TableColumns) {}
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.columns.push(cells);
+    }
+
+    fn gather(&mut self, from: &impl TableColumns, rows: &[RowNumber], columns: &[ColumnNumber]) {
+        for &row in rows {
+            let cells: Vec<CellWord> = columns.iter().map(|&col| from.cell(row, col)).collect();
+            self.rows.push((cells, 0_u32, 0_u32));
+        }
+    }
+
+    fn append(&mut self, from: &impl TableColumns) {
+        let width = usize::from(from.width());
+        let row_total = usize::from(from.rows());
+        for row_idx in 0_usize..row_total {
+            if let Ok(raw_row) = u32::try_from(row_idx) {
+                let row = RowNumber::from(raw_row);
+                let cells: Vec<CellWord> = (0_usize..width)
+                    .filter_map(|col_idx| u32::try_from(col_idx).ok())
+                    .map(|raw_col| from.cell(row, ColumnNumber::from(raw_col)))
+                    .collect();
+                self.rows.push((cells, 0_u32, 0_u32));
+            }
+        }
+    }
 
     fn finish(self) -> Self::Table {
-        TestTable::default()
+        self.into_table()
     }
 }
 
 impl AnswerWrite for TestWriter {
     type Table = TestTable;
 
-    fn answer(&mut self, _words: Box<[CellWord]>, _location: AnswerLocation) {}
+    fn answer(&mut self, words: Box<[CellWord]>, location: AnswerLocation) {
+        self.rows.push((
+            words.into_vec(),
+            u32::from(location.line),
+            u32::from(location.column),
+        ));
+    }
 
     fn finish(self) -> Self::Table {
-        TestTable::default()
+        self.into_table()
     }
 }
 
-/// Minimal `Tables` and `StoreFactory` double returning [`TestTable`].
+/// Real in-memory `Tables` and `StoreFactory` double returning [`TestTable`].
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Store;
 
@@ -169,20 +249,60 @@ impl PackTables for Store {
     type Table = TestTable;
     type Packed = TestTable;
 
-    fn columns<'t>(&self, _table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
+    fn columns<'t>(&self, table: &'t Self::Table) -> impl TableColumns + Copy + 't + use<'t>
     where
         Self: 't,
     {
-        TestReader
+        TestReader(table)
     }
 
     fn pack(
         &mut self,
-        _table: &Self::Table,
+        table: &Self::Table,
         _origin: CellWord,
-        _columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
+        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<Self::Packed, TableError> {
-        Ok(TestTable::default())
+        let spec: Vec<PackedColumn> = columns.into_iter().collect();
+        if spec.len() != table.kinds.len() {
+            return Err(TableError::WrongColumnCount {
+                filled: Count::from(spec.len()),
+                shape: Count::from(table.kinds.len()),
+            });
+        }
+        let row_count = table.rows.len();
+        for col in &spec {
+            if let PackedColumn::Translated(values) = col
+                && values.len() != row_count
+            {
+                return Err(TableError::UnequalColumnLengths);
+            }
+        }
+        let mut rows = Vec::with_capacity(row_count);
+        for row_idx in 0_usize..row_count {
+            if let Ok(raw_row) = u32::try_from(row_idx) {
+                let row = RowNumber::from(raw_row);
+                let mut cells = Vec::with_capacity(spec.len());
+                for (col_idx, col) in spec.iter().enumerate() {
+                    let word = match col {
+                        PackedColumn::Original => u32::try_from(col_idx)
+                            .map_or(CellWord::from(u64::MAX), |num| {
+                                table.cell(row, ColumnNumber::from(num))
+                            }),
+                        PackedColumn::Constant(value) => *value,
+                        PackedColumn::Translated(values) => values
+                            .get(row_idx)
+                            .copied()
+                            .unwrap_or(CellWord::from(u64::MAX)),
+                    };
+                    cells.push(word);
+                }
+                rows.push((cells, 0_u32, 0_u32));
+            }
+        }
+        Ok(TestTable {
+            kinds: table.kinds.clone(),
+            rows,
+        })
     }
 }
 

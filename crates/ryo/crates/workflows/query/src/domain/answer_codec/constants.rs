@@ -1,5 +1,8 @@
 //! Discriminant tags, digest widths, and domain-separation labels for cached answer framing.
 
+/// Five-byte framed payload header identifying the current answer codec layout.
+pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x01";
+
 /// Byte width of a truncated cache key matching `KeptKey`.
 pub const DIGEST_KEY_BYTES: usize = 16_usize;
 
@@ -11,6 +14,20 @@ pub(crate) const FILE_KEY_DOMAIN: &[u8] = b"file-key";
 
 /// Domain-separation label prefixed into scope key hashes.
 pub(crate) const SCOPE_KEY_DOMAIN: &[u8] = b"scope-key";
+
+/// Domain-separation label embedded into in-session admission keys.
+pub(crate) const ADMISSION_KEY_DOMAIN: &[u8] = b"admission-key";
+
+/// Discriminant tags for [`ryo_language::ObservedEntryState`].
+pub(crate) const TAG_OBSERVED_FILE: u8 = 0_u8;
+/// Discriminant tag for [`ryo_language::ObservedEntryState::Directory`].
+pub(crate) const TAG_OBSERVED_DIRECTORY: u8 = 1_u8;
+/// Discriminant tag for [`ryo_language::ObservedEntryState::Other`].
+pub(crate) const TAG_OBSERVED_OTHER: u8 = 2_u8;
+/// Discriminant tag for [`ryo_language::ObservedEntryState::Missing`].
+pub(crate) const TAG_OBSERVED_MISSING: u8 = 3_u8;
+/// Discriminant tag for [`ryo_language::ObservedEntryState::Unknown`].
+pub(crate) const TAG_OBSERVED_UNKNOWN: u8 = 4_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::Slot::Nothing`].
 pub(crate) const TAG_SLOT_NOTHING: u8 = 0_u8;

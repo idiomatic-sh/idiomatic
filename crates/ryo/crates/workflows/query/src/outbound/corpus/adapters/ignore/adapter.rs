@@ -2,9 +2,12 @@
 
 use super::constants::{
     CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
-    OBSERVED_ENTRIES_CACHE,
+    MAX_READ_FILE_BYTES, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, OBSERVED_ENTRIES_CACHE,
+    PATH_ESCAPES_ROOT_MESSAGE,
 };
-use super::types::{DescentDecision, ObservedEntriesCache, ReadStability};
+use super::types::{
+    DescentDecision, ObservedEntriesCache, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
+};
 use crate::outbound::corpus::constants::{CANNOT_READ_FILE, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
@@ -20,7 +23,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read as _};
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::{PoisonError, mpsc};
 use std::time::UNIX_EPOCH;
 
@@ -58,13 +61,76 @@ impl<I> CorpusIgnoreAdapter<I> {
     }
 }
 
-/// Converts a platform-native relative path into canonical `/`-separated `FilePath` form.
-fn normalize_relative_path(relative: &Path) -> FilePath {
-    let raw = relative.to_string_lossy();
+/// Converts a platform-native relative path into canonical `/`-separated `FilePath` form,
+/// returning `None` when the path is not valid UTF-8 (never lossily mangling filenames).
+fn normalize_relative_path(relative: &Path) -> Option<FilePath> {
+    let raw = relative.to_str()?;
     if MAIN_SEPARATOR == CANONICAL_SEPARATOR {
-        FilePath::from(raw.into_owned())
+        Some(FilePath::from(raw.to_owned()))
     } else {
-        FilePath::from(raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR))
+        Some(FilePath::from(
+            raw.replace(MAIN_SEPARATOR, CANONICAL_SEPARATOR_STR),
+        ))
+    }
+}
+
+/// Validates that `relative` stays strictly within `root` (rejecting root, drive prefix, and `..`
+/// traversal components) and returns the joined filesystem path.
+fn resolve_within_root(root: &Path, relative: &Path) -> Option<PathBuf> {
+    for component in relative.components() {
+        match component {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => return None,
+        }
+    }
+    Some(root.join(relative))
+}
+
+/// Formats a relative path for diagnostic unreadable records when UTF-8 conversion failed.
+fn diagnostic_path(path: &Path, root: &Path) -> FilePath {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    normalize_relative_path(rel).unwrap_or_else(|| FilePath::from(format!("{}", rel.display())))
+}
+
+/// Extracts per-entry unreadable records from an [`ignore::Error`], flattening soft `Partial`
+/// ignore-file errors so one unreadable directory or malformed `.gitignore` never aborts the walk.
+fn collect_walk_errors(
+    error: &ignore::Error,
+    root: &Path,
+    inherited_path: Option<&Path>,
+    out: &mut Vec<UnreadableWalkEntry>,
+) {
+    match error {
+        ignore::Error::Partial(errors) => {
+            for inner in errors {
+                collect_walk_errors(inner, root, inherited_path, out);
+            }
+        }
+        ignore::Error::WithPath { path, err } => {
+            collect_walk_errors(err, root, Some(path.as_path()), out);
+        }
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            collect_walk_errors(err, root, inherited_path, out);
+        }
+        ignore::Error::Loop { child, .. } => {
+            out.push(UnreadableWalkEntry {
+                path: diagnostic_path(child.as_path(), root),
+                reason: ReadFailure::from(error.to_string()),
+            });
+        }
+        ignore::Error::Io(_)
+        | ignore::Error::Glob { .. }
+        | ignore::Error::UnrecognizedFileType(_)
+        | ignore::Error::InvalidDefinition => {
+            let entry_path = inherited_path.map_or_else(
+                || FilePath::from(root.to_str().unwrap_or_default().to_owned()),
+                |path| diagnostic_path(path, root),
+            );
+            out.push(UnreadableWalkEntry {
+                path: entry_path,
+                reason: ReadFailure::from(error.to_string()),
+            });
+        }
     }
 }
 
@@ -208,11 +274,21 @@ fn should_descend(
     }
 }
 
-/// Walks `root` in parallel, skipping `.git` and `skipped`, returning deterministically sorted entries.
-fn walk_root(
-    root: &RootPath,
-    skipped: &SkippedDirectories,
-) -> Result<Vec<StampedEntry>, CorpusError> {
+/// Sends every flattened per-entry error from `error` down `tx`.
+fn send_walk_errors(error: &ignore::Error, root: &Path, tx: &mpsc::Sender<WalkItem>) -> WalkState {
+    let mut collected = Vec::new();
+    collect_walk_errors(error, root, None, &mut collected);
+    for entry in collected {
+        if tx.send(WalkItem::Unreadable(entry)).is_err() {
+            return WalkState::Quit;
+        }
+    }
+    WalkState::Continue
+}
+
+/// Walks `root` in parallel, skipping `.git`, `skipped`, and ancestor ignore files, returning
+/// deterministically sorted readable entries and per-entry unreadable records.
+fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot, CorpusError> {
     let root_path = Path::new(root.as_ref());
     match std::fs::metadata(root_path) {
         Ok(meta) if !meta.is_dir() => {
@@ -232,10 +308,11 @@ fn walk_root(
 
     let skipped_owned = skipped.clone();
     let base = PathBuf::from(root.as_ref());
-    let (sender, receiver) = mpsc::channel::<Result<StampedEntry, String>>();
+    let (sender, receiver) = mpsc::channel::<WalkItem>();
     let mut builder = WalkBuilder::new(root_path);
     let _: &mut WalkBuilder = builder
         .hidden(false)
+        .parents(false)
         .require_git(false)
         .git_global(false)
         .filter_entry(move |entry| {
@@ -246,33 +323,44 @@ fn walk_root(
         let tx = sender.clone();
         let walk_root_path = PathBuf::from(root.as_ref());
         Box::new(move |result| {
-            let outcome = match result {
-                Err(error) => tx.send(Err(error.to_string())),
-                Ok(entry) => {
-                    if entry
-                        .file_type()
-                        .is_some_and(|kind| kind.is_dir() || kind.is_symlink())
-                    {
-                        return WalkState::Continue;
-                    }
-                    let Ok(meta) = entry.metadata() else {
-                        return WalkState::Continue;
-                    };
-                    if !meta.is_file() {
-                        return WalkState::Continue;
-                    }
+            let entry = match result {
+                Err(error) => return send_walk_errors(&error, &walk_root_path, &tx),
+                Ok(entry) => entry,
+            };
+            if let Some(error) = entry.error()
+                && send_walk_errors(error, &walk_root_path, &tx) == WalkState::Quit
+            {
+                return WalkState::Quit;
+            }
+            if entry
+                .file_type()
+                .is_some_and(|kind| kind.is_dir() || kind.is_symlink())
+            {
+                return WalkState::Continue;
+            }
+            let item = match entry.metadata() {
+                Err(err) => WalkItem::Unreadable(UnreadableWalkEntry {
+                    path: diagnostic_path(entry.path(), &walk_root_path),
+                    reason: ReadFailure::from(err.to_string()),
+                }),
+                Ok(meta) if !meta.is_file() => return WalkState::Continue,
+                Ok(meta) => {
                     let Ok(relative) = entry.path().strip_prefix(&walk_root_path) else {
                         return WalkState::Continue;
                     };
-                    let file_path = normalize_relative_path(relative);
-                    let stamp = disk_stamp(&meta);
-                    tx.send(Ok(StampedEntry {
-                        path: file_path,
-                        stamp,
-                    }))
+                    match normalize_relative_path(relative) {
+                        Some(path) => WalkItem::Available(StampedEntry {
+                            path,
+                            stamp: disk_stamp(&meta),
+                        }),
+                        None => WalkItem::Unreadable(UnreadableWalkEntry {
+                            path: diagnostic_path(entry.path(), &walk_root_path),
+                            reason: ReadFailure::from(NON_UTF8_PATH_MESSAGE.to_owned()),
+                        }),
+                    }
                 }
             };
-            if outcome.is_err() {
+            if tx.send(item).is_err() {
                 WalkState::Quit
             } else {
                 WalkState::Continue
@@ -281,15 +369,21 @@ fn walk_root(
     });
     drop(sender);
 
-    let mut entries = receiver
-        .into_iter()
-        .collect::<Result<Vec<_>, String>>()
-        .map_err(|reason| CorpusError::Unreadable {
-            path: FilePath::from(root.as_ref().to_owned()),
-            reason: ReadFailure::from(reason),
-        })?;
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(entries)
+    let mut available = Vec::new();
+    let mut unreadable = Vec::new();
+    for item in receiver {
+        match item {
+            WalkItem::Available(entry) => available.push(entry),
+            WalkItem::Unreadable(entry) => unreadable.push(entry),
+        }
+    }
+    available.sort_by(|left, right| left.path.cmp(&right.path));
+    unreadable.sort();
+    unreadable.dedup();
+    Ok(WalkedRoot {
+        available,
+        unreadable,
+    })
 }
 
 /// Checks whether an `fstat` stamp and observed byte length agree with the entry being read.
@@ -333,10 +427,12 @@ const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
 
 /// Probes the physical disk for one native path relative to `root`.
 fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
-    if path.to_str().is_none() {
+    let Some(full) = path
+        .to_str()
+        .and_then(|_| resolve_within_root(Path::new(root.as_ref()), path))
+    else {
         return ObservedEntryState::Unknown;
-    }
-    let full = Path::new(root.as_ref()).join(path);
+    };
     match std::fs::metadata(&full) {
         Ok(meta) if meta.is_file() => ObservedEntryState::File,
         Ok(meta) if meta.is_dir() => ObservedEntryState::Directory,
@@ -346,40 +442,79 @@ fn probe_disk_entry(root: &RootPath, path: &Path) -> ObservedEntryState {
     }
 }
 
-/// Reads and checks stability of one disk file using a single `fstat`.
+/// Maps a filesystem `io::Error` on `path` into [`CorpusError::Missing`] or `Unreadable`.
+fn io_path_error(path: &FilePath, error: &std::io::Error) -> CorpusError {
+    let reason = ReadFailure::from(error.to_string());
+    if error.kind() == ErrorKind::NotFound {
+        CorpusError::Missing {
+            path: path.clone(),
+            reason,
+        }
+    } else {
+        CorpusError::Unreadable {
+            path: path.clone(),
+            reason,
+        }
+    }
+}
+
+/// Constructs [`CorpusError::Unreadable`] for `path` with `reason`.
+fn unreadable_error(path: &FilePath, reason: ReadFailure) -> CorpusError {
+    CorpusError::Unreadable {
+        path: path.clone(),
+        reason,
+    }
+}
+
+/// Validates path containment, checks metadata before opening (rejecting non-regular files such as
+/// FIFOs and enforcing [`MAX_READ_FILE_BYTES`]), and verifies stability with a post-read `fstat`.
 fn read_disk_file(
     root: &RootPath,
     path: &FilePath,
     expected_stamp: Option<&Stamp>,
 ) -> Result<FileVersion, CorpusError> {
-    let full = Path::new(root.as_ref()).join(path.as_ref());
-    let file = File::open(&full).map_err(|error| {
-        let reason = ReadFailure::from(error.to_string());
-        if error.kind() == ErrorKind::NotFound {
-            CorpusError::Missing {
-                path: path.clone(),
-                reason,
-            }
-        } else {
-            CorpusError::Unreadable {
-                path: path.clone(),
-                reason,
-            }
-        }
-    })?;
-    let mut bytes = Vec::new();
-    let _read_len: usize = std::io::Read::take(&file, u64::MAX)
-        .read_to_end(&mut bytes)
-        .map_err(|error| CorpusError::Unreadable {
+    let Some(full) = resolve_within_root(Path::new(root.as_ref()), Path::new(path.as_ref())) else {
+        return Err(unreadable_error(
+            path,
+            ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
+        ));
+    };
+    let pre_meta = std::fs::metadata(&full).map_err(|error| io_path_error(path, &error))?;
+    if !pre_meta.is_file() {
+        return Err(unreadable_error(
+            path,
+            ReadFailure::from(NOT_REGULAR_FILE_MESSAGE.to_owned()),
+        ));
+    }
+    if pre_meta.len() > MAX_READ_FILE_BYTES {
+        return Err(CorpusError::TooLarge {
             path: path.clone(),
-            reason: ReadFailure::from(error.to_string()),
-        })?;
-    let meta = file.metadata().map_err(|error| CorpusError::Unreadable {
-        path: path.clone(),
-        reason: ReadFailure::from(error.to_string()),
-    })?;
-    let stamp = disk_stamp(&meta);
+            size: FileSize::from(pre_meta.len()),
+        });
+    }
+    let file = File::open(&full).map_err(|error| io_path_error(path, &error))?;
+    let mut bytes = Vec::new();
+    let cap = MAX_READ_FILE_BYTES.saturating_add(1_u64);
+    let _read_len: usize = std::io::Read::take(&file, cap)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreadable_error(path, ReadFailure::from(error.to_string())))?;
     let observed_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if observed_len > MAX_READ_FILE_BYTES {
+        return Err(CorpusError::TooLarge {
+            path: path.clone(),
+            size: FileSize::from(observed_len),
+        });
+    }
+    let meta = file
+        .metadata()
+        .map_err(|error| unreadable_error(path, ReadFailure::from(error.to_string())))?;
+    if !meta.is_file() {
+        return Err(unreadable_error(
+            path,
+            ReadFailure::from(NOT_REGULAR_FILE_MESSAGE.to_owned()),
+        ));
+    }
+    let stamp = disk_stamp(&meta);
     if read_is_stable(FileSize::from(observed_len), &stamp, expected_stamp) != ReadStability::Stable
     {
         return Err(CorpusError::Unstable { path: path.clone() });
@@ -403,8 +538,14 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
             CorpusListing::Walked => {
                 let walk_start = self.instruments.enter(CorpusPoint::InventoryWalk.into());
                 let walked_res = walk_root(&self.root, &self.skipped);
-                let walk_count = walked_res.as_ref().map_or(0_u64, |entries| {
-                    u64::try_from(entries.len()).unwrap_or(u64::MAX)
+                let walk_count = walked_res.as_ref().map_or(0_u64, |walked| {
+                    u64::try_from(
+                        walked
+                            .available
+                            .len()
+                            .saturating_add(walked.unreadable.len()),
+                    )
+                    .unwrap_or(u64::MAX)
                 });
                 self.instruments.leave(
                     walk_start,
@@ -413,16 +554,13 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                         value: CountAmount::from(walk_count),
                     }],
                 );
-                walked_res.map(|mut entries| {
+                walked_res.map(|mut walked| {
                     if !self.beside.is_empty() {
-                        entries.retain(|entry| {
+                        walked.available.retain(|entry| {
                             self.beside.iter().all(|given| given.path != entry.path)
                         });
                     }
-                    let mut inputs: Vec<CorpusInput> = entries
-                        .into_iter()
-                        .map(|entry| CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)))
-                        .collect();
+                    let mut inputs = Vec::<CorpusInput>::from(walked);
                     inputs.extend(overlay_inputs(&self.beside));
                     let total = u64::try_from(inputs.len()).unwrap_or(u64::MAX);
                     (CorpusInventory::Walked(inputs), total)
@@ -507,17 +645,23 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
         let start = self
             .instruments
             .enter(CorpusPoint::MissingContribution.into());
-        let full = Path::new(root.0.as_ref()).join(path.as_ref());
-        let (failure, outcome) = match File::open(&full) {
-            Ok(_) => (
-                ReadFailure::from(CANNOT_READ_FILE.to_owned()),
-                CorpusOutcome::Opened,
-            ),
-            Err(error) => (
-                ReadFailure::from(error.to_string()),
-                CorpusOutcome::OpenError,
-            ),
-        };
+        let (failure, outcome) =
+            match resolve_within_root(Path::new(root.0.as_ref()), Path::new(path.as_ref())) {
+                Some(full) => match File::open(&full) {
+                    Ok(_) => (
+                        ReadFailure::from(CANNOT_READ_FILE.to_owned()),
+                        CorpusOutcome::Opened,
+                    ),
+                    Err(error) => (
+                        ReadFailure::from(error.to_string()),
+                        CorpusOutcome::OpenError,
+                    ),
+                },
+                None => (
+                    ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
+                    CorpusOutcome::OpenError,
+                ),
+            };
         self.instruments
             .outcome(CorpusPoint::MissingContribution.into(), outcome.into());
         self.instruments.leave(start, &[]);
@@ -531,8 +675,9 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                 path: given.path.clone(),
                 stamp: given_stamp(given),
             }))
-        } else {
-            let full = Path::new(self.root.as_ref()).join(path.as_ref());
+        } else if let Some(full) =
+            resolve_within_root(Path::new(self.root.as_ref()), Path::new(path.as_ref()))
+        {
             match std::fs::metadata(&full) {
                 Ok(meta) if meta.is_file() => Ok(FileStat::Found(StampedEntry {
                     path: path.clone(),
@@ -545,6 +690,11 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                     reason: ReadFailure::from(error.to_string()),
                 }),
             }
+        } else {
+            Err(CorpusError::Unreadable {
+                path: path.clone(),
+                reason: ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
+            })
         };
         let outcome = match &result {
             Ok(FileStat::Found(_)) => StatOutcome::Found,
@@ -562,11 +712,14 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
         let start = self.instruments.enter(CorpusPoint::Executable.into());
         let result = if let Some(given) = self.beside.iter().find(|given| given.path == *path) {
             Ok(given.executable)
-        } else {
-            let full = Path::new(self.root.as_ref()).join(path.as_ref());
+        } else if let Some(full) =
+            resolve_within_root(Path::new(self.root.as_ref()), Path::new(path.as_ref()))
+        {
             std::fs::metadata(&full)
                 .map(|meta| executable_permission(&meta))
                 .map_err(|error| ReadFailure::from(error.to_string()))
+        } else {
+            Err(ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()))
         };
         let outcome = match &result {
             Ok(_) => CorpusOutcome::Ok,
@@ -580,21 +733,28 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
 
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
-        let state = {
+        let cached = {
+            let guard = self
+                .observed_cache
+                .entries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.get(path).copied()
+        };
+        let state = if let Some(hit) = cached {
+            hit
+        } else {
+            // Probe filesystem outside the lock so cross-file workers do not serialize on metadata I/O.
+            let probed = probe_disk_entry(&self.root, path);
             let mut guard = self
                 .observed_cache
                 .entries
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(&cached) = guard.get(path) {
-                cached
-            } else {
-                let probed = probe_disk_entry(&self.root, path);
-                if guard.len() < OBSERVED_ENTRIES_CACHE {
-                    let _: Option<ObservedEntryState> = guard.insert(path.to_path_buf(), probed);
-                }
-                probed
+            if guard.len() < OBSERVED_ENTRIES_CACHE {
+                let _: Option<ObservedEntryState> = guard.insert(path.to_path_buf(), probed);
             }
+            probed
         };
         self.instruments.outcome(
             CorpusPoint::ObserveEntry.into(),

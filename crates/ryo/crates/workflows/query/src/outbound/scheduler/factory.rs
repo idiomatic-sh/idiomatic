@@ -1,7 +1,7 @@
 //! Builds the `scheduler` port adapters by constructor injection.
 
-use super::adapters::rayon::adapter::SchedulerRayonAdapter;
 use super::adapters::rayon_over::adapter::SchedulerRayonOverAdapter;
+use super::adapters::rayon_over::connection::OwnedPoolConnection;
 use super::adapters::sequential::adapter::SchedulerSequentialAdapter;
 use super::interface::SchedulerPort;
 use super::types::WorkersAsked;
@@ -16,7 +16,7 @@ pub fn rayon<I>(workers: WorkersAsked, kit: I) -> impl SchedulerPort
 where
     I: Instruments,
 {
-    SchedulerRayonAdapter::new(workers, kit)
+    SchedulerRayonOverAdapter::new(OwnedPoolConnection::new(workers), kit)
 }
 
 /// Builds a Rayon-backed scheduler borrowing or sharing a caller-supplied pool handle without

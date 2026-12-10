@@ -1,103 +1,243 @@
-//! Pipeline lifecycle and behavioral proofs for [`super::use_case::QueryUseCaseImpl`].
-//!
-//! Covers cold execution, unchanged warm cache replay, single-file edit invalidation, failed
-//! cache publication, bounded `SessionCache` retention, serial vs parallel equivalence, refused
-//! requests/rules, cache store read failures, and all [`super::errors::QueryError`] variants.
+//! Pipeline lifecycle, multi-worker determinism, cache invalidation matrix, and behavioral proofs
+//! for [`super::use_case::QueryUseCaseImpl`].
 
 use super::errors::QueryError;
 use super::fixtures::{
-    ScanBehavior, broken_query, build_use_case, given_request, line_count_query, named_query,
-    rule_id,
+    CountingKernelLoad, FakeCrossFile, FakeLanguage, FakeScratch, ScanBehavior, broken_query,
+    build_use_case, given_request, line_count_query, named_query, rule_id,
 };
 use super::interface::QueryUseCase as _;
+use super::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
 use crate::application::pipeline::constants::SESSION_CACHE;
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::service::{session_cache_len, session_cache_put};
-use crate::application::pipeline::types::{CaseSource, CorpusQueryRequest, Port, SessionCache};
+use crate::application::pipeline::types::{
+    CaseSource, CorpusQueryRequest, Port, QueryReport, SessionCache,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::admit::types::{HostRowNumber, SourceLanguage};
 use crate::domain::answer_codec::types::DigestKey;
 use crate::domain::decode::types::{Cell, Slot};
-use crate::domain::route::types::SourceText;
+use crate::domain::route::service_test::fake_store::{
+    Store as FakeStore, TestTable as FakeAnswers,
+};
+use crate::domain::route::types::{RequestHosts, SourceText};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
+use crate::outbound::corpus::fixtures::fake::CorpusFake;
+use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{FileExecutable, FileSize, ReadFailure};
 use crate::outbound::memory::types::MemoryBytes;
+use crate::outbound::path_globs::factory::globset as globset_globs;
+use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
+use crate::outbound::path_globs::interface::PathGlobsPort;
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::refusal::types::Refusal;
-use crate::outbound::scheduler::types::WorkerCount;
-use ryo_engine::ProviderFault;
-use ryo_language::FilePath;
+use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
+use crate::outbound::scheduler::fixtures::fake::FailingSchedulerFake;
+use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
+use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use crate::outbound::session_report::interface::SessionReportPort;
+use instrumentation::recording::Recorder;
+use ryo_engine::{
+    AnswerWords, CrossFileSink, FileAnswers, FileRead, JobRules, PartialCause, PartialRead,
+    PartialRelation, ProjectPopulation, ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters,
+    ScanFile, ScanInputs, ScanResult, ScanWorkers,
+};
+use ryo_language::{FilePath, FileProject, SymbolTableService};
 use ryo_plan::WrittenText;
 use ryo_programs::programs;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
+use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName, Missing, Relation};
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
+use ryo_table::{CellKind, CellWord, Count, WorkerShare};
+use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Distinct lifecycle scenario executed by [`subject`].
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
-    /// Cold run executes load + scan and emits one row per file.
     ColdRunEmitsRows,
-    /// Unchanged second run hits warm cache without calling load or scan again.
     WarmReplaySkipsLoadAndScan,
-    /// Editing one file invalidates warm cache and re-evaluates with updated output.
     SingleFileEditInvalidatesCache,
-    /// Failed cache publication still returns computed rows cleanly.
     FailedPublishReturnsComputedRows,
-    /// Bounded session cache retains at most `SESSION_CACHE` entries.
     BoundedSessionCacheCap,
-    /// Serial (1 worker) and parallel (4 workers) produce identical sorted rows.
-    SerialEqualsParallel,
-    /// Unknown named source language refuses only that request in a mixed batch.
+    RayonMultiWorkerDeterminism,
+    CacheLookupDegradesToMiss,
     UnknownSourceLanguageRefused,
-    /// Refused query with spanned attribution yields `QueryError::Rule`.
     SpannedRuleRefusal,
-    /// Cache store read failure refuses runnable requests with `QueryError::Execution`.
-    CacheLookupFailure,
-    /// Duplicate host relation maps to `QueryError::DuplicateHostRelation`.
+    SchedulerFailure,
     MapDuplicateHostRelation,
-    /// Host cell kind mismatch maps to `QueryError::HostCellKind`.
     MapHostCellKind,
-    /// Host row width mismatch maps to `QueryError::HostRowWidth`.
     MapHostRowWidth,
-    /// Corpus I/O failure maps to `QueryError::Io`.
     MapIo,
-    /// Memory budget exhaustion maps to `QueryError::MemoryBudgetExceeded`.
     MapMemoryBudgetExceeded,
-    /// Missing rule parameter maps to `QueryError::MissingParameter`.
     MapMissingParameter,
-    /// Invalid observation binding maps to `QueryError::ObservationBindings`.
     MapObservationBindings,
-    /// Observation execution fault maps to `QueryError::ObservationExecution`.
     MapObservationExecution,
-    /// Non-UTF-8 path maps to `QueryError::PathNotText`.
     MapPathNotText,
-    /// Unusable project path maps to `QueryError::ProjectPath`.
     MapProjectPath,
-    /// Language provider fault maps to `QueryError::Provider`.
     MapProvider,
-    /// Oversized input maps to `QueryError::TooLarge`.
     MapTooLarge,
-    /// Unspanned rule refusal maps to `QueryError::Unrunnable`.
     MapUnrunnable,
 }
 
 /// Observable summary compared by value in `Expect::Value`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OutcomeSummary {
-    /// Decoded numeric subjects in deterministic sorted order.
     numbers: Vec<i64>,
-    /// Load invocations observed during the checked phase.
     load_calls: usize,
-    /// Scan invocations observed during the checked phase.
     scan_calls: usize,
+}
+
+/// Deterministic scan emitting rows, syntax skips, and partial unknowns.
+#[derive(Clone, Debug)]
+struct RichScan {
+    scans: Arc<AtomicUsize>,
+}
+
+impl RichScan {
+    fn new() -> Self {
+        Self {
+            scans: Arc::new(AtomicUsize::new(0_usize)),
+        }
+    }
+}
+
+impl ScanWorkers for RichScan {
+    type Locate = LocateService<Recorder>;
+    type Store = FakeStore;
+    type Host = RequestHosts;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Shared<'p>
+        = ()
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = FakeScratch
+    where
+        Self: 's;
+
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+    }
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        FakeScratch
+    }
+}
+
+impl Scan for RichScan {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        _scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        _cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
+        let raw_bytes: &[u8] = match file.read {
+            FileRead::Available { bytes, .. } => bytes.into(),
+            FileRead::Missing(_) | FileRead::Unreadable(_) => b"",
+        };
+        let len = u64::try_from(raw_bytes.len()).unwrap_or(u64::MAX);
+        for enabled in file.rules.rules {
+            let answer = if len.is_multiple_of(7_u64) && len > 0_u64 {
+                RuleAnswer::SyntaxRejected
+            } else {
+                let partial = if len.is_multiple_of(5_u64) && len > 0_u64 {
+                    vec![PartialRead {
+                        relation: PartialRelation::Catalog(Relation::FilesystemLineCount),
+                        cause: PartialCause::from("unrecognized".to_owned()),
+                        lacking: Missing::Any,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                RuleAnswer::Rows {
+                    rows: FakeAnswers {
+                        kinds: vec![CellKind::Number],
+                        rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                    },
+                    words: AnswerWords::new(),
+                    partial,
+                }
+            };
+            findings.rules.push(RuleOutcome {
+                binding: enabled.binding,
+                answer,
+            });
+        }
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+
+    fn visit_file<O, R>(
+        &self,
+        _file: ryo_engine::WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+        >,
+        _reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: ryo_language::TypedReader,
+    {
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+}
+
+/// Generic `QueryEnv` wiring `RichScan` with real adapters or test doubles.
+struct RealEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, S, R)>);
+
+impl<C, G, S, R> QueryEnv for RealEnv<C, G, S, R>
+where
+    C: CorpusPort + 'static,
+    G: PathGlobsPort + 'static,
+    S: SchedulerPort + 'static,
+    R: SessionReportPort + 'static,
+{
+    type CrossFile = FakeCrossFile;
+    type Scan = RichScan;
+    type Language = FakeLanguage;
+    type Load = CountingKernelLoad;
+    type Corpus = C;
+    type PathGlobs = G;
+    type Cache = CacheFake;
+    type SessionReport = R;
+    type Refusal = RefusalFake;
+    type Scheduler = S;
+    type Instruments = Recorder;
 }
 
 /// Builds a deterministic request with one `line_count` rule over `sources`.
@@ -119,7 +259,7 @@ fn single_rule_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {
 }
 
 /// Extracts sorted integer subjects from a `QueryReport`.
-fn sorted_numbers(report: &crate::application::pipeline::types::QueryReport) -> Vec<i64> {
+fn sorted_numbers(report: &QueryReport) -> Vec<i64> {
     let mut out: Vec<i64> = report
         .rows
         .iter()
@@ -156,10 +296,11 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
         Scenario::SingleFileEditInvalidatesCache => run_single_file_edit_scenario(),
         Scenario::FailedPublishReturnsComputedRows => run_failed_publish_scenario(),
         Scenario::BoundedSessionCacheCap => Ok(run_bounded_cache_scenario()),
-        Scenario::SerialEqualsParallel => run_serial_equals_parallel_scenario(),
+        Scenario::RayonMultiWorkerDeterminism => run_rayon_determinism_scenario(),
+        Scenario::CacheLookupDegradesToMiss => run_cache_lookup_degraded_scenario(),
         Scenario::UnknownSourceLanguageRefused => run_unknown_language_scenario(),
         Scenario::SpannedRuleRefusal => run_spanned_refusal_scenario(),
-        Scenario::CacheLookupFailure => run_cache_lookup_failure_scenario(),
+        Scenario::SchedulerFailure => run_scheduler_failure_scenario(),
         Scenario::MapDuplicateHostRelation => {
             Err(QueryError::from(PipelineError::DuplicateHostRelation {
                 name: HostRelationName::from("dup".to_owned()),
@@ -332,8 +473,7 @@ fn run_bounded_cache_scenario() -> OutcomeSummary {
         Vec::new(),
         Vec::new(),
     );
-    let total = SESSION_CACHE.saturating_add(4_usize);
-    for idx in 0_usize..total {
+    for idx in 0_usize..SESSION_CACHE.saturating_add(4_usize) {
         let mut key = [0_u8; 16];
         let raw = u64::try_from(idx).unwrap_or(u64::MAX).to_le_bytes();
         if let Some(prefix) = key.get_mut(..8_usize) {
@@ -349,42 +489,72 @@ fn run_bounded_cache_scenario() -> OutcomeSummary {
     }
 }
 
-/// Serial and multi-worker parallel runs emit identical sorted answers.
-fn run_serial_equals_parallel_scenario() -> Result<OutcomeSummary, QueryError> {
-    let sources = vec![
-        ("f1.txt", "a"),
-        ("f2.txt", "bb"),
-        ("f3.txt", "ccc"),
-        ("f4.txt", "dddd"),
-        ("f5.txt", "eeeee"),
-    ];
-    let serial = build_use_case(
-        WorkerCount::from(1_u32),
-        CacheFake::new(),
-        RefusalFake::unspanned(),
-        ScanBehavior::EmitByteLength,
+/// M18: Real multi-worker Rayon determinism across 60 files (rows, skipped, unknowns unsorted)
+/// compared between 1 worker and 4 workers over 15 repeated runs.
+fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
+    let files: Vec<(String, String)> = (0_usize..60_usize)
+        .map(|idx| {
+            (
+                format!("dir_{:02}/file_{:02}.txt", idx % 5_usize, idx),
+                "x".repeat(idx.saturating_add(1_usize)),
+            )
+        })
+        .collect();
+    let run_workers = |workers: u32| -> Result<QueryReport, QueryError> {
+        let rec = Recorder::default();
+        let scan = RichScan::new();
+        let scans = Arc::clone(&scan.scans);
+        let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, _, _>>::new(
+            QueryPorts {
+                scan,
+                cross_file: FakeCrossFile::default(),
+                language: FakeLanguage,
+                load: CountingKernelLoad::new(),
+                corpus: CorpusFake::from_files(Vec::new()),
+                path_globs: globset_globs(rec.clone()),
+                cache: CacheFake::new(),
+                session_report: SessionReportFake::default(),
+                refusal: RefusalFake::unspanned(),
+                scheduler: rayon_scheduler(WorkersAsked::from(workers), rec.clone()),
+            },
+            rec,
+        );
+        let pairs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, body)| (path.as_str(), body.as_str()))
+            .collect();
+        let rep = uc.query(vec![single_rule_request(pairs)]).remove(0_usize)?;
+        assert_eq!(scans.load(Ordering::SeqCst), 60_usize);
+        Ok(rep)
+    };
+
+    let baseline = run_workers(1_u32)?;
+    assert!(
+        !baseline.rows.is_empty() && !baseline.skipped.is_empty() && !baseline.unknowns.is_empty()
     );
-    let parallel = build_use_case(
-        WorkerCount::from(4_u32),
-        CacheFake::new(),
-        RefusalFake::unspanned(),
-        ScanBehavior::EmitByteLength,
-    );
-    let serial_rep = serial
-        .use_case
-        .query(vec![single_rule_request(sources.clone())])
-        .remove(0_usize)?;
-    let parallel_rep = parallel
-        .use_case
-        .query(vec![single_rule_request(sources)])
-        .remove(0_usize)?;
-    let serial_nums = sorted_numbers(&serial_rep);
-    let parallel_nums = sorted_numbers(&parallel_rep);
-    let equivalent = usize::from(serial_nums == parallel_nums);
+    for run_idx in 0_usize..15_usize {
+        let parallel = run_workers(4_u32)?;
+        assert_eq!(
+            parallel.rows, baseline.rows,
+            "run {run_idx}: unsorted rows diverged"
+        );
+        assert_eq!(
+            parallel.skipped, baseline.skipped,
+            "run {run_idx}: unsorted skipped diverged"
+        );
+        assert_eq!(
+            parallel.unknowns, baseline.unknowns,
+            "run {run_idx}: unsorted unknowns diverged"
+        );
+    }
     Ok(OutcomeSummary {
-        numbers: parallel_nums,
-        load_calls: equivalent,
-        scan_calls: parallel.scans.load(Ordering::SeqCst),
+        numbers: vec![
+            i64::try_from(baseline.rows.len()).unwrap_or(i64::MAX),
+            i64::try_from(baseline.skipped.len()).unwrap_or(i64::MAX),
+            i64::try_from(baseline.unknowns.len()).unwrap_or(i64::MAX),
+        ],
+        load_calls: 15_usize,
+        scan_calls: 60_usize,
     })
 }
 
@@ -438,8 +608,8 @@ fn run_spanned_refusal_scenario() -> Result<OutcomeSummary, QueryError> {
     })
 }
 
-/// Unreadable cache store fails the lookup with `QueryError::Execution`.
-fn run_cache_lookup_failure_scenario() -> Result<OutcomeSummary, QueryError> {
+/// Unreadable cache store degrades to a cache miss and executes cleanly instead of failing.
+fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
     let failing = CacheFake::failing_read(CacheError::Unreadable {
         directory: CacheDirectory::from(PathBuf::from("/broken")),
         reason: CacheFailure::from("cache store unreadable"),
@@ -452,6 +622,33 @@ fn run_cache_lookup_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     );
     let req = single_rule_request(vec![("a.txt", "hi")]);
     let report = harness.use_case.query(vec![req]).remove(0_usize)?;
+    Ok(OutcomeSummary {
+        numbers: sorted_numbers(&report),
+        load_calls: harness.loads.load(Ordering::SeqCst),
+        scan_calls: harness.scans.load(Ordering::SeqCst),
+    })
+}
+
+/// Unavailable scheduler fails runnable requests with `QueryError::Execution`.
+fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
+    let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>>::new(
+        QueryPorts {
+            scan: RichScan::new(),
+            cross_file: FakeCrossFile::default(),
+            language: FakeLanguage,
+            load: CountingKernelLoad::new(),
+            corpus: CorpusFake::from_files(Vec::new()),
+            path_globs: PathGlobsFake,
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: FailingSchedulerFake::unavailable(),
+        },
+        Recorder::default(),
+    );
+    let report = uc
+        .query(vec![single_rule_request(vec![("a.txt", "hi")])])
+        .remove(0_usize)?;
     Ok(OutcomeSummary {
         numbers: sorted_numbers(&report),
         load_calls: 0_usize,
@@ -513,13 +710,23 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("serial_and_parallel_produce_identical_outcomes"),
+            name: CaseName("rayon_multi_worker_determinism_over_sixty_files_and_fifteen_runs"),
             word: Word::Succeeds,
-            input: || Scenario::SerialEqualsParallel,
+            input: || Scenario::RayonMultiWorkerDeterminism,
             expect: Expect::Value(OutcomeSummary {
-                numbers: vec![1_i64, 2_i64, 3_i64, 4_i64, 5_i64],
+                numbers: vec![52_i64, 8_i64, 11_i64],
+                load_calls: 15_usize,
+                scan_calls: 60_usize,
+            }),
+        },
+        Case {
+            name: CaseName("unreadable_cache_store_degrades_to_miss_and_succeeds"),
+            word: Word::Succeeds,
+            input: || Scenario::CacheLookupDegradesToMiss,
+            expect: Expect::Value(OutcomeSummary {
+                numbers: vec![2_i64],
                 load_calls: 1_usize,
-                scan_calls: 5_usize,
+                scan_calls: 1_usize,
             }),
         },
         Case {
@@ -540,11 +747,11 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("unreadable_cache_store_fails_runnable_request"),
+            name: CaseName("unavailable_scheduler_fails_with_execution_error"),
             word: Word::Fails,
-            input: || Scenario::CacheLookupFailure,
+            input: || Scenario::SchedulerFailure,
             expect: Expect::Error(QueryError::Execution {
-                reason: Message::from("cache store unreadable"),
+                reason: Message::from("cannot start workers: the fake was told to fail"),
             }),
         },
     ]
@@ -553,11 +760,11 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     .collect()
 }
 
-/// Builds the remaining [`QueryError`] variant mapping cases verified by `refuses` and `fails`.
+/// Builds the remaining [`QueryError`] `From<PipelineError>` conversion cases.
 fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     vec![
         Case {
-            name: CaseName("duplicate_host_relation_refuses"),
+            name: CaseName("duplicate_host_relation_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapDuplicateHostRelation,
             expect: Expect::Error(QueryError::DuplicateHostRelation {
@@ -565,7 +772,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("host_cell_kind_refuses"),
+            name: CaseName("host_cell_kind_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapHostCellKind,
             expect: Expect::Error(QueryError::HostCellKind {
@@ -576,7 +783,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("host_row_width_refuses"),
+            name: CaseName("host_row_width_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapHostRowWidth,
             expect: Expect::Error(QueryError::HostRowWidth {
@@ -587,7 +794,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("corpus_io_fails"),
+            name: CaseName("corpus_io_maps_from_pipeline_error"),
             word: Word::Fails,
             input: || Scenario::MapIo,
             expect: Expect::Error(QueryError::Io {
@@ -596,7 +803,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("memory_budget_exceeded_fails"),
+            name: CaseName("memory_budget_exceeded_maps_from_pipeline_error"),
             word: Word::Fails,
             input: || Scenario::MapMemoryBudgetExceeded,
             expect: Expect::Error(QueryError::MemoryBudgetExceeded {
@@ -606,7 +813,7 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
             }),
         },
         Case {
-            name: CaseName("missing_parameter_refuses"),
+            name: CaseName("missing_parameter_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapMissingParameter,
             expect: Expect::Error(QueryError::MissingParameter {
@@ -619,11 +826,11 @@ fn error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     .collect()
 }
 
-/// Builds the remaining runtime/path/provider [`QueryError`] mapping cases.
+/// Builds the remaining runtime/path/provider [`QueryError`] `From<PipelineError>` conversion cases.
 fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     vec![
         Case {
-            name: CaseName("observation_bindings_refuses"),
+            name: CaseName("observation_bindings_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapObservationBindings,
             expect: Expect::Error(QueryError::ObservationBindings {
@@ -631,7 +838,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("observation_execution_fails"),
+            name: CaseName("observation_execution_maps_from_pipeline_error"),
             word: Word::Fails,
             input: || Scenario::MapObservationExecution,
             expect: Expect::Error(QueryError::ObservationExecution {
@@ -639,7 +846,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("path_not_text_refuses"),
+            name: CaseName("path_not_text_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapPathNotText,
             expect: Expect::Error(QueryError::PathNotText {
@@ -647,7 +854,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("project_path_refuses"),
+            name: CaseName("project_path_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapProjectPath,
             expect: Expect::Error(QueryError::ProjectPath {
@@ -655,7 +862,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("provider_fault_fails"),
+            name: CaseName("provider_fault_maps_from_pipeline_error"),
             word: Word::Fails,
             input: || Scenario::MapProvider,
             expect: Expect::Error(QueryError::Provider {
@@ -664,7 +871,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("too_large_refuses"),
+            name: CaseName("too_large_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapTooLarge,
             expect: Expect::Error(QueryError::TooLarge {
@@ -673,7 +880,7 @@ fn runtime_error_mapping_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryErro
             }),
         },
         Case {
-            name: CaseName("unrunnable_rule_refuses"),
+            name: CaseName("unrunnable_rule_maps_from_pipeline_error"),
             word: Word::Refuses,
             input: || Scenario::MapUnrunnable,
             expect: Expect::Error(QueryError::Unrunnable {

@@ -68,12 +68,38 @@ fn budget_policies_and_error_cases() {
         })
     );
 
-    let half = resolve_budget(
+    let clamped_half = resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
         MemoryBytes::from(1024_u64),
         MemoryBytes::from(8_000_u64),
     );
-    assert_eq!(half, Ok(MemoryBytes::from(4_000_u64)));
+    assert_eq!(
+        clamped_half,
+        Ok(MemoryBytes::from(1024_u64)),
+        "FractionOfTotal clamps to available memory when fraction exceeds available"
+    );
+
+    let unclamped_half = resolve_budget(
+        MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
+        MemoryBytes::from(6_000_u64),
+        MemoryBytes::from(8_000_u64),
+    );
+    assert_eq!(
+        unclamped_half,
+        Ok(MemoryBytes::from(4_000_u64)),
+        "FractionOfTotal returns requested fraction when within available memory"
+    );
+
+    let zero_available_fraction = resolve_budget(
+        MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(5_000_u16)),
+        MemoryBytes::from(0_u64),
+        MemoryBytes::from(8_000_u64),
+    );
+    assert_eq!(
+        zero_available_fraction,
+        Err(MemoryError::NoneAvailable),
+        "FractionOfTotal rejects zero available memory"
+    );
 
     let over_fraction = resolve_budget(
         MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(15_000_u16)),

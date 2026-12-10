@@ -2,31 +2,46 @@
 //! execution pipeline.
 
 use super::constants::{
-    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_EPOCH_COMPLETE, OUTCOME_FOUND, OUTCOME_MISSING,
-    OUTCOME_REFUSED, POINT_QUERY, POINT_QUERY_ADMIT, POINT_QUERY_CROSS_FILE, POINT_QUERY_DECODE,
-    POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT, POINT_QUERY_LOAD,
-    POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_LANGUAGE, PORT_MEMORY, PORT_SCHEDULER,
-    PORT_STORE,
+    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_CORRUPT, OUTCOME_EPOCH_COMPLETE, OUTCOME_FOUND,
+    OUTCOME_MISSING, OUTCOME_REFUSED, POINT_QUERY, POINT_QUERY_ADMIT, POINT_QUERY_CROSS_FILE,
+    POINT_QUERY_DECODE, POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT,
+    POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_LANGUAGE, PORT_MEMORY,
+    PORT_SCHEDULER, PORT_STORE,
 };
 use crate::domain::admit::types::{
-    HostRelation, ObservationBinding, ParameterValue, QueryApplicability, SourceLanguage,
+    AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
+    ResolvedSourceLanguage, SlotIndex, SourceLanguage,
 };
-use crate::domain::answer_codec::types::DigestKey;
+use crate::domain::answer_codec::types::{
+    ContentDigest, DigestKey, ExecutableFlagTag, FileModeBits,
+};
+use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
-use crate::domain::route::types::SourceText;
+use crate::domain::route::types::{OverlayEntry, SourceText};
+use crate::outbound::cache::types::{KeptKey, ScopeIndex};
 use crate::outbound::corpus::types::{
-    CorpusListing, FileExecutable, ProjectAuthorityInputs, ReadFailure,
+    CorpusListing, FileExecutable, OwnedCorpusEntry, ProjectAuthorityInputs, ReadFailure,
 };
-use crate::outbound::path_globs::types::Glob;
+use crate::outbound::path_globs::types::{Glob, SortedPaths};
+use crate::outbound::session_report::types::SessionFailureReason;
 use core::fmt;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope};
+use ryo_engine::{
+    ExecutablePermission as EngineExecutable, Handover, InputReadFailure, ScanCounters,
+    ScreenRequirements,
+};
+use ryo_language::{
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
+    RootPath,
+};
 use ryo_operators::ParameterName;
-use ryo_plan::RuleId;
+use ryo_plan::{ContextObservation, RuleId};
 use ryo_programs::Programs;
+use ryo_relations::HostedRelation;
 use ryo_ryoql::RyoQlQuery;
+use ryo_table::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -160,17 +175,18 @@ pub(crate) struct CachedAdmission {
     pub(crate) programs: Programs,
 }
 
-/// Mutable FIFO ring state guarded inside [`SessionCache`].
+/// Mutable LRU ring state guarded inside [`SessionCache`].
 #[derive(Debug, Default)]
 pub(crate) struct SessionCacheState {
-    /// Retained admissions ordered oldest-first, bounded by [`super::constants::SESSION_CACHE`].
+    /// Retained admissions ordered least-recently-used first, bounded by
+    /// [`super::constants::SESSION_CACHE`].
     pub(crate) entries: VecDeque<CachedAdmission>,
 }
 
 /// Bounded in-session admission cache owned by [`super::service::PipelineService`].
 #[derive(Debug, Default)]
 pub(crate) struct SessionCache {
-    /// Synchronized FIFO cache state capped at [`super::constants::SESSION_CACHE`].
+    /// Synchronized LRU cache state capped at [`super::constants::SESSION_CACHE`].
     pub(crate) state: Mutex<SessionCacheState>,
 }
 
@@ -246,7 +262,9 @@ pub enum QueryOutcome {
     Found,
     /// Kept-run scope miss (`missing`).
     Missing,
-    /// Request or rule refused (`refused`).
+    /// Cached payload failed to decode (`corrupt`).
+    Corrupt,
+    /// Request, rule, or cache operation refused (`refused`).
     Refused,
 }
 
@@ -256,7 +274,255 @@ impl From<QueryOutcome> for OutcomeName {
             QueryOutcome::EpochComplete => const { outcome_literal(OUTCOME_EPOCH_COMPLETE) },
             QueryOutcome::Found => const { outcome_literal(OUTCOME_FOUND) },
             QueryOutcome::Missing => const { outcome_literal(OUTCOME_MISSING) },
+            QueryOutcome::Corrupt => const { outcome_literal(OUTCOME_CORRUPT) },
             QueryOutcome::Refused => const { outcome_literal(OUTCOME_REFUSED) },
         }
     }
+}
+
+/// Whether physical disk observation via `CorpusPort` is allowed for a request slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiskAccess {
+    /// Request reads from disk through `CorpusPort`.
+    Permitted,
+    /// Request is backed exclusively by in-memory `Given` sources.
+    GivenOnly,
+}
+
+/// Distinguishes every read-failure variant so cache keys separate failure kinds and transient
+/// unstable reads are never published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadFailureKind {
+    /// File was absent when read.
+    Missing,
+    /// File could not be opened or read cleanly.
+    Unreadable,
+    /// File changed concurrently during read (transient; report must not be cached).
+    Unstable,
+    /// File exceeded the maximum readable size.
+    TooLarge,
+}
+
+/// Whether every physical disk observation made during a slot run was UTF-8 recordable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ObservationCompleteness {
+    /// Every observed disk path was UTF-8 and recorded for hit-time re-validation.
+    #[default]
+    AllRecorded,
+    /// At least one non-UTF-8 disk path was observed; the slot must not be cached.
+    UnrecordableSeen,
+}
+
+/// Whether a finished slot report is sound to publish into the cross-run cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PublishEligibility {
+    /// Report is deterministic and all external disk observations are recorded.
+    Publishable,
+    /// Report contains a transient unstable read or unrecordable observation.
+    SkipPublish,
+}
+
+/// Recorded failure state for an unread effective file version.
+pub(super) struct HeldReadFailure {
+    /// Classification separating missing, unreadable, unstable, and oversized files.
+    pub(super) kind: ReadFailureKind,
+    /// Engine-compatible failure wording.
+    pub(super) reason: InputReadFailure,
+}
+
+/// Owned file bytes retained across cache key derivation, scan, and cross-file execution.
+pub(super) struct HeldBytes(pub(super) Vec<u8>);
+
+/// Snapshot of physical disk observations recorded during one slot execution.
+#[derive(Default)]
+pub(super) struct RecordedObservations {
+    /// Deterministic map of observed relative UTF-8 paths to their observed states.
+    pub(super) entries: BTreeMap<FilePath, ObservedEntryState>,
+    /// Whether any non-UTF-8 path was observed on disk.
+    pub(super) completeness: ObservationCompleteness,
+}
+
+/// Thread-safe recorder capturing every physical disk `observe_entry` probe made during a slot.
+#[derive(Default)]
+pub(super) struct DiskObservationLog {
+    /// Synchronized observation state.
+    pub(super) inner: Mutex<RecordedObservations>,
+}
+
+/// Finalized observation snapshot extracted after a slot finishes executing.
+pub(super) struct FinishedObservations {
+    /// Deterministic sorted list of observed `(path, state)` pairs.
+    pub(super) entries: Vec<EntryObservation>,
+    /// Whether all disk observations were recordable.
+    pub(super) completeness: ObservationCompleteness,
+}
+
+/// Per-request state collected during step 1 (inventory and canonical path ordering).
+pub(super) struct ListedSlot {
+    /// Original request slot index.
+    pub(super) slot: ScopeIndex,
+    /// Original request moved into execution.
+    pub(super) request: CorpusQueryRequest,
+    /// Validated UTF-8 root path.
+    pub(super) root: RootPath,
+    /// Canonical sorted, deduplicated effective paths after overlay merge.
+    pub(super) paths: SortedPaths,
+    /// Overlay files keyed by path (last writer wins).
+    pub(super) overlays: BTreeMap<FilePath, OverlayEntry>,
+    /// Whether files may be read from disk via `CorpusPort`.
+    pub(super) disk_access: DiskAccess,
+    /// Unread files reported during walk inventory.
+    pub(super) walk_unread: Vec<Unread>,
+    /// Stamped entries from disk walk when available.
+    pub(super) walk_entries: BTreeMap<FilePath, OwnedCorpusEntry>,
+}
+
+/// Read state for one effective file version retained across cache lookup, scan, and cross-file.
+pub(super) struct HeldFile {
+    /// Repository-relative path.
+    pub(super) path: FilePath,
+    /// Optional bytes when successfully read.
+    pub(super) bytes: Option<HeldBytes>,
+    /// Failure record if reading failed.
+    pub(super) failure: Option<HeldReadFailure>,
+    /// Effective executable permission for the engine.
+    pub(super) executable: EngineExecutable,
+    /// Native mode bits for cache key derivation.
+    pub(super) mode_bits: FileModeBits,
+    /// Executable tag (`0` = no, `1` = yes, `2` = unknown/unsupported).
+    pub(super) executable_tag: ExecutableFlagTag,
+    /// Content digest of bytes (empty slice digest if absent).
+    pub(super) content: ContentDigest,
+}
+
+/// Compiled include and exclude globs for one rule.
+pub(super) struct RuleGlobs<G> {
+    /// Rule-level include globs.
+    pub(super) include: G,
+    /// Rule-level exclude globs.
+    pub(super) exclude: G,
+}
+
+/// Compiled request-level and per-rule globs for one admitted slot.
+pub(super) struct CompiledSlotGlobs<G> {
+    /// Request-level include glob filter.
+    pub(super) request: G,
+    /// Per-rule include and exclude glob filters.
+    pub(super) rules: Vec<RuleGlobs<G>>,
+}
+
+/// Admitted runnable slot ready for cache lookup, rule loading, and scanning.
+pub(super) struct AdmittedSlot<G> {
+    /// Listed slot metadata.
+    pub(super) listed: ListedSlot,
+    /// Resolved target language mode.
+    pub(super) source_language: ResolvedSourceLanguage,
+    /// Validated host declarations.
+    pub(super) hosted: Vec<HostedRelation>,
+    /// Pure rule specs in deterministic `RuleId` order.
+    pub(super) specs: Vec<AdmittedRuleSpec>,
+    /// Resolved observation bindings per rule.
+    pub(super) observations: Vec<Vec<ContextObservation>>,
+    /// Compiled request-level include glob filter.
+    pub(super) request_globs: G,
+    /// Compiled per-rule include and exclude filters.
+    pub(super) rule_globs: Vec<RuleGlobs<G>>,
+    /// Retained effective file versions in canonical path order.
+    pub(super) files: Vec<HeldFile>,
+    /// Derived scope key for `CachePort`.
+    pub(super) scope_key: KeptKey,
+}
+
+/// Loaded rule group paired with its resident `Programs` and `ScreenRequirements`.
+pub(super) struct LoadedGroupState {
+    /// Loaded programs.
+    pub(super) programs: Programs,
+    /// Screen requirements passed to `ScanLoad`.
+    pub(super) requirements: ScreenRequirements,
+}
+
+/// Completed report plus cache-publication metadata for one executed slot.
+pub(super) struct ExecutedSlotReport {
+    /// Decoded query report prior to merging walk-time unread records.
+    pub(super) report: QueryReport,
+    /// Disk entry observations made during execution for hit-time re-validation.
+    pub(super) observed_entries: Vec<EntryObservation>,
+    /// Whether this report is sound to publish into the cross-run cache.
+    pub(super) eligibility: PublishEligibility,
+}
+
+/// Accumulated batch counters merged into [`crate::outbound::session_report::types::RoundTally`].
+#[derive(Default)]
+pub(super) struct BatchCounters {
+    /// Distinct programs count.
+    pub(super) programs: Count,
+    /// Distinct bindings count.
+    pub(super) bindings: Count,
+    /// Distinct sources count.
+    pub(super) sources: Count,
+    /// Physical reads count.
+    pub(super) reads: Count,
+    /// Lent files count.
+    pub(super) files: Count,
+    /// Skipped rule evaluations.
+    pub(super) skipped: Count,
+    /// Evaluated rules.
+    pub(super) evaluated: Count,
+    /// Productive rules.
+    pub(super) productive: Count,
+    /// Refused files.
+    pub(super) refused_files: Count,
+    /// Certified pairs.
+    pub(super) certified: Count,
+    /// Empty evaluations.
+    pub(super) empty: Count,
+    /// Literal positions.
+    pub(super) literal_positions: Count,
+    /// Distinct pairs.
+    pub(super) distinct_pairs: Count,
+    /// Visit projects.
+    pub(super) visit_projects: Count,
+    /// Step runs.
+    pub(super) step_runs: Count,
+    /// Nodes made.
+    pub(super) nodes_made: Count,
+    /// Cache read/publish failure reasons surfaced into `RoundTally::reasons`.
+    pub(super) cache_reasons: BTreeMap<SessionFailureReason, Count>,
+}
+
+/// One pending slot awaiting `LoadPort::load` paired with its session cache key.
+#[derive(Clone, Copy)]
+pub(super) struct PendingAdmission {
+    /// Zero-based index inside the pending slot slice.
+    pub(super) pending_index: SlotIndex,
+    /// Deterministic admission cache key.
+    pub(super) cache_key: DigestKey,
+}
+
+/// Unpacked inventory paths, walk unreadables, and stamped entries.
+pub(super) struct ExtractedInventory {
+    /// Base repository paths in walk or listed order.
+    pub(super) paths: Vec<FilePath>,
+    /// Files reported unread during inventory collection.
+    pub(super) unread: Vec<Unread>,
+    /// Stamped entries indexed by path.
+    pub(super) entries: BTreeMap<FilePath, OwnedCorpusEntry>,
+}
+
+/// Aggregated outcomes and worker handovers produced by parallel scan shards.
+pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
+    /// All per-file outcomes sorted by file index.
+    pub(super) file_outcomes: Vec<FileOutcomes<S>>,
+    /// Sealed worker handovers for cross-file evaluation.
+    pub(super) handovers: Vec<Handover<S>>,
+}
+
+/// Output of one worker shard: file outcomes, sealed handover, and scan counters.
+pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
+    /// Per-file outcomes collected by this worker.
+    pub(super) file_outcomes: Vec<FileOutcomes<S>>,
+    /// Sealed worker handover.
+    pub(super) handover: Handover<S>,
+    /// Accumulated scan counters for this shard.
+    pub(super) counters: ScanCounters,
 }

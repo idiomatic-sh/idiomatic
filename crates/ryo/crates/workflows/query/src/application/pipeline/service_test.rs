@@ -1,23 +1,100 @@
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
 //! [`super::types::SessionCache`], and all [`super::errors::PipelineError`] variants.
 
-use super::constants::SESSION_CACHE;
+use super::constants::{DISK_OBSERVATION_LOG, SESSION_CACHE};
 use super::errors::PipelineError;
-use super::service::{session_cache_get, session_cache_len, session_cache_put};
-use super::types::{Port, SessionCache, Unreadable};
-use crate::domain::admit::types::HostRowNumber;
+use super::service::{
+    PipelineEnv, PipelineParts, PipelineService, session_cache_get, session_cache_len,
+    session_cache_put,
+};
+use super::types::{
+    CaseSource, Corpus, CorpusQueryRequest, DiskObservationLog, NamedQuery, Port, SessionCache,
+    Unreadable,
+};
+use crate::domain::admit::types::{
+    HostCell, HostNumber, HostRelation, HostRow, HostRowNumber, ObservationBinding,
+    ProducerSelection, QueryApplicability, SourceLanguage,
+};
 use crate::domain::answer_codec::types::DigestKey;
-use crate::outbound::corpus::types::{FileSize, ReadFailure};
+use crate::domain::decode::types::{Cell, Slot};
+use crate::domain::route::service_test::fake_store::{
+    Store as FakeStore, TestTable as FakeAnswers,
+};
+use crate::domain::route::types::{RequestHosts, SourceText};
+use crate::outbound::cache::errors::CacheError;
+use crate::outbound::cache::fixtures::fake::CacheFake;
+use crate::outbound::cache::interface::CachePort as _;
+use crate::outbound::cache::types::{CacheDirectory, CacheFailure};
+use crate::outbound::corpus::errors::CorpusError;
+use crate::outbound::corpus::factory::ignore as ignore_corpus;
+use crate::outbound::corpus::fixtures::fake::CorpusFake;
+use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::corpus::types::{
+    ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
+    FileExecutable, FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry,
+    OwnedFileBytes, PathList, ProjectAuthorityInputs, ReadFailure, RepositorySource, RootState,
+    SkippedDirectories, Stamp, StampedEntry,
+};
+use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::types::{LoadGroup, LoadGroups};
 use crate::outbound::memory::types::MemoryBytes;
+use crate::outbound::path_globs::factory::globset as globset_globs;
+use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
+use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::types::{Glob, GlobSchema};
 use crate::outbound::query_headings::types::Message;
-use ryo_engine::ProviderFault;
-use ryo_language::FilePath;
-use ryo_plan::{RuleId, WrittenText};
-use ryo_programs::programs;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
-use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
-use std::path::PathBuf;
+use crate::outbound::refusal::fixtures::fake::RefusalFake;
+use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
+use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::types::WorkerCount;
+use crate::outbound::session_report::factory::{CheckSessionLineConnection, check_session_line};
+use crate::outbound::session_report::fixtures::fake::SessionReportFake;
+use crate::outbound::session_report::interface::SessionReportPort;
+use instrumentation::recording::Recorder;
+use ryo_engine::{
+    AnswerWords, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
+    CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
+    Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
+    ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult,
+    ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+};
+use ryo_language::{
+    EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
+    LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
+    ProjectEntries, ProjectInventoryCompleteness, ProjectSearchScope, ProjectToRead, RootPath,
+    SymbolTableService, ToolMessage, UnknownReasons,
+};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, Plan, PlanEmit, PlanRelation,
+    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule, WrittenText,
+};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    LoadedRules, RuleCoverage, programs,
+};
+use ryo_relations::{
+    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
+    KindVocabularies, LanguageName, Relation, RelationName, RowWriter, TermsService,
+};
+use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
+};
+use ryo_tree::LocateService;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tempfile::TempDir;
 
 /// Builds a distinct 16-byte digest key from a counter.
 fn key_for(ordinal: usize) -> DigestKey {
@@ -40,12 +117,16 @@ fn empty_programs() -> ryo_programs::Programs {
 }
 
 #[test]
-fn session_cache_enforces_fifo_cap_at_session_cache_limit() {
+fn session_cache_enforces_lru_cap_at_session_cache_limit() {
     let cache = SessionCache::default();
-    let total = SESSION_CACHE.saturating_add(5_usize);
-    for ordinal in 0_usize..total {
+    for ordinal in 0_usize..SESSION_CACHE {
         session_cache_put(&cache, key_for(ordinal), empty_programs());
     }
+    assert!(
+        session_cache_get(&cache, key_for(0_usize)).is_some(),
+        "hot key 0 must be found and promoted to MRU"
+    );
+    session_cache_put(&cache, key_for(SESSION_CACHE), empty_programs());
 
     assert_eq!(
         session_cache_len(&cache),
@@ -53,13 +134,23 @@ fn session_cache_enforces_fifo_cap_at_session_cache_limit() {
         "SessionCache must never grow beyond SESSION_CACHE entries"
     );
     assert!(
-        session_cache_get(&cache, key_for(0_usize)).is_none(),
-        "oldest entry must be evicted once SESSION_CACHE is exceeded"
+        session_cache_get(&cache, key_for(0_usize)).is_some(),
+        "recently accessed key 0 must survive LRU eviction"
     );
     assert!(
-        session_cache_get(&cache, key_for(total.saturating_sub(1_usize))).is_some(),
+        session_cache_get(&cache, key_for(1_usize)).is_none(),
+        "least-recently-used key 1 must be evicted once SESSION_CACHE is exceeded"
+    );
+    assert!(
+        session_cache_get(&cache, key_for(SESSION_CACHE)).is_some(),
         "most recent entry must remain resident"
     );
+
+    let obs_log = DiskObservationLog::default();
+    assert!(obs_log.inner.lock().expect("unlocked").entries.is_empty());
+    const {
+        assert!(DISK_OBSERVATION_LOG >= 1_024_usize);
+    }
 }
 
 #[test]
@@ -162,4 +253,848 @@ fn pipeline_error_variants_format_and_match_exhaustively() {
             }
         }
     }
+}
+
+/// Minimal test doubles for end-to-end `PipelineService` cache-invalidation and soundness proofs.
+#[derive(Debug)]
+struct MatrixScratch;
+
+impl WorkerState for MatrixScratch {
+    fn open_counters(&self) -> OpenCounters {
+        OpenCounters::default()
+    }
+    fn close(self) {}
+}
+
+#[derive(Clone, Debug)]
+struct MatrixScan {
+    scans: Arc<AtomicUsize>,
+    observe_path: Option<String>,
+}
+
+impl ScanWorkers for MatrixScan {
+    type Locate = LocateService<Recorder>;
+    type Store = FakeStore;
+    type Host = RequestHosts;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Shared<'p>
+        = ()
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = MatrixScratch
+    where
+        Self: 's;
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+    }
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        MatrixScratch
+    }
+}
+
+impl Scan for MatrixScan {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        _scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        _cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
+        if let Some(extra) = &self.observe_path {
+            let _obs = file.observe.entry(Path::new(extra));
+        }
+        let len = match file.read {
+            FileRead::Available { bytes, .. } => {
+                u64::try_from(<&[u8]>::from(bytes).len()).unwrap_or(u64::MAX)
+            }
+            FileRead::Missing(_) | FileRead::Unreadable(_) => 0_u64,
+        };
+        for enabled in file.rules.rules {
+            findings.rules.push(RuleOutcome {
+                binding: enabled.binding,
+                answer: RuleAnswer::Rows {
+                    rows: FakeAnswers {
+                        kinds: vec![CellKind::Number],
+                        rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                    },
+                    words: AnswerWords::new(),
+                    partial: Vec::new(),
+                },
+            });
+        }
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+    fn visit_file<O, R>(
+        &self,
+        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: ryo_language::TypedReader,
+    {
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MatrixLanguage;
+
+impl LanguagePort for MatrixLanguage {
+    fn connections(&self) -> &[LanguageConnection] {
+        &[]
+    }
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+    fn linked(&self) -> LinkedNames {
+        LinkedNames::default()
+    }
+    fn project(
+        &self,
+        _p: &ProjectToRead<'_>,
+        _s: &mut ryo_language::Symbols,
+        _r: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+    fn project_entries(&self, _p: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+    fn reads_manifest(&self, _p: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MatrixMissing;
+
+impl MissingContribution for MatrixMissing {
+    fn missing_contribution(&self, _r: &RootPath, _p: &FilePath) -> ToolMessage {
+        ToolMessage::from("missing".to_owned())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MatrixCrossFile;
+
+impl CrossFile for MatrixCrossFile {
+    type Store = FakeStore;
+    type Host = RequestHosts;
+    type Instruments = Recorder;
+    type Symbols = SymbolTableService;
+    fn project_population<O>(
+        &self,
+        _programs: &ryo_programs::Programs,
+        _selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
+    where
+        O: FileProject,
+    {
+        struct CfEnv;
+        impl CrossFileEnv for CfEnv {
+            type Language = MatrixLanguage;
+            type Stores = FakeStore;
+            type Host = RequestHosts;
+            type Catalog = CatalogService;
+            type Description = DescriptionService;
+            type Operators = OperatorCatalogService<Recorder>;
+            type Symbols = SymbolTableService;
+            type Run = RunService<
+                KernelsService<CompareService<Recorder>, Recorder>,
+                StopsService<Recorder>,
+                Recorder,
+            >;
+            type Locate = LocateService<Recorder>;
+            type Spread = SerialSpread<Recorder>;
+            type Budget = UnboundedBudget<Recorder>;
+            type Missing = MatrixMissing;
+            type Instruments = Recorder;
+        }
+        let rec = Recorder::default();
+        let svc = CrossFileService::new(CrossFileParts::<CfEnv> {
+            language: MatrixLanguage,
+            stores: FakeStore,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(rec.clone()),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+                StopsService::new(rec.clone()),
+                rec.clone(),
+            ),
+            locate: LocateService::new(rec.clone()),
+            spread: SerialSpread::new(rec.clone()),
+            budget: UnboundedBudget::new(rec.clone()),
+            missing: MatrixMissing,
+            instruments: rec,
+        });
+        svc.project_population(&empty_programs(), &[], inputs)
+    }
+    fn receive(&self, _h: &mut Handover<Self::Store>) {}
+    fn cross_file<O>(
+        &self,
+        _run: CrossFileRun<'_, Self::Host, O>,
+        _handovers: Handovers<Self::Store>,
+        _ret: &mut ClosedPopulations<FakeAnswers>,
+    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
+    where
+        O: FileProject,
+    {
+        Ok(CrossFileAnswers {
+            rules: Vec::new(),
+            unread: Box::new([]),
+            dependencies: Vec::new(),
+        })
+    }
+}
+
+struct MatrixLowerEnv;
+impl LowerEnv for MatrixLowerEnv {
+    type Compare = CompareService<Recorder>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Recorder>;
+    type Passes = PassesService<Recorder>;
+    type Partition = PartitionService<Recorder>;
+    type Instruments = Recorder;
+}
+
+#[derive(Clone, Default)]
+struct MatrixLoad {
+    calls: Arc<AtomicUsize>,
+}
+
+fn load_matrix_group(
+    group: &LoadGroup<'_>,
+    lower: &LowerService<MatrixLowerEnv>,
+    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+) -> LoadedRules {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _empty = dict.intern(TextBytes::from(&[][..]));
+    let absent = dict.reserve(TextBytes::from(&[][..]));
+    let mut planned = Vec::new();
+    for pack in group.packs {
+        for rule in pack.rules {
+            planned.push(PlannedRule {
+                rule: rule.ordinal,
+                steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                emit: RuleEmit::Written(PlanEmit {
+                    step: StepNumber::from(0_usize),
+                    subject: EmitSubject::from("lines".to_owned()),
+                    key: vec![ColumnName::from("lines".to_owned())],
+                    subject_column: ColumnNumber::from(0_u32),
+                }),
+                cut: RuleCut::FileLocal,
+                slice: RuleSlice::Unsliced,
+                scopes: vec![StepScope::PerFile],
+            });
+        }
+    }
+    let plan = Plan {
+        indices: planned
+            .iter()
+            .enumerate()
+            .map(|(ix, planned_rule)| (planned_rule.rule, Count::from(ix)))
+            .collect(),
+        relations: vec![PlanRelation {
+            name: RelationName::from("filesystem.line-count".to_owned()),
+            source: RelationSource::Catalog(Relation::FilesystemLineCount),
+            shape: Shape::from(vec![ShapeColumn {
+                name: ColumnName::from("lines".to_owned()),
+                kind: CellKind::Number,
+            }]),
+        }],
+        rules: planned,
+        unplanned: Vec::new(),
+    };
+    let entries = plan
+        .rules
+        .iter()
+        .map(|planned_rule| {
+            let worker = [WorkerRule {
+                rule: planned_rule.rule,
+                given: Vec::new(),
+                binding: BindingNumber(Count::from(0_usize)),
+                slice: BindingSlice::Ordinary,
+            }];
+            let prepared = lower.logical(&plan, &worker, |logical, _| {
+                prepare
+                    .prepare(logical, &[], &mut dict)
+                    .expect("prepare ok")
+            });
+            LoadEntry {
+                rule: planned_rule.rule,
+                result: Ok(AdmittedRule {
+                    plan: prepared,
+                    bases: Box::new([]),
+                    hosted: Box::new([]),
+                    admission: Admission {
+                        file_cells: HostFiles::Unkeyed,
+                        sliced_host: HostSlicing::Unsliced,
+                        file_inventory: InventoryNeed::Unneeded,
+                        layout: LayoutUse::Unproved,
+                    },
+                    coverage: vec![(
+                        BindingSlice::Ordinary,
+                        RuleCoverage {
+                            emit: StepScope::PerFile,
+                            frontiers: Box::new([]),
+                            reads: Box::new([]),
+                            negative_file: Box::new([]),
+                            negative_project: Box::new([]),
+                        },
+                    )],
+                }),
+            }
+        })
+        .collect();
+    LoadedRules {
+        programs: programs(
+            ryo_symbols::intern::service::freeze(dict),
+            absent,
+            vec![plan],
+            entries,
+        ),
+        refused: Vec::new(),
+    }
+}
+
+impl LoadPort for MatrixLoad {
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+        let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
+        let rec = Recorder::default();
+        let lower = LowerService::<MatrixLowerEnv>::new(LowerParts {
+            compare: CompareService::new(rec.clone()),
+            catalog: CatalogService,
+            description: DescriptionService,
+            terms: TermsService,
+            operators: OperatorCatalogService::new(rec.clone()),
+            passes: PassesService::new(rec.clone()),
+            partition: PartitionService::new(rec.clone()),
+            instruments: rec.clone(),
+        });
+        let prepare = PrepareService::new(
+            KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+            rec,
+        );
+        groups
+            .groups
+            .iter()
+            .map(|group| load_matrix_group(group, &lower, &prepare))
+            .collect()
+    }
+}
+
+struct MatrixEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, S, R)>);
+
+impl<C, G, S, R> PipelineEnv for MatrixEnv<C, G, S, R>
+where
+    C: CorpusPort + 'static,
+    G: PathGlobsPort + 'static,
+    S: SchedulerPort + 'static,
+    R: SessionReportPort + 'static,
+{
+    type CrossFile = MatrixCrossFile;
+    type Scan = MatrixScan;
+    type Language = MatrixLanguage;
+    type Load = MatrixLoad;
+    type Corpus = C;
+    type PathGlobs = G;
+    type Cache = CacheFake;
+    type SessionReport = R;
+    type Refusal = RefusalFake;
+    type Scheduler = S;
+    type Instruments = Recorder;
+}
+
+struct ScriptedCorpus {
+    include_walk_unread: Arc<AtomicBool>,
+    unstable_reads: bool,
+}
+
+impl CorpusPort for ScriptedCorpus {
+    fn root(&self) -> RootState {
+        RootState::Usable
+    }
+    fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
+        match listing {
+            CorpusListing::Walked => {
+                let mut entries = vec![CorpusInput::Available(OwnedCorpusEntry::Stamped(
+                    StampedEntry {
+                        path: FilePath::from("a.txt".to_owned()),
+                        stamp: Stamp {
+                            origin: FileOrigin::Given,
+                            size: FileSize::from(4_u64),
+                            executable: FileExecutable::PosixNotExecutable,
+                        },
+                    },
+                ))];
+                if self.include_walk_unread.load(Ordering::SeqCst) {
+                    entries.push(CorpusInput::Unreadable {
+                        path: FilePath::from("locked_dir".to_owned()),
+                        reason: ReadFailure::from("permission denied".to_owned()),
+                    });
+                }
+                Ok(CorpusInventory::Walked(entries))
+            }
+            CorpusListing::Listed(paths) => Ok(CorpusInventory::Listed {
+                paths,
+                overlay: Vec::new(),
+            }),
+        }
+    }
+    fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
+        let path = match entry {
+            CorpusEntry::Stamped(stamped) => stamped.path.clone(),
+            CorpusEntry::Listed(listed_path) => listed_path.clone(),
+        };
+        if self.unstable_reads {
+            return Err(CorpusError::Unstable { path });
+        }
+        Ok(FileVersion {
+            bytes: OwnedFileBytes::from(b"abcd".as_slice()),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        })
+    }
+    fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
+        Ok(FileStat::Found(StampedEntry {
+            path: path.clone(),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        }))
+    }
+    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
+        Ok(FileExecutable::PosixNotExecutable)
+    }
+    fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
+        ObservedEntryState::Missing
+    }
+    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
+    fn missing_contribution(&self, _r: &OriginatingRoot, _p: &FilePath) -> ReadFailure {
+        ReadFailure::from("missing".to_owned())
+    }
+}
+
+fn matrix_named_query() -> NamedQuery {
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
+    ))
+    .expect("query parses");
+    NamedQuery {
+        observations: Vec::new(),
+        query,
+        applicability: QueryApplicability::Always,
+        parameters: BTreeMap::new(),
+        include: Vec::new(),
+        exclude: Vec::new(),
+    }
+}
+
+fn matrix_request(sources: Vec<(&str, &str)>) -> CorpusQueryRequest {
+    let mut rules = BTreeMap::new();
+    drop(rules.insert(
+        RuleId::try_from(WrittenText::from("r1".to_owned())).expect("id"),
+        matrix_named_query(),
+    ));
+    CorpusQueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: PathBuf::from("/repo"),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Given(
+            sources
+                .into_iter()
+                .map(|(path, text)| CaseSource {
+                    path: FilePath::from(path.to_owned()),
+                    text: SourceText::from(text),
+                    executable: FileExecutable::PosixNotExecutable,
+                })
+                .collect(),
+        ),
+        beside: Vec::new(),
+    }
+}
+
+fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) -> (usize, usize) {
+    let cache = CacheFake::new();
+    let make_svc = |shared_cache: CacheFake| {
+        let rec = Recorder::default();
+        let scans = Arc::new(AtomicUsize::new(0_usize));
+        let loads = Arc::new(AtomicUsize::new(0_usize));
+        let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::clone(&scans),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad {
+                calls: Arc::clone(&loads),
+            },
+            corpus: CorpusFake::from_files(vec![CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from("a.txt".to_owned()),
+                bytes: OwnedFileBytes::from(b"hello".as_slice()),
+            }]),
+            path_globs: globset_globs(rec.clone()),
+            cache: shared_cache,
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: rec,
+        });
+        (svc, loads, scans)
+    };
+    let (svc1, _, _) = make_svc(cache.clone());
+    drop(svc1.execute(vec![first]).remove(0_usize).expect("first ok"));
+    let (svc2, loads2, scans2) = make_svc(cache);
+    drop(
+        svc2.execute(vec![second])
+            .remove(0_usize)
+            .expect("second ok"),
+    );
+    (loads2.load(Ordering::SeqCst), scans2.load(Ordering::SeqCst))
+}
+
+#[test]
+fn cache_invalidation_matrix_covers_b1_through_b3() {
+    // B1: hosted relation cell edit invalidates cache.
+    let mut host_a = matrix_request(vec![("a.txt", "hello")]);
+    host_a.hosted = vec![HostRelation {
+        name: HostRelationName::from("meta".to_owned()),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from("val".to_owned()),
+            kind: HostKind::Number,
+        }],
+        rows: vec![HostRow {
+            cells: vec![HostCell::Number(HostNumber::from(1_i64))],
+        }],
+    }];
+    let mut host_b = host_a.clone();
+    host_b.hosted[0].rows[0].cells[0] = HostCell::Number(HostNumber::from(2_i64));
+    assert_eq!(
+        run_invalidation_pair(host_a, host_b),
+        (1_usize, 1_usize),
+        "B1 hosted edit"
+    );
+
+    // B2: observation binding producer edit invalidates cache.
+    let r1 = RuleId::try_from(WrittenText::from("r1".to_owned())).expect("r1");
+    let p1 = RuleId::try_from(WrittenText::from("p1".to_owned())).expect("p1");
+    let p2 = RuleId::try_from(WrittenText::from("p2".to_owned())).expect("p2");
+    let mut obs_a = matrix_request(vec![("a.txt", "hello")]);
+    drop(obs_a.rules.insert(p1.clone(), matrix_named_query()));
+    drop(obs_a.rules.insert(p2.clone(), matrix_named_query()));
+    obs_a
+        .rules
+        .get_mut(&r1)
+        .expect("r1")
+        .observations
+        .push(ObservationBinding {
+            name: ObservationName::from("obs".to_owned()),
+            columns: vec![ColumnName::from("v".to_owned())],
+            producers: ProducerSelection::Named(vec![p1]),
+        });
+    let mut obs_b = obs_a.clone();
+    obs_b.rules.get_mut(&r1).expect("r1").observations[0].producers =
+        ProducerSelection::Named(vec![p2]);
+    assert_eq!(
+        run_invalidation_pair(obs_a, obs_b),
+        (1_usize, 1_usize),
+        "B2 obs edit"
+    );
+
+    // B3: project repository, given_project_inventory, project_search_scope, Corpus mode.
+    let mut repo_a = matrix_request(vec![("a.txt", "hello")]);
+    repo_a.project_inputs.repository = RepositorySource::Disk(PathBuf::from("/repo-a"));
+    let mut repo_b = repo_a.clone();
+    repo_b.project_inputs.repository = RepositorySource::Disk(PathBuf::from("/repo-b"));
+    assert_eq!(
+        run_invalidation_pair(repo_a, repo_b),
+        (1_usize, 1_usize),
+        "B3 repo"
+    );
+
+    let mut inv_a = matrix_request(vec![("a.txt", "hello")]);
+    inv_a.given_project_inventory = GivenProjectInventory {
+        entries: vec![EntryObservation {
+            path: FilePath::from("a.txt".to_owned()),
+            state: ObservedEntryState::File,
+        }],
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let mut inv_b = inv_a.clone();
+    inv_b.given_project_inventory.completeness = ProjectInventoryCompleteness::Partial;
+    assert_eq!(
+        run_invalidation_pair(inv_a, inv_b),
+        (1_usize, 1_usize),
+        "B3 inventory"
+    );
+
+    let scope_a = matrix_request(vec![("a.txt", "hello")]);
+    let mut scope_b = scope_a.clone();
+    scope_b.project_search_scope =
+        ProjectSearchScope::Declared(vec![FilePath::from("sub".to_owned())]);
+    assert_eq!(
+        run_invalidation_pair(scope_a, scope_b),
+        (1_usize, 1_usize),
+        "B3 scope"
+    );
+
+    let given_req = matrix_request(vec![("a.txt", "hello")]);
+    let mut disk_req = given_req.clone();
+    disk_req.corpus = Corpus::Disk(CorpusListing::Walked);
+    assert_eq!(
+        run_invalidation_pair(given_req, disk_req),
+        (1_usize, 1_usize),
+        "B3 mode"
+    );
+}
+
+#[test]
+fn cache_invalidation_matrix_covers_b4_and_b5() {
+    // B5: reversed Corpus::Given paths canonicalize and hit warm cache.
+    let fwd = matrix_request(vec![("a.txt", "a"), ("b.txt", "bb")]);
+    let rev = matrix_request(vec![("b.txt", "bb"), ("a.txt", "a")]);
+    assert_eq!(
+        run_invalidation_pair(fwd, rev),
+        (0_usize, 0_usize),
+        "B5 canonical order"
+    );
+
+    // B4: unsorted beside overlay matched reliably by literal include glob via real globset.
+    let r1 = RuleId::try_from(WrittenText::from("r1".to_owned())).expect("r1");
+    let mut beside_req = matrix_request(vec![("z.txt", "zzz"), ("m.txt", "mm")]);
+    beside_req.beside = vec![CaseSource {
+        path: FilePath::from("a_extra.txt".to_owned()),
+        text: SourceText::from("123456"),
+        executable: FileExecutable::PosixNotExecutable,
+    }];
+    beside_req
+        .rules
+        .get_mut(&r1)
+        .expect("r1")
+        .include
+        .push(Glob::try_from(GlobSchema::from("a_extra.txt".to_owned())).expect("glob"));
+    let rec = Recorder::default();
+    let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
+        scan: MatrixScan {
+            scans: Arc::new(AtomicUsize::new(0_usize)),
+            observe_path: None,
+        },
+        cross_file: MatrixCrossFile,
+        language: MatrixLanguage,
+        load: MatrixLoad::default(),
+        corpus: CorpusFake::from_files(Vec::new()),
+        path_globs: globset_globs(rec.clone()),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        instruments: rec,
+    });
+    let rep = svc
+        .execute(vec![beside_req])
+        .remove(0_usize)
+        .expect("beside ok");
+    let nums: Vec<i64> = rep
+        .rows
+        .iter()
+        .filter_map(|row| match row.subject {
+            Slot::Value(Cell::Number(num)) => Some(i64::from(num)),
+            Slot::Value(
+                Cell::File(_) | Cell::Node(_) | Cell::Span(_) | Cell::Symbol(_) | Cell::Flag(_),
+            )
+            | Slot::Nothing => None,
+        })
+        .collect();
+    assert_eq!(nums, vec![6_i64], "B4 unsorted beside literal glob");
+}
+
+#[test]
+fn soundness_matrix_covers_m1_and_m3() {
+    let cache = CacheFake::new();
+    let include_unread = Arc::new(AtomicBool::new(true));
+    let mut disk_req = matrix_request(Vec::new());
+    disk_req.corpus = Corpus::Disk(CorpusListing::Walked);
+    let run_scripted = |shared_cache: CacheFake, inc: Arc<AtomicBool>, unstable: bool| {
+        let rec = Recorder::default();
+        let scans = Arc::new(AtomicUsize::new(0_usize));
+        let svc =
+            PipelineService::<MatrixEnv<ScriptedCorpus, _, SchedulerFake>>::new(PipelineParts {
+                scan: MatrixScan {
+                    scans: Arc::clone(&scans),
+                    observe_path: None,
+                },
+                cross_file: MatrixCrossFile,
+                language: MatrixLanguage,
+                load: MatrixLoad::default(),
+                corpus: ScriptedCorpus {
+                    include_walk_unread: inc,
+                    unstable_reads: unstable,
+                },
+                path_globs: globset_globs(rec.clone()),
+                cache: shared_cache,
+                session_report: SessionReportFake::default(),
+                refusal: RefusalFake::unspanned(),
+                scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+                instruments: rec,
+            });
+        let rep = svc
+            .execute(vec![disk_req.clone()])
+            .remove(0_usize)
+            .expect("ok");
+        (rep, scans.load(Ordering::SeqCst))
+    };
+
+    // M1: walk-time unread must not be baked into cached scope entry.
+    let (cold_rep, cold_scans) = run_scripted(cache.clone(), Arc::clone(&include_unread), false);
+    assert_eq!((cold_scans, cold_rep.unread.len()), (1_usize, 1_usize));
+    include_unread.store(false, Ordering::SeqCst);
+    let (warm_rep, warm_scans) = run_scripted(cache, Arc::clone(&include_unread), false);
+    assert_eq!(
+        (warm_scans, warm_rep.unread.len()),
+        (0_usize, 0_usize),
+        "M1"
+    );
+
+    // M3: Unstable read must never publish to cache.
+    let unstable_cache = CacheFake::new();
+    let (unstable_rep, _) = run_scripted(
+        unstable_cache.clone(),
+        Arc::new(AtomicBool::new(false)),
+        true,
+    );
+    assert_eq!(unstable_rep.unread.len(), 1_usize);
+    assert!(unstable_cache.read().expect("read").scopes.is_empty(), "M3");
+}
+
+#[test]
+fn soundness_matrix_covers_m2_and_m4() {
+    // M2: out-of-inventory disk observation invalidates warm cache when file is created on disk.
+    let temp = TempDir::new().expect("temp dir");
+    fs::write(temp.path().join("src.txt"), b"hello").expect("write src.txt");
+    let m2_cache = CacheFake::new();
+    let run_disk_obs = |shared_cache: CacheFake| {
+        let rec = Recorder::default();
+        let scans = Arc::new(AtomicUsize::new(0_usize));
+        let root = RootPath::from(temp.path().to_string_lossy().into_owned());
+        let svc = PipelineService::<MatrixEnv<_, _, SchedulerFake>>::new(PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::clone(&scans),
+                observe_path: Some("outside.txt".to_owned()),
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad::default(),
+            corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
+            path_globs: globset_globs(rec.clone()),
+            cache: shared_cache,
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: rec,
+        });
+        let mut req = matrix_request(Vec::new());
+        req.corpus = Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+            "src.txt".to_owned(),
+        )])));
+        req.root = temp.path().to_path_buf();
+        drop(svc.execute(vec![req]).remove(0_usize).expect("disk obs ok"));
+        scans.load(Ordering::SeqCst)
+    };
+    assert_eq!(run_disk_obs(m2_cache.clone()), 1_usize);
+    assert_eq!(run_disk_obs(m2_cache.clone()), 0_usize);
+    fs::write(temp.path().join("outside.txt"), b"present").expect("create outside.txt");
+    assert_eq!(run_disk_obs(m2_cache), 1_usize, "M2 disk obs invalidation");
+
+    // M4: cache.keep error records Refused on query.query.keep and surfaces reason in session report.
+    let rec = Recorder::default();
+    let report_conn = CheckSessionLineConnection::new();
+    let failing_keep = CacheFake::failing_keep(CacheError::Unwritable {
+        directory: CacheDirectory::from(PathBuf::from("/readonly")),
+        reason: CacheFailure::from("disk full"),
+    });
+    let svc = PipelineService::<MatrixEnv<CorpusFake, PathGlobsFake, SchedulerFake, _>>::new(
+        PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad::default(),
+            corpus: CorpusFake::from_files(Vec::new()),
+            path_globs: PathGlobsFake,
+            cache: failing_keep,
+            session_report: check_session_line(report_conn.clone(), rec.clone()),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: rec.clone(),
+        },
+    );
+    drop(
+        svc.execute(vec![matrix_request(vec![("a.txt", "ok")])])
+            .remove(0_usize)
+            .expect("failed keep returns rows"),
+    );
+    let snap = rec.snapshot().expect("balanced spans");
+    let refused_keep: u64 = snap
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("query.query.keep"))
+        .filter_map(|point| point.outcomes.get("refused"))
+        .sum();
+    assert_eq!(refused_keep, 1_u64, "M4 keep refused outcome");
+    let mut formatted = Vec::new();
+    report_conn.write(&mut formatted).expect("write report");
+    assert!(
+        String::from_utf8(formatted)
+            .expect("utf8")
+            .contains("disk full"),
+        "M4 keep failure reason surfaced in session report"
+    );
 }

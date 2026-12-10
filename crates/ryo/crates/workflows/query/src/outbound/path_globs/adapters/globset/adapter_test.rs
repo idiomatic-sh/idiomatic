@@ -6,7 +6,7 @@ use crate::outbound::path_globs::fixtures::contract::check;
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
 use crate::outbound::path_globs::interface::PathGlobsPort as _;
 use crate::outbound::path_globs::types::{
-    Glob, GlobPathOrdinal, GlobSchema, SelectedFiles, SelectionSet,
+    Glob, GlobPathOrdinal, GlobSchema, SelectedFiles, SelectionSet, SortedPaths,
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::recording::Recorder;
@@ -75,7 +75,7 @@ fn literal_and_prefix_fast_paths_match_linear_scan() {
     paths.push(FilePath::from(String::from("src/app/test_main.rs")));
     paths.push(FilePath::from(String::from("src/lib.rs")));
     paths.push(FilePath::from(String::from("tests/smoke.rs")));
-    paths.sort();
+    let paths = SortedPaths::from(paths);
 
     let cases: &[(&[&[&str]], &[&str])] = &[
         (&[&["src/lib.rs", "pkg/mod_010/file.rs"]], &[]),
@@ -102,7 +102,7 @@ fn literal_and_prefix_fast_paths_match_linear_scan() {
         let compiled_exclude = adapter.compile(&exclude_globs).expect("compile excludes");
 
         adapter.select(&paths, &include_refs, &compiled_exclude, &mut actual);
-        let expected = reference_scan(&paths, include_groups, excludes);
+        let expected = reference_scan(paths.as_ref(), include_groups, excludes);
         assert_eq!(
             SelectedFiles(actual.clone()),
             SelectedFiles(expected.clone()),

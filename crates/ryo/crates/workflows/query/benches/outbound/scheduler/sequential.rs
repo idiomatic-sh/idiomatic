@@ -56,10 +56,11 @@ where
         let spread = adapter
             .spread(jobs, |_job, len| len)
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        let total_bytes: usize = spread.values.iter().sum();
+        let ordered: Vec<String> = spread.values.iter().map(ToString::to_string).collect();
         Ok(vec![format!(
-            "query.scheduler.sequential\towner_jobs={owner_count}\toutputs={}\tbytes={total_bytes}",
-            spread.values.len()
+            "query.scheduler.sequential\towner_jobs={owner_count}\toutputs={}\tvalues={}",
+            spread.values.len(),
+            ordered.join(",")
         )])
     }
 

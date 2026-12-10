@@ -3,7 +3,7 @@
 use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
 use core::fmt;
-use ryo_language::FilePath;
+use ryo_language::{EntryObservation, FilePath};
 
 /// One-byte discriminant tag read or written in a framed answer payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,6 +76,19 @@ impl From<u8> for ExecutableFlagTag {
     }
 }
 
+/// Discriminant tag separating readable files from each read failure kind in [`FileKeySeed`].
+///
+/// `0` = available, `1` = missing, `2` = unreadable, `3` = unstable, `4` = too large.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReadStateTag(pub u8);
+
+impl From<u8> for ReadStateTag {
+    #[inline]
+    fn from(value: u8) -> Self {
+        Self(value)
+    }
+}
+
 /// Owned framed payload bytes produced by [`super::service::encode_payload`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EncodedPayload(pub Vec<u8>);
@@ -112,6 +125,8 @@ pub struct ScopePayload {
     pub partial_unknowns: Vec<Unknown>,
     /// Unread files and their original failure reasons.
     pub unread_files: Vec<UnreadRecord>,
+    /// Disk entry observations made outside the file inventory that must still hold on cache hit.
+    pub observed_entries: Vec<EntryObservation>,
 }
 
 /// One framed file entry included in a request scope key.
@@ -123,6 +138,8 @@ pub struct FileKeySeed {
     pub mode: FileModeBits,
     /// Executable state tag (`0` = not executable, `1` = executable, `2` = unknown/unsupported).
     pub executable: ExecutableFlagTag,
+    /// Read outcome state tag separating available files from each failure variant.
+    pub read_state: ReadStateTag,
     /// Content digest of the file's effective bytes.
     pub content: ContentDigest,
 }
@@ -166,6 +183,10 @@ pub struct ScopeKeySeed {
     pub rules: Vec<ScopeRuleSeed>,
     /// Ordered file glob spellings.
     pub globs: Vec<SeedText>,
+    /// Ordered digests of caller-supplied host relations (schema and all cell values).
+    pub hosted: Vec<ContentDigest>,
+    /// Digest of project authority, given project inventory, search scope, and corpus mode.
+    pub project_digest: ContentDigest,
     /// Ordered effective file versions participating in this scope.
     pub files: Vec<FileKeySeed>,
 }

@@ -9,7 +9,9 @@ pub mod outbound;
 #[cfg(test)]
 pub(crate) mod cases;
 
-pub use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobRefusal, GlobSchema};
+pub use crate::outbound::path_globs::types::{
+    Glob, GlobPathOrdinal, GlobRefusal, GlobSchema, SortedPaths,
+};
 pub use application::budget::service::ResidentBudget;
 pub use application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest as QueryRequest, NamedQuery, Port, QueryCount,

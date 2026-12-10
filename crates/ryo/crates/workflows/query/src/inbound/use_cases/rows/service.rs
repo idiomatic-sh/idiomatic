@@ -24,14 +24,17 @@ pub(super) const fn plurality_of(queries: &[RyoQlQuery]) -> QueryPlurality {
     }
 }
 
-/// Numbers queries from 1 as [`RuleId`]s and constructs the single [`CorpusQueryRequest`] executed
-/// by the pipeline.
+/// Numbers queries from 1 as zero-padded [`RuleId`]s so lexicographic `BTreeMap` order matches
+/// exact input order even for 10 or more queries, and constructs the single [`CorpusQueryRequest`]
+/// executed by the pipeline.
 pub(super) fn build_query_request(request: &RunRequest) -> PlannedRowsRequest {
     let mut rule_ids = Vec::with_capacity(request.queries.len());
     let mut rules = BTreeMap::new();
+    let width = request.queries.len().max(1_usize).to_string().len();
 
     for (idx, query) in request.queries.iter().enumerate() {
-        let label = WrittenText::from(idx.saturating_add(1_usize).to_string());
+        let ordinal = idx.saturating_add(1_usize);
+        let label = WrittenText::from(format!("{ordinal:0>width$}"));
         if let Ok(id) = RuleId::try_from(label) {
             rule_ids.push(id.clone());
             let _prev = rules.insert(

@@ -6,9 +6,6 @@ pub const MAX_KEPT_SCOPES: usize = 8;
 /// Byte length of a [`super::types::KeptKey`] digest.
 pub const KEPT_KEY_BYTES: usize = 16;
 
-/// Diagnostic wording when a framed cache record ends prematurely.
-pub(crate) const RECORD_TRUNCATED_MESSAGE: &str = "cache record truncated";
-
 /// Measuring point recorded around [`super::interface::CachePort::read`].
 pub(crate) const CACHE_READ_POINT: &[u8] = b"cache.read";
 
@@ -35,6 +32,12 @@ pub(crate) const CACHE_LOADED_OUTCOME: &[u8] = b"loaded";
 
 /// Outcome recorded when a store read answered an empty snapshot.
 pub(crate) const CACHE_EMPTY_OUTCOME: &[u8] = b"empty";
+
+/// Outcome recorded when reading the findings file failed and degraded to an empty snapshot.
+pub(crate) const CACHE_UNREADABLE_OUTCOME: &[u8] = b"unreadable";
+
+/// Outcome recorded when decoding the findings file failed and degraded to an empty snapshot.
+pub(crate) const CACHE_CORRUPT_OUTCOME: &[u8] = b"corrupt";
 
 /// Outcome recorded when updated bytes were persisted.
 pub(crate) const CACHE_WRITTEN_OUTCOME: &[u8] = b"written";

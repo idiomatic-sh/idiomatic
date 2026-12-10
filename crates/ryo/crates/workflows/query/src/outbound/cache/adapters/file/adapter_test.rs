@@ -1,11 +1,9 @@
-//! Behavioral, atomic persistence, error, and instrumentation proofs for [`CacheFileAdapter`].
+//! Behavioral, atomic persistence, locking, permissions, error, and instrumentation proofs for
+//! [`CacheFileAdapter`].
 
 use super::adapter::CacheFileAdapter;
 use super::constants::FINDINGS_FILE;
-use super::writer::{
-    finish_key, finish_record, read_record_bytes, read_record_number, read_record_tag,
-    running_build, write_key_field, write_record_bytes, write_record_number, write_record_tag,
-};
+use super::writer::running_build;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::factory::file as file_factory;
@@ -14,14 +12,32 @@ use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CachePort as _;
 use crate::outbound::cache::types::{
     BuildIdentity, CacheBuild, CacheDirectory, CacheFailure, CacheLocation, CachePoint, Kept,
-    KeptEntry, KeptKey, KeptRecord, KeptScope, KeyField, KeyWriter, RecordBytes, RecordNumber,
-    RecordOffset, RecordReader, RecordTag, RecordTruncated, RecordWriter, ScopeLookup, ScopeOrder,
+    KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeLookup,
 };
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
-use std::collections::BTreeMap;
 use std::fs::write;
+use std::path::Path;
+use std::sync::Arc;
 use tempfile::tempdir;
+
+/// Verifies that persisted `findings.bin` is readable beyond owner-only `0o600` on Unix hosts.
+#[cfg(unix)]
+fn assert_shared_readable_mode(path: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let meta = std::fs::metadata(path).expect("findings.bin metadata readable");
+    let mode = meta.permissions().mode() & 0o777;
+    assert_ne!(
+        mode & 0o044,
+        0,
+        "persisted findings.bin must not be 0600-only; got mode {mode:#o}"
+    );
+}
+
+/// No-op on non-Unix hosts where POSIX mode bits do not exist.
+#[cfg(not(unix))]
+fn assert_shared_readable_mode(_path: &Path) {}
 
 /// Builds a scope entry keyed by `seed`.
 fn entry(seed: u8) -> KeptEntry {
@@ -29,7 +45,6 @@ fn entry(seed: u8) -> KeptEntry {
         key: KeptKey([seed; 16]),
         scope: KeptScope {
             whole: KeptRecord::from(vec![seed; 3]),
-            files: BTreeMap::new(),
         },
     }
 }
@@ -73,6 +88,8 @@ fn running_build_is_deterministic_and_persists_across_instances() {
     };
     writer.keep(&kept).expect("keep persists");
 
+    assert_shared_readable_mode(&dir.path().join(FINDINGS_FILE));
+
     let reader = file_factory(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
@@ -84,7 +101,7 @@ fn running_build_is_deterministic_and_persists_across_instances() {
 }
 
 #[test]
-fn corrupt_and_other_build_files_read_empty_and_unchanged_keep_is_noop() {
+fn corrupt_and_other_build_files_read_empty_with_corrupt_outcome_and_unchanged_is_noop() {
     let dir = tempdir().expect("tempdir created");
     let build_a = CacheFileAdapter::new(
         CacheLocation {
@@ -137,12 +154,71 @@ fn corrupt_and_other_build_files_read_empty_and_unchanged_keep_is_noop() {
     assert!(has_point(CachePoint::Keep));
     assert!(has_point(CachePoint::KeepEncode));
 
-    // Corrupt file cleanly reads empty.
+    // Corrupt file cleanly reads empty and records the distinct `corrupt` outcome.
     let findings_path = dir.path().join(FINDINGS_FILE);
     write(&findings_path, b"corrupt-bytes").expect("corrupt bytes written");
+    let corrupt_recorder = Recorder::default();
+    let corrupt_reader = CacheFileAdapter::new(
+        CacheLocation {
+            directory: CacheDirectory(dir.path().to_path_buf()),
+            build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
+        },
+        corrupt_recorder.clone(),
+    );
     assert_eq!(
-        build_a.read().expect("corrupt store reads empty"),
+        corrupt_reader.read().expect("corrupt store reads empty"),
         Kept::default()
+    );
+    let corrupt_snap = corrupt_recorder.snapshot().expect("balanced corrupt read");
+    let has_corrupt_outcome = corrupt_snap.threads.values().any(|thread| {
+        thread
+            .points
+            .get("cache.read")
+            .and_then(|pt| pt.outcomes.get("corrupt"))
+            .copied()
+            .unwrap_or(0_u64)
+            >= 1_u64
+    });
+    assert!(
+        has_corrupt_outcome,
+        "corrupt findings.bin must record distinct `corrupt` outcome on cache.read"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_findings_file_degrades_to_empty_with_unreadable_outcome() {
+    let dir = tempdir().expect("tempdir created");
+    let findings_path = dir.path().join(FINDINGS_FILE);
+    // Making findings.bin a directory guarantees read() fails with EISDIR even when running as root.
+    std::fs::create_dir_all(&findings_path).expect("findings.bin created as directory");
+
+    let recorder = Recorder::default();
+    let adapter = CacheFileAdapter::new(
+        CacheLocation {
+            directory: CacheDirectory(dir.path().to_path_buf()),
+            build: CacheBuild::Explicit(BuildIdentity::from("build-unreadable")),
+        },
+        recorder.clone(),
+    );
+    let read_result = adapter
+        .read()
+        .expect("unreadable findings.bin must degrade to empty store instead of error");
+    assert_eq!(read_result, Kept::default());
+
+    let snap = recorder.snapshot().expect("balanced unreadable read");
+    let has_unreadable_outcome = snap.threads.values().any(|thread| {
+        thread
+            .points
+            .get("cache.read")
+            .and_then(|pt| pt.outcomes.get("unreadable"))
+            .copied()
+            .unwrap_or(0_u64)
+            >= 1_u64
+    });
+    assert!(
+        has_unreadable_outcome,
+        "unreadable findings.bin must record distinct `unreadable` outcome on cache.read"
     );
 }
 
@@ -199,15 +275,37 @@ fn reports_unreadable_unwritable_and_unidentified_errors() {
 }
 
 #[test]
-fn caps_at_max_kept_scopes_and_frames_keys_and_records() {
+fn caps_at_max_kept_scopes_and_serializes_concurrent_writers() {
     let dir = tempdir().expect("tempdir created");
-    let adapter = CacheFileAdapter::new(
+    let adapter = Arc::new(CacheFileAdapter::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Explicit(BuildIdentity::from("build-cap")),
         },
         NoopInstruments,
+    ));
+
+    // Concurrent writers across threads must not lose each other's scopes under findings.lock.
+    std::thread::scope(|scope| {
+        for seed in 10_u8..16_u8 {
+            let shared = Arc::clone(&adapter);
+            let _handle = scope.spawn(move || {
+                shared
+                    .keep(&Kept {
+                        scopes: vec![entry(seed)],
+                    })
+                    .expect("concurrent keep succeeds");
+            });
+        }
+    });
+    let after_concurrent = adapter.read().expect("read after concurrent keeps");
+    assert_eq!(
+        after_concurrent.scopes.len(),
+        6_usize,
+        "all 6 concurrent writers' scopes must survive advisory-locked read-merge-write"
     );
+
+    // Writing 9 distinct scopes evicts oldest down to MAX_KEPT_SCOPES.
     let nine = Kept {
         scopes: (0_u8..9_u8).map(entry).collect(),
     };
@@ -215,43 +313,8 @@ fn caps_at_max_kept_scopes_and_frames_keys_and_records() {
     let loaded = adapter.read().expect("read succeeds");
     assert_eq!(loaded.scopes.len(), MAX_KEPT_SCOPES);
     assert_eq!(loaded.scopes[0].key, KeptKey([1_u8; 16]));
-
-    // Field boundaries distinguish keys even with identical concatenated bytes.
-    let mut left = KeyWriter::default();
-    write_key_field(&mut left, KeyField::from(&b"ab"[..]));
-    write_key_field(&mut left, KeyField::from(&b"c"[..]));
-    let mut right = KeyWriter::default();
-    write_key_field(&mut right, KeyField::from(&b"a"[..]));
-    write_key_field(&mut right, KeyField::from(&b"bc"[..]));
-    assert_ne!(finish_key(&left), finish_key(&right));
-    assert_eq!(
-        ScopeLookup::Found(&loaded.scopes[0].scope),
-        ScopeLookup::Found(&loaded.scopes[0].scope)
-    );
     assert_ne!(
         ScopeLookup::Missing,
         ScopeLookup::Found(&loaded.scopes[0].scope)
     );
-    assert_ne!(ScopeOrder::OldestFirst, ScopeOrder::NewestFirst);
-
-    // RecordWriter / RecordReader round-trip and truncation handling.
-    let mut rec = RecordWriter::default();
-    write_record_tag(&mut rec, RecordTag::from(7_u8));
-    write_record_number(&mut rec, RecordNumber::from(42_u64));
-    write_record_bytes(&mut rec, RecordBytes::from(&b"hello"[..]));
-    let finished = finish_record(rec);
-    let mut reader = RecordReader {
-        bytes: RecordBytes::from(finished.as_ref()),
-        offset: RecordOffset::from(0_usize),
-    };
-    assert_eq!(read_record_tag(&mut reader), Ok(RecordTag::from(7_u8)));
-    assert_eq!(
-        read_record_number(&mut reader),
-        Ok(RecordNumber::from(42_u64))
-    );
-    assert_eq!(
-        read_record_bytes(&mut reader),
-        Ok(RecordBytes::from(&b"hello"[..]))
-    );
-    assert_eq!(read_record_tag(&mut reader), Err(RecordTruncated));
 }

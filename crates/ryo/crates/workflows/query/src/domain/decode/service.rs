@@ -13,35 +13,59 @@ use ryo_engine::{
 };
 use ryo_language::FilePath;
 use ryo_plan::{PlanEmit, RuleId};
-use ryo_relations::NodeId;
+use ryo_relations::{NO_FILE, NO_SYMBOL, NodeId};
 use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{
-    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Offset, RowCount, RowNumber, Shape,
-    StoredRead,
+    ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, NO_SPAN, Offset, RowCount, RowNumber,
+    Shape, StoredRead,
 };
 use ryo_tree::{Line, LineColumn, Place};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Decodes one typed [`CellWord`] under an acquired [`AnswerWordsRead`] guard.
+///
+/// Only kinds that define a null/absent sentinel (`File`, `Symbol`, `Node`, `Span`, `Flag`) map
+/// their sentinel to [`Slot::Nothing`]; [`CellKind::Number`] decodes every 64-bit pattern
+/// directly as a signed integer so `-1` (`u64::MAX`) never becomes `Slot::Nothing`.
 #[must_use = "store or inspect the decoded cell slot"]
 fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> Slot {
     let raw = u64::from(word);
-    if raw == NULL_CELL_WORD {
-        return Slot::Nothing;
-    }
+    let no_span_word =
+        (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
     match kind {
-        CellKind::File => match words.path(word) {
-            AnswerWord::Known(text) => Slot::Value(Cell::File(FilePath::from(String::from(text)))),
-            AnswerWord::Unknown => Slot::Nothing,
-        },
-        CellKind::Symbol => match words.text(word) {
-            AnswerWord::Known(text) => {
-                Slot::Value(Cell::Symbol(CellSymbol::from(String::from(text))))
+        CellKind::File => {
+            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_FILE)) {
+                return Slot::Nothing;
             }
-            AnswerWord::Unknown => Slot::Nothing,
-        },
-        CellKind::Node => Slot::Value(Cell::Node(NodeId::from(raw))),
+            match words.path(word) {
+                AnswerWord::Known(text) => {
+                    Slot::Value(Cell::File(FilePath::from(String::from(text))))
+                }
+                AnswerWord::Unknown => Slot::Nothing,
+            }
+        }
+        CellKind::Symbol => {
+            if raw == NULL_CELL_WORD || raw == u64::from(u32::from(NO_SYMBOL)) {
+                return Slot::Nothing;
+            }
+            match words.text(word) {
+                AnswerWord::Known(text) => {
+                    Slot::Value(Cell::Symbol(CellSymbol::from(String::from(text))))
+                }
+                AnswerWord::Unknown => Slot::Nothing,
+            }
+        }
+        CellKind::Node => {
+            if raw == NULL_CELL_WORD {
+                Slot::Nothing
+            } else {
+                Slot::Value(Cell::Node(NodeId::from(raw)))
+            }
+        }
         CellKind::Span => {
+            if raw == NULL_CELL_WORD || raw == no_span_word {
+                return Slot::Nothing;
+            }
             let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
             let end = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
             Slot::Value(Cell::Span(ByteSpan {
@@ -50,11 +74,17 @@ fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> S
             }))
         }
         CellKind::Number => Slot::Value(Cell::Number(CellNumber::from(raw.cast_signed()))),
-        CellKind::Flag => Slot::Value(Cell::Flag(if raw == 0_u64 {
-            FlagState::Lowered
-        } else {
-            FlagState::Raised
-        })),
+        CellKind::Flag => {
+            if raw == NULL_CELL_WORD {
+                Slot::Nothing
+            } else {
+                Slot::Value(Cell::Flag(if raw == 0_u64 {
+                    FlagState::Lowered
+                } else {
+                    FlagState::Raised
+                }))
+            }
+        }
     }
 }
 

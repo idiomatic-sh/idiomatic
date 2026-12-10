@@ -9,14 +9,13 @@ use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::use_case::{QueryEnv, QueryPorts, QueryUseCaseImpl};
-use ryo_query::outbound::cache::factory::{file as file_cache, memory as memory_cache};
+use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
 use ryo_query::outbound::cache::interface::CachePort;
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
 use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
 use ryo_query::outbound::corpus::interface::CorpusPort;
 use ryo_query::outbound::corpus::types::{
-    ClosedInventory, CorpusFile, FileExecutable, OwnedFileBytes, ProjectAuthorityInputs,
-    RepositorySource, SkippedDirectories,
+    ClosedInventory, FileExecutable, ProjectAuthorityInputs, RepositorySource, SkippedDirectories,
 };
 use ryo_query::outbound::load::factory::programs as programs_load;
 use ryo_query::outbound::load::interface::LoadPort;
@@ -38,8 +37,8 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use tempfile::TempDir;
 
-/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
-pub(crate) const BASE_INPUTS: u16 = 4;
+/// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
+pub(crate) const BASE_INPUTS: u16 = 64;
 
 use crate::application::pipeline::{
     ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
@@ -374,20 +373,13 @@ where
     }
 }
 
-/// Measure `QueryUseCase::query` growth at `size` in-memory corpus files.
+/// Measure `QueryUseCase::query` cold execution growth at `size` in-memory corpus files.
 pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let files: Vec<CorpusFile> = (0..usize::from(size))
-        .map(|ix| CorpusFile {
-            path: FilePath::from(format!("src/mod_{ix}.py")),
-            bytes: OwnedFileBytes::from(format!("def f_{ix}():\n    return {ix}\n").into_bytes()),
-            executable: FileExecutable::PosixNotExecutable,
-        })
-        .collect();
     let given: Vec<CaseSource> = (0..usize::from(size))
         .map(|ix| CaseSource {
             executable: FileExecutable::PosixNotExecutable,
-            path: FilePath::from(format!("src/mod_{ix}.py")),
-            text: SourceText::from(format!("def f_{ix}():\n    return {ix}\n")),
+            path: FilePath::from(format!("src/mod_{ix:04}.txt")),
+            text: SourceText::from(format!("line_a_{ix}\nline_b_{ix}\n")),
         })
         .collect();
     let mut rules = BTreeMap::new();
@@ -415,18 +407,20 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
             cross_file: ReplayCrossFile,
             language: ReplayLanguage,
             load: programs_load(ReplayProgramsLoad, InnerOff),
-            corpus: memory_corpus(files, GivenProjectInventory::default(), InnerOff),
+            corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
             path_globs: globset_globs(InnerOff),
-            cache: memory_cache(InnerOff),
+            cache: discard_cache(InnerOff),
             session_report: off_report(InnerOff),
             refusal: unspanned_refusal(InnerOff),
             scheduler: sequential_scheduler(InnerOff),
         },
         InnerOff,
     );
-    bencher.bench_local(|| {
-        let answers = uc.query(vec![request.clone()]);
-        answers.iter().filter(|res| res.is_ok()).count()
-    });
+    bencher
+        .with_inputs(|| request.clone())
+        .bench_local_values(|req| {
+            let answers = uc.query(vec![req]);
+            answers.iter().filter(|res| res.is_ok()).count()
+        });
     Ok(())
 }

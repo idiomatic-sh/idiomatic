@@ -1,10 +1,10 @@
 //! On-disk `cache` port adapter persisting findings atomically in `findings.bin`.
 
 use super::schemas::{decode_file_bytes, encode_file_bytes};
-use super::types::WriteOutcome;
+use super::types::{RawReadOutcome, ReadStoreResult, WriteOutcome};
 use super::writer::{
-    ensure_cache_dir, merge_kept, persist_atomic, read_existing_bytes, read_raw_file,
-    resolve_build, validate_directory_readable,
+    acquire_write_lock, ensure_cache_dir, merge_kept, persist_atomic, read_existing_bytes,
+    read_raw_file, resolve_build, validate_directory_readable,
 };
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CachePort;
@@ -42,29 +42,56 @@ impl<I> CacheFileAdapter<I> {
 
 impl<I: Instruments> CacheFileAdapter<I> {
     /// Reads and decodes `findings.bin` inside `self.directory` under `build`.
-    fn read_store(&self, build: &BuildIdentity) -> Result<Kept, CacheError> {
+    fn read_store(&self, build: &BuildIdentity) -> Result<ReadStoreResult, CacheError> {
         validate_directory_readable(&self.directory)?;
         let io_start = self.instruments.enter(PointName::from(CachePoint::ReadIo));
         let raw_result = read_raw_file(&self.directory);
         self.instruments.leave(io_start, &[]);
-        let Some(raw_bytes) = raw_result? else {
-            return Ok(Kept::default());
+        let raw_bytes = match raw_result {
+            RawReadOutcome::Found(bytes) => bytes,
+            RawReadOutcome::Missing => {
+                return Ok(ReadStoreResult {
+                    kept: Kept::default(),
+                    outcome: CacheOutcome::Empty,
+                });
+            }
+            RawReadOutcome::Unreadable => {
+                return Ok(ReadStoreResult {
+                    kept: Kept::default(),
+                    outcome: CacheOutcome::Unreadable,
+                });
+            }
         };
         let decode_start = self
             .instruments
             .enter(PointName::from(CachePoint::ReadDecode));
-        let decoded = decode_file_bytes(RecordBytes(raw_bytes.as_ref()), build).unwrap_or_default();
+        let decoded = decode_file_bytes(RecordBytes(raw_bytes.as_ref()), build);
         self.instruments.leave(decode_start, &[]);
-        Ok(decoded)
+        match decoded {
+            Ok(kept) => {
+                let outcome = if kept.scopes.is_empty() {
+                    CacheOutcome::Empty
+                } else {
+                    CacheOutcome::Loaded
+                };
+                Ok(ReadStoreResult { kept, outcome })
+            }
+            Err(_) => Ok(ReadStoreResult {
+                kept: Kept::default(),
+                outcome: CacheOutcome::Corrupt,
+            }),
+        }
     }
 
-    /// Merges `updates` into any valid on-disk snapshot and atomically replaces `findings.bin`.
+    /// Merges `updates` into any valid on-disk snapshot under an exclusive advisory lock and
+    /// atomically replaces `findings.bin`.
     fn write_store(
         &self,
         build: &BuildIdentity,
         updates: &Kept,
     ) -> Result<WriteOutcome, CacheError> {
         ensure_cache_dir(&self.directory)?;
+        let _lock = acquire_write_lock(&self.directory)?;
         let existing_raw = read_existing_bytes(&self.directory);
         let mut merged = match existing_raw.as_ref() {
             Some(bytes) => {
@@ -105,25 +132,23 @@ impl<I: Instruments> CachePort for CacheFileAdapter<I> {
                 return Err(err.clone());
             }
         };
-        let result = self.read_store(build);
-        if let Ok(kept) = &result {
-            let outcome = if kept.scopes.is_empty() {
-                CacheOutcome::Empty
-            } else {
-                CacheOutcome::Loaded
-            };
-            self.instruments.outcome(point, OutcomeName::from(outcome));
-            let counts = [MeasurementCount {
-                name: CountName::from(CacheCount::Scopes),
-                value: CountAmount::from(u64::try_from(kept.scopes.len()).unwrap_or(u64::MAX)),
-            }];
-            self.instruments.leave(start, &counts);
-        } else {
-            self.instruments
-                .outcome(point, OutcomeName::from(CacheOutcome::Refused));
-            self.instruments.leave(start, &[]);
+        match self.read_store(build) {
+            Ok(ReadStoreResult { kept, outcome }) => {
+                self.instruments.outcome(point, OutcomeName::from(outcome));
+                let counts = [MeasurementCount {
+                    name: CountName::from(CacheCount::Scopes),
+                    value: CountAmount::from(u64::try_from(kept.scopes.len()).unwrap_or(u64::MAX)),
+                }];
+                self.instruments.leave(start, &counts);
+                Ok(kept)
+            }
+            Err(err) => {
+                self.instruments
+                    .outcome(point, OutcomeName::from(CacheOutcome::Refused));
+                self.instruments.leave(start, &[]);
+                Err(err)
+            }
         }
-        result
     }
 
     fn keep(&self, updates: &Kept) -> Result<(), CacheError> {

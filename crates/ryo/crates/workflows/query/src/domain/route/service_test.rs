@@ -154,13 +154,22 @@ fn request_hosts_fills_file_number_and_text_columns() {
                     kind: HostKind::Text,
                 },
             ],
-            rows: vec![HostRow {
-                cells: vec![
-                    HostCell::File(FilePath::from("x.txt".to_owned())),
-                    HostCell::Number(HostNumber::from(-5_i64)),
-                    HostCell::Text(HostText::from("alpha")),
-                ],
-            }],
+            rows: vec![
+                HostRow {
+                    cells: vec![
+                        HostCell::File(FilePath::from("x.txt".to_owned())),
+                        HostCell::Number(HostNumber::from(-5_i64)),
+                        HostCell::Text(HostText::from("alpha")),
+                    ],
+                },
+                HostRow {
+                    cells: vec![
+                        HostCell::File(FilePath::from("missing.txt".to_owned())),
+                        HostCell::Number(HostNumber::from(-1_i64)),
+                        HostCell::Text(HostText::from("beta")),
+                    ],
+                },
+            ],
         }],
         path_index,
     );
@@ -178,10 +187,26 @@ fn request_hosts_fills_file_number_and_text_columns() {
     );
     assert_eq!(
         sink.columns
+            .first()
+            .and_then(|col| col.get(1_usize))
+            .copied(),
+        Some(CellWord::from(u64::from(u32::MAX))),
+        "unmapped file path resolves to NO_FILE sentinel"
+    );
+    assert_eq!(
+        sink.columns
             .get(1_usize)
             .and_then(|col| col.first())
             .copied(),
         Some(CellWord::from((-5_i64).cast_unsigned())),
         "signed number encodes verbatim"
+    );
+    assert_eq!(
+        sink.columns
+            .get(1_usize)
+            .and_then(|col| col.get(1_usize))
+            .copied(),
+        Some(CellWord::from((-1_i64).cast_unsigned())),
+        "signed number -1 encodes verbatim as u64::MAX without confusion"
     );
 }

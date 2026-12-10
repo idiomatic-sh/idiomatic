@@ -4,6 +4,10 @@
 /// Maximum number of admitted rule/schema groups retained in [`super::types::SessionCache`].
 pub(crate) const SESSION_CACHE: usize = 64_usize;
 
+/// Maximum number of per-slot physical disk observations retained in
+/// [`super::types::DiskObservationLog`]; exceeding this cap skips cache publication.
+pub(crate) const DISK_OBSERVATION_LOG: usize = 65_536_usize;
+
 /// Target upper bound on parallel scan shards submitted to `SchedulerPort::spread`.
 pub(super) const MAX_SCAN_SHARDS: usize = 64_usize;
 
@@ -65,5 +69,7 @@ pub(super) const OUTCOME_EPOCH_COMPLETE: &[u8] = b"epoch_complete";
 pub(super) const OUTCOME_FOUND: &[u8] = b"found";
 /// Outcome recorded on a cached scope miss.
 pub(super) const OUTCOME_MISSING: &[u8] = b"missing";
-/// Outcome recorded when an admission or load step refuses a request.
+/// Outcome recorded when a cached scope payload failed to decode and degraded to a miss.
+pub(super) const OUTCOME_CORRUPT: &[u8] = b"corrupt";
+/// Outcome recorded when an admission, load, or keep step refuses a request.
 pub(super) const OUTCOME_REFUSED: &[u8] = b"refused";

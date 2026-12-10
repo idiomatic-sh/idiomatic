@@ -1,4 +1,4 @@
-//! Replay multi-corpus query execution across all 25 components and measure Divan growth and provider variants.
+//! Replay multi-corpus query execution across all 24 components and measure Divan growth and provider variants.
 
 #![expect(
     clippy::inline_modules,
@@ -58,7 +58,6 @@ mod outbound {
     pub(crate) mod refusal;
     pub(crate) mod scheduler {
         //! Scheduler adapter replays.
-        pub(crate) mod rayon;
         pub(crate) mod rayon_over;
         pub(crate) mod sequential;
     }
@@ -103,7 +102,6 @@ use outbound::memory::MemoryReplay;
 use outbound::path_globs::PathGlobsReplay;
 use outbound::query_headings::QueryHeadingsReplay;
 use outbound::refusal::RefusalReplay;
-use outbound::scheduler::rayon::RayonReplay;
 use outbound::scheduler::rayon_over::RayonOverReplay;
 use outbound::scheduler::sequential::SequentialReplay;
 use outbound::session_report::check_session_line::CheckSessionLineReplay;
@@ -131,7 +129,7 @@ fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
     assert!(measured.is_ok(), "could not measure rows at {size} inputs");
 }
 
-/// Run all 25 component replay cases across the standard four-corpus matrix.
+/// Run all 24 component replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
@@ -154,7 +152,6 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<MemoryCacheReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<IgnoreReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<MemoryCorpusReplay<RecordingKit>>(&dir)?;
-    suite.run_corpus_matrix::<RayonReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RayonOverReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<SequentialReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<CheckSessionLineReplay<RecordingKit>>(&dir)?;

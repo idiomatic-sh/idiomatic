@@ -8,7 +8,6 @@ use crate::outbound::cache::fixtures::contract::{check, check_retaining};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CachePort as _;
 use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Builds a scope entry keyed by `seed`.
@@ -17,7 +16,6 @@ fn entry(seed: u8) -> KeptEntry {
         key: KeptKey([seed; 16]),
         scope: KeptScope {
             whole: KeptRecord::from(vec![seed]),
-            files: BTreeMap::new(),
         },
     }
 }
