@@ -69,17 +69,17 @@ primary = 'span'
 message = "Measurement composition violates the plain or metered root policy."
 help = "Compose `instrumentation::Off` (or `ryo_measure::instruments::service::off()`) in a plain root. Compose the counters factory only in a metered root."
 [params.plain]
-type="set<string>"
-description="Plain roots which compose the zero-work off measurement adapter."
+type = "set<string>"
+description = "Plain roots which compose the zero-work off measurement adapter."
 [params.metered]
-type="set<string>"
-description="Metered roots which compose the on adapter."
+type = "set<string>"
+description = "Metered roots which compose the on adapter."
 [params.real-tools]
-type='set<string>'
-description='Real profile tool paths.'
+type = 'set<string>'
+description = 'Real profile tool paths.'
 [given]
-include=['**/*.rs']
-params={real-tools=['ryo_profile::*'],plain=['bin/plain.rs'],metered=['bin/metered.rs']}
+include = ['**/*.rs']
+params = { real-tools = ['ryo_profile::*'], plain = ['bin/plain.rs'], metered = ['bin/metered.rs'] }
 
 [[scenarios]]
 id = 'default-off'

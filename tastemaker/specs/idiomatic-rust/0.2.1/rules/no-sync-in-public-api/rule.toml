@@ -281,7 +281,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl std::ops::Deref for Saved { type Target = ::std::sync::Arc<::std::path::Path>; fn deref(&self) -> &Self::Target { &self.0.0 } }
 '''
-then.findings = [{path="src/holder/service.rs",line=1}]
+then.findings = [{ path = "src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-service-deref'
@@ -303,4 +303,4 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
 '''
-then.findings = [{path="src/holder/service.rs",line=1}]
+then.findings = [{ path = "src/holder/service.rs", line = 1 }]

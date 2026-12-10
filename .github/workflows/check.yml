@@ -1,8 +1,9 @@
 # Fast, product-scoped, changed-target PR gate on GitHub Actions (thin edge over Asymptote 0.2.0).
 # `ci/changes/command.py` selects ONLY the products touched by a PR (plus `SHARED` fan-out); inside each changed product,
-# `asymptote check --root projects/<product> --groups pr --diff origin/main` runs fast untargeted lint/clippy plus only
-# the subsystem/language tests whose `target` glob matches changed paths. Slow, cross-OS, coverage, memory, bench, and
-# release checks run in `nightly.yml` and `release.yml`. `gate` is the single required verdict (failing drafts).
+# `asymptote check --root projects/<product> --groups lint,clippy` runs untargeted lint/clippy against the working-tree lock
+# (so PR ratchet lock updates work), followed on the same runner by `pr-test --diff origin/main` (or `pr-main` on
+# main) to run only the subsystem/language tests whose `target` glob matches changed paths. Slow, cross-OS, coverage, memory,
+# bench, and release checks run in `nightly.yml` and `release.yml`. `gate` is the single required verdict (failing drafts).
 name: check
 on:
   pull_request:
@@ -159,7 +160,8 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: asymptote check --root projects/${{ matrix.product }} --groups pr${{ github.event_name == 'pull_request' && ' --diff origin/main' || '' }}
+      - run: asymptote check --root projects/${{ matrix.product }} --groups lint,clippy
+      - run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff origin/main' || 'pr-main' }}
   gate:
     needs: [changes, root, pull-request, check-linux]
     if: always()

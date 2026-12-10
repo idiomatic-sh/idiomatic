@@ -10,4 +10,4 @@ given.files.'point.txt' = "content"
 [[scenarios]]
 id = "absent"
 scenario = "A missing required artifact invalidates the proof."
-then.findings = [{rule="#count",path="."}]
+then.findings = [{ rule = "#count", path = "." }]

@@ -38,8 +38,9 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in quality["groups"]
     assert "cargo clippy" in " ".join(quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # The pr group (which includes cargo-clippy) runs on every pull request in the Linux job's one asymptote call.
-    assert "--groups pr" in workflow
+    # lint,clippy (working-tree ratchet) and pr-test (changed-target PR tests) run on every pull request in check-linux.
+    assert "--groups lint,clippy" in workflow
+    assert "pr-test --diff origin/main" in workflow
 
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():

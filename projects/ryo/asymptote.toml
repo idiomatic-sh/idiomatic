@@ -18,8 +18,9 @@ id = "cargo-machete"
 groups = ["lint", "pr"]
 # Every member's unused dependencies, as tastemaker's and asymptote's lint groups find theirs. Without `--with-metadata`: with it,
 # cargo-machete 0.9.2 reports the `dhat` of every language's harness-less allocation test and a crate's own fixtures
-# dev-dependency as unused, which the source names.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -j '.packages[].manifest_path + \"\\u0000\"' | xargs -0 -r cargo-machete"]
+# dev-dependency as unused, which the source names. `idiomatic-sh-ryo-engine` and `idiomatic-sh-ryo-language` import workspace
+# crates by `[lib] name = "ryo_*"` without manifest aliases (which non-metadata machete cannot resolve; rustc still checks them).
+run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -j '.packages[] | select(.name != \"idiomatic-sh-ryo-engine\" and .name != \"idiomatic-sh-ryo-language\") | .manifest_path + \"\\u0000\"' | xargs -0 -r cargo-machete"]
 timeout-seconds = 1800
 
 [[tools]]
@@ -54,7 +55,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-manifest"
-groups = ["pr"]
+groups = ["pr", "pr-test", "pr-main"]
 target = "Cargo.*"
 # Manifest or lockfile edits can affect any crate in the workspace.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
@@ -62,7 +63,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-kernel"
-groups = ["pr"]
+groups = ["pr", "pr-test"]
 target = "crates/kernel/**"
 # Kernel crates are upstream of every crate in the workspace; run the full workspace suite.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
@@ -70,7 +71,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-language-interface"
-groups = ["pr"]
+groups = ["pr", "pr-test"]
 target = "crates/languages/interface/**"
 # Language interface changes affect every language adapter, engine, workflows, SDK, and CLI.
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-language", "-p", "idiomatic-sh-ryo-engine", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo", "-p", "idiomatic-sh-ryo-css", "-p", "idiomatic-sh-ryo-go", "-p", "idiomatic-sh-ryo-html", "-p", "idiomatic-sh-ryo-json", "-p", "idiomatic-sh-ryo-markdown", "-p", "idiomatic-sh-ryo-python", "-p", "idiomatic-sh-ryo-rust", "-p", "idiomatic-sh-ryo-toml", "-p", "idiomatic-sh-ryo-typescript"]
@@ -78,7 +79,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-engine"
-groups = ["pr"]
+groups = ["pr", "pr-test"]
 target = "crates/engine/**"
 # Engine changes affect engine, workflows, SDK, and CLI (leaving language adapters untouched).
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-engine", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
@@ -86,7 +87,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-workflows"
-groups = ["pr"]
+groups = ["pr", "pr-test"]
 target = "crates/workflows/**"
 # Workflow changes affect workflows, SDK, and CLI.
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-query", "-p", "idiomatic-sh-ryo-validate", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
@@ -94,7 +95,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-sdk"
-groups = ["pr"]
+groups = ["pr", "pr-test"]
 target = "crates/edges/sdk/**"
 # SDK changes affect SDK and CLI.
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-sdk", "-p", "idiomatic-sh-ryo"]
@@ -102,7 +103,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-cli"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/edges/cli/**"
 # The command line's tests: it links every crate of the product.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo)"]
@@ -110,63 +111,63 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/css"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/css/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-css"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/go"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/go/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-go"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/html"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/html/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-html"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/json"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/json/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-json"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/markdown"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/markdown/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-markdown"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/python"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/python/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-python"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/rust"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/rust/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-rust"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/toml"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/toml/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-toml"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-language/typescript"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test"]
 target = "crates/languages/adapters/typescript/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-typescript"]
 timeout-seconds = 3600

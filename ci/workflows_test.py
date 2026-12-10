@@ -137,16 +137,25 @@ def problems(workflow: dict) -> list[str]:
     found = []
     for name, job in jobs.items():
         positions = checks(job)
-        if len(positions) > 1:
+        # Asymptote 0.2.0 `--diff <rev>` reads `.asymptote/operations/*.lock` from `<rev>` alone (ignoring PR `up`/`down`),
+        # so a PR job may pair working-tree `lint,clippy` with changed-target `pr-test --diff origin/main` on the same runner.
+        is_ratchet_plus_diff_tests = (
+            len(positions) == 2
+            and positions[1] == positions[0] + 1
+            and "--groups lint,clippy" in job["steps"][positions[0]]["run"]
+            and "pr-test --diff origin/main" in job["steps"][positions[1]]["run"]
+        )
+        if len(positions) > 1 and not is_ratchet_plus_diff_tests:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
-            run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][positions[0]]["run"].strip())
-            following = enumerate(job["steps"][positions[0] + 1 :], start=positions[0] + 1)
+            for pos in positions:
+                run = re.sub(r"\$\{\{.*?\}\}", "value", job["steps"][pos]["run"].strip())
+                if not CHECK.fullmatch(run):
+                    found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
+            following = enumerate(job["steps"][positions[-1] + 1 :], start=positions[-1] + 1)
             seeding = set(seeds(job))
             if any(not step.get("uses", "").startswith(UPLOAD) and index not in seeding for index, step in following):
                 found.append(f"{name} does not end in its asymptote check step")
-            if not CHECK.fullmatch(run):
-                found.append(f"{name} runs {run!r}, not one `asymptote check [--root <dir>] [--groups <groups>] [--diff <rev>]`")
         else:
             steps = [step for step in job["steps"] if "run" in step and step != DRAFT_REFUSAL]
             runs = [re.sub(r"\$\{\{.*?\}\}", "value", step["run"].strip()) for step in steps]
@@ -395,7 +404,7 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         assert not any(u.startswith(("rui314/setup-mold@", "actions/setup-node@", "actions/setup-go@")) for u in uses), light
         assert not any("rustup" in r for r in runs), light
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # and runs --profile pr-rust --no-build and --groups pr with --diff origin/main on PRs.
+    # runs --profile pr-rust --no-build, judges lint,clippy against the working-tree lock, and runs pr-test with --diff origin/main on PRs.
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -403,7 +412,8 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
-    assert "asymptote check --root projects/${{ matrix.product }} --groups pr${{ github.event_name == 'pull_request' && ' --diff origin/main' || '' }}" in linux_runs
+    assert "asymptote check --root projects/${{ matrix.product }} --groups lint,clippy" in linux_runs
+    assert "asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff origin/main' || 'pr-main' }}" in linux_runs
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:

@@ -190,7 +190,7 @@ PROFILES: dict[str, Profile] = {
     "root": Profile(
         crates=frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"}),
         archives=frozenset({"taplo", "gitleaks"}),
-        python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest"}),
+        python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest", "cz"}),
         node_tools=False,
         gh_extensions=False,
         nightly=False,

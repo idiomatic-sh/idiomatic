@@ -961,7 +961,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'unused-neutral'
@@ -975,7 +975,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match decoded { Ok(name) => name, Err(_) => SOMETHING_ELSE }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'unchecked-neutral'
@@ -989,7 +989,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'different-result'
@@ -1003,7 +1003,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match another { Ok(name) => name, Err(_) => EMPTY_SPELLING }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'unrelated-module'
@@ -1017,7 +1017,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'conditional-guard'
@@ -1031,7 +1031,7 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]
 
 [[scenarios]]
 id = 'late-guard'
@@ -1046,4 +1046,4 @@ pub(super) const fn read(bytes: &[u8]) -> &str {
     output
 }
 '''
-then.findings = [{path='src/a/constants.rs',line=1}]
+then.findings = [{ path = 'src/a/constants.rs', line = 1 }]

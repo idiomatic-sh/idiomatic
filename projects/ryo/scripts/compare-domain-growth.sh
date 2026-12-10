@@ -177,7 +177,7 @@ cpu=$(select_cpu "$mask" "$isolated")
 {
   echo "package=$pkg reference=$ref candidate=$(git rev-parse HEAD) cpu=$cpu allowed=$mask isolated=${isolated:-none}"
   echo "native=$divan"
-  sha256sum "$collector"
+  sha256sum "$cand_collector"
   rustc -Vv
   sha256sum "$reference" "$candidate"
   taskset -c "$cpu" "$candidate" --compare-growth "$reference"

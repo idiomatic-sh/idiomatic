@@ -35,7 +35,7 @@ fn c() {}
 #[cfg_attr(unix, cfg_attr(all(), ignore = " "))]
 fn d() {}
 '''
-then.findings = [{path = "tests/contracts.rs", line = 2}, {path = "tests/contracts.rs", line = 5}, {path = "tests/contracts.rs", line = 8}, {path = "tests/contracts.rs", line = 11}]
+then.findings = [{ path = "tests/contracts.rs", line = 2 }, { path = "tests/contracts.rs", line = 5 }, { path = "tests/contracts.rs", line = 8 }, { path = "tests/contracts.rs", line = 11 }]
 
 [[scenarios]]
 id = "reason-given"

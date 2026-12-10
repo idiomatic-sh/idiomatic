@@ -53,7 +53,7 @@ help = "Colocate by domain: for each shared name, make one directory that holds 
 id = 'split-concept'
 scenario = 'Two parents with the same three member directories are reported at every shared member.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -123,7 +123,7 @@ then.findings = [
 id = 'three-parents'
 scenario = 'Three parents sharing three names pairwise are each reported, and a name only one parent holds is not.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -242,7 +242,7 @@ then.findings = [
 id = 'four-shared'
 scenario = 'Two parents sharing four names are reported at all four, not only at exactly three.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -328,7 +328,7 @@ then.findings = [
 id = 'root-parent'
 scenario = 'Members at the repository root count against members of the same names elsewhere.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -392,7 +392,7 @@ then.findings = [
 id = 'two-shared'
 scenario = 'Two parents sharing only two names pass.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -454,7 +454,7 @@ pub(crate) fn run() {}
 id = 'structural-role-directories-never-count-members'
 scenario = 'Structural role directories never count as members.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -530,7 +530,7 @@ pub(crate) fn run() {}
 id = 'no-module-file'
 scenario = 'Directories without an M1 module file are not a Rust module tree and are not read.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -564,7 +564,7 @@ mod evaluation;
 id = 'leaf-modules'
 scenario = 'Leaf module files without a directory are not member directories.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -599,7 +599,7 @@ id = 'commands-excluded'
 scenario = "The CLI's resource and verb tree and the bench trees mirroring it pass when the entry excludes them."
 given.include = ['**']
 given.exclude = ['**/src/commands/**', '**/benches/**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -693,7 +693,7 @@ mod commands;
 id = 'commands-included'
 scenario = 'The same trees are reported when the entry does not exclude them.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -807,7 +807,7 @@ then.findings = [
 id = 'independent-providers'
 scenario = 'Providers and the shared relation shapes under directories named in independent mirror each other and pass.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -888,7 +888,7 @@ pub(crate) struct Row;
 id = 'provider-and-core'
 scenario = "A crate outside the independent directories that repeats the providers' domains is reported with them."
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -1012,7 +1012,7 @@ then.findings = [
 id = 'independent-deep'
 scenario = 'A directory named in independent at any depth makes the providers under it independent.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -1060,7 +1060,7 @@ pub struct Value;
 id = 'nu-hex-layers'
 scenario = 'Two crates of nu-hex layout repeat the layer directories every hex has: with the layers named in `roles`, nothing is reported.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src', 'domain', 'inbound', 'outbound', 'application', 'use_cases', 'contracts', 'collections'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src', 'domain', 'inbound', 'outbound', 'application', 'use_cases', 'contracts', 'collections'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["crates/first", "crates/second"]
@@ -1129,7 +1129,7 @@ then.findings = []
 id = 'test-groups-named-like-domain-concepts'
 scenario = 'Test groups under a use case test, named for the domain concepts they prove, are no members: three shared names with the domain are no finding.'
 given.include = ['**']
-given.params = {roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src', 'domain', 'inbound', 'use_cases'], independent = ['languages', 'relations'] }
+given.params = { roles = ['adapters', 'methods', 'commands', 'macros', 'tests', 'benches', 'fixtures', 'src', 'domain', 'inbound', 'use_cases'], independent = ['languages', 'relations'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"

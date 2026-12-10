@@ -39,7 +39,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-core"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test", "pr-main"]
 # The core crates' tests, every feature on. Untargeted in `pr` because the workspace is small and fast,
 # so editing crates/**, cli/**, Cargo.*, or examples/** never skips downstream tests.
 # The BDD runners and the doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
@@ -48,7 +48,7 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-cli"
-groups = ["check", "pr"]
+groups = ["check", "pr", "pr-test", "pr-main"]
 # The command line's tests: it links every crate of the product. Untargeted in `pr` so core/manifest/example edits always test the CLI.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-tastemaker)"]
 timeout-seconds = 3600

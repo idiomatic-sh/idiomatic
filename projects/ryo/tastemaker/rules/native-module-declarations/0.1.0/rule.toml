@@ -28,7 +28,7 @@ mod contract;
 mod bad {}
 fn unexpected() {}
 """
-then.findings = [{ path="tests/suites.rs", line=4 }, { path="tests/suites.rs", line=5 }]
+then.findings = [{ path = "tests/suites.rs", line = 4 }, { path = "tests/suites.rs", line = 5 }]
 
 [[scenarios]]
 id = "native-registry"

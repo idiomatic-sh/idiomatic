@@ -98,46 +98,46 @@ then.findings = [{ path = "item_test.rs" }]
 id = "same-actual-twice"
 scenario = "A recorded encoder result compared with itself fails."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check() { let actual=Example::words(row()); crate::cases::words(&actual,&actual); }'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "dead-oracle"
 scenario = "An unrelated registered test cannot activate a comparison in a dead helper."
 given.files.'item_test.rs' = 'use super::item::Example; fn dead(){let a=Example::words(row());crate::cases::words(&a,&[1,2]);} #[test] fn other(){}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "foreign-encoder"
 scenario = "Each relation must invoke a locally owned row encoder."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn bad(){let a=Other::words(row());crate::cases::words(&a,&[1,2]);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "derived-expected"
 scenario = "The independent array cannot be derived from or shadow the measured encoder result."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());let alias=actual;let expected=[alias[0],alias[1]];crate::cases::words(&actual,&expected);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "inline-derived-expected"
 scenario = "The independent array cannot be derived from or shadow the measured encoder result."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());crate::cases::words(&actual,&[actual[0],actual[1]]);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "shadowed-input"
 scenario = "The independent array cannot be derived from or shadow the measured encoder result."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());let actual=[1,2];crate::cases::words(&actual,&[1,2]);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "mutated-expected"
 scenario = "Expected cells must remain independent after mutable or destructured bindings."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check(){let actual=Example::words(row());let mut expected=[1,2];expected.copy_from_slice(&actual);crate::cases::words(&actual,&expected);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]
 
 [[scenarios]]
 id = "destructured-expected"
 scenario = "Expected cells must remain independent after mutable or destructured bindings."
 given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check(){let actual=Example::words(row());let (alias,_)=(actual.clone(),());crate::cases::words(&actual,&[alias[0],alias[1]]);}'
-then.findings = [{path="item_test.rs"}]
+then.findings = [{ path = "item_test.rs" }]

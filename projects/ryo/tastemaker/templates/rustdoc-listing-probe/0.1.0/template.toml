@@ -29,4 +29,4 @@ import json
 def display():
     return "complete"
 '''
-then.findings = [{rule = "#template", path = "tests/listing/check_paths.py"}]
+then.findings = [{ rule = "#template", path = "tests/listing/check_paths.py" }]

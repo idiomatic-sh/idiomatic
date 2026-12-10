@@ -56,4 +56,4 @@ given.files.'src/fields/schema.rs' = 'macro_rules! define_fields { () => { pub e
 id = "function-schema"
 scenario = "A function-generating macro does not declare the schema’s types."
 given.files.'src/fields/schema.rs' = 'macro_rules! dispatch { () => { fn scan() {} } }'
-then.findings = [{path = "src/fields/schema.rs", line = 1}]
+then.findings = [{ path = "src/fields/schema.rs", line = 1 }]

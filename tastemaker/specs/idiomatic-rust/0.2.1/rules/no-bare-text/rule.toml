@@ -682,7 +682,7 @@ fn leak(other: &str) {}
 fn unrelated(input: &mut another::LocatingSlice<&str>) {}
 fn heap(input: &mut LocatingSlice<Vec<String>>) {}
 """
-then.findings = [{path="src/grammar.rs",line=3},{path="src/grammar.rs",line=4},{path="src/grammar.rs",line=5}]
+then.findings = [{ path = "src/grammar.rs", line = 3 }, { path = "src/grammar.rs", line = 4 }, { path = "src/grammar.rs", line = 5 }]
 
 [[scenarios]]
 id = "unrelated-local-stream-with-same-name"
@@ -693,4 +693,4 @@ given.files."src/grammar.rs" = """
 use other::LocatingSlice;
 fn read(input: &mut LocatingSlice<&'_ str>) {}
 """
-then.findings = [{path="src/grammar.rs",line=2}]
+then.findings = [{ path = "src/grammar.rs", line = 2 }]

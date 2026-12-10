@@ -37,7 +37,7 @@ fn f() {}
 #[r#must_use]
 fn g() {}
 '''
-then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}, {path = 'src/lib.rs', line = 5}, {path = 'src/lib.rs', line = 7}, {path = 'src/lib.rs', line = 13}]
+then.findings = [{ path = 'src/lib.rs', line = 1 }, { path = 'src/lib.rs', line = 3 }, { path = 'src/lib.rs', line = 5 }, { path = 'src/lib.rs', line = 7 }, { path = 'src/lib.rs', line = 13 }]
 
 [[scenarios]]
 id = "conditional"
@@ -52,7 +52,7 @@ fn c() {}
 #[cfg_attr(unix, must_use = r#"The guard releases the lock on drop."#)]
 fn d() {}
 '''
-then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}]
+then.findings = [{ path = 'src/lib.rs', line = 1 }, { path = 'src/lib.rs', line = 3 }]
 
 [[scenarios]]
 id = "lookalikes"
@@ -77,7 +77,7 @@ fn b() {}
 #[must_use = include_str!("reason.txt")]
 fn c() {}
 '''
-then.findings = [{path = 'src/lib.rs', line = 1}, {path = 'src/lib.rs', line = 3}, {path = 'src/lib.rs', line = 5}]
+then.findings = [{ path = 'src/lib.rs', line = 1 }, { path = 'src/lib.rs', line = 3 }, { path = 'src/lib.rs', line = 5 }]
 
 [[scenarios]]
 id = "sibling-attributes"
@@ -91,4 +91,4 @@ fn a() {}
 #[doc = "Explains the function."]
 fn b() {}
 '''
-then.findings = [{path = 'src/lib.rs', line = 2}, {path = 'src/lib.rs', line = 5}]
+then.findings = [{ path = 'src/lib.rs', line = 2 }, { path = 'src/lib.rs', line = 5 }]

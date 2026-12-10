@@ -595,13 +595,13 @@ given.files.'src/cases.rs' = 'impl ryo_table::TableWrite for TestWriter { fn col
 id = "bound-test-storage"
 scenario = "Only the test recorder’s unused mandatory owned parameter is admitted."
 given.files.'src/cases.rs' = 'impl ryo_table::TableWrite for TestWriter { fn column(&mut self, cells: Vec<ryo_table::CellWord>) { self.consume(cells); } }'
-then.findings = [{ path = "src/cases.rs",line = 1 }]
+then.findings = [{ path = "src/cases.rs", line = 1 }]
 
 [[scenarios]]
 id = "unrelated-test-signature"
 scenario = "Only the test recorder’s unused mandatory owned parameter is admitted."
 given.files.'src/cases.rs' = 'impl OtherPort for TestWriter { fn column(&mut self, _: Vec<ryo_table::CellWord>) {} }'
-then.findings = [{ path = "src/cases.rs",line = 1 }]
+then.findings = [{ path = "src/cases.rs", line = 1 }]
 
 [[scenarios]]
 id = 'registered-fixture-store'
@@ -634,7 +634,7 @@ impl ryo_table::StoreFactory for Store { type Store = Self; }
 fn copies_outside_the_store() -> Vec<CellWord> { todo!() }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
-then.findings = [{path = "packages/accepted/tests/support/tables/fake.rs", line = 9}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 9 }]
 
 [[scenarios]]
 id = 'wrong-writer-association'
@@ -650,7 +650,7 @@ impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(se
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = OtherWriter; }'
-then.findings = [{path = "packages/accepted/tests/support/tables/fake.rs", line = 1}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'unregistered-fixture'
@@ -666,7 +666,7 @@ impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(se
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/elsewhere/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
-then.findings = [{path = "packages/elsewhere/tests/support/tables/fake.rs", line = 1}]
+then.findings = [{ path = "packages/elsewhere/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'production-lookalike'
@@ -682,7 +682,7 @@ impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(se
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/src/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
-then.findings = [{path = "packages/accepted/src/tests/support/tables/fake.rs", line = 1}]
+then.findings = [{ path = "packages/accepted/src/tests/support/tables/fake.rs", line = 1 }]
 [[scenarios]]
 id = 'unrelated-port-receiver'
 scenario = 'Cell storage is confined to its registered and implemented test port.'
@@ -697,7 +697,7 @@ impl ryo_table::TableWrite for DifferentWriter { type Table = TestTable; fn fini
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
-then.findings = [{path="packages/accepted/tests/support/tables/fake.rs",line=1}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'production-import'
@@ -714,7 +714,7 @@ impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
 given.files.'packages/accepted/src/lib.rs' = '#[path="../tests/support/tables/fake.rs"] mod fake;'
-then.findings = [{path="packages/accepted/tests/support/tables/fake.rs",line=1}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'indirect-associated-storage'
@@ -730,7 +730,7 @@ impl ryo_table::TableWrite for TestWriter { type Table = TestTable; fn finish(se
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = Proxy<TestWriter>; }'
-then.findings = [{path="packages/accepted/tests/support/tables/fake.rs",line=1}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'production-include'
@@ -747,7 +747,7 @@ impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
 given.files.'packages/accepted/src/service.rs' = 'include!("../tests/support/tables/fake.rs");'
-then.findings = [{path="packages/accepted/tests/support/tables/fake.rs",line=1}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 1 }]
 
 [[scenarios]]
 id = 'explicit-test-build'
@@ -798,7 +798,7 @@ impl WriterPort for TestWriter { type Table = TestTable; fn finish(self) -> Self
 impl ryo_table::StoreFactory for Store { type Store = Self; }
 '''
 given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl ryo_table::Tables for Store { type Reader = TestReader; type Writer = TestWriter; }'
-then.findings = [{path="packages/accepted/tests/support/tables/fake.rs",line=2}]
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 2 }]
 
 [[scenarios]]
 id = "retains-table-cursors"
@@ -838,7 +838,7 @@ fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as unrelated::TableColumns>::Cursor<'_>>>();
 }
 '''
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "rejects-wrong-cursor-association"
@@ -848,7 +848,7 @@ fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::Tables>::Cursor<'_>>>();
 }
 '''
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "rejects-cells-through-a-handle-type"
@@ -858,7 +858,7 @@ fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
     let handles = keys.iter().map(|key| reader.column(*key).at(row)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
 }
 '''
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "rejects-hidden-cells-in-result"
@@ -868,7 +868,7 @@ fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
     let handles = keys.iter().map(|key| Ok(reader.column(*key))).collect::<Result<Vec<u64>, Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>>();
 }
 '''
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "rejects-untyped-handle-gather"
@@ -878,7 +878,7 @@ fn gather<T>(reader: &T, store: &T, keys: &[Key]) {
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<_>>();
 }
 '''
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 
 [[scenarios]]
@@ -889,7 +889,7 @@ fn gather<T>(reader: &Row<T>, keys: &[Key]) {
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<Row<T> as ryo_table::TableColumns>::Cursor<'_>>>();
 }
 """
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "gat-equality-bound"
@@ -899,7 +899,7 @@ fn gather<T: for<'c> ryo_table::TableColumns<Cursor<'c> = Single>>(reader: &T, k
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
 }
 """
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "where-equality-bound"
@@ -909,7 +909,7 @@ fn gather<T>(reader: &T, keys: &[Key]) where T: for<'c> ryo_table::TableColumns<
     let handles = keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'_>>>();
 }
 """
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "impl-level-generic"
@@ -931,7 +931,7 @@ fn gather<'a, T: ryo_table::TableColumns<Cursor<'a> = Single>>(reader: &'a T, ke
     keys.iter().map(|key| reader.column(*key)).collect::<Vec<<T as ryo_table::TableColumns>::Cursor<'a>>>()
 }
 """
-then.findings = [{ path="src/use.rs", line=2 }]
+then.findings = [{ path = "src/use.rs", line = 2 }]
 
 [[scenarios]]
 id = "table-fill-sink-in-tests-support"

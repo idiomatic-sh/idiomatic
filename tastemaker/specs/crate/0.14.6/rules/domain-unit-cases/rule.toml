@@ -92,21 +92,21 @@ then.findings = [{ path = "app/src/cases.rs" }]
 id = "tautology"
 scenario = "An unconditional assertion does not inspect the row."
 given.files.'app/src/cases.rs' = 'pub(crate) fn words(actual: &[u64], expected: &[u64]) { assert!(true); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "layered-core-cannot-select-flat-unit-role"
 scenario = "Even a valid domain assertion cannot replace a layered core’s four-word test framework."
-given.include = ["app/src/cases.rs","app/src/inbound.rs"]
+given.include = ["app/src/cases.rs", "app/src/inbound.rs"]
 given.files."app/src/cases.rs" = 'pub(crate) fn same(a:u32,b:u32){assert_eq!(a,b);}'
 given.files."app/src/inbound.rs" = 'pub struct Entry;'
-then.findings = [{path="app/src/inbound.rs"}]
+then.findings = [{ path = "app/src/inbound.rs" }]
 
 [[scenarios]]
 id = "same-input"
 scenario = "Repeatedly naming only one observed operand cannot provide an expected value."
 given.files.'app/src/cases.rs' = 'pub(crate) fn words(actual: &[u64], expected:&[u64]) { assert_eq!(actual,actual); }'
-then.findings=[{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "distinct-through-boolean"
@@ -117,19 +117,19 @@ given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert
 id = "equal-with-message"
 scenario = "A real comparison reads distinct inputs before its optional message."
 given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert_eq!(actual, actual, "row {:?}", expected); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "boolean-self"
 scenario = "A real comparison reads distinct inputs before its optional message."
 given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert!(actual == actual); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "clone-of-same"
 scenario = "A real comparison reads distinct inputs before its optional message."
 given.files.'app/src/cases.rs' = 'fn record(actual: u32, expected: u32) { assert_eq!(actual, actual.clone()); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "separate-receiver"
@@ -140,7 +140,7 @@ given.files.'app/src/cases.rs' = 'struct Check { expected:u32 } impl Check { fn 
 id = "expected-shadowed-by-actual"
 scenario = "A second name for the observed value is not an independent parameter."
 given.files.'app/src/cases.rs' = 'fn same(actual:u32,expected:u32){ let expected=actual; assert_eq!(actual,expected); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "bound-reference-outcome"
@@ -151,10 +151,10 @@ given.files.'app/src/cases.rs' = 'fn check(Expected(value):Expected,actual:&u32)
 id = "mutable-expected-from-actual"
 scenario = "A mutable expected argument can be replaced by the observed value."
 given.files.'app/src/cases.rs' = 'fn same(actual:u32,mut expected:u32){ expected=actual; assert_eq!(actual,expected); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]
 
 [[scenarios]]
 id = "expressions-discard-both-inputs"
 scenario = "Mentioning two parameters in arbitrary arithmetic is not a scalar comparison witness."
 given.files.'app/src/cases.rs' = 'fn same(actual:u32, expected:u32){ assert_eq!(actual*0,expected*0); }'
-then.findings = [{path="app/src/cases.rs"}]
+then.findings = [{ path = "app/src/cases.rs" }]

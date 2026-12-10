@@ -1407,7 +1407,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-false-source-name'
@@ -1429,7 +1429,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-mutable'
@@ -1450,7 +1450,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-wrapped'
@@ -1471,7 +1471,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}, {rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }, { rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-copied'
@@ -1492,7 +1492,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-changed-from'
@@ -1513,7 +1513,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(Store(v.0.to_path_buf().into())) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-public-carrier'
@@ -1534,7 +1534,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-deref'
@@ -1556,7 +1556,7 @@ impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl std::ops::Deref for Saved { type Target = ::std::sync::Arc<::std::path::Path>; fn deref(&self) -> &Self::Target { &self.0.0 } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-into-arc'
@@ -1578,7 +1578,7 @@ impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl From<Saved> for ::std::sync::Arc<::std::path::Path> { fn from(v: Saved) -> Self { v.0.0 } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-extra-argument'
@@ -1599,7 +1599,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'immutable-input-other-module'
@@ -1622,7 +1622,7 @@ pub(super) struct Store(pub ::std::sync::Arc<::std::path::Path>);
 impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=2}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 2 }]
 
 [[scenarios]]
 id = 'immutable-input-service-deref'
@@ -1645,7 +1645,7 @@ impl From<Store> for Saved { fn from(v: Store) -> Self { Self(v) } }
 impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
-then.findings = [{rule="idiomatic.arch/idiomatic-rust/no-sync-in-public-api",path="demo/src/holder/service.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
 
 [[scenarios]]
 id = 'drilled-collaborator-param-is-reported'
