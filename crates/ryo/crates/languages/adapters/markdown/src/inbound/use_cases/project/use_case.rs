@@ -1,0 +1,113 @@
+//! The `project` use case: implements `ryo_language::project::interface::ProjectUseCase`.
+//! Markdown is a format of documents with no project of its own: a Markdown file is read where it
+//! stands. It names no manifest, reads nothing, and answers every manifest relation of ryo's
+//! catalog as absent, citing mdast and micromark.
+
+use crate::domain::language::constants::MANIFESTS;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, AnalyzedSource, Bytes, FileId, FilePackage, Files as _, FilesService,
+    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, ObservedEntries,
+    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, RowWriter,
+    SourceDependency, SourcePath, Support, Symbols, WorkspaceMember, absent,
+};
+
+/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ProjectContract;
+
+impl ProjectContract {
+    /// Builds the Markdown project use case, which calls no port.
+    #[must_use = "returns the Markdown ProjectUseCase implementation"]
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
+impl ProjectUseCase for ProjectContract {
+    type Derived = ();
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        MANIFESTS
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+
+    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
+        let receipt = ProjectContextService.receipt(&request.observed_entries);
+        Ok(Resolved {
+            observed_entries: receipt,
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+
+    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, ()>> {
+        absent(AbsenceCause::NotYetRead)
+    }
+
+    fn project_namespace_membership(
+        &self,
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn file_package(&self) -> Support<ManifestReader<FilePackage, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, ()>> {
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        absent(AbsenceCause::NoManifests)
+    }
+}

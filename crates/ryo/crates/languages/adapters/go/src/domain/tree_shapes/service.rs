@@ -1,0 +1,250 @@
+//! Implementation of `Shapes`: walks a concrete Go syntax tree and extracts `go/ast` pieces.
+
+use ryo_language::NameText;
+
+use super::interface::TreeShapes;
+use super::types::{Descent, ShapeVisit, Silence};
+use crate::domain::declarations::interface::Declarations as _;
+use crate::domain::declarations::service::DeclarationsService;
+use crate::domain::declarations::types::Grouping;
+use crate::domain::expressions::interface::Expressions as _;
+use crate::domain::expressions::service::ExpressionsService;
+use crate::domain::expressions::types::Conversion;
+use crate::domain::grammar::interface::Grammar as _;
+use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, NodePresence};
+use crate::domain::literals::interface::Literals as _;
+use crate::domain::literals::service::LiteralsService;
+use crate::domain::literals::types::Written;
+use crate::domain::nodes::types::Node;
+use crate::domain::pieces::interface::Pieces as _;
+use crate::domain::pieces::service::PiecesService;
+use crate::domain::pieces::types::AstPieces;
+use crate::domain::statements::interface::Statements as _;
+use crate::domain::statements::service::StatementsService;
+use crate::domain::tokens::constants::LINE_COMMENT;
+use crate::domain::tokens::types::Token;
+
+/// Stateless service implementing `TreeShapes`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TreeShapesService;
+
+/// Finds the token of a comment: the comment without the carriage return that ends a line comment on a file with Windows line ends.
+fn comment(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteIndex, to: ByteIndex) {
+    let text = GrammarService.written(tree, at).0;
+    let end = if text.starts_with(LINE_COMMENT) && text.ends_with('\r') {
+        ByteIndex(to.0.saturating_sub(1))
+    } else {
+        to
+    };
+    PiecesService.token(pieces, Token::Comment, from, end);
+}
+
+/// Finds the nodes and tokens of a string: a `BasicLit` over a string token, with the text the string stands for when it is text.
+fn text(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteIndex, to: ByteIndex) {
+    PiecesService.node(pieces, Node::BasicLit, from, to);
+    match LiteralsService.unquoted(Written(GrammarService.written(tree, at).0)) {
+        Some(value) => PiecesService.string(pieces, from, to, NameText::from(value.0.as_ref())),
+        None => PiecesService.token(pieces, Token::String, from, to),
+    }
+}
+
+/// Finds a node over the same bytes, a `CaseClause` being a `CommClause` in a `select`, as the other clauses of it are.
+fn same(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, kind: Node) -> Descent {
+    if kind == Node::StarExpr && pieces.consumed.contains(&at) {
+        return Descent::Below;
+    }
+    let kind = if kind == Node::CaseClause
+        && GrammarService.parent_form(tree, at) == Some(GrammarForm::Select)
+    {
+        Node::CommClause
+    } else {
+        kind
+    };
+    PiecesService.node(
+        pieces,
+        kind,
+        GrammarService.raw(tree, at).start,
+        GrammarService.ending(tree, at),
+    );
+    Descent::Below
+}
+
+/// Finds the nodes of the construct the node at `at` is.
+fn build(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, form: GrammarForm) {
+    match form {
+        GrammarForm::Function | GrammarForm::Method => {
+            DeclarationsService.function(tree, pieces, at);
+        }
+        GrammarForm::Closure => DeclarationsService.closure(tree, pieces, at),
+        GrammarForm::Signature => DeclarationsService.signature(tree, pieces, at),
+        GrammarForm::MethodElement => DeclarationsService.method_element(tree, pieces, at),
+        GrammarForm::Union => ExpressionsService.union(tree, pieces, at),
+        GrammarForm::GenericType => ExpressionsService.generic_type(tree, pieces, at),
+        GrammarForm::Instantiation => ExpressionsService.instantiation(tree, pieces, at),
+        GrammarForm::Call => ExpressionsService.call(tree, pieces, at, Conversion::Call),
+        GrammarForm::Conversion => ExpressionsService.call(tree, pieces, at, Conversion::Written),
+        GrammarForm::Unary => ExpressionsService.unary(tree, pieces, at),
+        GrammarForm::Interface => ExpressionsService.interface(tree, pieces, at),
+        GrammarForm::FieldDeclaration => ExpressionsService.field_declaration(tree, pieces, at),
+        GrammarForm::Variadic => ExpressionsService.variadic_parameter(tree, pieces, at),
+        GrammarForm::ImplicitArray => ExpressionsService.implicit_array(tree, pieces, at),
+        GrammarForm::Elements => ExpressionsService.elements(tree, pieces, at),
+        GrammarForm::Declaration | GrammarForm::Import => {
+            DeclarationsService.declaration(tree, pieces, at);
+        }
+        GrammarForm::Switch => StatementsService.clauses(tree, pieces, Node::SwitchStmt, at),
+        GrammarForm::Select => StatementsService.clauses(tree, pieces, Node::SelectStmt, at),
+        GrammarForm::TypeSwitch => StatementsService.type_switch(tree, pieces, at),
+        GrammarForm::Loop => StatementsService.repetition(tree, pieces, at),
+        GrammarForm::Receive => StatementsService.receive(tree, pieces, at),
+        GrammarForm::Labeled => StatementsService.labeled(tree, pieces, at),
+        GrammarForm::Branch(jump) => StatementsService.branch(tree, pieces, at, jump),
+        GrammarForm::Source
+        | GrammarForm::Broken
+        | GrammarForm::Comment
+        | GrammarForm::Name
+        | GrammarForm::TypeName
+        | GrammarForm::Dot
+        | GrammarForm::Literal(_)
+        | GrammarForm::Text
+        | GrammarForm::Transparent
+        | GrammarForm::StatementList
+        | GrammarForm::RangeClause
+        | GrammarForm::Inside
+        | GrammarForm::Spelled(_)
+        | GrammarForm::Unspelled
+        | GrammarForm::Node(_)
+        | GrammarForm::Parameters
+        | GrammarForm::Unknown => {}
+    }
+}
+
+/// Finds the nodes and tokens of the node at `at`, and says whether to go on below it.
+fn find_at(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, silence: Silence) -> Descent {
+    let this = GrammarService.raw(tree, at);
+    if this.presence == NodePresence::Missing {
+        return Descent::Stop;
+    }
+    let (from, to) = (this.start, GrammarService.ending(tree, at));
+    match this.form {
+        GrammarForm::Spelled(kind) => {
+            if this.end > this.start {
+                PiecesService.token(pieces, kind, this.start, this.end);
+            }
+            Descent::Stop
+        }
+        GrammarForm::Unspelled => {
+            if this.end > this.start {
+                PiecesService.token(pieces, Token::Illegal, this.start, this.end);
+            }
+            Descent::Stop
+        }
+        GrammarForm::Inside => Descent::Stop,
+        GrammarForm::Comment => {
+            comment(tree, pieces, at, from, to);
+            Descent::Stop
+        }
+        GrammarForm::Name | GrammarForm::TypeName => {
+            PiecesService.node(pieces, Node::Ident, from, to);
+            PiecesService.token(pieces, Token::Ident, from, to);
+            Descent::Stop
+        }
+        GrammarForm::Dot => {
+            PiecesService.node(pieces, Node::Ident, from, to);
+            PiecesService.token(pieces, Token::Period, from, to);
+            Descent::Stop
+        }
+        GrammarForm::Literal(kind) => {
+            PiecesService.node(pieces, Node::BasicLit, from, to);
+            PiecesService.token(pieces, kind, from, to);
+            Descent::Stop
+        }
+        GrammarForm::Text => {
+            text(tree, pieces, at, from, to);
+            Descent::Stop
+        }
+        GrammarForm::Source
+        | GrammarForm::Transparent
+        | GrammarForm::StatementList
+        | GrammarForm::RangeClause => Descent::Below,
+        GrammarForm::Broken | GrammarForm::Unknown => {
+            if usize::from(GrammarService.child_count(tree, at)) == 0 && to > from {
+                PiecesService.token(pieces, Token::Illegal, from, to);
+                Descent::Stop
+            } else {
+                Descent::Below
+            }
+        }
+        GrammarForm::Node(Node::Field) | GrammarForm::Variadic if silence == Silence::Quiet => {
+            Descent::Below
+        }
+        GrammarForm::Node(kind) => same(tree, pieces, at, kind),
+        GrammarForm::Parameters => {
+            PiecesService.node(pieces, Node::FieldList, from, to);
+            match DeclarationsService.fields(tree, pieces, at) {
+                Grouping::Grouped => Descent::Fieldless,
+                Grouping::Ungrouped => Descent::Below,
+            }
+        }
+        built @ (GrammarForm::Function
+        | GrammarForm::Method
+        | GrammarForm::Closure
+        | GrammarForm::Signature
+        | GrammarForm::MethodElement
+        | GrammarForm::Union
+        | GrammarForm::GenericType
+        | GrammarForm::Instantiation
+        | GrammarForm::Call
+        | GrammarForm::Conversion
+        | GrammarForm::Unary
+        | GrammarForm::Interface
+        | GrammarForm::FieldDeclaration
+        | GrammarForm::Variadic
+        | GrammarForm::ImplicitArray
+        | GrammarForm::Elements
+        | GrammarForm::Declaration
+        | GrammarForm::Import
+        | GrammarForm::Switch
+        | GrammarForm::Select
+        | GrammarForm::TypeSwitch
+        | GrammarForm::Loop
+        | GrammarForm::Receive
+        | GrammarForm::Labeled
+        | GrammarForm::Branch(_)) => {
+            build(tree, pieces, at, built);
+            Descent::Below
+        }
+    }
+}
+
+impl TreeShapes for TreeShapesService {
+    fn find_into(
+        &self,
+        tree: &Concrete<'_>,
+        pieces: &mut AstPieces,
+        pending: &mut Vec<ShapeVisit>,
+    ) {
+        pending.clear();
+        pending.push(ShapeVisit {
+            at: Index(0),
+            silence: Silence::Speaks,
+        });
+        while let Some(visit) = pending.pop() {
+            let silence = match find_at(tree, pieces, visit.at, visit.silence) {
+                Descent::Stop => continue,
+                Descent::Below => Silence::Speaks,
+                Descent::Fieldless => Silence::Quiet,
+            };
+            for child in GrammarService.children_back(tree, visit.at) {
+                pending.push(ShapeVisit { at: child, silence });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn find(&self, tree: &Concrete<'_>, pieces: &mut AstPieces) {
+        let mut pending = Vec::new();
+        self.find_into(tree, pieces, &mut pending);
+    }
+}

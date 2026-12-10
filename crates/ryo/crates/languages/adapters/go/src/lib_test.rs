@@ -1,0 +1,131 @@
+//! Crate-level smoke tests for `ryo_go::linked`, `ryo_go::register`, and `GoPoint`.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::{GoPoint, linked, register};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
+    PointName, ProjectEngine,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `GoPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set.
+    Fixtures,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("go"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("go"),
+    },
+    Case {
+        name: CaseName("go_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("go.walk.syntax,go.walk.finished,go.walk.tree"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_23_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("23"),
+    },
+];
+
+/// Runs one crate-boundary scenario without leaking heap allocations.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "go" {
+                "go"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "go" { "go" } else { "other" })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(GoPoint::WalkSyntax)) == "go.walk.syntax"
+                && <&str>::from(PointName::from(GoPoint::WalkFinished)) == "go.walk.finished"
+                && <&str>::from(PointName::from(GoPoint::WalkTree)) == "go.walk.tree";
+            Ok(if exact {
+                "go.walk.syntax,go.walk.finished,go.walk.tree"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::Fixtures => {
+            let fixtures = crate::fixtures::expected();
+            let sample = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/relations/function/input.go"),
+            )
+            .expect("function fixture must be readable");
+            let shape_children = match fixtures.shape {
+                Some(crate::fixtures::contract::Shape::Standard(walk)) => {
+                    walk(&sample).children.len()
+                }
+                None => 0,
+            };
+            let oracle_reports = fixtures.oracle.map_or(0, |oracle| {
+                oracle(&sample, &crate::fixtures::contract::OracleRows(Vec::new())).len()
+            });
+            let valid = shape_children > 0
+                && oracle_reports > 0
+                && !fixtures.kinds.is_empty()
+                && !fixtures.manifests.is_empty()
+                && !fixtures.unfilled.is_empty()
+                && fixtures.relations.len() == 23;
+            Ok(if valid { "23" } else { "other" })
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

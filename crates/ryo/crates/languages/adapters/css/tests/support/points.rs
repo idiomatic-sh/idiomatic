@@ -1,0 +1,164 @@
+//! Instrumentation points integration test: verifies `ryo_css::linked(log)` enters and leaves
+//! every CSS point (`css.walk.syntax`, `css.walk.finished`) in strict LIFO pairs.
+
+use super::contract::EmptyProject;
+use ryo_language::{
+    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
+    NoteRequest, OutcomeName, PointName, Relation, RelationNeeds, SourcePath, Symbols,
+    VisitRequest, WalkRequest,
+};
+use std::sync::{Arc, Mutex};
+
+/// Expected CSS measurement point names.
+const EXPECTED_POINTS: &[&str] = &["css.walk.syntax", "css.walk.finished"];
+
+/// One recorded enter or leave event.
+#[derive(Clone, Debug)]
+enum Event {
+    /// Entered `point`.
+    Enter(&'static str),
+    /// Left `point` with recorded count length.
+    Leave(&'static str, usize),
+}
+
+/// Thread-safe `Instruments` recorder capturing point enter/leave events in order.
+#[derive(Clone, Debug, Default)]
+struct PointLog {
+    /// Shared event log.
+    events: Arc<Mutex<Vec<Event>>>,
+}
+
+impl PointLog {
+    /// Returns a snapshot of recorded events.
+    fn snapshot(&self) -> Result<Vec<Event>, String> {
+        self.events
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|err| format!("point log poisoned: {err}"))
+    }
+}
+
+impl Instruments for PointLog {
+    type Start = &'static str;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let name = <&str>::from(point);
+        if let Ok(mut guard) = self.events.lock() {
+            guard.push(Event::Enter(name));
+        }
+        name
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if let Ok(mut guard) = self.events.lock() {
+            guard.push(Event::Leave(start, counts.len()));
+        }
+    }
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Verifies strict LIFO balance across all recorded events and confirms every expected CSS point
+/// was entered and left in matched pairs.
+fn assert_lifo_and_points_paired(events: &[Event], min_expected: usize) {
+    let mut stack: Vec<&'static str> = Vec::new();
+    for event in events {
+        match *event {
+            Event::Enter(name) => stack.push(name),
+            Event::Leave(name, count) => {
+                assert!(count < usize::MAX, "leave count must be bounded");
+                let top = stack.pop();
+                assert_eq!(
+                    top,
+                    Some(name),
+                    "LIFO violation: left `{name}` while top of stack was `{top:?}`"
+                );
+            }
+        }
+    }
+    assert!(
+        stack.is_empty(),
+        "unclosed instrumentation points left on stack: {stack:?}"
+    );
+    for &point in EXPECTED_POINTS {
+        let enters = events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Enter(recorded) if *recorded == point))
+            .count();
+        let leaves = events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Leave(recorded, _) if *recorded == point))
+            .count();
+        assert!(
+            enters >= min_expected,
+            "expected point {point} to be entered at least {min_expected} time(s), got {enters}"
+        );
+        assert_eq!(
+            enters, leaves,
+            "point {point} had {enters} enters vs {leaves} leaves"
+        );
+    }
+}
+
+/// Runs the CSS instrumentation point check across valid walks and a declined non-CSS walk.
+pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    let log = PointLog::default();
+    let linked =
+        ryo_css::linked(log.clone()).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let project = EmptyProject::default();
+    let sources: [(&str, &[u8]); 2] = [
+        (
+            "styles/base.css",
+            b"/* header */\n@import \"theme.css\";\na { color: red; }\n",
+        ),
+        (
+            "styles/theme.css",
+            b".card { background: url(img/bg.png); }\n",
+        ),
+    ];
+    for (idx, (path, bytes)) in sources.iter().enumerate() {
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(*path),
+                file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                source: ByteSlice::from(*bytes),
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                fields: FieldRequest::Wanted,
+            },
+            needs: RelationNeeds(&[Relation::Comment, Relation::Reference]),
+            named: &[],
+            project: &project,
+        };
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
+            .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
+    }
+
+    let events = log.snapshot()?;
+    assert_lifo_and_points_paired(&events, sources.len());
+
+    let bad_visit = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("unsupported.scss"),
+            file: FileId::from(99_u32),
+            source: ByteSlice::from(&b"$x: 1;\n"[..]),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            fields: FieldRequest::Unwanted,
+        },
+        needs: RelationNeeds(&[]),
+        named: &[],
+        project: &project,
+    };
+    let declined = reader.visit(bad_visit, &mut tree, &mut symbols, &mut |_file, _syms| {});
+    assert!(declined.is_err(), "non-CSS file must return Err from walk");
+
+    let after_error = log.snapshot()?;
+    assert_lifo_and_points_paired(&after_error, sources.len());
+    Ok(())
+}

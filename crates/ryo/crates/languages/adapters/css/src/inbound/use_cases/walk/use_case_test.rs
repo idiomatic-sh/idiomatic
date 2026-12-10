@@ -1,0 +1,164 @@
+//! Unit tests for the CSS `walk` use case: kind/field vocabulary numbering, numbered visit,
+//! path recognition, refusal of non-CSS files, and whole-relation fills under `Demand`.
+
+use super::fixtures::{all_columns, fill_with};
+use super::use_case::WalkPorts;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::CssWalk;
+use crate::domain::syntax::service::{
+    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
+};
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::walk;
+use crate::outbound::syntax::fixtures::fake::SyntaxFake;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Catalog as _, CatalogService, Count, Demand, FactAnswer, Fillers, LanguageNaming, Recognition,
+    Relation, SourcePath, WalkError,
+};
+
+/// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
+#[derive(Clone, Copy)]
+enum Given {
+    /// `KIND_COUNT` equals the number of CSS grammar kinds.
+    KindCount,
+    /// `vocabulary()` names every CSS kind and field at its exact code.
+    Vocabulary,
+    /// `linked(QuietKit)` hands the engine its numbered visit.
+    NumberedVisit,
+    /// Walking a CSS file fills `comment` under both `Demand::Columns` and `Demand::Exists`.
+    WalkBehavior,
+    /// Walking a non-CSS file returns `WalkError::Unsupported`.
+    UnsupportedFile,
+}
+
+/// Case input type.
+type Input = Given;
+/// Case value type.
+type Value = bool;
+/// Case error type.
+type Failure = WalkError;
+
+/// Unit test table for the CSS `walk` use case.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_kind_count_is_the_count_of_the_languages_kinds"),
+        word: Word::Succeeds,
+        input: || Given::KindCount,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("the_walk_names_each_kind_and_each_field_at_its_code"),
+        word: Word::Succeeds,
+        input: || Given::Vocabulary,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("the_linked_provider_hands_the_engine_its_numbered_visit"),
+        word: Word::Succeeds,
+        input: || Given::NumberedVisit,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("walk_behavior"),
+        word: Word::Succeeds,
+        input: || Given::WalkBehavior,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_non_css_file_is_unsupported"),
+        word: Word::Refuses,
+        input: || Given::UnsupportedFile,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+/// Runs one `walk` use-case scenario.
+fn subject(scenario: Input) -> Result<Value, Failure> {
+    match scenario {
+        Given::KindCount => {
+            let count =
+                usize::from(<CssWalk<WalkPorts<SyntaxFake, QuietKit>> as WalkUseCase>::KIND_COUNT);
+            Ok(count == kinds().count())
+        }
+        Given::Vocabulary => {
+            let names = <CssWalk<WalkPorts<SyntaxFake, QuietKit>> as Fillers>::vocabulary();
+            let kinds_ok = kinds().all(|kind| {
+                kind_of(kind_bits(kind)) == kind
+                    && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
+                        == Some(&kind_name(kind))
+            });
+            let fields_ok = fields().all(|field| {
+                names
+                    .fields
+                    .0
+                    .get(usize::from(u16::from(field_bits(field))))
+                    == Some(&field_name(field))
+            });
+            Ok(kinds_ok && fields_ok)
+        }
+        Given::NumberedVisit => {
+            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Unsupported)?;
+            let _reader = linked.walk().open();
+            Ok(linked.walk().named_declarations().is_empty())
+        }
+        Given::WalkBehavior => {
+            let css_walk = walk();
+            let recognizes_ok = css_walk
+                .recognizes(SourcePath::from("a.css"), LanguageNaming::Named)
+                == Recognition::Reads
+                && css_walk.recognizes(SourcePath::from("a.scss"), LanguageNaming::Named)
+                    == Recognition::Declines
+                && css_walk.recognizes(SourcePath::from("a.css"), LanguageNaming::Detected)
+                    == Recognition::Reads;
+            let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
+            let by_columns = fill_with(
+                &css_walk,
+                SourcePath::from("a.css"),
+                SyntaxSource(b"/* hi */ a { color: red; }"),
+                Relation::Comment,
+                all_columns(cols),
+            )?;
+            let by_exists = fill_with(
+                &css_walk,
+                SourcePath::from("a.css"),
+                SyntaxSource(b"/* hi */ a { color: red; }"),
+                Relation::Comment,
+                Demand::Exists,
+            )?;
+            Ok(recognizes_ok
+                && matches!(by_columns.answer, FactAnswer::Answered(_))
+                && by_columns.row_count == 1
+                && matches!(by_exists.answer, FactAnswer::Answered(_))
+                && by_exists.row_count == 1)
+        }
+        Given::UnsupportedFile => {
+            let fake_walk = CssWalk {
+                ports: WalkPorts {
+                    syntax: SyntaxFake,
+                    instruments: QuietKit,
+                },
+            };
+            let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
+            let _summary = fill_with(
+                &fake_walk,
+                SourcePath::from("a.scss"),
+                SyntaxSource(b"/* hi */"),
+                Relation::Comment,
+                all_columns(cols),
+            )?;
+            Ok(true)
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}

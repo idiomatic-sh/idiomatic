@@ -1,0 +1,58 @@
+//! Contract for inspecting a walked Markdown file view, resolving link targets, and interning cells.
+
+use super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText, TextSlice};
+use crate::domain::syntax::types::{Kind, Level};
+use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol};
+
+/// Operations over a walked Markdown file view and its decoded token store.
+pub(crate) trait FileView {
+    /// The kind of the element at `at`.
+    fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind;
+
+    /// The elements directly below `at`, in order.
+    fn children<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f>,
+        at: Position,
+    ) -> std::iter::Copied<std::slice::Iter<'f, Position>>;
+
+    /// The element `at` is in; the root is its own.
+    fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position;
+
+    /// The text between two offsets of the file, as written; empty where invalid.
+    fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f>;
+
+    /// The text the element `at` spans, as written.
+    fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f>;
+
+    /// What the library decoded of the element `at`.
+    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
+
+    /// The text the first marker of the construct `at` carries.
+    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>>;
+
+    /// Heading depth of `at`, or `None` when not a heading with a valid depth marker.
+    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level>;
+
+    /// Where an element is, as a row's byte span.
+    fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan;
+
+    /// An element as a row's node cell.
+    fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId;
+
+    /// Interns `text` into the per-file dictionary as a row's symbol cell.
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+
+    /// Records decoded text for the token over `start..end`.
+    fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>);
+
+    /// Resolves `written` relative to `located` into `out`, reusing `joined` and `parts`.
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: NameText<'_>,
+        out: &mut RowText,
+        joined: &mut JoinedTarget,
+        parts: &mut Vec<TextSlice>,
+    );
+}

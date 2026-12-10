@@ -1,0 +1,153 @@
+//! Crate-level smoke tests for `ryo_css::linked`, `ryo_css::register`, `CssPoint`, and fixtures.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
+use crate::types::CssPoint;
+use crate::{linked, register};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, Catalog as _, CatalogService, Coverage, FixedNamesError, Instruments,
+    LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, PointName, ProjectEngine,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `CssPoint` variant into its exact `PointName`.
+    Points,
+    /// Checks `project` coverage returns `AbsenceCause::NoManifests` for every manifest relation.
+    ProjectBehavior,
+    /// Builds the crate's typed fixtures set.
+    Fixtures,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("css"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("css"),
+    },
+    Case {
+        name: CaseName("css_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("css.walk.syntax,css.walk.finished"),
+    },
+    Case {
+        name: CaseName("project_behavior"),
+        word: Word::Succeeds,
+        input: || Scenario::ProjectBehavior,
+        expect: Expect::Value("8"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_10_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("10"),
+    },
+];
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "css" {
+                "css"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "css" {
+                "css"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(CssPoint::WalkSyntax)) == "css.walk.syntax"
+                && <&str>::from(PointName::from(CssPoint::WalkFinished)) == "css.walk.finished";
+            Ok(if exact {
+                "css.walk.syntax,css.walk.finished"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::ProjectBehavior => {
+            let connection = linked(QuietKit)?;
+            let project = connection.project();
+            let absent_count = CatalogService
+                .all()
+                .iter()
+                .filter(|&&rel| {
+                    project.coverage(rel) == Coverage::Absent(AbsenceCause::NoManifests)
+                })
+                .count();
+            Ok(if absent_count == 8 { "8" } else { "other" })
+        }
+        Scenario::Fixtures => {
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(Shape::Walk(walk_fn)) => !walk_fn("a { color: red; }").children.is_empty(),
+                None => false,
+            };
+            let oracle_ok = fixtures.oracle.is_some_and(|oracle_fn| {
+                !oracle_fn("/* c */ a {}", &OracleRows(Vec::new())).is_empty()
+            });
+            assert!(shape_ok, "library walk shape fixture must parse a rule");
+            assert!(oracle_ok, "oracle fixture must detect missing comment rows");
+            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            Ok(if fixtures.relations.len() == 10 {
+                "10"
+            } else {
+                "other"
+            })
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

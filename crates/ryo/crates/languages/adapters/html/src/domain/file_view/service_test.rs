@@ -1,0 +1,94 @@
+//! Unit tests for the `file_view` domain service.
+
+use super::interface::FileView as _;
+use super::service::FileViewService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::nodes::types::Node;
+use crate::domain::relations::collections::relations::comment::item::CommentItem;
+use crate::domain::relations::collections::relations::fixtures::contract::check;
+use crate::domain::syntax::types::{Kind, Property};
+use crate::fixtures::reading::reading;
+use crate::outbound::syntax::factory::swc_html_parser;
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{
+    Count, FactAnswer, FileTree, FrozenDictionary, Lookup as _, NameText, Position, SourcePath,
+    TextId,
+};
+
+/// Scenarios exercising `FileViewService`.
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    /// Walks a minimal HTML snippet and verifies `elements`, `kind`, and `property`.
+    WalkAndRead,
+    /// Interns text via `word` and confirms round-trip lookup in the dictionary.
+    InternWord,
+}
+
+/// Case input type.
+type Input = Scenario;
+/// Case value type.
+type Value = &'static str;
+/// Unused failure type for infallible cases.
+type Failure = ();
+
+/// Case table for `file_view`.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("walks_html_and_reads_elements_and_properties"),
+        word: Word::Succeeds,
+        input: || Scenario::WalkAndRead,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("interns_word_into_file_dictionary"),
+        word: Word::Succeeds,
+        input: || Scenario::InternWord,
+        expect: Expect::Value("html"),
+    },
+];
+
+/// Runs one `file_view` test scenario.
+fn subject(scenario: Scenario) -> Value {
+    match scenario {
+        Scenario::WalkAndRead => {
+            let mut tree = FileTree::default();
+            let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
+            let walked = swc_html_parser().read(
+                SyntaxSource(b"<!-- hi --><p id=\"x\">ok</p>"),
+                SourcePath::from("sample.html"),
+                &mut writer,
+            );
+            assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
+            let finished = ryo_language::finished(&mut writer);
+            let root = Position::from(0_u32);
+            let root_ok = FileViewService.kind(finished, root) == Kind::Node(Node::SourceFile)
+                && FileViewService.parent(finished, root) == root
+                && FileViewService.elements(finished).count() > 0;
+            let has_comment = FileViewService.elements(finished).any(|at| {
+                FileViewService.kind(finished, at) == Kind::Node(Node::Comment)
+                    && <&str>::from(FileViewService.property(finished, at, Property::Value))
+                        == " hi "
+            });
+            check::<CommentItem>();
+            let answer = reading::<CommentItem>("<!-- hi -->");
+            if root_ok && has_comment && matches!(answer, FactAnswer::Answered(_)) {
+                "ok"
+            } else {
+                "mismatch"
+            }
+        }
+        Scenario::InternWord => {
+            let mut words = ryo_language::layer(&FrozenDictionary::default());
+            let sym = FileViewService.word(&mut words, NameText::from("html"));
+            let frozen = ryo_language::share(&words);
+            let raw = <&[u8]>::from(frozen.text(TextId::from(u32::from(sym))));
+            if raw == b"html" { "html" } else { "mismatch" }
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

@@ -1,0 +1,345 @@
+//! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
+//! demand handling (`Columns` and `Exists`), `go.mod` walking, and unsupported named relations.
+
+use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
+use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{kind_bits, kinds};
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contracts::walk;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
+    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
+    Relation, RelationNeeds, SourcePath, TextCarriage, WalkError, WalkRequest,
+};
+
+/// Scenarios exercised against `WalkUseCase` and `Fillers`.
+#[derive(Clone, Copy)]
+enum Given {
+    /// Verifies `KIND_COUNT` equals the exact count of Go grammar kinds.
+    KindCount,
+    /// Verifies `Ident` carries text while `Node::File` omits it.
+    Spells,
+    /// Verifies `.go` and `go.mod` files are recognized on `Detected`, non-Go files and `Named` are declined.
+    Recognition,
+    /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
+    CoverageAbsent,
+    /// Verifies `Demand::Columns` fills all 4 columns of `function` and answers `Answered(Asked)`.
+    DemandColumns,
+    /// Verifies `Demand::Exists` fills `function` and answers `Answered(Asked)`.
+    DemandExists,
+    /// Verifies `go.mod` walks and fills `mapping` and `entry`.
+    GoModWalk,
+    /// Verifies requesting an unknown named relation returns `WalkError::Unsupported`.
+    UnsupportedNamed,
+    /// Verifies `walk` declines `LanguageNaming::Named` with `WalkError::Unsupported`.
+    WalkDeclinesNamed,
+    /// Verifies `walk` declines an unrecognized path with `WalkError::Unsupported`.
+    WalkDeclinesOtherPath,
+}
+
+/// Case input type.
+type Input = Given;
+/// Case value type.
+type Value = &'static str;
+/// Case failure type.
+type Failure = WalkError;
+
+/// Table of `walk` behavioral cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
+        word: Word::Succeeds,
+        input: || Given::KindCount,
+        expect: Expect::Value("matches"),
+    },
+    Case {
+        name: CaseName("a_token_spells_its_text_and_a_node_does_not"),
+        word: Word::Succeeds,
+        input: || Given::Spells,
+        expect: Expect::Value("carries,omitted"),
+    },
+    Case {
+        name: CaseName("go_and_gomod_paths_are_recognized_and_other_paths_are_not"),
+        word: Word::Succeeds,
+        input: || Given::Recognition,
+        expect: Expect::Value("reads,reads,declines,declines"),
+    },
+    Case {
+        name: CaseName("token_link_and_annotation_evaluation_are_absent_not_yet_read"),
+        word: Word::Succeeds,
+        input: || Given::CoverageAbsent,
+        expect: Expect::Value("absent,absent"),
+    },
+    Case {
+        name: CaseName("demand_columns_fills_all_columns_and_answers_asked"),
+        word: Word::Succeeds,
+        input: || Given::DemandColumns,
+        expect: Expect::Value("asked,4,1"),
+    },
+    Case {
+        name: CaseName("demand_exists_answers_asked"),
+        word: Word::Succeeds,
+        input: || Given::DemandExists,
+        expect: Expect::Value("asked,4,1"),
+    },
+    Case {
+        name: CaseName("go_mod_fills_mapping_and_entry"),
+        word: Word::Succeeds,
+        input: || Given::GoModWalk,
+        expect: Expect::Value("asked,5,1"),
+    },
+    Case {
+        name: CaseName("an_unknown_named_relation_returns_unsupported"),
+        word: Word::Succeeds,
+        input: || Given::UnsupportedNamed,
+        expect: Expect::Value("unsupported"),
+    },
+    Case {
+        name: CaseName("walk_declines_named_path_with_unsupported"),
+        word: Word::Refuses,
+        input: || Given::WalkDeclinesNamed,
+        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+    },
+    Case {
+        name: CaseName("walk_declines_non_go_path_with_unsupported"),
+        word: Word::Refuses,
+        input: || Given::WalkDeclinesOtherPath,
+        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+    },
+];
+
+/// Runs `spells` for a concrete `Fillers` implementation.
+fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
+where
+    W: WalkUseCase + Fillers,
+{
+    W::spells(kind)
+}
+
+/// Runs `coverage` for a concrete `Fillers` implementation.
+fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
+where
+    W: WalkUseCase + Fillers,
+{
+    W::coverage(relation)
+}
+
+/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+fn kind_count_of<W>(_: &W) -> usize
+where
+    W: WalkUseCase,
+{
+    usize::from(W::KIND_COUNT)
+}
+
+/// Probes an unsupported named relation request against `instance`.
+fn probe_unsupported_named<W>(
+    instance: &W,
+    unknown: FileRelation,
+) -> Result<&'static str, WalkError>
+where
+    W: WalkUseCase,
+{
+    let request = WalkRequest {
+        path: SourcePath::from("sample.go"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let mut scratch = W::Scratch::default();
+    let mut file_tree = FileTree::default();
+    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+    let mut visitor = UnsupportedNamedVisitor {
+        request,
+        unknown,
+        unsupported: Flag::Lowered,
+    };
+    instance.walk(
+        request,
+        RelationNeeds(&[]),
+        &mut tree,
+        &mut scratch,
+        &mut visitor,
+    )?;
+    if visitor.unsupported == Flag::Raised {
+        Ok("unsupported")
+    } else {
+        Ok("unexpected")
+    }
+}
+
+/// Classifies a `FillSummary` into a static label without heap leaking.
+fn classify_fill(summary: &FillSummary, cols: usize, rows: usize) -> &'static str {
+    match (
+        &summary.answer,
+        usize::from(summary.columns),
+        usize::from(summary.rows),
+    ) {
+        (FactAnswer::Answered(FillExtent::Asked), actual_cols, actual_rows)
+            if actual_cols == cols && actual_rows == rows =>
+        {
+            if cols == 5 {
+                "asked,5,1"
+            } else {
+                "asked,4,1"
+            }
+        }
+        _ => "unexpected",
+    }
+}
+
+/// Verifies that `walk` refuses `request`.
+fn probe_declined<W>(
+    instance: &W,
+    path: &'static str,
+    naming: LanguageNaming,
+) -> Result<&'static str, WalkError>
+where
+    W: WalkUseCase,
+{
+    let mut scratch = W::Scratch::default();
+    let mut file_tree = FileTree::default();
+    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
+    let request = WalkRequest {
+        path: SourcePath::from(path),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
+        naming,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let mut visitor = UnsupportedNamedVisitor {
+        request,
+        unknown: FileRelation {
+            name: ryo_language::name_ref_literal(b"not-a-go-relation"),
+            columns: &[],
+        },
+        unsupported: Flag::Lowered,
+    };
+    instance.walk(
+        request,
+        RelationNeeds(&[]),
+        &mut tree,
+        &mut scratch,
+        &mut visitor,
+    )?;
+    Ok("unexpected")
+}
+
+/// Executes one `walk` behavioral scenario.
+fn subject(given: Given) -> Result<&'static str, WalkError> {
+    let instance = walk();
+    match given {
+        Given::KindCount => {
+            if kind_count_of(&instance) == kinds().count() && kinds().count() > 0 {
+                Ok("matches")
+            } else {
+                Ok("mismatch")
+            }
+        }
+        Given::Spells => {
+            let ident = spells_for(&instance, kind_bits(Kind::Token(Token::Ident)));
+            let file_node = spells_for(&instance, kind_bits(Kind::Node(Node::File)));
+            let label = match (ident, file_node) {
+                (TextCarriage::Carries, TextCarriage::Omitted) => "carries,omitted",
+                _ => "unexpected",
+            };
+            Ok(label)
+        }
+        Given::Recognition => {
+            let go = instance.recognizes(
+                SourcePath::from("cmd/app/main.go"),
+                LanguageNaming::Detected,
+            );
+            let gomod = instance.recognizes(SourcePath::from("go.mod"), LanguageNaming::Detected);
+            let py = instance.recognizes(SourcePath::from("app.py"), LanguageNaming::Detected);
+            let named = instance.recognizes(SourcePath::from("main.go"), LanguageNaming::Named);
+            let label = match (go, gomod, py, named) {
+                (
+                    Recognition::Reads,
+                    Recognition::Reads,
+                    Recognition::Declines,
+                    Recognition::Declines,
+                ) => "reads,reads,declines,declines",
+                _ => "unexpected",
+            };
+            Ok(label)
+        }
+        Given::CoverageAbsent => {
+            let token_link = coverage_for(&instance, Relation::TokenLink);
+            let eval = coverage_for(&instance, Relation::AnnotationEvaluation);
+            let label = match (token_link, eval) {
+                (
+                    Coverage::Absent(AbsenceCause::NotYetRead),
+                    Coverage::Absent(AbsenceCause::NotYetRead),
+                ) => "absent,absent",
+                _ => "unexpected",
+            };
+            Ok(label)
+        }
+        Given::DemandColumns => {
+            let summary = fill_with(
+                &instance,
+                SourcePath::from("sample.go"),
+                SyntaxSource(b"package p\nfunc alpha() {}\n"),
+                Relation::Function,
+                all_columns(Count::from(4_usize)),
+            )?;
+            Ok(classify_fill(&summary, 4, 1))
+        }
+        Given::DemandExists => {
+            let summary = fill_with(
+                &instance,
+                SourcePath::from("sample.go"),
+                SyntaxSource(b"package p\nfunc alpha() {}\n"),
+                Relation::Function,
+                Demand::Exists,
+            )?;
+            Ok(classify_fill(&summary, 4, 1))
+        }
+        Given::GoModWalk => {
+            let summary = fill_with(
+                &instance,
+                SourcePath::from("go.mod"),
+                SyntaxSource(b"module example.com/app\nrequire example.com/a v1.0.0\n"),
+                Relation::Mapping,
+                all_columns(Count::from(5_usize)),
+            )?;
+            Ok(classify_fill(&summary, 5, 1))
+        }
+        Given::UnsupportedNamed => probe_unsupported_named(
+            &instance,
+            FileRelation {
+                name: ryo_language::name_ref_literal(b"not-a-go-relation"),
+                columns: &[],
+            },
+        ),
+        Given::WalkDeclinesNamed => probe_declined(&instance, "sample.go", LanguageNaming::Named),
+        Given::WalkDeclinesOtherPath => {
+            probe_declined(&instance, "README.md", LanguageNaming::Detected)
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        crate::domain::relations::collections::relations::function::item::FunctionItem,
+    >();
+    let answer = crate::fixtures::reading::reading::<
+        crate::domain::relations::collections::relations::function::item::FunctionItem,
+    >("package p\nfunc f() {}\n");
+    assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}

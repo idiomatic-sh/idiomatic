@@ -1,0 +1,32 @@
+//! Local integration-test support owned by `idiomatic-sh-ryo-css`.
+
+mod allocation;
+mod conformance;
+mod contract;
+mod growth;
+mod numbered;
+mod points;
+mod relations;
+mod routes;
+mod tables_fake;
+
+/// Manifest directory wrapper matching the language conformance and allocation templates.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+/// Dispatches one integration-test check by target name so every support module stays live.
+///
+/// # Errors
+///
+/// Returns a descriptive failure message if any integration check fails.
+pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String> {
+    match target {
+        "allocation" => allocation::check_allocations(manifest_dir.0),
+        "conformance" => conformance::run(manifest_dir.0),
+        "growth" => growth::run(manifest_dir.0),
+        "numbered" => numbered::run(manifest_dir.0),
+        "points" => points::run(manifest_dir.0),
+        "routes" => routes::run(manifest_dir.0),
+        other => Err(format!("unknown integration test target: {other}")),
+    }
+}

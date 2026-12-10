@@ -1,0 +1,3 @@
+pub mod ryo_toml
+pub fn ryo_toml::linked<I: ryo_language::Instruments>(instruments: I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_toml::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(instruments: I, registrar: &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>

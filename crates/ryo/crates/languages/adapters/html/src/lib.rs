@@ -1,0 +1,82 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+use crate::domain::file_view::types::HtmlWalk;
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::syntax::factory::swc_html_parser;
+use crate::outbound::syntax::interface::SyntaxPort;
+use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+
+/// Builds the concrete HTML walk wired with its parser and measuring kit.
+fn build_walk<I>(instruments: I) -> HtmlWalk<WalkPorts<impl SyntaxPort, I>>
+where
+    I: Instruments,
+{
+    HtmlWalk {
+        ports: WalkPorts {
+            syntax: swc_html_parser(),
+            instruments,
+        },
+    }
+}
+
+/// Builds the concrete HTML project reader.
+const fn build_project() -> ProjectContract {
+    ProjectContract::new()
+}
+
+/// The HTML language, composed over its syntax port: what an edge links to read HTML.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers the HTML language's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+mod lib_test;

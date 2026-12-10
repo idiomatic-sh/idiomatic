@@ -1,0 +1,15 @@
+//! The conformance row of the language contract: every relation CSS answers is shown by a fixture and written as expected, every catalog relation has exact coverage, and every pinned suite and corpus file walks cleanly.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    assert_eq!(
+        support::run(
+            "conformance",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "conformance checks must pass"
+    );
+}

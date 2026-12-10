@@ -1,0 +1,78 @@
+//! The `walked_model` service's cases: section nesting, scopes, and definitions over walked files.
+
+use super::super::interface::WalkedModel as _;
+use super::WalkedModelService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::{Decodings, MarkdownSyntax, WalkBuffers};
+use crate::domain::model::types::{Scoped, Sections};
+use crate::outbound::syntax::factory::pulldown_cmark;
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{ByteSlice, Count, FileId, FileTree, Position, SourcePath, finished, writer};
+use std::borrow::Cow;
+
+/// Markdown input text.
+type Input = &'static str;
+/// Summary of settled sections `(level, end)` joined by comma.
+type Value = Cow<'static, str>;
+/// Infallible unit error type.
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("nests_h2_inside_h1_and_closes_both_at_next_h1"),
+        word: Word::Succeeds,
+        input: || "# A\n## B\n# C\n",
+        expect: Expect::Value(Cow::Borrowed("root:doc|1:9,2:9,1:13")),
+    },
+    Case {
+        name: CaseName("document_without_headings_has_zero_sections"),
+        word: Word::Succeeds,
+        input: || "just text\n",
+        expect: Expect::Value(Cow::Borrowed("root:doc|")),
+    },
+];
+
+/// Walks `text` and summarizes its root scope and settled sections.
+fn subject(text: Input) -> Value {
+    let mut tree = FileTree::default();
+    let mut decodings = Decodings::default();
+    let mut walk = WalkBuffers::default();
+    {
+        let mut builder = writer(&mut tree, Count::from(64_usize));
+        pulldown_cmark().read(
+            SyntaxSource(text.as_bytes()),
+            SourcePath::from("a.md"),
+            &mut decodings,
+            &mut walk,
+            &mut builder,
+        );
+        let _: &FileTree = finished(&mut builder);
+    }
+    let syntax = MarkdownSyntax {
+        table: &tree,
+        text: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let mut sections = Sections::default();
+    WalkedModelService.settle(&syntax, &mut sections);
+    let root_scope = match WalkedModelService.scoped(&syntax, &sections, Position::from(0_u32)) {
+        Scoped::Document => "doc",
+        Scoped::Section(_) => "sec",
+        Scoped::Nothing => "none",
+    };
+    let summary: Vec<String> = sections
+        .0
+        .iter()
+        .map(|sec| format!("{}:{}", sec.level.0, u32::from(sec.end)))
+        .collect();
+    Cow::Owned(format!("root:{root_scope}|{}", summary.join(",")))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |text| Ok(subject(text)));
+}

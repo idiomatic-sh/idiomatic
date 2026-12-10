@@ -1,0 +1,12 @@
+//! Builds the syntax adapters, one function each. Every dependency arrives as a
+//! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
+//! only by an edge.
+
+use super::adapters::toml_parser::adapter::SyntaxTomlParserAdapter;
+use super::interface::SyntaxPort;
+
+/// The `toml_parser` syntax adapter: the parser of the `toml` crate.
+#[must_use = "constructs the toml_parser syntax adapter"]
+pub(crate) fn toml_parser() -> impl SyntaxPort {
+    SyntaxTomlParserAdapter
+}

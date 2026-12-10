@@ -1,0 +1,855 @@
+//! Conformance runner for `idiomatic-sh-ryo-go`:
+//! - verifies all 23 catalog relation fixtures against `expected.rs`,
+//! - verifies coverage of every catalog relation (`Answers` / `Absent` / `Elsewhere`),
+//! - verifies manifest project fixtures (`workspace`, `invalid-module`) with exact decoded rows
+//!   for all 6 manifest relations,
+//! - walks every pinned `.go` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`, and
+//!   `tests/fixtures/spelled/`, and verifies `unreachable_kinds.tsv` spelled-kind coverage.
+
+use super::contract::{
+    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+};
+use super::relations::catalog_fixtures;
+use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::{
+    AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
+    FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
+    ManifestFile, ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position,
+    ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest,
+};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
+fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+    let total = usize::from(tree.element_count());
+    let mut map = vec![0_u32; total];
+    let mut next = 0_u32;
+    let mut visited = vec![false; total];
+    let mut stack: Vec<Position> = Vec::new();
+    if total > 0 {
+        stack.push(Position::from(0_u32));
+    }
+    while let Some(pos) = stack.pop() {
+        let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+        if idx >= total || visited.get(idx).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Some(slot) = visited.get_mut(idx) {
+            *slot = true;
+        }
+        if let Some(slot) = map.get_mut(idx) {
+            *slot = next;
+        }
+        next = next.saturating_add(1);
+        for &child in tree.children_of(pos).iter().rev() {
+            stack.push(child);
+        }
+    }
+    for raw in 0..total {
+        if visited.get(raw).copied().unwrap_or(true) {
+            continue;
+        }
+        let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+        let parent = tree.parent_of(pos);
+        let parent_idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
+        if parent == pos || visited.get(parent_idx).copied().unwrap_or(false) {
+            stack.push(pos);
+            while let Some(cur) = stack.pop() {
+                let idx = usize::try_from(u32::from(cur)).unwrap_or(usize::MAX);
+                if idx >= total || visited.get(idx).copied().unwrap_or(true) {
+                    continue;
+                }
+                if let Some(slot) = visited.get_mut(idx) {
+                    *slot = true;
+                }
+                if let Some(slot) = map.get_mut(idx) {
+                    *slot = next;
+                }
+                next = next.saturating_add(1);
+                for &child in tree.children_of(cur).iter().rev() {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Remaps `Cell::Node(pos)` cells in `rows` through `dfs_map` and sorts the resulting rows.
+fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
+    let mut out: Vec<Vec<Cell>> = rows
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|cell| match cell {
+                    Cell::Node(pos) => {
+                        if pos & 0x8000_0000 != 0 {
+                            Cell::Node(pos)
+                        } else {
+                            let idx = usize::try_from(pos).unwrap_or(usize::MAX);
+                            assert!(
+                                idx < dfs_map.len(),
+                                "unmapped node position {pos} (tree has {} elements)",
+                                dfs_map.len()
+                            );
+                            let mapped = dfs_map.get(idx).copied().unwrap_or(pos);
+                            Cell::Node(mapped)
+                        }
+                    }
+                    Cell::Unlocated
+                    | Cell::Name(_)
+                    | Cell::Unknown(_)
+                    | Cell::File(_)
+                    | Cell::Span(_, _)
+                    | Cell::Number(_)
+                    | Cell::Flag(_) => cell,
+                })
+                .collect()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Borrowed context for projecting native tree relations from a `FileTree`.
+struct TreeView<'a> {
+    /// Finished file tree.
+    tree: &'a FileTree,
+    /// Numbered token words slice.
+    words: &'a [Symbol],
+    /// Symbol arena holding numbered token spellings.
+    symbols: &'a Symbols,
+    /// Grammar kind names.
+    kinds: &'a [NameText<'static>],
+    /// Grammar field names.
+    fields: &'a [NameText<'static>],
+    /// Raw source bytes.
+    source: &'a [u8],
+    /// Display path for `file` column.
+    shown: &'a str,
+    /// Pre-order DFS remap table.
+    dfs_map: &'a [u32],
+}
+
+/// Native tree relation kind for direct projection from `FileTree`.
+#[derive(Clone, Copy)]
+enum TreeRelation {
+    /// Own syntax tree nodes/tokens.
+    SyntaxTree,
+    /// Own syntax parent-child edges.
+    SyntaxChild,
+    /// Full semantic tree.
+    SemanticSyntax,
+    /// Full semantic parent-child edges.
+    SemanticChild,
+}
+
+/// Projects one of the four native tree relations into sorted `Cell` rows.
+fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+    let total = usize::from(view.tree.element_count());
+    let own = usize::try_from(u32::from(view.tree.own_end()))
+        .unwrap_or(total)
+        .min(total);
+    let (limit, is_tree) = match relation {
+        TreeRelation::SyntaxTree => (own, true),
+        TreeRelation::SyntaxChild => (own, false),
+        TreeRelation::SemanticSyntax => (total, true),
+        TreeRelation::SemanticChild => (total, false),
+    };
+    let mut rows = Vec::new();
+    if is_tree {
+        for raw in 0..limit {
+            let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+            let kind_idx = usize::from(u16::from(view.tree.kind_of(pos)));
+            let kind_text = view
+                .kinds
+                .get(kind_idx)
+                .map_or("", |name| <&str>::from(*name))
+                .to_owned();
+            let sym = view.words.get(raw).copied().unwrap_or(NO_SYMBOL);
+            let word_text = if sym == NO_SYMBOL {
+                String::new()
+            } else {
+                match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {
+                    SymbolText::Text(text) => <&str>::from(text).to_owned(),
+                    SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
+                }
+            };
+            let span = view.tree.span_of(pos);
+            let id = view.dfs_map.get(raw).copied().unwrap_or_default();
+            rows.push(vec![
+                Cell::Node(id),
+                Cell::Name(kind_text),
+                Cell::Name(word_text),
+                Cell::File(view.shown.to_owned()),
+                Cell::Span(
+                    offset_to_point(view.source, span.start),
+                    offset_to_point(view.source, span.end),
+                ),
+            ]);
+        }
+    } else {
+        for raw in 0..limit {
+            let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+            let parent = view.tree.parent_of(pos);
+            if parent == pos {
+                continue;
+            }
+            let parent_raw = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
+            if parent_raw >= limit {
+                continue;
+            }
+            let parent_id = view.dfs_map.get(parent_raw).copied().unwrap_or_default();
+            let child_id = view.dfs_map.get(raw).copied().unwrap_or_default();
+            let ordinal = Integer::from(i64::from(u32::from(view.tree.ordinal_of(pos))));
+            let field_idx = usize::from(u16::from(view.tree.field_of(pos)));
+            let field_text = view
+                .fields
+                .get(field_idx)
+                .map_or("none", |name| <&str>::from(*name))
+                .to_owned();
+            rows.push(vec![
+                Cell::Node(parent_id),
+                Cell::Node(child_id),
+                Cell::Number(ordinal),
+                Cell::Name(field_text),
+                Cell::File(view.shown.to_owned()),
+            ]);
+        }
+    }
+    rows.sort();
+    rows
+}
+
+/// Checks all 23 catalog relation fixtures in `tests/fixtures/relations/<name>/`.
+fn check_relation_fixtures(
+    linked: &LanguageConnection,
+    fixtures_root: &Path,
+    seen_spelled: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let walk = linked.walk();
+    let vocabulary = walk.vocabulary();
+    let unknowns = walk.unknown_reasons();
+    let mut reader = walk.open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let project = EmptyProject::default();
+    let mut sink = ColumnSink::default();
+
+    for fixture in catalog_fixtures() {
+        let folder = fixture.expected.relation;
+        let rel = fixture.relation;
+        let (input_path, shown) = if matches!(rel, Relation::Entry | Relation::Mapping) {
+            (
+                fixtures_root.join(format!("relations/{folder}/input.go.mod")),
+                format!("{folder}/go.mod"),
+            )
+        } else {
+            (
+                fixtures_root.join(format!("relations/{folder}/input.go")),
+                format!("{folder}/input.go"),
+            )
+        };
+        let bytes = std::fs::read(&input_path)
+            .map_err(|err| format!("read {}: {err}", input_path.display()))?;
+        let needs = [rel, Relation::SyntaxTree];
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(shown.as_str()),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(bytes.as_slice()),
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                fields: FieldRequest::Wanted,
+            },
+            needs: RelationNeeds(&needs),
+            named: &[],
+            project: &project,
+        };
+        let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+                record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+                let dfs_map = dfs_order_map(file.tree);
+                let tree_rel = if rel == Relation::SyntaxTree {
+                    Some(TreeRelation::SyntaxTree)
+                } else if rel == Relation::SyntaxChild {
+                    Some(TreeRelation::SyntaxChild)
+                } else if rel == Relation::SemanticSyntax {
+                    Some(TreeRelation::SemanticSyntax)
+                } else if rel == Relation::SemanticChild {
+                    Some(TreeRelation::SemanticChild)
+                } else {
+                    None
+                };
+                if let Some(kind) = tree_rel {
+                    let view = TreeView {
+                        tree: file.tree,
+                        words: file.words,
+                        symbols: syms,
+                        kinds: &vocabulary.kinds.0,
+                        fields: &file.fields.0,
+                        source: bytes.as_slice(),
+                        shown: shown.as_str(),
+                        dfs_map: &dfs_map,
+                    };
+                    actual_rows = Some(project_tree_relation(kind, &view));
+                } else {
+                    sink.recycle();
+                    let kinds = CatalogService.kinds(rel);
+                    let demand = all_columns(kinds.len());
+                    let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+                    assert!(
+                        !matches!(answer, ryo_language::FactAnswer::Refused(_)),
+                        "conformance fixture {folder} unexpectedly refused {rel:?}: {answer:?}"
+                    );
+                    let lookup = ryo_language::share(file.fact_words);
+                    let decoded = decode_columns(
+                        &sink,
+                        kinds,
+                        &lookup,
+                        bytes.as_slice(),
+                        shown.as_str(),
+                        unknowns,
+                    );
+                    actual_rows = Some(remap_nodes(decoded, &dfs_map));
+                }
+            })
+            .map_err(|err| format!("walk fixture {folder} failed: {err:?}"))?;
+        let got = actual_rows.unwrap_or_default();
+        assert_eq!(
+            got, fixture.expected.rows,
+            "conformance row mismatch for relation `{folder}` ({rel:?})"
+        );
+    }
+    Ok(())
+}
+
+/// Verifies exact `(walk.coverage, project.coverage)` for every catalog relation.
+fn check_catalog_coverage(linked: &LanguageConnection) {
+    let walk = linked.walk();
+    let project = linked.project();
+    let mut walk_answered = 0_usize;
+    let mut project_answered = 0_usize;
+    for &rel in CatalogService.all() {
+        let walk_cov = walk.coverage(rel);
+        let project_cov = project.coverage(rel);
+        if walk_cov == Coverage::Answers {
+            walk_answered += 1;
+            assert_eq!(
+                project_cov,
+                Coverage::Elsewhere,
+                "walk-answered {rel:?} must be Coverage::Elsewhere on project"
+            );
+        }
+        if project_cov == Coverage::Answers {
+            project_answered += 1;
+            assert_eq!(
+                walk_cov,
+                Coverage::Elsewhere,
+                "project-answered {rel:?} must be Coverage::Elsewhere on walk"
+            );
+        }
+    }
+    assert_eq!(
+        walk_answered, 23,
+        "go walk must answer exactly 23 catalog relations"
+    );
+    assert_eq!(
+        project_answered, 6,
+        "go project must answer exactly 6 manifest catalog relations"
+    );
+    for absent_manifest in [
+        Relation::ModuleIdentity,
+        Relation::ProjectNamespaceMembership,
+    ] {
+        assert_eq!(
+            walk.coverage(absent_manifest),
+            Coverage::Elsewhere,
+            "{absent_manifest:?} must be Elsewhere on walk"
+        );
+        assert_eq!(
+            project.coverage(absent_manifest),
+            Coverage::Absent(AbsenceCause::NotYetRead),
+            "{absent_manifest:?} must be Absent(NotYetRead) on project"
+        );
+    }
+}
+
+/// Recursively collects file paths relative to `base` under `dir`.
+fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|err| format!("read {}: {err}", dir.display()))?;
+    for entry in entries {
+        let item = entry.map_err(|err| format!("read entry in {}: {err}", dir.display()))?;
+        let path = item.path();
+        if path.is_dir() {
+            collect_files(base, &path, out)?;
+        } else if let Ok(rel) = path.strip_prefix(base) {
+            out.push(rel.to_path_buf());
+        } else {
+            // Path outside `base` is ignored.
+        }
+    }
+    Ok(())
+}
+
+/// Helper building `Cell::File`.
+fn m_file(path: &str) -> Cell {
+    Cell::File(path.to_owned())
+}
+
+/// Helper building `Cell::Name`.
+fn m_name(text: &str) -> Cell {
+    Cell::Name(text.to_owned())
+}
+
+/// Helper building `Cell::Span`.
+const fn m_span(from: (u32, u32), to: (u32, u32)) -> Cell {
+    Cell::Span(
+        Point {
+            line: from.0,
+            column: from.1,
+        },
+        Point {
+            line: to.0,
+            column: to.1,
+        },
+    )
+}
+
+/// Helper building one `PackageDependency` decoded row.
+fn dep_row(
+    (source, target): (&str, &str),
+    (binding, package, kind, condition): (&str, &str, &str, &str),
+    optional: bool,
+    (origin, requirement): (&str, &str),
+    exact: bool,
+    (branch, tag, revision, interpreter, catalog, replacement): (
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+        &str,
+    ),
+) -> Vec<Cell> {
+    vec![
+        m_file(source),
+        m_file(target),
+        m_name(binding),
+        m_name(package),
+        m_name(kind),
+        m_name(condition),
+        Cell::Flag(optional),
+        m_name(origin),
+        m_name(requirement),
+        Cell::Flag(exact),
+        m_name(branch),
+        m_name(tag),
+        m_name(revision),
+        m_name(interpreter),
+        m_name(catalog),
+        m_name(replacement),
+    ]
+}
+
+/// Full exact expected manifest tables for one Go project fixture case.
+struct ManifestCaseExpectation {
+    /// Directory name under `tests/fixtures/manifests/`.
+    name: &'static str,
+    /// Whether `resolved.refused` is expected to be non-empty.
+    expect_refused: bool,
+    /// Expected `PackageDependency` rows.
+    deps: Vec<Vec<Cell>>,
+    /// Expected `WorkspaceMember` rows.
+    members: Vec<Vec<Cell>>,
+    /// Expected `FilePackage` rows.
+    file_packages: Vec<Vec<Cell>>,
+    /// Expected `SourceDependency` rows.
+    source_deps: Vec<Vec<Cell>>,
+    /// Expected `AnalyzedSource` rows.
+    analyzed: Vec<Vec<Cell>>,
+    /// Expected `ManifestDiagnostic` rows.
+    diagnostics: Vec<Vec<Cell>>,
+}
+
+/// Expected tables for `manifests/workspace/`.
+fn workspace_expectation() -> ManifestCaseExpectation {
+    let mut deps = vec![
+        dep_row(
+            ("app/go.mod", "libs/core/go.mod"),
+            ("example.com/core", "example.com/core", "normal", ""),
+            false,
+            ("registry", "v1.2.0"),
+            false,
+            ("", "", "", "", "", ""),
+        ),
+        dep_row(
+            ("app/go.mod", "libs/util/go.mod"),
+            ("example.com/util", "example.com/util", "normal", ""),
+            false,
+            ("registry", "v0.1.0"),
+            false,
+            ("", "", "", "", "", ""),
+        ),
+        dep_row(
+            ("app/go.mod", ""),
+            ("github.com/other/lib", "github.com/other/lib", "normal", ""),
+            false,
+            ("registry", "v1.0.0"),
+            false,
+            ("", "", "", "", "", "github.com/fork/lib v1.0.1"),
+        ),
+        dep_row(
+            ("libs/core/go.mod", "libs/util/go.mod"),
+            ("example.com/util", "example.com/util", "normal", ""),
+            false,
+            ("path", "v0.1.0"),
+            false,
+            ("", "", "", "", "", "../util"),
+        ),
+    ];
+    deps.sort();
+
+    let mut members = vec![
+        vec![m_file("go.work"), m_file("app/go.mod")],
+        vec![m_file("go.work"), m_file("libs/core/go.mod")],
+        vec![m_file("go.work"), m_file("libs/util/go.mod")],
+    ];
+    members.sort();
+
+    let mut file_packages = vec![
+        vec![m_file("app/go.mod"), m_file("app/go.mod")],
+        vec![m_file("app/internal/greet/greet.go"), m_file("app/go.mod")],
+        vec![m_file("app/main.go"), m_file("app/go.mod")],
+        vec![m_file("libs/core/core.go"), m_file("libs/core/go.mod")],
+        vec![m_file("libs/core/go.mod"), m_file("libs/core/go.mod")],
+        vec![m_file("libs/util/go.mod"), m_file("libs/util/go.mod")],
+        vec![m_file("libs/util/util.go"), m_file("libs/util/go.mod")],
+    ];
+    file_packages.sort();
+
+    let source_deps = vec![vec![
+        m_file("app/main.go"),
+        m_file("app/internal/greet/greet.go"),
+        m_span((6, 2), (6, 34)),
+        m_name("\"example.com/app/internal/greet\""),
+    ]];
+
+    let mut analyzed = vec![
+        vec![m_file("app/internal/greet/greet.go")],
+        vec![m_file("app/main.go")],
+        vec![m_file("libs/core/core.go")],
+        vec![m_file("libs/util/util.go")],
+    ];
+    analyzed.sort();
+
+    let diagnostics = vec![vec![
+        m_file("skip/go.mod"),
+        m_span((1, 1), (1, 1)),
+        m_name("file-origin"),
+        m_name("parse"),
+        m_name("go-module"),
+        m_name("invalid-go-mod"),
+        m_name("the go.mod has no module directive"),
+    ]];
+
+    ManifestCaseExpectation {
+        name: "workspace",
+        expect_refused: true,
+        deps,
+        members,
+        file_packages,
+        source_deps,
+        analyzed,
+        diagnostics,
+    }
+}
+
+/// Expected tables for `manifests/invalid-module/`.
+fn invalid_module_expectation() -> ManifestCaseExpectation {
+    let diagnostics = vec![vec![
+        m_file("go.mod"),
+        m_span((1, 1), (1, 1)),
+        m_name("file-origin"),
+        m_name("parse"),
+        m_name("go-module"),
+        m_name("invalid-go-mod"),
+        m_name("line 3: the `require (` block is not closed"),
+    ]];
+    ManifestCaseExpectation {
+        name: "invalid-module",
+        expect_refused: true,
+        deps: Vec::new(),
+        members: Vec::new(),
+        file_packages: Vec::new(),
+        source_deps: Vec::new(),
+        analyzed: Vec::new(),
+        diagnostics,
+    }
+}
+
+/// Files, manifests, raw bytes, and `.go` notes collected for one manifest fixture.
+struct LoadedManifestCase {
+    /// Relative paths for every file in the fixture.
+    files: Vec<FilePath>,
+    /// Raw file bytes aligned with `files`.
+    file_bytes: Vec<Vec<u8>>,
+    /// Every `go.mod` / `go.work` manifest in the fixture.
+    manifests: Vec<ManifestFile>,
+    /// Encoded file notes aligned with `files`.
+    notes: Vec<Bytes>,
+}
+
+/// Loads files, manifests, raw bytes, and `.go` notes for one manifest fixture case.
+fn load_manifest_case<R>(
+    reader: &mut R,
+    tree: &mut FileTree,
+    walk_symbols: &mut Symbols,
+    case_name: &str,
+    root: &Path,
+) -> Result<LoadedManifestCase, String>
+where
+    R: ryo_language::NumberedReader + ?Sized,
+{
+    let empty_project = EmptyProject::default();
+    let mut rels = Vec::new();
+    collect_files(root, root, &mut rels)?;
+    rels.sort();
+    let mut files = Vec::new();
+    let mut file_bytes = Vec::new();
+    let mut manifests = Vec::new();
+    let mut notes = Vec::new();
+    for (idx, rel) in rels.iter().enumerate() {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let raw_bytes = std::fs::read(root.join(rel))
+            .map_err(|err| format!("read fixture file {rel_str}: {err}"))?;
+        if matches!(
+            rel.file_name().and_then(|name| name.to_str()),
+            Some("go.mod" | "go.work")
+        ) {
+            let text = String::from_utf8(raw_bytes.clone())
+                .map_err(|err| format!("utf8 manifest {rel_str}: {err}"))?;
+            manifests.push(ManifestFile {
+                path: FilePath::from(rel_str.clone()),
+                text: ManifestText::from(text),
+            });
+        }
+        let mut note = Bytes::default();
+        if rel.extension().and_then(|ext| ext.to_str()) == Some("go") {
+            let visit = VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from(rel_str.as_str()),
+                    file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    source: ByteSlice::from(raw_bytes.as_slice()),
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Wanted,
+                    fields: FieldRequest::Unwanted,
+                },
+                needs: RelationNeeds(&[Relation::SyntaxTree]),
+                named: &[],
+                project: &empty_project,
+            };
+            reader
+                .visit(visit, tree, walk_symbols, &mut |file, _syms| {
+                    note = file.notes.clone();
+                })
+                .map_err(|err| format!("walk note for {case_name}/{rel_str}: {err:?}"))?;
+        }
+        files.push(FilePath::from(rel_str));
+        file_bytes.push(raw_bytes);
+        notes.push(note);
+    }
+    Ok(LoadedManifestCase {
+        files,
+        file_bytes,
+        manifests,
+        notes,
+    })
+}
+
+/// Runs manifest project fixtures (`workspace`, `invalid-module`) through `linked.project()`,
+/// verifying exact decoded rows for all 6 manifest relations.
+fn check_manifest_fixtures(
+    linked: &LanguageConnection,
+    fixtures_root: &Path,
+) -> Result<(), String> {
+    let manifests_root = fixtures_root.join("manifests");
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut walk_symbols = Symbols::default();
+    for expected in [workspace_expectation(), invalid_module_expectation()] {
+        let case_name = expected.name;
+        let root = manifests_root.join(case_name);
+        let loaded =
+            load_manifest_case(&mut *reader, &mut tree, &mut walk_symbols, case_name, &root)?;
+        let req = ProjectRequest {
+            root: RootPath::from(root.to_string_lossy().into_owned()),
+            repository: Repository::Disk,
+            search_scope: ProjectSearchScope::default(),
+            given_inventory: GivenProjectInventory::default(),
+            observed_entries: ObservedEntries::default(),
+            manifests: loaded.manifests,
+            files: loaded.files.clone(),
+            notes: loaded.notes,
+            wanted: vec![
+                Relation::PackageDependency,
+                Relation::WorkspaceMember,
+                Relation::FilePackage,
+                Relation::SourceDependency,
+                Relation::AnalyzedSource,
+                Relation::ManifestDiagnostic,
+            ],
+        };
+        let mut symbols = Symbols::default();
+        let mut out = Collect::default();
+        let resolved = linked
+            .project()
+            .project(&req, &mut symbols, &mut out)
+            .map_err(|err| format!("manifest fixture {case_name} failed: {err}"))?;
+        let file_strs: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
+        let decode = |rel| {
+            decoded_collected_with_bytes(&out, &symbols, &file_strs, &loaded.file_bytes, "", rel)
+        };
+        assert_eq!(
+            !resolved.refused.is_empty(),
+            expected.expect_refused,
+            "manifest fixture {case_name}: unexpected refused state: {:?}",
+            resolved.refused
+        );
+        assert_eq!(
+            decode(Relation::PackageDependency),
+            expected.deps,
+            "manifest fixture {case_name}: PackageDependency rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::WorkspaceMember),
+            expected.members,
+            "manifest fixture {case_name}: WorkspaceMember rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::FilePackage),
+            expected.file_packages,
+            "manifest fixture {case_name}: FilePackage rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::SourceDependency),
+            expected.source_deps,
+            "manifest fixture {case_name}: SourceDependency rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::AnalyzedSource),
+            expected.analyzed,
+            "manifest fixture {case_name}: AnalyzedSource rows mismatch"
+        );
+        assert_eq!(
+            decode(Relation::ManifestDiagnostic),
+            expected.diagnostics,
+            "manifest fixture {case_name}: ManifestDiagnostic rows mismatch"
+        );
+    }
+    Ok(())
+}
+
+/// Walks every `.go` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`, and
+/// `tests/fixtures/spelled/`, checking that every walk succeeds and fills every non-tree relation.
+fn check_corpus_suite_and_spelled(
+    linked: &LanguageConnection,
+    fixtures_root: &Path,
+    seen_spelled: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let walk = linked.walk();
+    let vocabulary = walk.vocabulary();
+    let answered: Vec<Relation> = CatalogService
+        .all()
+        .iter()
+        .copied()
+        .filter(|rel| {
+            walk.coverage(*rel) == Coverage::Answers
+                && !matches!(
+                    rel,
+                    Relation::SyntaxTree
+                        | Relation::SyntaxChild
+                        | Relation::SemanticSyntax
+                        | Relation::SemanticChild
+                )
+        })
+        .collect();
+    let mut reader = walk.open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let mut sink = ColumnSink::default();
+    let project = EmptyProject::default();
+
+    let mut needs = answered.clone();
+    needs.push(Relation::SyntaxTree);
+    let mut walked_count = 0_usize;
+    for dir_name in ["suite", "corpus", "spelled"] {
+        let dir = fixtures_root.join(dir_name);
+        let mut rels = Vec::new();
+        collect_files(&dir, &dir, &mut rels)?;
+        rels.sort();
+        for rel in rels {
+            if rel.extension().and_then(|ext| ext.to_str()) != Some("go") {
+                continue;
+            }
+            let full = dir.join(&rel);
+            let bytes =
+                std::fs::read(&full).map_err(|err| format!("read {}: {err}", full.display()))?;
+            let shown = format!("{dir_name}/{}", rel.to_string_lossy().replace('\\', "/"));
+            let visit = VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from(shown.as_str()),
+                    file: FileId::from(0_u32),
+                    source: ByteSlice::from(bytes.as_slice()),
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    fields: FieldRequest::Wanted,
+                },
+                needs: RelationNeeds(&needs),
+                named: &[],
+                project: &project,
+            };
+            reader
+                .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                    record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+                    for &relation in &answered {
+                        sink.recycle();
+                        let demand = all_columns(CatalogService.kinds(relation).len());
+                        let answer = file
+                            .facts
+                            .fill(relation, &demand, file.fact_words, &mut sink);
+                        assert!(
+                            !matches!(answer, ryo_language::FactAnswer::Refused(_)),
+                            "fixture {shown} unexpectedly refused {relation:?}: {answer:?}"
+                        );
+                    }
+                })
+                .map_err(|err| format!("walk of {shown} failed: {err:?}"))?;
+            walked_count += 1;
+        }
+    }
+    assert!(
+        walked_count >= 25,
+        "expected at least 25 suite/corpus/spelled Go files, walked {walked_count}"
+    );
+    Ok(())
+}
+
+/// Runs the complete Go conformance suite.
+pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
+    let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
+    let mut seen_spelled = BTreeSet::new();
+    check_catalog_coverage(&linked);
+    check_relation_fixtures(&linked, &fixtures_root, &mut seen_spelled)?;
+    check_manifest_fixtures(&linked, &fixtures_root)?;
+    check_corpus_suite_and_spelled(&linked, &fixtures_root, &mut seen_spelled)?;
+    let unreachable = load_unreachable_kinds(&fixtures_root)?;
+    verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
+    Ok(())
+}

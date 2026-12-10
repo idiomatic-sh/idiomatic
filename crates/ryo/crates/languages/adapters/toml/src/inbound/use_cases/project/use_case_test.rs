@@ -1,0 +1,72 @@
+//! What the `project` use case promises: no manifest is the language's, so a repository gives no rows and nothing is refused.
+
+use super::use_case::ProjectContract;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
+    ProjectError, ProjectRequest, ProjectSearchScope, Repository, RootPath,
+};
+
+/// Nothing: the contract reads no manifest.
+type Input = ();
+/// Summary of manifest count, refusal count, observed receipt order, and exact absence reasons.
+type Value = (usize, usize, usize, bool);
+/// Project resolution error.
+type Failure = ProjectError;
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("names_no_manifest_and_refuses_none"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value((0, 0, 2, true)),
+}];
+
+/// Verifies empty manifests, preserved observed-entry receipts, and exact absence causes.
+fn subject((): Input) -> Result<Value, Failure> {
+    let contract = ProjectContract::new();
+    let observed = vec![
+        EntryObservation {
+            path: FilePath::from("a.toml".to_owned()),
+            state: ObservedEntryState::File,
+        },
+        EntryObservation {
+            path: FilePath::from("b.toml".to_owned()),
+            state: ObservedEntryState::Missing,
+        },
+    ];
+    let resolved = contract.resolve(&ProjectRequest {
+        search_scope: ProjectSearchScope::default(),
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: ObservedEntries::new(observed.clone()),
+        repository: Repository::Disk,
+        root: RootPath::from(String::new()),
+        manifests: Vec::new(),
+        files: Vec::new(),
+        notes: Vec::new(),
+        wanted: Vec::new(),
+    })?;
+    let reasons_ok = format!("{:?}", contract.module_identity()).contains("NotYetRead")
+        && format!("{:?}", contract.package_dependency()).contains("NoManifests")
+        && format!("{:?}", contract.workspace_member()).contains("NoManifests")
+        && format!("{:?}", contract.source_dependency()).contains("NoManifests")
+        && format!("{:?}", contract.manifest_diagnostic()).contains("NoManifests")
+        && format!("{:?}", contract.project_namespace_membership()).contains("NoManifests")
+        && format!("{:?}", contract.file_package()).contains("NoManifests")
+        && format!("{:?}", contract.analyzed_source()).contains("NoManifests")
+        && resolved.observed_entries == observed
+        && resolved.consulted.is_empty()
+        && resolved.unlisted.is_empty();
+    Ok((
+        contract.manifests().len(),
+        resolved.refused.len(),
+        resolved.observed_entries.len(),
+        reasons_ok,
+    ))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

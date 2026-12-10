@@ -1,0 +1,114 @@
+//! Unit tests for `WalkedTargetsService`.
+
+use super::interface::WalkedTargets as _;
+use super::service::WalkedTargetsService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::{CssScratch, Syntax};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::factory::cssparser;
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{
+    ByteSlice, Count, FileId, FileTree, Flag, SourcePath, TreeRead as _, finished, writer,
+};
+
+/// Scenarios exercising `WalkedTargetsService`.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// `@import "a.css";` yields one import token and marks its string as an import specifier.
+    ImportSpecifier,
+    /// `url()` inside `@namespace` is excluded from references, while a declaration `url()` is kept.
+    NamespaceVsReference,
+}
+
+/// Case input type.
+type Input = Scenario;
+/// Case value type.
+type Value = bool;
+/// Infallible unit test.
+type Failure = ();
+
+/// Unit test cases for `walked_targets`.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("import_marks_first_string_as_specifier"),
+        word: Word::Succeeds,
+        input: || Scenario::ImportSpecifier,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("namespace_url_is_excluded_and_property_url_is_reference"),
+        word: Word::Succeeds,
+        input: || Scenario::NamespaceVsReference,
+        expect: Expect::Value(true),
+    },
+];
+
+/// Runs one `walked_targets` scenario through the cssparser adapter.
+fn subject(scenario: Input) -> Value {
+    let adapter = cssparser();
+    let mut tree = FileTree::default();
+    let mut scratch = CssScratch::default();
+    match scenario {
+        Scenario::ImportSpecifier => {
+            let source = b"@import \"a.css\";";
+            let mut sink = writer(&mut tree, Count::from(64_usize));
+            adapter.read(
+                SyntaxSource(source),
+                SourcePath::from("site.css"),
+                &mut scratch,
+                &mut sink,
+            );
+            let built = finished(&mut sink);
+            let syntax = Syntax {
+                table: built,
+                text: ByteSlice::from(source.as_slice()),
+                file: FileId::from(0_u32),
+                decodings: &scratch.decodings,
+            };
+            let has_import = built
+                .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
+                .iter()
+                .any(|&at| WalkedTargetsService.import_token(&syntax, at).is_some());
+            let has_specifier = built
+                .ids_of_kind(kind_bits(Kind::Token(Token::String)))
+                .iter()
+                .any(|&at| WalkedTargetsService.specifier(&syntax, at) == Flag::Raised);
+            has_import && has_specifier
+        }
+        Scenario::NamespaceVsReference => {
+            let source = b"@namespace url(http://example.com);\na { background: url(bg.png); }";
+            let mut sink = writer(&mut tree, Count::from(64_usize));
+            adapter.read(
+                SyntaxSource(source),
+                SourcePath::from("site.css"),
+                &mut scratch,
+                &mut sink,
+            );
+            let built = finished(&mut sink);
+            let syntax = Syntax {
+                table: built,
+                text: ByteSlice::from(source.as_slice()),
+                file: FileId::from(0_u32),
+                decodings: &scratch.decodings,
+            };
+            let refs = built
+                .ids_of_kind(kind_bits(Kind::Token(Token::Url)))
+                .iter()
+                .filter(|&&at| {
+                    WalkedTargetsService.url_token(&syntax, at).is_some()
+                        && WalkedTargetsService.reference(&syntax, at).is_some()
+                })
+                .count();
+            refs == 1
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

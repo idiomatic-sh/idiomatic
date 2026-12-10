@@ -1,0 +1,20 @@
+//! Contract for hashing and storing key slots within a TOML document model.
+
+use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeySlot, KeyText, NamedKey};
+use ryo_language::Position;
+use std::collections::HashMap;
+
+/// Operations hashing decoded key text and updating key-to-child mappings.
+pub(crate) trait KeySlots {
+    /// The hash of a key's text, as `how` hashes it.
+    fn hashed(&self, how: KeyDigestKind, text: KeyText<'_>) -> KeyId;
+
+    /// Says that the key of `slot` names `child`; the part that first said the key stays the one its text is compared with.
+    fn put(
+        &self,
+        children: &mut HashMap<ChildKey, NamedKey>,
+        slot: KeySlot,
+        part: Position,
+        child: Child,
+    );
+}

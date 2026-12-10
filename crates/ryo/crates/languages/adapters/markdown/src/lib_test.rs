@@ -1,0 +1,234 @@
+//! Crate-level smoke tests for `ryo_markdown::linked`, `ryo_markdown::register`, `MarkdownPoint`,
+//! and `ProjectUseCase` absence behavior.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::types::MarkdownPoint;
+use crate::{linked, register};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
+    Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
+    ObservedEntryState, PointName, ProjectContext as _, ProjectContextService, ProjectEngine,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary and project absence behavior.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `MarkdownPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set.
+    Fixtures,
+    /// Exercises `ProjectUseCase` directly for empty requests, preserved entries, and exact absence reasons.
+    ProjectBehavior,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("markdown"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("markdown"),
+    },
+    Case {
+        name: CaseName("markdown_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("markdown.walk.syntax,markdown.walk.finished"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_12_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("12"),
+    },
+    Case {
+        name: CaseName("project_behavior"),
+        word: Word::Succeeds,
+        input: || Scenario::ProjectBehavior,
+        expect: Expect::Value("ok"),
+    },
+];
+
+/// Verifies `ProjectContract` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
+fn check_project_behavior() {
+    let contract = ProjectContract::new();
+    assert!(
+        contract.manifests().is_empty(),
+        "markdown declares no manifests"
+    );
+    let observed = ObservedEntries::new(vec![
+        EntryObservation {
+            path: FilePath::from("README.md".to_owned()),
+            state: ObservedEntryState::File,
+        },
+        EntryObservation {
+            path: FilePath::from("docs/guide.md".to_owned()),
+            state: ObservedEntryState::Missing,
+        },
+    ]);
+    let request = ProjectRequest {
+        root: RootPath::from(String::new()),
+        repository: Repository::Disk,
+        search_scope: ProjectSearchScope::default(),
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: observed.clone(),
+        manifests: Vec::new(),
+        files: Vec::new(),
+        notes: Vec::new(),
+        wanted: Vec::new(),
+    };
+    let resolved = contract
+        .resolve(&request)
+        .unwrap_or_else(|err| panic!("empty project resolution failed: {err}"));
+    assert!(resolved.refused.is_empty(), "empty request refuses nothing");
+    assert!(
+        resolved.consulted.is_empty(),
+        "markdown consults no manifests"
+    );
+    assert!(
+        resolved.unlisted.is_empty(),
+        "markdown produces no unlisted paths"
+    );
+    assert_eq!(
+        resolved.observed_entries,
+        ProjectContextService.receipt(&observed),
+        "observed entries must be preserved in order"
+    );
+    let connection =
+        linked(QuietKit).unwrap_or_else(|err| panic!("linking markdown failed: {err}"));
+    assert_eq!(
+        connection.project().coverage(Relation::ModuleIdentity),
+        Coverage::Absent(AbsenceCause::NotYetRead),
+        "module_identity must report NotYetRead"
+    );
+    for relation in [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::SourceDependency,
+        Relation::ManifestDiagnostic,
+        Relation::ProjectNamespaceMembership,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ] {
+        assert_eq!(
+            connection.project().coverage(relation),
+            Coverage::Absent(AbsenceCause::NoManifests),
+            "{relation:?} must report NoManifests"
+        );
+    }
+}
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "markdown" {
+                "markdown"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "markdown" {
+                "markdown"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(MarkdownPoint::WalkSyntax))
+                == "markdown.walk.syntax"
+                && <&str>::from(PointName::from(MarkdownPoint::WalkFinished))
+                    == "markdown.walk.finished";
+            Ok(if exact {
+                "markdown.walk.syntax,markdown.walk.finished"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::Fixtures => {
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(crate::fixtures::contract::Shape::Walk(walk)) => {
+                    !walk("# Title\n\nBody.\n").children.is_empty()
+                }
+                None => false,
+            };
+            let oracle_ok = fixtures.oracle.is_some_and(|oracle| {
+                oracle(
+                    "# Title\n",
+                    &crate::fixtures::contract::OracleRows(Vec::new()),
+                )
+                .is_empty()
+            });
+            assert!(shape_ok, "library walk shape fixture must parse # Title");
+            assert!(oracle_ok, "oracle fixture must agree on empty rows");
+            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            let _proj = crate::fixtures::contracts::project();
+            let _ans = crate::fixtures::reading::reading::<
+                crate::domain::relations::collections::relations::comment::item::CommentItem,
+            >("<!-- a -->\n");
+            crate::domain::relations::collections::relations::fixtures::contract::check::<
+                crate::domain::relations::collections::relations::comment::item::CommentItem,
+            >();
+            Ok(if fixtures.relations.len() == 12 {
+                "12"
+            } else {
+                "other"
+            })
+        }
+        Scenario::ProjectBehavior => {
+            check_project_behavior();
+            Ok("ok")
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
