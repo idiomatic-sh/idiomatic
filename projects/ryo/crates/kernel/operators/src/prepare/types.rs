@@ -345,6 +345,17 @@ pub(crate) struct BoundGraph {
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
 }
 
+/// Static evaluation profile used to order binary short-circuiting safely.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeProfile {
+    /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
+    pub heavy_traversal: bool,
+    /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
+    pub unfiltered_scan: bool,
+    /// This node or any upstream producer may raise a row/withheld fault whose order matters.
+    pub subgraph_may_fault: bool,
+}
+
 /// Metadata for one numbered operator with resolved producer references.
 #[derive(Debug)]
 pub(crate) struct BoundNode {
@@ -372,6 +383,8 @@ pub(crate) struct BoundNode {
     pub fault: Option<crate::operator_catalog::errors::OperatorFault>,
     /// Worker phase in which this node may be evaluated.
     pub lifetime: StepScope,
+    /// Static cost/selectivity/fault profile for short-circuit input ordering.
+    pub profile: NodeProfile,
 }
 
 /// Graph requests and emitted findings may each retain a prepared node.

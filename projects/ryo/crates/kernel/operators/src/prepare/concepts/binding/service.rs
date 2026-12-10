@@ -5,8 +5,8 @@ use crate::operator_catalog::service::shape_of;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::types::{
-    BoundNode, BoundSource, Consumers, InputNumber, InputSet, LogicalProgram, PlanInput,
-    PlanNodeId, PreparedProgram, Producer, RowFailure,
+    BoundNode, BoundSource, Consumers, InputNumber, InputSet, LogicalProgram, NodeProfile,
+    PlanInput, PlanNodeId, PreparedProgram, Producer, RowFailure,
 };
 use rustc_hash::FxHashMap;
 use ryo_symbols::Intern;
@@ -71,6 +71,108 @@ fn source_shape<'a>(
         .ok_or(OperatorFault::MissingInput)
 }
 
+/// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
+fn compute_node_profile(
+    call: &OperatorCall,
+    inputs: &[PlanInput<'_>],
+    fault: Option<&OperatorFault>,
+    fails: &RowFailure,
+    graph: &PreparedProgram,
+) -> NodeProfile {
+    use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    let is_heavy_op = matches!(
+        call,
+        OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Worklist(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Axis(_)
+    );
+    let upstream_heavy = inputs.iter().any(|input| {
+        matches!(input, PlanInput::Node(id)
+            if graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .is_some_and(|up| up.profile.heavy_traversal))
+    });
+    let input_is_unfiltered = |input: PlanInput<'_>| match input {
+        PlanInput::Tree(_) | PlanInput::Catalog { .. } | PlanInput::Relation(_) => true,
+        PlanInput::Node(id) => graph
+            .as_ref()
+            .nodes
+            .get(plan_index(id).0)
+            .is_some_and(|up| up.profile.unfiltered_scan),
+        PlanInput::Frontier(_)
+        | PlanInput::Hosted(_)
+        | PlanInput::Supplied(_)
+        | PlanInput::Observation(_) => false,
+    };
+    let unfiltered_scan = match call {
+        OperatorCall::Base(_)
+        | OperatorCall::Project(_)
+        | OperatorCall::Order(_)
+        | OperatorCall::Extend(_) => inputs.first().copied().is_some_and(input_is_unfiltered),
+        OperatorCall::Select(args)
+            if inputs.len() == 1 && matches!(args.condition, RowCondition::Every) =>
+        {
+            inputs.first().copied().is_some_and(input_is_unfiltered)
+        }
+        OperatorCall::Select(_)
+        | OperatorCall::Antijoin(_)
+        | OperatorCall::AsOf(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::Difference(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupCount(_)
+        | OperatorCall::GroupDigest(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupOrdinal(_)
+        | OperatorCall::Intersection(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Union(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => false,
+    };
+    let subgraph_may_fault = fault.is_some()
+        || !matches!(fails, RowFailure::Never)
+        || inputs.iter().any(|input| match input {
+            PlanInput::Node(id) => graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .is_none_or(|up| up.profile.subgraph_may_fault),
+            PlanInput::Hosted(_) => true,
+            PlanInput::Tree(_)
+            | PlanInput::Catalog { .. }
+            | PlanInput::Relation(_)
+            | PlanInput::Frontier(_)
+            | PlanInput::Supplied(_)
+            | PlanInput::Observation(_) => false,
+        });
+    NodeProfile {
+        heavy_traversal: is_heavy_op || upstream_heavy,
+        unfiltered_scan,
+        subgraph_may_fault,
+    }
+}
+
 /// Validate ordinals, derive shapes, and compute consumer counts for every logical node.
 pub(in crate::prepare) fn build_graph(
     logical: &LogicalProgram<'_>,
@@ -105,15 +207,23 @@ pub(in crate::prepare) fn build_graph(
             Err(fault) => (Shape::from(Vec::new()), Some(fault)),
         };
         let source_shapes = sources.unwrap_or_default();
+        let summary = crate::prepare::concepts::demands::service::describe(
+            node.call,
+            &source_shapes,
+            &output,
+            node.scope,
+            symbols,
+        );
+        let profile = compute_node_profile(
+            node.call,
+            node.inputs.0,
+            fault.as_ref(),
+            &summary.fails,
+            &graph,
+        );
         let bound = BoundNode {
             call: node.call.clone(),
-            summary: crate::prepare::concepts::demands::service::describe(
-                node.call,
-                &source_shapes,
-                &output,
-                node.scope,
-                symbols,
-            ),
+            summary,
             shape: output,
             inputs: node
                 .inputs
@@ -141,9 +251,19 @@ pub(in crate::prepare) fn build_graph(
             source_shapes: source_shapes.into_iter().cloned().collect(),
             binding: None,
             fault,
+            profile,
         };
         graph.as_mut().nodes.push(bound);
     }
+    count_consumers(&mut graph, logical)?;
+    Ok(graph)
+}
+
+/// Record whether each node in `graph` is unused, single-consumer, or shared.
+fn count_consumers(
+    graph: &mut PreparedProgram,
+    logical: &LogicalProgram<'_>,
+) -> Result<(), OperatorFault> {
     let readers = logical
         .as_ref()
         .nodes
@@ -168,7 +288,7 @@ pub(in crate::prepare) fn build_graph(
             Consumers::Single | Consumers::Shared => Consumers::Shared,
         };
     }
-    Ok(graph)
+    Ok(())
 }
 
 /// Store a prepared kernel step or record its admission fault on the bound node.
@@ -205,6 +325,7 @@ pub(in crate::prepare) fn record_step_result(
         record.summary.fails = RowFailure::OnRows(InputSet(
             (0..record.producers.len()).map(InputNumber::from).collect(),
         ));
+        record.profile.subgraph_may_fault = true;
     }
     Ok(())
 }

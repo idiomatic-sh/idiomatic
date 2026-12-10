@@ -651,6 +651,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn step_select_pair<D, Store, P, R>(
         &self,
         run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
         select: &Selection,
         args: &SelectArguments,
         state: &mut KernelState<'_, Store, I::Start>,
@@ -662,7 +663,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
-        let partner = select_kernel::partner_ordinal(&args.probe);
+        let partner = select_kernel::choose_pair_partner(run.program, node, condition, &args.probe);
         let kept_ord = select_kernel::kept_ordinal(partner);
         if run.primary_reader.is_none()
             && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
@@ -703,6 +704,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         } else {
             (self.pull_ready(run, owner, partner, partner_slot)?, None)
         };
+        if usize::from(matched.rows()) == 0 {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
         let sources = select_kernel::order_pair_readers(partner, kept, matched);
         let bucketed =
             select_kernel::order_pair_readers(partner, state.primary_bucket, partner_bucket);
@@ -752,7 +757,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
-            return self.step_select_pair(run, select, args, state);
+            return self.step_select_pair(run, node, select, args, state);
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
@@ -991,14 +996,22 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                let first = select_kernel::choose_paired_first(run.program, node);
+                let second = select_kernel::kept_ordinal(first);
+                if let Some(done) = self.ensure_nonempty_primary(run, owner, first, state)? {
+                    return Ok(done);
+                }
+                if let Some(id) = execute::missing_node(run, owner, second)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                if let Some(id) = execute::missing_node(run, owner, 1.into())? {
-                    return Ok(KernelProgress::NeedNode(id));
+                let first_reader = execute::take_primary(run)?;
+                let second_reader = self.pull_ready(run, owner, second, &run.frame_slots[1])?;
+                if usize::from(second_reader.rows()) == 0 {
+                    run.output = NodeTable::Empty;
+                    return Ok(KernelProgress::Done);
                 }
-                let left = execute::take_primary(run)?;
-                let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
+                let [left, right] =
+                    select_kernel::order_pair_readers(second, first_reader, second_reader);
                 execute::run_paired(run, node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }

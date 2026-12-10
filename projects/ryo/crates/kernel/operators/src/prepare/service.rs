@@ -266,6 +266,20 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
         })();
         graph.as_mut().compile_cache = None;
         outcome?;
+        let nodes = &mut graph.as_mut().nodes;
+        for index in 0..nodes.len() {
+            let upstream_fault = nodes.get(index).is_some_and(|node| {
+                !node.profile.subgraph_may_fault
+                    && node.inputs.iter().any(|&up| {
+                        nodes
+                            .get(plan_index(up).0)
+                            .is_some_and(|upstream| upstream.profile.subgraph_may_fault)
+                    })
+            });
+            if upstream_fault && let Some(node) = nodes.get_mut(index) {
+                node.profile.subgraph_may_fault = true;
+            }
+        }
         Ok(faults)
     }
 }

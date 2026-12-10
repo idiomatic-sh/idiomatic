@@ -131,7 +131,13 @@ impl<I: Instruments> StopsService<I> {
     where
         S: Tables,
     {
-        let empty = if matches!(bound.call, OperatorCall::Select(_)) {
+        let empty = if matches!(
+            bound.call,
+            OperatorCall::Select(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Intersection(_)
+        ) {
             let mut any_empty = false;
             for source in &bound.producers {
                 if let Producer::Node(id) = source
@@ -143,6 +149,15 @@ impl<I: Instruments> StopsService<I> {
                 }
             }
             any_empty
+        } else if matches!(bound.call, OperatorCall::Axis(_)) {
+            [bound.producers.first(), bound.producers.get(2)]
+                .into_iter()
+                .flatten()
+                .any(|source| {
+                    matches!(source, Producer::Node(id)
+                        if self.known(program, *id, file, buffers, inputs, resources)
+                            == StopAnswer::Empty)
+                })
         } else if matches!(bound.call, OperatorCall::Union(_)) {
             if bound.producers.is_empty() {
                 false
@@ -516,6 +531,8 @@ fn required_producer<'a>(
     if matches!(
         bound.call,
         OperatorCall::Select(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::OrderedMatch(_)
             | OperatorCall::Union(_)
             | OperatorCall::Worklist(_)
             | OperatorCall::Rows(_)
@@ -543,15 +560,26 @@ fn required_producer<'a>(
 }
 
 /// The union can still produce rows while any input is unknown or has rows.
-/// A semijoin needs every source, while a difference or antijoin needs its left input.
+/// A join, as-of, ordered-match, intersection, or axis needs every required source, while a difference or antijoin needs its left input.
 fn needs(
     program: &PreparedProgram,
     bound: &crate::prepare::types::BoundNode,
     mut decide: impl FnMut(PlanNodeId) -> StopAnswer,
 ) -> StopAnswer {
     let node_empty = |source: &Producer| matches!(source, Producer::Node(id) if decide(*id) == StopAnswer::Empty);
-    let empty = if matches!(bound.call, OperatorCall::Select(_)) {
+    let empty = if matches!(
+        bound.call,
+        OperatorCall::Select(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::OrderedMatch(_)
+            | OperatorCall::Intersection(_)
+    ) {
         bound.producers.iter().any(node_empty)
+    } else if matches!(bound.call, OperatorCall::Axis(_)) {
+        [bound.producers.first(), bound.producers.get(2)]
+            .into_iter()
+            .flatten()
+            .any(node_empty)
     } else if matches!(bound.call, OperatorCall::Union(_)) {
         !bound.producers.is_empty() && bound.producers.iter().all(node_empty)
     } else {

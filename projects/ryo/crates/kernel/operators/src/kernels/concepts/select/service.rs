@@ -288,6 +288,118 @@ pub(crate) fn partner_ordinal(
     }
 }
 
+/// Static profile of producer `ordinal` on `node`.
+fn producer_profile(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    ordinal: usize,
+) -> crate::prepare::types::NodeProfile {
+    use crate::prepare::types::{NodeProfile, Producer};
+    match node.producers.get(ordinal) {
+        Some(Producer::Node(id)) => program
+            .as_ref()
+            .nodes
+            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
+            .map_or(
+                NodeProfile {
+                    heavy_traversal: false,
+                    unfiltered_scan: false,
+                    subgraph_may_fault: true,
+                },
+                |up| up.profile,
+            ),
+        Some(Producer::Relation(_)) => NodeProfile {
+            heavy_traversal: false,
+            unfiltered_scan: true,
+            subgraph_may_fault: false,
+        },
+        Some(Producer::Hosted(_)) => NodeProfile {
+            heavy_traversal: false,
+            unfiltered_scan: false,
+            subgraph_may_fault: true,
+        },
+        _ => NodeProfile::default(),
+    }
+}
+
+/// Whether producer `ordinal` of `node` is a raw unfiltered native tree or `Base(Tree)`.
+fn is_tree_producer(program: &PreparedProgram, node: &BoundNode, ordinal: usize) -> bool {
+    use crate::prepare::types::{BoundSource, Producer};
+    match (node.sources.get(ordinal), node.producers.get(ordinal)) {
+        (Some(BoundSource::Tree { .. }), Some(Producer::Relation(_))) => true,
+        (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
+            program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+                .is_some_and(|up| {
+                    matches!(up.call, Call::Base(_))
+                        && matches!(up.sources.as_slice(), [BoundSource::Tree { .. }])
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Check whether `condition` contains a single-source indexable literal/member constraint on `ordinal`.
+fn has_bucket_filter(
+    condition: &crate::compare::types::Scalar,
+    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+) -> bool {
+    use crate::operator_catalog::concepts::select_execution::service::{
+        flatten_conjuncts, single_source_candidate,
+    };
+    let mut conjuncts = Vec::new();
+    flatten_conjuncts(condition, &mut conjuncts);
+    conjuncts
+        .into_iter()
+        .any(|conj| single_source_candidate(conj, ordinal).is_some())
+}
+
+/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
+/// order only when one side strictly dominates the other for short-circuiting or keyed probing:
+/// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
+/// 2. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner.
+pub(crate) fn choose_pair_partner(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    condition: &crate::compare::types::Scalar,
+    probe: &crate::operator_catalog::concepts::arguments::types::ProbeMark,
+) -> crate::operator_catalog::concepts::tokens::types::SourceOrdinal {
+    let default_partner = partner_ordinal(probe);
+    let default_first = kept_ordinal(default_partner);
+    let p_first = producer_profile(program, node, usize::from(default_first));
+    let p_second = producer_profile(program, node, usize::from(default_partner));
+    if p_first.subgraph_may_fault || p_second.subgraph_may_fault {
+        return default_partner;
+    }
+    let first_raw_tree = is_tree_producer(program, node, usize::from(default_first))
+        && !has_bucket_filter(condition, default_first);
+    let second_is_selective = !p_second.heavy_traversal && !p_second.unfiltered_scan;
+    if (p_first.heavy_traversal || first_raw_tree) && second_is_selective {
+        default_first
+    } else {
+        default_partner
+    }
+}
+
+/// Choose which input ordinal (`0` or `1`) to evaluate first for `AsOf` / `OrderedMatch`.
+pub(crate) fn choose_paired_first(
+    program: &PreparedProgram,
+    node: &BoundNode,
+) -> crate::operator_catalog::concepts::tokens::types::SourceOrdinal {
+    let p0 = producer_profile(program, node, 0);
+    let p1 = producer_profile(program, node, 1);
+    if p0.subgraph_may_fault || p1.subgraph_may_fault {
+        return 0.into();
+    }
+    if p0.heavy_traversal && !p1.heavy_traversal && !p1.unfiltered_scan {
+        1.into()
+    } else {
+        0.into()
+    }
+}
+
 /// Check whether the current single-source candidate row has already been emitted.
 pub(crate) fn is_repeated<C>(
     unique: Option<&[C]>,
