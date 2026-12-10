@@ -8,8 +8,7 @@ rules = [
   { rule = "idiomatic.arch/dependency-feature-sprawl@0.1.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { max-features = 4 }, description = "A dependency enables at most four features and never a `*` version." },
   { rule = "idiomatic.arch/crate-dependency-cycles@0.1.1", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { kinds = ["normal", "dev", "build"] }, description = "No local package is on a cycle of path dependencies, dev-dependencies included: a test through the cycle links a second copy." },
   { rule = "idiomatic.arch/crate-dependency-depth@0.1.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { max-reach = 14, kinds = ["normal", "build"], optional = false }, description = "A package reaches at most fourteen local packages through its dependencies that a build naming no feature links. The command line links its languages by feature, one optional dependency for each, and those are not counted; its other dependencies are." },
-  { rule = "idiomatic.arch/file-length@0.4.0", alias = "file-length-source", include = ["**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/Cargo.lock", "**/tastemaker.lock", "**/.asymptote/**", "**/tests/fixtures/**", "**/api.txt", "**/benchmarks/linters/*/**/*.json", "**/benchmarks/linters/*/**/*.jsonl", "**/benchmarks/linters/*/**/*.toml", "**/benchmarks/linters/*/**/*.ryoql", "**/benchmarks/linters/*/**/*.txt", "**/benchmarks/linters/*/**/*.md", "**/benchmarks/linters/*/profiles/*/evidence/oracle.json", "**/benchmarks/linters/*/results/*/oracle.json", "**/benchmarks/linters/*/results/*/*/oracle.json", "**/benchmarks/linters/*/results/*/tool-contract-proof/*/source-manifest.json"], params = { max-lines = 800 }, description = "Soft 800-line guideline for production and general source (cohesive Rust/Python/TypeScript modules) so services are not artificially shattered with drilled parameters; captured benchmark data beneath benchmarks/linters is hash-bound evidence and excluded." },
-  { rule = "idiomatic.arch/file-length@0.4.0", alias = "file-length-tests", include = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], params = { max-lines = 1200 }, description = "Soft 1200-line guideline for test files (`*_test.rs`, `test.rs`, `*_test/**`, `tests/**`), excluding test fixtures and compile-fail UI suites." },
+  { rule = "idiomatic.arch/file-length@0.4.0", alias = "file-length-source", include = ["**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/Cargo.lock", "**/tastemaker.lock", "**/.asymptote/**", "**/tests/fixtures/**", "**/api.txt", "**/benchmarks/linters/*/**/*.json", "**/benchmarks/linters/*/**/*.jsonl", "**/benchmarks/linters/*/**/*.toml", "**/benchmarks/linters/*/**/*.ryoql", "**/benchmarks/linters/*/**/*.txt", "**/benchmarks/linters/*/**/*.md", "**/benchmarks/linters/*/profiles/*/evidence/oracle.json", "**/benchmarks/linters/*/results/*/oracle.json", "**/benchmarks/linters/*/results/*/*/oracle.json", "**/benchmarks/linters/*/results/*/tool-contract-proof/*/source-manifest.json"], params = { max-lines = 800 }, description = "Soft 800-line guideline for production and general source (cohesive Rust/Python/TypeScript modules; cohesive hot kernels may stay whole with a documented `// ignore: idiomatic.arch/file-length - <reason>`); test files (`*_test.rs`, `test.rs`, `*_test/**`, `tests/**`) are exempt so test suites are never artificially shredded, and captured benchmark data beneath benchmarks/linters is hash-bound evidence and excluded." },
   { rule = "idiomatic.arch/catch-all-names@0.1.0", include = ["**"], description = "No directory or file of the product is a catch-all named `common`, `utils`, `shared` or `helpers`." },
   { rule = "idiomatic.arch/no-registry-renames@0.1.0", include = ["Cargo.toml"], description = "The workspace names every registry dependency by its package, so a crate that inherits a dependency names the crate it compiles against." },
   { rule = "idiomatic.arch/workspace-membership@0.1.0", include = ["**"], description = "Every member of the product's Cargo workspace lies inside the product." },
@@ -2698,8 +2697,8 @@ given.files.'demo/src/work_test.rs' = '''
 then.only = ['idiomatic.arch/file-length']
 
 [[scenarios]]
-id = 'test-file-over-1200-is-reported'
-scenario = 'A test file over the 1200-line test guideline is reported.'
+id = 'long-test-file-is-exempt-from-file-length'
+scenario = 'A test file over 1200 lines is exempt from file-length so test suites are never artificially shredded.'
 given.files.'demo/src/work_test.rs' = '''
 // test line
 // test line
@@ -3908,9 +3907,6 @@ given.files.'demo/src/work_test.rs' = '''
 // test line
 '''
 then.only = ['idiomatic.arch/file-length']
-then.findings = [
-  { rule = 'idiomatic.arch/file-length', path = 'demo/src/work_test.rs' },
-]
 
 [[scenarios]]
 id = 'closed-test-targets-markdown-links-and-ui-machine-paths-enforced'

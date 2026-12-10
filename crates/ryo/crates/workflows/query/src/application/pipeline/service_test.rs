@@ -1,5 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive PipelineService behavioral, invalidation-matrix, soundness-matrix, and full-stack real-engine regression proofs (nu-hex closes application/pipeline).
-
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
 //! [`super::types::SessionCache`], and all [`super::errors::PipelineError`] variants.
 

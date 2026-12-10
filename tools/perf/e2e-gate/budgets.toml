@@ -1,0 +1,124 @@
+# Pinned parity, determinism, wall-time (seconds), and Peak RSS (MB, 1 MB = 1024 KiB)
+# budgets for the Ryo E2E gate (`tools/perf/e2e-gate/e2e-gate.py`).
+#
+# Defaults are anchored to verified Wave-3 floors with ~20% headroom (plus sub-second
+# floor padding on fast runs) so any perf, memory, parity, or determinism regression
+# fails immediately with a non-zero exit code.
+
+[defaults]
+workers = 10
+fast_targets = ["ripgrep", "fastapi"]
+full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed"]
+
+[targets.ripgrep]
+lang = "Rust (Clippy 70)"
+mode = "rust"
+repo_rel = "redo-int/runs/rust-sources/ripgrep"
+request_rel = "redo-ts/runs/rust/ripgrep.request.json"
+oracle_rel = "redo-ts/runs/rust/project-final-rust-ripgrep.jsonl"
+use_rust_pack = true
+expected_rules = 70
+expected_findings = 42
+require_exact_oracle = true
+# Wave-3 floors: cold 10w = 0.204s / 363.7 MB, warm 10w = 0.017s / 22.8 MB, cold 1w = 0.747s / 129.5 MB
+max_cold_10w_wall_s = 0.35
+max_cold_10w_rss_mb = 440.0
+max_warm_10w_wall_s = 0.08
+max_warm_10w_rss_mb = 40.0
+max_cold_1w_wall_s = 0.95
+max_cold_1w_rss_mb = 160.0
+
+[targets.fastapi]
+lang = "Python (Ruff 413)"
+mode = "python"
+repo_rel = "corpora/fastapi/root/fastapi-8322a4445a3b25acd9b26b61192571b2d92f9bcd"
+files_rel = "redo-int/runs/g59latest63-fastapi.files"
+request_rel = "corpora/fastapi/runs/fastapi-request.json"
+oracle_rel = "redo-int/runs/g59latest63-fastapi.findings.jsonl"
+use_python_pack = true
+expected_rules = 413
+expected_findings = 2802
+require_exact_oracle = true
+# Wave-3 floors: cold 10w = 1.963s / 773.9 MB, warm 10w = 0.051s / 26.7 MB, cold 1w = 5.565s / 345.3 MB
+max_cold_10w_wall_s = 2.45
+max_cold_10w_rss_mb = 930.0
+max_warm_10w_wall_s = 0.15
+max_warm_10w_rss_mb = 45.0
+max_cold_1w_wall_s = 6.75
+max_cold_1w_rss_mb = 420.0
+
+[targets.django]
+lang = "Python (Ruff 413)"
+mode = "python"
+repo_rel = "corpora/django/root/django-36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+files_rel = "redo-int/runs/g59latest63-django.files"
+request_rel = "corpora/django/runs/django-request.json"
+oracle_rel = "redo-int/runs/g59latest63-django.findings.jsonl"
+use_python_pack = true
+expected_rules = 413
+expected_findings = 8659
+require_exact_oracle = true
+dedup_compare = true
+# Wave-3 floors: cold 10w = 4.631s / 2196.9 MB, warm 10w = 0.143s / 48.0 MB, cold 1w = 24.548s / 605.8 MB
+max_cold_10w_wall_s = 5.60
+max_cold_10w_rss_mb = 2640.0
+max_warm_10w_wall_s = 0.30
+max_warm_10w_rss_mb = 70.0
+max_cold_1w_wall_s = 29.50
+max_cold_1w_rss_mb = 730.0
+
+[targets.pandas]
+lang = "Python (Ruff 413)"
+mode = "python"
+repo_rel = "corpora/pandas/root/pandas-366ccdfcd8ed1e5543bfb6d4ee0c9bc519898670"
+files_rel = "redo-int/runs/g59latest63-pandas.files"
+request_rel = "corpora/pandas/runs/pandas-request.json"
+oracle_rel = "redo-int/runs/g59latest63-pandas.findings.jsonl"
+use_python_pack = true
+expected_rules = 413
+expected_findings = 8708
+require_exact_oracle = true
+# Wave-3 floors: cold 10w = 5.255s / 2482.6 MB, warm 10w = 0.153s / 50.5 MB, cold 1w = 29.202s / 609.8 MB
+max_cold_10w_wall_s = 6.40
+max_cold_10w_rss_mb = 2980.0
+max_warm_10w_wall_s = 0.30
+max_warm_10w_rss_mb = 75.0
+max_cold_1w_wall_s = 35.10
+max_cold_1w_rss_mb = 740.0
+
+[targets.dagster]
+lang = "Python (Ruff 413)"
+mode = "python"
+repo_rel = "corpora/dagster/root/dagster-176cae912b6531813f718d44bb7f2a1e06aed52f"
+files_rel = "redo-int/runs/g59latest63-dagster.files"
+request_rel = "corpora/dagster/runs/dagster-request.json"
+oracle_rel = "one-engine/runs/dagster-ruff-adjudicated.findings.jsonl"
+use_python_pack = true
+expected_rules = 413
+expected_findings = 8806
+require_exact_oracle = false
+max_oracle_missing = 0
+max_oracle_extra = 2
+# Wave-3 floors: cold 10w = 10.434s / 1852.0 MB, warm 10w = 0.259s / 73.6 MB, cold 1w = 47.528s / 726.4 MB
+max_cold_10w_wall_s = 12.60
+max_cold_10w_rss_mb = 2230.0
+max_warm_10w_wall_s = 0.50
+max_warm_10w_rss_mb = 100.0
+max_cold_1w_wall_s = 57.10
+max_cold_1w_rss_mb = 880.0
+
+[targets.ruff-mixed]
+lang = "Mixed Rust+Python (488)"
+mode = "mixed-single"
+cache_repo_rel = "ruff-0be08a206f9c3180afd3e93bcc792ed5cb1f4db1"
+use_python_pack = true
+use_rust_pack = true
+expected_rules = 488
+require_exact_oracle = false
+# Wave-3 floors: cold 10w = 5.916s / 1969.5 MB, warm 10w = 0.309s / 147.3 MB, cold 1w = 28.178s / 718.9 MB
+max_cold_10w_wall_s = 7.20
+max_cold_10w_rss_mb = 2370.0
+max_warm_10w_wall_s = 0.60
+max_warm_10w_rss_mb = 190.0
+max_cold_1w_wall_s = 33.90
+max_cold_1w_rss_mb = 870.0

@@ -1,3 +1,11 @@
+# 0.1.32
+
+- Update `idiomatic.arch/no-collaborator-params` from `0.1.2` to `0.1.3` so `*Env` associated-type field inference qualifies by `(env_trait, assoc_name)` (preventing non-`*Env` anchors like `<E::Scan as ScanWorkers>::Project` from colliding with unstored `*Env` associated types) and service-struct field storage resolves structurally through transparent wrappers and transitive same-package wrapper structs (preventing helper transfer structs wrapping cross-package storage containers like `FileBuffers<S>` from tainting per-call storage handle traits).
+
+# 0.1.31
+
+- Update `idiomatic.arch/one-type-per-name` from `0.2.1` to `0.2.2` recognizing `languages/adapters/{provider}`.
+
 # 0.1.30
 
 - Exclude crate-local test-support harness files (`**/tests/support.rs`, `**/tests/support/**`) from `idiomatic.arch/test-imports@0.1.0` alongside `**/tests/fixtures/**` and `**/tests/ui/**`.

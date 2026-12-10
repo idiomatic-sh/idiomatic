@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive ScanService contract test suite covering local answers, exact fast path, syntax gate, host tables, faults, carry bounds, and partials.
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 
 use crate::fake_store::Store;
