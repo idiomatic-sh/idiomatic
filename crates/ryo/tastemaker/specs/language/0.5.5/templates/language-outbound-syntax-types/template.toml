@@ -6,7 +6,7 @@ content = '''
 /// The bytes of a {{ lang }} file, borrowed: what the port reads into a table. The language reads {{ lang }} as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceText<'a>(pub &'a [u8]);
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 
 [params]
@@ -25,7 +25,7 @@ given.files.'src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceText<'a>(pub &'a [u8]);
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 
 [[scenarios]]
@@ -37,7 +37,7 @@ given.files.'src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceText<'a>(pub &'a [u8]);
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 
 // More.
 '''

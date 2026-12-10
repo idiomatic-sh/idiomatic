@@ -3,7 +3,7 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -65,7 +65,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 {% endif %}
@@ -106,7 +106,7 @@ scenario = 'The rendered template passes.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -156,7 +156,7 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };

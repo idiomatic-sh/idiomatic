@@ -1,4 +1,4 @@
-description = "A language: the crate that fulfils ryo's concepts for one language, applied beside its `crate` and `nu-hex` entries. It names what a language must have and holds each part to it: its inbound contracts, each the language's implementation of one trait of the language crate the SDK re-exports (`parse`, `project` and `walk`, the exact list the `contracts` template holds; the only place its answers live), its one file of kinds, a syntax adapter for each parser library, an adapter for each manifest tool of its manifest reading port and for each host framework of its embedded port (where it has them), its fixtures, and the two tests every language runs."
+description = "A language: the crate that fulfils ryo's concepts for one language, applied beside its `crate` and `nu-hex` entries. It names what a language must have and holds each part to it: its inbound contracts, each the language's implementation of one trait of the language crate the SDK re-exports (`parse`, `project` and `walk`, the exact list the `contracts` template holds; the only place its answers live), its one file of kinds, a syntax adapter for each parser library, an adapter for each manifest tool of its manifest reading port and for each host framework of its embedded port (where it has them), its fixtures, and the three closed tests every language runs."
 why = "Ryo owns the concepts, the language fulfils them. The compiler holds that `Parse` and `Project` answer every relation of the catalog; the conformance holds each answer to the language's fixtures; this spec holds the rest, so that a language added by the directory is complete or says what it lacks: no part is optional, none is left for an author to remember, and no list of languages, of parsers or of rules is kept anywhere else. Shared-engine changes must pass every established language's declared correctness, allocation, and performance gates. Discover language benchmarks from their declarations; absent, skipped, incomplete, or failed evidence is not a pass. Preserve pinned workloads, settings, source and executable identities and enforce each supported CPU, wall, and memory bound independently, including cold, retained-cache warm, and edit conditions where established. A gain in one language or metric cannot offset a regression in another; existing thresholds must not be weakened to admit an engine change. A language may implement itself with any library, inside itself, and Ryo owns what crosses its boundary (owner, 2026-11-20: \"im fine with using external libs in our providers to implement languages. but we must own the contracts, and they must plug into a common system\"). What a program links of a language is the `link!` arm `linked` returns, a `ryo_language::Language` built from its contracts, and nothing else: the command line is the one crate that depends on a language (`internal-package-allowlist`; an engine crate below the SDK cannot, Cargo refusing the cycle); each library of a language is linked by that language's package alone (the bans of `deny.toml`, whose wrappers are the languages that read with it); and the language's own placement holds `no-library-types-at-boundary` over its sources, so no type of its `libraries` or `domain-libraries` is in a public signature or in a contract implementation's associated types and signatures."
 closed = false
 specs = [
@@ -24,6 +24,9 @@ templates = [
   { alias = "corpus-notice", template = "language-notice", file = "tests/fixtures/corpus/NOTICE", params = { lang = { param = "lang" }, held = "corpus" }, description = "The notice of the real-world corpus: what the directory holds and where its files go." },
   { alias = "corpus-files", template = "language-tree", file = "tests/fixtures/corpus/{*file}", count = { min = 0 }, description = "A real-world file the language is held to, copied unchanged. The workspace keeps rules off the corpus, and the conformance requires its files." },
   { template = "language-allocation-test", file = "tests/allocation.rs", description = "The allocation row of the language contract, run alone in its process: reading a file allocates no more than its parser library does." },
+  { template = "language-routes-test", file = "tests/routes.rs", description = "The routes row of the language contract: over every fixture sample and corpus file, the walk's rows equal the digests frozen in `tests/frozen/`." },
+  { alias = "frozen-rows", template = "language-tree", file = "tests/frozen/rows.digests", description = "The frozen row digests of the language's fixtures and corpus, checked by `tests/routes.rs`." },
+  { alias = "frozen-files", template = "language-tree", file = "tests/frozen/{*file}", exclude = ["tests/frozen/rows.digests"], count = { min = 0 }, description = "Optional additional frozen digest and metadata records beside `tests/frozen/rows.digests` (such as `adapter.digests`, `completeness.tsv` and `metadata.tsv`)." },
   { template = "language-tastemaker", file = "tastemaker.toml", params = { lang = { param = "lang" } }, description = "The language's own placement: the parser and tool crates it reads with, declared once." },
   { template = "language-source-allowances", file = "src/tastemaker.toml", description = "The source scope's import allowance: the library of each syntax adapter, and with them exactly the crates the language's own placement declares (`source-import-allowlist`). Placed here, so a scaffold writes it with the rest of the language." },
   { template = "language-conformance-test", file = "tests/conformance.rs", params = { lang = { param = "lang" } }, description = "The conformance row of the language contract: each answer the language gives for the catalog is held to its fixtures." },
@@ -104,6 +107,7 @@ rules = [
   { rule = "idiomatic.ryo/benchmark-targets@0.2.0", include = ["Cargo.toml", "benches/**", "benchmarks/provider/bench.rs", "benchmarks/linters/*/Cargo.toml", "benchmarks/linters/*/bench.rs", "benchmarks/linters/*/tests.rs"], description = "Provider and linter benchmark executables are distinct named Cargo targets; the former benches/performance.rs cannot coexist." },
   { rule = "bench-registers-workloads", include = ["benchmarks/provider/bench.rs"], description = "A language's bench, which exists exactly when it has a workload, registers at least one workload, a function with `#[divan::bench]`." },
   { rule = "bench-checks-growth", include = ["benchmarks/provider/bench.rs"], description = "A language's bench, which exists exactly when it has a workload, checks the growth of the parse: a function `complexity` against a `GROWTH_LIMIT`, called only under `BENCH_FLAG`." },
+  { rule = "bench-replays-corpus", include = ["benchmarks/provider/bench.rs"], description = "A language's provider bench replays pinned real-world files from `tests/fixtures/corpus` or `tests/fixtures/allocation`, not solely synthetic generated text." },
   { rule = "domain-modules", include = ["src/domain.rs"], description = "The list of domain concepts only declares modules and holds no rule." },
   { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["src/*.rs", "src/inbound/*.rs", "src/inbound/use_cases/*.rs", "src/inbound/use_cases/*.rs", "src/domain/*.rs", "src/outbound/*.rs"], exclude = ["**/schemas.rs", "**/*_test.rs"], description = "Nothing in the core's namespace files validates: a `TryFrom`, an `impl FromStr` or a fallible constructor stands only in a schemas.rs." },
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/*.rs", "src/inbound/*.rs", "src/inbound/use_cases/*.rs", "src/inbound/use_cases/*.rs", "src/domain/*.rs", "src/outbound/*.rs"], exclude = ["**/*_test.rs", "src/fixtures.rs"], description = "Nothing in the core's namespace files but its tests and its fixtures reads a `fixtures` module." },
@@ -211,7 +215,8 @@ rules = [
   { rule = "idiomatic.ryo/extras-iff-variant@0.1.0", include = ["src/domain/syntax/types.rs", "src/domain/extras/**"], description = "A language has the concept `extras` exactly when its kind enum has an `Extra` variant." },
   { rule = "idiomatic.ryo/readers-in-items@0.2.0", include = ["src/**/*.rs"], exclude = ["**/fixtures/**", "**/*_test.rs"], params = { homes = ["**/src/domain/{relations,manifests,links}/collections/*/*/item.rs", "**/src/inbound/use_cases/walk/readers/*/composition.rs"] }, description = "A reader is an item in `domain/{relations,manifests,links}/collections/<collection>/<name>/item.rs` or the composition of a parse reader concept, `inbound/use_cases/walk/readers/<concept>/composition.rs`, the two answers to where it lives, and nowhere else." },
   { rule = "idiomatic.ryo/language-depends-on-ryo-only@0.3.0", include = ["Cargo.toml"], description = "A language depends on the SDK, `ryo`, and on no other crate of ryo: the engine's macros and types are the engine's, so that a relation added to the catalog is a compile error in every language until it answers it." },
-  { rule = "idiomatic.ryo/language-test-entries@0.1.0", include = ["Cargo.toml"], description = "A language's manifest declares its closed tests, `conformance` and `allocation`, as targets without the libtest harness: a file Cargo never builds proves nothing." },
+  { rule = "idiomatic.ryo/language-test-entries@0.1.1", include = ["Cargo.toml"], description = "A language's manifest declares its closed tests, `conformance`, `allocation` and `routes`, as targets without the libtest harness: a file Cargo never builds proves nothing." },
+  { rule = "idiomatic.arch/dhat-leak-and-scale@0.1.0", include = ["tests/allocation.rs", "tests/support/allocation.rs"], description = "A language's allocation test proves both zero retained heap leaks (`curr_bytes`) and bounded scaling (`total_blocks` or `total_bytes`) under DHAT without hollow print-only output." },
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/outbound/*/adapters/**", "**/tests/**", "**/*_test.rs"], description = "A language reaches the file system, the network, the environment and processes only in the adapters of its outbound ports; the domain reads what it is given." },
 ]
 
@@ -266,6 +271,10 @@ harness = false
 
 [[test]]
 name = "conformance"
+harness = false
+
+[[test]]
+name = "routes"
 harness = false
 
 [[bench]]
@@ -1507,7 +1516,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -1525,7 +1534,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -1836,7 +1845,7 @@ pub(crate) mod library;
 files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -1898,7 +1907,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -1929,7 +1938,7 @@ files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -1940,7 +1949,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -1985,14 +1994,14 @@ files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub(crate) trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 files.'demo/src/outbound/syntax/types.rs' = '''
@@ -2001,7 +2010,7 @@ files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceText<'a>(pub &'a [u8]);
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 files.'demo/tests/fixtures/allocation/sample.demo' = '''
 sample
@@ -2023,6 +2032,21 @@ files.'demo/tests/fixtures/relations/syntax_tree/input.demo' = '''
 '''
 files.'demo/tests/fixtures/suite/case.rs' = '''
 fn case() {}
+'''
+files.'demo/tests/frozen/rows.digests' = '''
+syntax_tree	0000000000000000000000000000000000000000000000000000000000000000
+'''
+files.'demo/tests/routes.rs' = '''
+//! The routes row of the language contract: over every fixture sample and corpus file, the walk's rows equal the digests frozen in `tests/frozen/`.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::routes(
+        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
+    );
+}
 '''
 files.'tastemaker.toml' = '''
 workspace = { name = "fixture", members = ["demo", "demo/src"], dependencies = [{ package = "idiomatic.arch", path = "../../../../../../tastemaker" }, { package = "idiomatic.ryo", path = "../../.." }] }
@@ -2138,6 +2162,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -2816,6 +2853,11 @@ fn generated(size: usize) -> String {
 fn read(source: &str) -> usize {
     source.len()
 }
+
+fn corpus_source() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    std::fs::read_to_string(path).unwrap_or_default()
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -3162,6 +3204,11 @@ fn generated(size: usize) -> String {
 
 fn read(source: &str) -> usize {
     source.len()
+}
+
+fn corpus_source() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -3513,6 +3560,11 @@ fn generated(size: usize) -> String {
 fn read(source: &str) -> usize {
     source.len()
 }
+
+fn corpus_source() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    std::fs::read_to_string(path).unwrap_or_default()
+}
 '''
 given.files.'demo/src/fixtures.rs' = '''
 //! The typed fixtures of the language.
@@ -3851,6 +3903,11 @@ fn generated(size: usize) -> String {
 
 fn read(source: &str) -> usize {
     source.len()
+}
+
+fn corpus_source() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 '''
 given.files.'demo/src/fixtures.rs' = '''
@@ -4243,6 +4300,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -4658,6 +4728,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -4921,6 +5004,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -5276,6 +5372,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -5621,6 +5730,11 @@ fn generated(size: usize) -> String {
 
 fn read(source: &str) -> usize {
     source.len()
+}
+
+fn corpus_source() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -6038,6 +6152,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -6465,6 +6592,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -6885,6 +7025,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -7297,6 +7450,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/relations.rs' = '''
 //! The rows each relation read from trees must give for its fixture, one module for each relation.
@@ -7677,6 +7843,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -8128,6 +8307,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -8440,6 +8632,8 @@ then.findings = [
   { rule = 'idiomatic.ryo/language/language-cargo#template', path = 'demo/Cargo.toml' },
   { rule = 'idiomatic.ryo/language/language-cargo#template', path = 'demo/Cargo.toml' },
   { rule = 'idiomatic.ryo/language/language-cargo#template', path = 'demo/Cargo.toml' },
+  { rule = 'idiomatic.ryo/language/language-cargo#template', path = 'demo/Cargo.toml' },
+  { rule = 'idiomatic.ryo/language/language-cargo#template', path = 'demo/Cargo.toml' },
 ]
 
 [[scenarios]]
@@ -8548,6 +8742,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -8910,6 +9117,10 @@ harness = false
 name = "conformance"
 harness = false
 
+[[test]]
+name = "routes"
+harness = false
+
 [[bench]]
 name = "provider"
 path = "benchmarks/provider/bench.rs"
@@ -9043,6 +9254,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, lines: usize) {
     let text = generated(lines);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -9523,6 +9747,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -9927,6 +10164,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -10353,6 +10603,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -10759,6 +11022,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -11178,6 +11454,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -11684,6 +11973,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -11900,7 +12202,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -11918,7 +12220,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -12169,6 +12471,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -12645,6 +12960,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -13188,6 +13516,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -13652,6 +13993,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -14085,6 +14439,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -14556,6 +14923,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -15020,6 +15400,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
@@ -15460,6 +15853,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/domain/relations/collections/relations.rs' = '''
 //! One collection: each relation the language reads from a file's tree, in order.
@@ -15885,7 +16291,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -15903,7 +16309,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -15947,7 +16353,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -16009,7 +16415,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -16040,7 +16446,7 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -16051,7 +16457,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -16085,14 +16491,14 @@ given.files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 given.files.'demo/src/outbound/syntax/types.rs' = '''
@@ -16101,7 +16507,7 @@ given.files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceText<'a>(pub &'a [u8]);
+pub struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 given.files.'demo/tastemaker.toml' = '''
 closed = false
@@ -16314,6 +16720,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -16747,7 +17166,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -16765,7 +17184,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -16809,7 +17228,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -16871,7 +17290,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -16902,7 +17321,7 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -16913,7 +17332,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -16947,14 +17366,14 @@ given.files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 given.files.'demo/src/outbound/syntax/types.rs' = '''
@@ -16963,7 +17382,7 @@ given.files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceText<'a>(pub &'a [u8]);
+pub struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 given.files.'demo/tastemaker.toml' = '''
 closed = false
@@ -17183,6 +17602,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/domain/relations/collections/relations.rs' = '''
 //! One collection: each relation the language reads from a file's tree, in order.
@@ -17335,7 +17767,7 @@ use crate::domain::language::service::reads;
 use crate::domain::relations::collections::relations::syntax_tree::item::SyntaxTreeItem;
 use crate::domain::syntax::service::{kind_bits, kind_name, kinds};
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 /// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
 pub(crate) struct WalkContract {
@@ -17401,7 +17833,7 @@ impl WalkUseCase for WalkContract {
         request: &ryo_language::ParseRequest<'_>,
         builder: &mut ryo_language::TableBuilder<'_>,
     ) -> Result<(), ryo_language::ParseError> {
-        self.syntax.read(SourceText(request.bytes.0), builder);
+        self.syntax.read(SyntaxSource(request.bytes.0), builder);
         Ok(())
     }
 
@@ -17726,7 +18158,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -17744,7 +18176,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -17788,7 +18220,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -17850,7 +18282,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -17881,7 +18313,7 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -17892,7 +18324,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -17926,14 +18358,14 @@ given.files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 given.files.'demo/src/outbound/syntax/types.rs' = '''
@@ -17942,7 +18374,7 @@ given.files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceText<'a>(pub &'a [u8]);
+pub struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 given.files.'demo/tastemaker.toml' = '''
 closed = false
@@ -18157,6 +18589,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -18587,7 +19032,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -18605,7 +19050,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -18649,7 +19094,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -18711,7 +19156,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -18742,7 +19187,7 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -18753,7 +19198,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -18787,14 +19232,14 @@ given.files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 given.files.'demo/src/outbound/syntax/types.rs' = '''
@@ -18803,7 +19248,7 @@ given.files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceText<'a>(pub &'a [u8]);
+pub struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 given.files.'demo/tastemaker.toml' = '''
 closed = false
@@ -19016,6 +19461,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -19448,7 +19906,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
@@ -19466,7 +19924,7 @@ fn offset(index: Count) -> Offset {
 
 
 impl SyntaxPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -19510,7 +19968,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Elements, Symbols, end_at, end_of, kind_at, positions, start_at, table_builder,
 };
@@ -19572,7 +20030,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let mut builder = table_builder(&mut elements, &mut symbols, ByteSlice(text.as_bytes()));
-    adapter.read(SourceText(text.as_bytes()), &mut builder);
+    adapter.read(SyntaxSource(text.as_bytes()), &mut builder);
     elements
 }
 
@@ -19603,7 +20061,7 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::SourceText;
+use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -19614,7 +20072,7 @@ use ryo_language;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(&self, text: SourceText<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
         let end = ryo_language::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = ryo_language::Offset(0);
         ryo_language::enter_node(builder, kind_bits(Kind::Node(Node::SourceFile)), start);
@@ -19648,14 +20106,14 @@ given.files.'demo/src/outbound/syntax/interface.rs' = '''
 //! What the `syntax` port asks of the outside: demo text in, the element table of its syntax tree
 //! out.
 
-use super::types::SourceText;
+use super::types::SyntaxSource;
 use ryo_language::TableBuilder;
 
 /// What every `syntax` adapter implements.
 pub trait SyntaxPort: Send + Sync {
     /// Reads demo text into the table `builder` builds, a pre-order table of its nodes and tokens, each token's text interned. A file
     /// with errors still gives the elements that could be read, and what the library said of the rest: reading never fails.
-    fn read(&self, text: SourceText<'_>, builder: &mut TableBuilder<'_>);
+    fn read(&self, text: SyntaxSource<'_>, builder: &mut TableBuilder<'_>);
 }
 '''
 given.files.'demo/src/outbound/syntax/types.rs' = '''
@@ -19664,7 +20122,7 @@ given.files.'demo/src/outbound/syntax/types.rs' = '''
 /// The bytes of a demo file, borrowed: what the port reads into a table. The language reads demo as UTF-8; bytes that are not are
 /// part of the file the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SourceText<'a>(pub &'a [u8]);
+pub struct SyntaxSource<'a>(pub &'a [u8]);
 '''
 given.files.'demo/tastemaker.toml' = '''
 closed = false
@@ -19877,6 +20335,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -20303,6 +20774,19 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
     let (mut table, mut symbols, mut out) = (
         ryo_language::Elements::default(),
         ryo_language::Symbols::default(),
@@ -20797,6 +21281,19 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     );
     bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
 }
+
+/// Replays a pinned real-world corpus file through the linked language.
+#[divan::bench]
+fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
+    let text = std::fs::read_to_string(path).expect("the pinned corpus file is read");
+    let (mut table, mut symbols, mut out) = (
+        ryo_language::Elements::default(),
+        ryo_language::Symbols::default(),
+        contract::Collect::default(),
+    );
+    bencher.bench_local(|| read(&text, &mut table, &mut symbols, &mut out));
+}
 '''
 given.files.'demo/src/domain/syntax/service_test.rs' = '''
 //! The `syntax` service's cases.
@@ -21168,4 +21665,176 @@ The release or commit of the suite that is pinned here.
 then.only = ['idiomatic.arch/test-shape']
 then.findings = [
   { rule = 'idiomatic.arch/test-shape', path = 'demo/src/domain/syntax/service_test/support.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'routes-with-extra-test'
+scenario = "A test of the language's own in the closed routes target is rejected."
+given.files.'demo/tests/routes.rs' = '''
+//! The routes row of the language contract.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::routes(
+        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
+    );
+}
+
+#[test]
+fn also_this() {}
+'''
+then.only = ['idiomatic.ryo/language/language-routes-test#template']
+then.findings = [
+  { rule = 'idiomatic.ryo/language/language-routes-test#template', path = 'demo/tests/routes.rs' },
+]
+
+[[scenarios]]
+id = 'crate-without-routes-test-target'
+scenario = 'The manifest omits the closed routes test target.'
+given.files.'demo/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-demo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_demo"
+
+[dependencies]
+strum.workspace = true
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+
+[[test]]
+name = "allocation"
+harness = false
+
+[[test]]
+name = "conformance"
+harness = false
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+
+[lints]
+workspace = true
+
+[package.metadata.ryo.performance]
+schema = "divan-timing/v1"
+workloads = { generated_every_relation = [2500, 10000] }
+metrics = ["median-ns"]
+'''
+then.only = ['idiomatic.ryo/language-test-entries']
+then.findings = [
+  { rule = 'idiomatic.ryo/language-test-entries', path = 'demo/Cargo.toml' },
+]
+
+[[scenarios]]
+id = 'optional-frozen-companions-pass'
+scenario = 'Optional frozen companion records beside tests/frozen/rows.digests pass.'
+given.files.'demo/tests/frozen/adapter.digests' = '''
+adapter	0000000000000000000000000000000000000000000000000000000000000000
+'''
+given.files.'demo/tests/frozen/completeness.tsv' = '''
+relation	status
+'''
+given.files.'demo/tests/frozen/metadata.tsv' = '''
+key	value
+'''
+then.only = ['idiomatic.ryo/language/language-tree(frozen-rows)#count', 'idiomatic.ryo/language/language-tree(frozen-files)#count']
+
+[[scenarios]]
+id = 'allocation-support-with-retained-and-total-passes'
+scenario = 'A thin tests/allocation.rs wrapper delegating to tests/support/allocation.rs that asserts both curr_bytes and total_blocks passes dhat-leak-and-scale.'
+given.files.'demo/tests/allocation.rs' = '''
+//! The allocation row of the language contract.
+
+#[global_allocator]
+static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+}
+'''
+given.files.'demo/tests/support/allocation.rs' = '''
+pub(super) fn check() {
+    let before = dhat::HeapStats::get();
+    let after = dhat::HeapStats::get();
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(after.total_blocks >= before.total_blocks);
+}
+'''
+then.only = ['idiomatic.arch/dhat-leak-and-scale']
+
+[[scenarios]]
+id = 'allocation-support-missing-retained-check'
+scenario = 'A tests/support/allocation.rs checking only total_blocks without retained memory is flagged by dhat-leak-and-scale.'
+given.files.'demo/tests/allocation.rs' = '''
+//! The allocation row of the language contract.
+
+#[global_allocator]
+static ALLOCATOR: dhat::Alloc = dhat::Alloc;
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+}
+'''
+given.files.'demo/tests/support/allocation.rs' = '''
+pub(super) fn check() {
+    let before = dhat::HeapStats::get();
+    let after = dhat::HeapStats::get();
+    println!("{}", after.curr_bytes);
+    assert!(after.total_blocks >= before.total_blocks);
+}
+'''
+then.only = ['idiomatic.arch/dhat-leak-and-scale']
+then.findings = [
+  { rule = 'idiomatic.arch/dhat-leak-and-scale', path = 'demo/tests/support/allocation.rs', line = 2 },
+  { rule = 'idiomatic.arch/dhat-leak-and-scale', path = 'demo/tests/support/allocation.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'bench-without-corpus-replay'
+scenario = 'A provider bench with only synthetic generated workloads is flagged by bench-replays-corpus.'
+given.files.'demo/benchmarks/provider/bench.rs' = '''
+const GROWTH_LIMIT: u32 = 5;
+const BENCH_FLAG: &str = "--bench";
+
+fn main() {
+    if std::env::args().any(|argument| argument == BENCH_FLAG) {
+        complexity();
+    }
+    divan::main();
+}
+
+fn complexity() {
+    let _ = GROWTH_LIMIT;
+}
+
+#[divan::bench]
+fn generated_every_relation() -> usize {
+    "fn f() {}".len()
+}
+'''
+then.only = ['idiomatic.ryo/language/bench-replays-corpus']
+then.findings = [
+  { rule = 'idiomatic.ryo/language/bench-replays-corpus', path = 'demo/benchmarks/provider/bench.rs' },
 ]
