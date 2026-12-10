@@ -188,3 +188,32 @@ pub struct WrittenObservation {
     /// Attribution preserved through hygienic fragment expansion.
     pub origin: Attribution,
 }
+
+/// Eight 32-bit working words of a running SHA-256 catalog digest.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DigestWords(pub [u32; 8]);
+
+/// One 64-byte message block for SHA-256 catalog compression.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DigestBlock(pub [u8; 64]);
+
+/// Number of pending bytes currently stored in a [`DigestBlock`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DigestBuffered(pub usize);
+
+/// Total input bytes absorbed into a running SHA-256 catalog digest.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DigestLength(pub u64);
+
+/// Running SHA-256 state for computing [`crate::syntax::types::CatalogDigest`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CatalogDigestState {
+    /// Eight 32-bit state words.
+    pub words: DigestWords,
+    /// Partial 64-byte block buffer.
+    pub buffer: DigestBlock,
+    /// Number of valid prefix bytes in `buffer`.
+    pub buffered: DigestBuffered,
+    /// Total byte count absorbed so far.
+    pub total: DigestLength,
+}

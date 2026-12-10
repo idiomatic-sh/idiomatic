@@ -25,7 +25,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "f43c32a05644233b58eaddfcacabe0e1eecc614c0217dce134a6a8ed4118232e"
+sha256 = "81a61ab7feaef7a74be6e491e80e6d48a14195450bc2022cb341359c4e08d151"
 
 [[files]]
 path = "fragments/constant-values.ryoql"

@@ -32,3 +32,88 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
         Some(second)
     );
 }
+
+#[test]
+fn sha256_matches_nist_standard_vectors() {
+    let empty = crate::program::service::sha256_view(crate::QueryView::from(""));
+    assert_eq!(
+        empty.0,
+        [
+            0xe3b0_c442_98fc_1c14,
+            0x9afb_f4c8_996f_b924,
+            0x27ae_41e4_649b_934c,
+            0xa495_991b_7852_b855,
+        ]
+    );
+    let abc = crate::program::service::sha256_view(crate::QueryView::from("abc"));
+    assert_eq!(
+        abc.0,
+        [
+            0xba78_16bf_8f01_cfea,
+            0x4141_40de_5dae_2223,
+            0xb003_61a3_9617_7a9c,
+            0xb410_ff61_f200_15ad,
+        ]
+    );
+}
+
+#[test]
+fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash as _, Hasher as _};
+    use std::sync::Arc;
+
+    let hash_of = |value: &crate::QueryModuleCatalog| {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    let original = crate::cases::catalog(&[
+        (
+            "alpha",
+            "output relation<file: file>; let rows = select * from \"function\"; return rows;",
+        ),
+        (
+            "beta",
+            "output relation<file: file>; let rows = select * from \"comment\"; return rows;",
+        ),
+    ]);
+    let cloned = original.clone();
+    assert!(Arc::ptr_eq(
+        &original.as_ref().modules,
+        &cloned.as_ref().modules
+    ));
+    assert_eq!(original, cloned);
+    assert_eq!(original.cmp(&cloned), std::cmp::Ordering::Equal);
+    assert_eq!(hash_of(&original), hash_of(&cloned));
+    assert_eq!(
+        crate::syntax::service::identity(&original),
+        crate::syntax::service::identity(&cloned)
+    );
+
+    let rebuilt = crate::cases::catalog(&[
+        (
+            "alpha",
+            "output relation<file: file>; let rows = select * from \"function\"; return rows;",
+        ),
+        (
+            "beta",
+            "output relation<file: file>; let rows = select * from \"comment\"; return rows;",
+        ),
+    ]);
+    assert!(!Arc::ptr_eq(
+        &original.as_ref().modules,
+        &rebuilt.as_ref().modules
+    ));
+    assert_eq!(original, rebuilt);
+    assert_eq!(original.cmp(&rebuilt), std::cmp::Ordering::Equal);
+    assert_eq!(hash_of(&original), hash_of(&rebuilt));
+
+    let different = crate::cases::catalog(&[(
+        "alpha",
+        "output relation<file: file>; let rows = select * from \"comment\"; return rows;",
+    )]);
+    assert_ne!(original, different);
+    assert_ne!(original.cmp(&different), std::cmp::Ordering::Equal);
+}

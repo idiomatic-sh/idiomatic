@@ -309,8 +309,8 @@ impl Prepare for MockPrepare {
     }
 }
 
-/// Build a [`PreparedProgram`] containing one refused fault at dense ordinal `rule`.
-pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
+/// Build a [`PreparedProgram`] containing refused faults for every dense ordinal in `rules`.
+pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProgram {
     let mut graph = ryo_operators::prepare::service::logical_program();
     let (bad, bad_in) = (base(99), [PlanInput::Relation(RelationInput::from(99_u32))]);
     let nid = ryo_operators::prepare::service::node(
@@ -321,13 +321,20 @@ pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
             scope: StepScope::PerFile,
         },
     );
-    ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
+    for &rule in rules {
+        ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
+    }
     let Ok(prepared) = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
         .prepare(&graph, &[], &mut layer(&FrozenDictionary::default()))
     else {
         panic!("prepared fault fixture");
     };
     prepared
+}
+
+/// Build a [`PreparedProgram`] containing one refused fault at dense ordinal `rule`.
+pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
+    prepared_with_refused_rules(&[rule])
 }
 
 /// Run a single-pack load over `names`, `ordinals`, and `languages`.

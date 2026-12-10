@@ -20,7 +20,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "031a57c8c24784cbdc9365b18717f9e385a2384984b3ff7bd2d6cb059de11abb"
+sha256 = "21552c35ca5653dd497428c6c2cb2a0735cc5779366e73661a0d1245a42ba89b"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"

@@ -1,6 +1,6 @@
 LOAD_SUMMARY	admitted=2	refused=0	absent=57
 LOAD_RULE	0	oxc.bad-match-all-arg	bases=6	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=163	emit_subject=file	reads=binding-read,binding-use,comment,semantic-child,semantic-syntax,string-literal
-LOAD_RULE	1	eslint.no-debugger	bases=2	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=50	emit_subject=file	reads=comment,semantic-syntax
+LOAD_RULE	1	eslint.no-debugger	bases=2	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=201	emit_subject=file	reads=comment,semantic-syntax
 BIND_SUMMARY	bound=2	refused=0
 BIND_RULE	0	oxc.bad-match-all-arg	cut=file-local	filled=string-literal,binding-read,binding-use,comment	declared=	tree=fields,words	hosted=0	crossings=0	emit_col=1
 BIND_RULE	1	eslint.no-debugger	cut=file-local	filled=comment	declared=	tree=words	hosted=0	crossings=0	emit_col=1

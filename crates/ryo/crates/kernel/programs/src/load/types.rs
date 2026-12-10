@@ -6,7 +6,8 @@ use ryo_operators::{
     RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit, RuleId, RuleRole,
+    BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit, RuleCut, RuleId,
+    RuleRole,
 };
 use ryo_relations::{HostedRelation, KindVocabulary, Relation, RelationName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
@@ -192,6 +193,22 @@ pub enum LayoutUse {
     Unproved,
 }
 
+/// Internal storage for an admitted rule sharing a single prepared graph across a load.
+#[derive(Debug)]
+pub(crate) struct AdmittedRecord {
+    /// Shared prepared graph prepared against this load dictionary.
+    pub plan: Arc<PreparedProgram>,
+    /// Base occurrences keeping their prepared-plan node addresses.
+    pub bases: Box<[ProgramBase]>,
+    /// Referenced host declaration indices determining which bindings need caller tables.
+    pub hosted: Box<[HostedNumber]>,
+    /// Flags used by lint to select the execution path.
+    pub admission: Admission,
+    /// Effective cut with crossing steps mapped to `plan`'s node addresses when loaded via a
+    /// shared graph, or `None` when constructed via the public `programs` constructor.
+    pub cut: Option<RuleCut>,
+}
+
 /// Owned data for a successfully prepared rule.
 #[derive(Debug)]
 pub struct AdmittedRule {
@@ -247,7 +264,7 @@ pub(crate) struct ProgramsState {
     /// Original load ordinal to admitted rule position in `admitted`.
     pub admitted_index: BTreeMap<RuleOrdinal, Count>,
     /// Owned admitted rule payloads, indexed by `admitted_index`.
-    pub admitted: Vec<AdmittedRule>,
+    pub admitted: Vec<AdmittedRecord>,
     /// Original load ordinal to written emit position in `emits`.
     pub emit_index: BTreeMap<RuleOrdinal, Count>,
     /// Written emit descriptors, indexed by `emit_index`.

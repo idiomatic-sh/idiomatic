@@ -6,15 +6,17 @@ use super::constants::{
 };
 use super::interface::Load;
 use super::types::{
-    Admission, AdmittedRule, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
+    Admission, AdmittedRecord, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
     Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule,
     RuleCoverage, RuleRefusal, SharedPrograms,
 };
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
 use crate::load::concepts::assembly::service::{
-    admit_single_rule, own_plan_worker, seed_dictionary,
+    classify_load_candidates, resolve_candidate_slot, seed_dictionary,
 };
-use crate::load::concepts::assembly::types::{AssembledLoad, OwnPlanBuild};
+use crate::load::concepts::assembly::types::{
+    AssembledEntry, AssembledLoad, ClassifiedCandidates, SharedPlanBuild, SliceRuleCoverage,
+};
 use crate::load::concepts::catalog_parse::service::{
     merge_declared_shapes, observed_producers, partition_pack_rules, record_parsed_rules,
 };
@@ -23,10 +25,10 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
     outcome_literal, point_literal,
 };
-use ryo_operators::{HostedNumber, Prepare, PreparedProgram, RuleOrdinal};
+use ryo_operators::{HostedNumber, OperatorFault, Prepare, PreparedProgram, RuleOrdinal};
 use ryo_plan::{
     BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, PlannedRule,
-    RuleCut, RuleEmit, RuleRole,
+    RuleCut, RuleEmit,
 };
 use ryo_relations::{HostedRelation, KindVocabularies, Terms};
 use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
@@ -157,8 +159,8 @@ impl<E: LoadEnv> LoadService<E> {
         }
     }
 
-    /// Assemble the frozen dictionary, catalogs, entries, and refusals while recording
-    /// per-rule `LoadAssemble` outcomes inline.
+    /// Assemble the frozen dictionary, catalogs, shared prepared program, entries, and refusals
+    /// while recording per-rule `LoadAssemble` outcomes inline.
     fn assemble_load(
         &self,
         plan: Plan,
@@ -171,41 +173,42 @@ impl<E: LoadEnv> LoadService<E> {
             let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
         }
 
-        let mut entries = Vec::with_capacity(parsed.order.len());
-        let mut refused = Vec::new();
-
-        for item in &parsed.order {
-            if item.role == RuleRole::Observed {
-                continue;
-            }
-            let outcome = if let Some(pre) = parsed.pre_refused.get(&item.ordinal) {
-                Err(pre.clone())
-            } else if let Some(reason) = unplanned_by_rule.get(&item.ordinal) {
-                Err(RuleRefusal::Plan(reason.clone()))
-            } else if let Some(&plan_pos) = plan.indices.get(&item.ordinal)
-                && let Some(planned) = plan.rules.get(usize::from(plan_pos))
-            {
-                match &planned.emit {
-                    RuleEmit::Unwritten => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
-                    RuleEmit::Written(emit_info) => {
-                        let worker = own_plan_worker(planned.rule);
-                        let build = self.lower.logical(
-                            &plan,
-                            std::slice::from_ref(&worker),
-                            |logical, nodes| {
-                                let prepared =
-                                    self.prepare.prepare(logical, &[], &mut seeded.dictionary);
-                                OwnPlanBuild { prepared, nodes }
-                            },
-                        );
-                        admit_single_rule(&plan, planned, emit_info, hosted_declarations, build)
-                    }
+        let ClassifiedCandidates { slots, workers } =
+            classify_load_candidates(&plan, parsed, &unplanned_by_rule);
+        let shared_build = if workers.is_empty() {
+            None
+        } else {
+            Some(self.lower.logical(&plan, &workers, |logical, nodes| {
+                let prepared = self.prepare.prepare(logical, &[], &mut seeded.dictionary);
+                SharedPlanBuild {
+                    prepared: prepared.map(Arc::new),
+                    nodes,
                 }
-            } else {
-                Err(RuleRefusal::Plan(PlanError::MissingEmit))
-            };
+            }))
+        };
 
-            let label = if outcome.is_ok() {
+        let mut refused_by_dense: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
+        if let Some(build) = &shared_build
+            && let Ok(shared_plan) = &build.prepared
+        {
+            for fault in ryo_operators::prepare::service::refused(shared_plan) {
+                let _entry = refused_by_dense
+                    .entry(fault.rule)
+                    .or_insert_with(|| fault.fault.clone());
+            }
+        }
+
+        let mut entries = Vec::with_capacity(slots.len());
+        let mut refused = Vec::new();
+        for slot in slots {
+            let entry = resolve_candidate_slot(
+                &plan,
+                hosted_declarations,
+                shared_build.as_ref(),
+                &refused_by_dense,
+                slot,
+            );
+            let label = if entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
             } else {
                 ProgramsOutcome::Refused.into()
@@ -213,16 +216,13 @@ impl<E: LoadEnv> LoadService<E> {
             self.instruments
                 .outcome(ProgramsPoint::LoadAssemble.into(), label);
 
-            if let Err(refusal) = &outcome {
+            if let Err(refusal) = &entry.result {
                 refused.push(RefusedRule {
-                    rule: item.ordinal,
+                    rule: entry.rule,
                     refusal: refusal.clone(),
                 });
             }
-            entries.push(LoadEntry {
-                rule: item.ordinal,
-                result: outcome,
-            });
+            entries.push(entry);
         }
 
         let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
@@ -334,7 +334,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
         let assembled = self.assemble_load(plan, &parsed, request.hosted);
-        let built = programs(
+        let built = build_programs(
             assembled.symbols,
             assembled.absent,
             assembled.catalogs,
@@ -354,6 +354,94 @@ impl<E: LoadEnv> Load for LoadService<E> {
         );
         loaded
     }
+}
+
+/// Construct [`Programs`] from shared-plan assembly entries produced by [`LoadService::load`].
+fn build_programs(
+    symbols: FrozenDictionary,
+    absent: TextId,
+    catalogs: Vec<Plan>,
+    rules: Vec<AssembledEntry>,
+) -> Programs {
+    let mut refusals = BTreeMap::new();
+    let mut admitted_index = BTreeMap::new();
+    let mut admitted = Vec::new();
+    let mut emit_index = BTreeMap::new();
+    let mut emits = Vec::new();
+    let mut ordinary_coverage = BTreeMap::new();
+    let mut slice_coverage = BTreeMap::new();
+    let mut coverages = Vec::new();
+    let mut plan_index = BTreeMap::new();
+
+    for (catalog_pos, catalog) in catalogs.iter().enumerate() {
+        for (rule_pos, planned) in catalog.rules.iter().enumerate() {
+            let _prev = plan_index.insert(
+                planned.rule,
+                PlanLocation {
+                    catalog: Count::from(catalog_pos),
+                    planned: Count::from(rule_pos),
+                },
+            );
+            if let RuleEmit::Written(emit_info) = &planned.emit {
+                let pos = Count::from(emits.len());
+                emits.push(emit_info.clone());
+                let _prev_emit = emit_index.insert(planned.rule, pos);
+            }
+        }
+    }
+
+    for entry in rules {
+        match entry.result {
+            Ok(mut admitted_entry) => {
+                for SliceRuleCoverage {
+                    slice,
+                    coverage: rule_coverage,
+                } in admitted_entry.coverage.drain(..)
+                {
+                    let cov_pos = Count::from(coverages.len());
+                    coverages.push(rule_coverage);
+                    match slice {
+                        BindingSlice::Ordinary => {
+                            let _prev = ordinary_coverage.insert(entry.rule, cov_pos);
+                        }
+                        BindingSlice::FileSlice => {
+                            let _prev = slice_coverage.insert(entry.rule, cov_pos);
+                        }
+                    }
+                }
+                if let Some(&pos) = emit_index.get(&entry.rule)
+                    && let Some(slot) = emits.get_mut(usize::from(pos))
+                {
+                    *slot = admitted_entry.emit;
+                } else {
+                    let pos = Count::from(emits.len());
+                    emits.push(admitted_entry.emit);
+                    let _prev_emit = emit_index.insert(entry.rule, pos);
+                }
+                let pos = Count::from(admitted.len());
+                admitted.push(admitted_entry.record);
+                let _prev = admitted_index.insert(entry.rule, pos);
+            }
+            Err(refusal) => {
+                let _prev = refusals.insert(entry.rule, refusal);
+            }
+        }
+    }
+
+    Programs::from(SharedPrograms(Arc::new(ProgramsState {
+        symbols,
+        absent,
+        catalogs,
+        refusals,
+        admitted_index,
+        admitted,
+        emit_index,
+        emits,
+        ordinary_coverage,
+        slice_coverage,
+        coverages,
+        plan_index,
+    })))
 }
 
 /// Owns the seed, its reserved absent word, lowered catalogs, and ordered rule outcomes.
@@ -407,7 +495,13 @@ pub fn programs(
                     }
                 }
                 let pos = Count::from(admitted.len());
-                admitted.push(admitted_rule);
+                admitted.push(AdmittedRecord {
+                    plan: Arc::new(admitted_rule.plan),
+                    bases: admitted_rule.bases,
+                    hosted: admitted_rule.hosted,
+                    admission: admitted_rule.admission,
+                    cut: None,
+                });
                 let _prev = admitted_index.insert(entry.rule, pos);
             }
             Err(refusal) => {
@@ -454,7 +548,7 @@ pub(crate) fn load_refusal(programs: &Programs, rule: RuleOrdinal) -> Option<&Ru
 /// # Panics
 ///
 /// Panics if `rule` was not admitted in `programs`.
-fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> &AdmittedRule {
+fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> &AdmittedRecord {
     let state = programs.as_ref();
     let position = std::ops::Index::index(&state.admitted_index, &rule);
     std::ops::Index::index(&state.admitted, usize::from(*position))
@@ -548,6 +642,11 @@ pub fn emit(programs: &Programs, rule: RuleOrdinal) -> &PlanEmit {
 #[must_use = "Inspect the RuleCut to partition file and closed work."]
 pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
     let state = programs.as_ref();
+    if let Some(&position) = state.admitted_index.get(&rule)
+        && let Some(remapped) = &std::ops::Index::index(&state.admitted, usize::from(position)).cut
+    {
+        return remapped;
+    }
     let location = std::ops::Index::index(&state.plan_index, &rule);
     let catalog = std::ops::Index::index(&state.catalogs, usize::from(location.catalog));
     let planned = std::ops::Index::index(&catalog.rules, usize::from(location.planned));
