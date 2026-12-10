@@ -2,7 +2,7 @@
 
 use crate::outcome::Outcome;
 use ryo_query::RowLimit;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 
 /// Default row limit sourced from `ryo_query::RowLimit::default()`.
 fn default_limit() -> u64 {
@@ -44,110 +44,160 @@ fn write_finished(
     )
 }
 
-/// Composes one worker pool and one `RowsUseCase` and runs `request` to a finished [`ryo_query::RunReport`].
-///
-/// # Errors
-///
-/// Returns [`super::schemas::RunSchemaError::Failed`] on composition or execution refusal.
-fn execute_request<I>(
-    request: ryo_query::RunRequest,
-    memory_budget: u64,
-    edge: &crate::edge::Edge,
-    registered: &crate::languages::Registered,
-    kit: I,
-) -> Result<ryo_query::RunReport, super::schemas::RunSchemaError>
-where
-    I: instrumentation::Instruments,
-{
-    let pool = super::composition::pool(edge, kit.clone());
-    let rows_use_case = super::composition::build(
-        edge,
-        registered,
-        super::schemas::memory(memory_budget),
-        pool,
-        kit,
-    )
-    .map_err(super::schemas::RunSchemaError::Failed)?;
-    rows_use_case
-        .rows(request)
-        .map_err(super::schemas::RunSchemaError::Failed)
+/// Composed `query run` executor owning its pre-wired [`RowsUseCase`] and selected render adapter.
+pub(crate) struct RunExecutor<'a, U> {
+    /// Pre-wired rows use case constructed once from composition settings and collaborators.
+    rows_use_case: U,
+    /// Render adapter selected for this invocation.
+    render: &'a dyn crate::output::render::interface::Render,
 }
 
-/// Calls `rows_use_case` once with `request` and writes the finished `RunReport` to `out` in the
-/// framing `render` picks (`Document::Whole` for JSON, `Document::Lines` for text).
-///
-/// # Errors
-///
-/// Returns `RunSchemaError::Failed` when `rows_use_case` refuses or fails, or
-/// `RunSchemaError::OutputClosed` / `RunSchemaError::Output` when writing to `out` fails.
-#[cfg(test)]
-pub(super) fn answered_with(
-    rows_use_case: &impl ryo_query::inbound::use_cases::rows::interface::RowsUseCase,
-    request: ryo_query::RunRequest,
-    render: &dyn crate::output::render::interface::Render,
-    out: Box<dyn std::io::Write + Send>,
-) -> Result<(), super::schemas::RunSchemaError> {
-    let report = rows_use_case
-        .rows(request)
+impl<'a, U> RunExecutor<'a, U> {
+    /// Constructs a composed `query run` executor from its wired use case and render adapter.
+    #[must_use = "invoke execute(), answer(), or deliver() on RunExecutor"]
+    pub(crate) fn new(
+        rows_use_case: U,
+        render: &'a dyn crate::output::render::interface::Render,
+    ) -> Self {
+        Self {
+            rows_use_case,
+            render,
+        }
+    }
+}
+
+impl<U: RowsUseCase> RunExecutor<'_, U> {
+    /// Executes `request` once through the pre-wired [`RowsUseCase`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::schemas::RunSchemaError::Failed`] on execution refusal or failure.
+    pub(crate) fn execute(
+        &self,
+        request: ryo_query::RunRequest,
+    ) -> Result<ryo_query::RunReport, super::schemas::RunSchemaError> {
+        self.rows_use_case
+            .rows(request)
+            .map_err(super::schemas::RunSchemaError::Failed)
+    }
+
+    /// Executes `request` once and writes the finished report to `out` in the render's framing
+    /// (`Document::Whole` for JSON, `Document::Lines` for text).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::schemas::RunSchemaError::Failed`] when `rows_use_case` refuses or fails,
+    /// or [`super::schemas::RunSchemaError::OutputClosed`] / [`super::schemas::RunSchemaError::Output`]
+    /// when writing to `out` fails.
+    #[cfg(test)]
+    pub(super) fn answer(
+        &self,
+        request: ryo_query::RunRequest,
+        out: Box<dyn std::io::Write + Send>,
+    ) -> Result<(), super::schemas::RunSchemaError> {
+        let report = self.execute(request)?;
+        write_finished(&report, self.render, out)
+    }
+
+    /// Executes `request` first (while progress draws cleanly without an open pager), and only
+    /// then opens the render's output stream (settling progress and spawning any pager) to print
+    /// the finished `RunReport`.
+    pub(crate) fn deliver(&self, request: ryo_query::RunRequest) -> Outcome {
+        let render = self.render;
+        let report = match self.execute(request) {
+            Ok(report) => report,
+            Err(error) => return crate::output::fail(render, &error, Outcome::Error),
+        };
+        let mut ended = Ok(());
+        let outcome = crate::output::stream(render, Outcome::Success, |out| {
+            ended = write_finished(&report, render, out);
+        });
+        match super::schemas::delivered(ended) {
+            Ok(()) => outcome,
+            Err(error) => crate::output::fail(render, &error, Outcome::Error),
+        }
+    }
+}
+
+/// Composed `query run` command entry owning its borrowed process edge.
+pub(crate) struct RunCommand<'a, I> {
+    /// Edge carrying root, skips, worker count, render, registered languages, and kit.
+    edge: &'a crate::edge::Edge<I>,
+}
+
+impl<'a, I> RunCommand<'a, I> {
+    /// Constructs a `query run` command bound to `edge`.
+    #[must_use = "invoke run() or answer() on RunCommand"]
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I>) -> Self {
+        Self { edge }
+    }
+}
+
+impl<I: instrumentation::Instruments> RunCommand<'_, I> {
+    /// Runs `query run`: checks its arguments once through its schemas, composes one
+    /// [`RunExecutor`] from [`super::composition::RunSettings`], calls `RowsUseCase::rows` first
+    /// (while progress draws cleanly without an open pager), and only then opens the render's
+    /// output stream (settling progress and spawning any pager) to print the finished `RunReport`.
+    pub(crate) fn run(&self, arguments: &RunArguments) -> Outcome {
+        let render = self.edge.render.as_ref();
+        let request = match super::schemas::request(
+            self.edge.start.as_ref().to_owned(),
+            &arguments.text,
+            arguments.limit,
+        ) {
+            Ok(request) => request,
+            Err(error) => return crate::output::fail(render, &error, Outcome::Failure),
+        };
+        let settings = super::composition::RunSettings::from_edge(
+            self.edge,
+            super::schemas::memory(arguments.memory_budget),
+        );
+        let executor = match super::composition::compose(
+            &settings,
+            &self.edge.registered,
+            render,
+            self.edge.kit.clone(),
+        ) {
+            Ok(executor) => executor,
+            Err(error) => {
+                return crate::output::fail(
+                    render,
+                    &super::schemas::RunSchemaError::Failed(error),
+                    Outcome::Error,
+                );
+            }
+        };
+        executor.deliver(request)
+    }
+
+    /// Validates `arguments`, composes one [`RunExecutor`], and writes the answer to `out`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::schemas::RunSchemaError`] on blank text, composition/execution refusal, or
+    /// output write failure.
+    #[cfg(test)]
+    pub(super) fn answer(
+        &self,
+        arguments: &RunArguments,
+        out: Box<dyn std::io::Write + Send>,
+    ) -> Result<(), super::schemas::RunSchemaError> {
+        let request = super::schemas::request(
+            self.edge.start.as_ref().to_owned(),
+            &arguments.text,
+            arguments.limit,
+        )?;
+        let settings = super::composition::RunSettings::from_edge(
+            self.edge,
+            super::schemas::memory(arguments.memory_budget),
+        );
+        let executor = super::composition::compose(
+            &settings,
+            &self.edge.registered,
+            self.edge.render.as_ref(),
+            self.edge.kit.clone(),
+        )
         .map_err(super::schemas::RunSchemaError::Failed)?;
-    write_finished(&report, render, out)
-}
-
-/// Composes one worker pool and one `RowsUseCase` and writes the answer to `out` through `edge`.
-///
-/// # Errors
-///
-/// Returns [`super::schemas::RunSchemaError`] on blank text, composition/execution refusal, or
-/// output write failure.
-#[cfg(test)]
-pub(super) fn answered<I>(
-    texts: &[String],
-    limit: u64,
-    memory_budget: u64,
-    edge: &crate::edge::Edge,
-    registered: &crate::languages::Registered,
-    kit: I,
-    out: Box<dyn std::io::Write + Send>,
-) -> Result<(), super::schemas::RunSchemaError>
-where
-    I: instrumentation::Instruments,
-{
-    let request = super::schemas::request(edge.start.as_ref().to_owned(), texts, limit)?;
-    let report = execute_request(request, memory_budget, edge, registered, kit)?;
-    write_finished(&report, edge.render.as_ref(), out)
-}
-
-/// Runs `query run`: checks its arguments once through its schemas, composes and calls
-/// `RowsUseCase::rows` first (while progress draws cleanly without an open pager), and only then
-/// opens the render's output stream (settling progress and spawning any pager) to print the
-/// finished `RunReport`.
-pub(crate) fn run<I>(
-    arguments: &RunArguments,
-    edge: &crate::edge::Edge,
-    registered: &crate::languages::Registered,
-    kit: I,
-) -> Outcome
-where
-    I: instrumentation::Instruments,
-{
-    let request = match super::schemas::request(
-        edge.start.as_ref().to_owned(),
-        &arguments.text,
-        arguments.limit,
-    ) {
-        Ok(request) => request,
-        Err(error) => return crate::output::fail(edge.render.as_ref(), &error, Outcome::Failure),
-    };
-    let report = match execute_request(request, arguments.memory_budget, edge, registered, kit) {
-        Ok(report) => report,
-        Err(error) => return crate::output::fail(edge.render.as_ref(), &error, Outcome::Error),
-    };
-    let mut ended = Ok(());
-    let outcome = crate::output::stream(edge.render.as_ref(), Outcome::Success, |out| {
-        ended = write_finished(&report, edge.render.as_ref(), out);
-    });
-    match super::schemas::delivered(ended) {
-        Ok(()) => outcome,
-        Err(error) => crate::output::fail(edge.render.as_ref(), &error, Outcome::Error),
+        executor.answer(request, out)
     }
 }

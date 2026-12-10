@@ -31,6 +31,90 @@ enum Resource {
     Query(query::QueryCommand),
 }
 
+/// Process-level CLI runner holding startup environment settings and injected instrumentation kit.
+#[derive(Clone, Debug)]
+pub struct CliRunner<I> {
+    /// Current working directory captured at process startup.
+    here: ryo_language::RootPath,
+    /// Machine worker count captured at process startup.
+    machine: ryo_query::WorkerCount,
+    /// Injected instrumentation kit for runs executed by this runner.
+    kit: I,
+}
+
+impl<I> CliRunner<I> {
+    /// Constructs a CLI runner from startup environment settings (`here`, `machine`) and
+    /// instrumentation `kit`.
+    #[must_use = "invoke run() on CliRunner"]
+    pub fn new(here: ryo_language::RootPath, machine: ryo_query::WorkerCount, kit: I) -> Self {
+        Self { here, machine, kit }
+    }
+}
+
+impl<I: instrumentation::Instruments> CliRunner<I> {
+    /// Parses `arguments`, composes the requested command with the runner's `kit`, prints its
+    /// answer in the chosen format, and returns the process exit code (`0` success, `1` failure,
+    /// `2` error).
+    ///
+    /// A panic inside command execution is caught, reported on stderr with issue-filing
+    /// instructions, and turned into exit code `2` after settling the run's progress line.
+    #[must_use = "return the process ExitCode to the caller"]
+    pub fn run(&self, arguments: CommandLine) -> std::process::ExitCode {
+        report_panics();
+        let slot = crate::output::progress::ProgressSlot::default();
+        let runner = Self {
+            here: self.here.clone(),
+            machine: self.machine,
+            kit: self.kit.clone(),
+        };
+        let run_slot = slot.clone();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            runner.execute(arguments, run_slot)
+        }))
+        .unwrap_or(crate::outcome::Outcome::Error);
+        slot.settle();
+        std::process::ExitCode::from(outcome)
+    }
+
+    /// Parses `arguments`, connects linked languages, builds the process [`crate::edge::Edge`],
+    /// and dispatches the chosen resource command.
+    fn execute(
+        self,
+        arguments: CommandLine,
+        slot: crate::output::progress::ProgressSlot,
+    ) -> crate::outcome::Outcome {
+        let Self { here, machine, kit } = self;
+        color(&arguments.0);
+        let matches = match command().try_get_matches_from(arguments.0) {
+            Ok(matches) => matches,
+            Err(error) => return usage(&error),
+        };
+        let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
+            Ok(cli) => cli,
+            Err(error) => return usage(&error),
+        };
+        let render = crate::output::render::factory::render(cli.output.format(), slot);
+        let shown = render.progress_shown();
+        crate::output::progress::with_progress(shown, || {
+            let registered = match crate::languages::LanguageRegistry::new(kit.clone()).connect() {
+                Ok(set) => set,
+                Err(error) => {
+                    return crate::output::fail(
+                        render.as_ref(),
+                        &error,
+                        crate::outcome::Outcome::Error,
+                    );
+                }
+            };
+            let start = cli.root.map_or(here, ryo_language::RootPath::from);
+            let edge = crate::edge::Edge::new(start, machine, registered, render, kit);
+            match cli.resource {
+                Resource::Query(subcommand) => query::QueryDispatcher::new(&edge).run(subcommand),
+            }
+        })
+    }
+}
+
 /// The command tree, which the generated command-line contract test walks.
 #[must_use = "inspect or parse arguments against the returned clap::Command"]
 pub fn command() -> clap::Command {
@@ -40,93 +124,6 @@ pub fn command() -> clap::Command {
         .fold(<Cli as clap::CommandFactory>::command(), |tree, id| {
             tree.mut_arg(id, |argument| argument.global(true))
         })
-}
-
-/// Builds the command edge using the already-linked language set's declared skips.
-#[must_use = "pass Edge to the dispatched resource command"]
-pub(crate) fn edge_at(
-    start: ryo_language::RootPath,
-    machine: ryo_query::WorkerCount,
-    languages: &ryo_language::Languages,
-    render: Box<dyn crate::output::render::interface::Render>,
-) -> crate::edge::Edge {
-    let skipped: Vec<ryo_language::FilePath> = languages
-        .skipped()
-        .into_keys()
-        .map(|key| ryo_language::FilePath::from(String::from(<&'static str>::from(key))))
-        .collect();
-    crate::edge::Edge {
-        start,
-        skipped: ryo_query::SkippedDirectories(skipped),
-        render,
-        machine,
-    }
-}
-
-/// Parses `arguments`, composes the requested command with `kit`, prints its answer in the chosen
-/// format, and returns the process exit code (`0` success, `1` failure, `2` error).
-///
-/// A panic inside command execution is caught, reported on stderr with issue-filing instructions,
-/// and turned into exit code `2` after settling the run's progress line.
-pub fn run<I>(
-    here: ryo_language::RootPath,
-    machine: ryo_query::WorkerCount,
-    arguments: CommandLine,
-    kit: I,
-) -> std::process::ExitCode
-where
-    I: instrumentation::Instruments,
-{
-    report_panics();
-    let slot = crate::output::progress::ProgressSlot::default();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_from(arguments, here, machine, kit, slot.clone())
-    }))
-    .unwrap_or(crate::outcome::Outcome::Error);
-    slot.settle();
-    std::process::ExitCode::from(outcome)
-}
-
-/// Dispatches the parsed command after composing the run's render and language connections.
-fn run_from<I>(
-    arguments: CommandLine,
-    here: ryo_language::RootPath,
-    machine: ryo_query::WorkerCount,
-    kit: I,
-    slot: crate::output::progress::ProgressSlot,
-) -> crate::outcome::Outcome
-where
-    I: instrumentation::Instruments,
-{
-    color(&arguments.0);
-    let matches = match command().try_get_matches_from(arguments.0) {
-        Ok(matches) => matches,
-        Err(error) => return usage(&error),
-    };
-    let cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
-        Ok(cli) => cli,
-        Err(error) => return usage(&error),
-    };
-    let render = crate::output::render::factory::render(cli.output.format(), slot);
-    let shown = render.progress_shown();
-    crate::output::progress::with_progress(shown, || {
-        let registered = match crate::languages::connections(&kit) {
-            Ok(set) => set,
-            Err(error) => {
-                return crate::output::fail(
-                    render.as_ref(),
-                    &error,
-                    crate::outcome::Outcome::Error,
-                );
-            }
-        };
-        let start = cli.root.map_or(here, ryo_language::RootPath::from);
-        let languages = registered.languages();
-        let edge = edge_at(start, machine, &languages, render);
-        match cli.resource {
-            Resource::Query(subcommand) => query::run(subcommand, &edge, &registered, kit),
-        }
-    })
 }
 
 /// Where to report a problem, printed under the top-level help.

@@ -1,5 +1,14 @@
 pub mod ryo_cli
 pub mod ryo_cli::resources
+pub struct ryo_cli::resources::CliRunner<I>
+impl<I: instrumentation::interface::Instruments> ryo_cli::resources::CliRunner<I>
+pub fn ryo_cli::resources::CliRunner<I>::run(&self, ryo_cli::resources::CommandLine) -> std::process::ExitCode
+impl<I> ryo_cli::resources::CliRunner<I>
+pub fn ryo_cli::resources::CliRunner<I>::new(ryo_language::author::types::RootPath, ryo_query::outbound::scheduler::types::WorkerCount, I) -> Self
+impl<I: core::clone::Clone> core::clone::Clone for ryo_cli::resources::CliRunner<I>
+pub fn ryo_cli::resources::CliRunner<I>::clone(&self) -> Self
+impl<I: core::fmt::Debug> core::fmt::Debug for ryo_cli::resources::CliRunner<I>
+pub fn ryo_cli::resources::CliRunner<I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ryo_cli::resources::CommandLine(pub alloc::vec::Vec<std::ffi::os_str::OsString>)
 impl core::clone::Clone for ryo_cli::resources::CommandLine
 pub fn ryo_cli::resources::CommandLine::clone(&self) -> Self
@@ -10,4 +19,3 @@ impl core::fmt::Debug for ryo_cli::resources::CommandLine
 pub fn ryo_cli::resources::CommandLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ryo_cli::resources::CommandLine
 pub fn ryo_cli::resources::command() -> clap_builder::builder::command::Command
-pub fn ryo_cli::resources::run<I: instrumentation::interface::Instruments>(ryo_language::author::types::RootPath, ryo_query::outbound::scheduler::types::WorkerCount, ryo_cli::resources::CommandLine, I) -> std::process::ExitCode
