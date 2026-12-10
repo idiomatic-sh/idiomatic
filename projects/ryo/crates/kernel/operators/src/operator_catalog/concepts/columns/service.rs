@@ -29,9 +29,13 @@ pub(crate) fn named<'a>(
     columns(source)
         .iter()
         .find(|column| &column.name == name)
-        .ok_or_else(|| OperatorFault::NoColumnNamed {
-            name: name.clone(),
-            shape: source.clone(),
+        .ok_or_else(|| {
+            OperatorFault::NoColumnNamed(Box::new(
+                crate::operator_catalog::errors::NoColumnNamedFault {
+                    name: name.clone(),
+                    shape: source.clone(),
+                },
+            ))
         })
 }
 /// Copy only the names and kinds requested by the projection.
@@ -114,9 +118,13 @@ pub(crate) fn borrowed_ordinal(
     shape: &Shape,
     name: ryo_table::NameText<'_>,
 ) -> Result<ColumnNumber, OperatorFault> {
-    column_number(shape, name).map_err(|_cause| OperatorFault::NoColumnNamed {
-        name: <&str>::from(name).to_owned().into(),
-        shape: shape.clone(),
+    column_number(shape, name).map_err(|_cause| {
+        OperatorFault::NoColumnNamed(Box::new(
+            crate::operator_catalog::errors::NoColumnNamedFault {
+                name: <&str>::from(name).to_owned().into(),
+                shape: shape.clone(),
+            },
+        ))
     })
 }
 

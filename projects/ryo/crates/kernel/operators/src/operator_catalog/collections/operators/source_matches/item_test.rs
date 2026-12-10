@@ -93,9 +93,7 @@ fn domain_source_matches_service_test_succeeds() {
 fn domain_source_matches_service_test_refuses() {
     let mut unknown = arguments();
     unknown.capture = named("absent");
-    let expected = OperatorFault::MissingCapture {
-        capture: "absent".to_owned().into(),
-    };
+    let expected = OperatorFault::MissingCapture(Box::new("absent".to_owned().into()));
     crate::cases::check(
         SOURCE,
         "unknown_named_capture_refuses_before_intern_or_emit",
@@ -372,9 +370,7 @@ fn physical_captures() {
         ),
         ("unknown_named_group_refuses_on_empty_text", b"".as_slice()),
     ] {
-        let refused = OperatorFault::MissingCapture {
-            capture: "absent".to_owned().into(),
-        };
+        let refused = OperatorFault::MissingCapture(Box::new("absent".to_owned().into()));
         crate::cases::check(
             MATCHING,
             label,

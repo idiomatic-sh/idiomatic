@@ -58,10 +58,10 @@ fn projected(name: &str, short: bool) -> Answer {
     ))
 }
 fn no_column(name: &str, shape: Shape) -> OperatorFault {
-    OperatorFault::NoColumnNamed {
+    OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
         name: name.to_owned().into(),
         shape,
-    }
+    }))
 }
 fn walked(
     direction: Direction,

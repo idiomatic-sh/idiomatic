@@ -52,9 +52,10 @@ fn domain_aggregate_service_test_succeeds() {
 }
 #[test]
 fn refuses() {
-    let Err(OperatorFault::NoColumnNamed { name, shape }) = counted(&["4", "3"]) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = counted(&["4", "3"]) else {
         panic!("missing aggregate key must name its first unresolved column")
     };
+    let crate::NoColumnNamedFault { name, shape } = *detail;
     assert_eq!(shape, numeric_shape(2));
     crate::cases::check(
         SOURCE,

@@ -61,13 +61,13 @@ fn lazy_bad_patterns() {
         });
         work.input.tables[0] = TestTable::from_rows(&shape, &[&ids[..names.len()]]);
         let fault = test_worker::execute(&mut work).expect_err("populated input reaches pattern");
-        let OperatorFault::InvalidPattern {
-            pattern: rejected,
-            reason,
-        } = fault
-        else {
+        let OperatorFault::InvalidPattern(detail) = fault else {
             panic!("{fault:?}");
         };
+        let crate::InvalidPatternFault {
+            pattern: rejected,
+            reason,
+        } = *detail;
         assert_eq!(String::from(rejected), "[");
         cases::check(
             BINDINGS,
@@ -162,15 +162,15 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         )
     };
     let (
-        Some(OperatorFault::InvalidPattern { reason, .. }),
-        OperatorFault::InvalidPattern { pattern, .. },
+        Some(OperatorFault::InvalidPattern(refused_detail)),
+        OperatorFault::InvalidPattern(pattern_detail),
     ) = first_fault(invalid(), missing())
     else {
         panic!("first regex fault was lost")
     };
-    assert!(reason.as_ref().ends_with(" in step 0 over [0]"));
-    assert_eq!(pattern.as_ref(), "[");
+    assert!(refused_detail.reason.as_ref().ends_with(" in step 0 over [0]"));
+    assert_eq!(pattern_detail.pattern.as_ref(), "[");
     let (rule, worker) = first_fault(missing(), invalid());
     assert_eq!(rule, None);
-    assert!(matches!(worker,OperatorFault::NoColumnNamed{name,..} if name.as_ref()=="missing"));
+    assert!(matches!(worker,OperatorFault::NoColumnNamed(d) if d.name.as_ref()=="missing"));
 }

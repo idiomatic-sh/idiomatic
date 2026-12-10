@@ -38,10 +38,12 @@ pub(crate) fn column<'a>(
         Ok(literal(symbols, column.column.as_ref().as_bytes().into()))
     } else {
         Err(match matched {
-            Some(shape) => OperatorFault::NoColumnNamed {
-                name: column.column.clone(),
-                shape: shape.clone(),
-            },
+            Some(shape) => OperatorFault::NoColumnNamed(Box::new(
+                crate::operator_catalog::errors::NoColumnNamedFault {
+                    name: column.column.clone(),
+                    shape: shape.clone(),
+                },
+            )),
             None => OperatorFault::MissingInput,
         })
     }
@@ -199,14 +201,16 @@ fn resume_compiled(
                 binder.pending = Some(target);
                 Ok(None)
             }
-            Err(OperatorFault::InvalidPattern { pattern, reason })
-                if function == Function::Matches =>
-            {
+            Err(OperatorFault::InvalidPattern(detail)) if function == Function::Matches => {
+                let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } =
+                    *detail;
                 let _first = binder.admission.get_or_insert_with(|| {
-                    Box::new(OperatorFault::InvalidPattern {
-                        pattern: pattern.clone(),
-                        reason: reason.clone(),
-                    })
+                    Box::new(OperatorFault::InvalidPattern(Box::new(
+                        crate::operator_catalog::errors::InvalidPatternFault {
+                            pattern: pattern.clone(),
+                            reason: reason.clone(),
+                        },
+                    )))
                 });
                 let reason = std::sync::Arc::new(reason);
                 if let Some((first, rest)) = arguments.split_first() {
@@ -975,14 +979,15 @@ fn bind_pure_call<'a>(
         Ok(Scalar::Call(expression.function, arguments))
     };
     match bound {
-        Err(OperatorFault::InvalidPattern { pattern, reason })
-            if expression.function == Function::Matches =>
-        {
+        Err(OperatorFault::InvalidPattern(detail)) if expression.function == Function::Matches => {
+            let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } = *detail;
             let _first = admission.get_or_insert_with(|| {
-                Box::new(OperatorFault::InvalidPattern {
-                    pattern: pattern.clone(),
-                    reason: reason.clone(),
-                })
+                Box::new(OperatorFault::InvalidPattern(Box::new(
+                    crate::operator_catalog::errors::InvalidPatternFault {
+                        pattern: pattern.clone(),
+                        reason: reason.clone(),
+                    },
+                )))
             });
             let mut arguments = Vec::with_capacity(expression.arguments.len());
             for value in &expression.arguments {

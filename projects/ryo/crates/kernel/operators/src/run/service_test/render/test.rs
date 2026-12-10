@@ -181,10 +181,10 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
         Batch::Unsupported => {
             assert_eq!(
                 result,
-                Err(OperatorFault::UnsupportedRender {
+                Err(OperatorFault::UnsupportedRender(Box::new(crate::UnsupportedRenderFault {
                     context: "AttributeReceiver".to_owned().into(),
                     reason: 7.into()
-                })
+                })))
             );
             assert!(matches!(published, NodeTable::Absent));
             crate::cases::check(

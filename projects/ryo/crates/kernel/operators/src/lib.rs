@@ -19,7 +19,10 @@ pub use compare::types::{
     RowComparison, SharedExpression, SourceAlias, WholeNumber,
 };
 pub use compare::types::{BoundComparison, PredicateOutcome};
-pub use operator_catalog::errors::{FillMessage, RenderContext, RenderReason, WithheldInput};
+pub use operator_catalog::errors::{
+    FillMessage, InvalidPatternFault, NoColumnNamedFault, RenderContext, RenderReason,
+    UnsupportedRenderFault, WithheldInput,
+};
 pub use operator_catalog::interface::OperatorCatalog;
 pub use operator_catalog::types::{
     AntijoinArguments, AsOfArguments, AsOfBound, AxisArguments, CaptureArguments, CaptureSeparator,

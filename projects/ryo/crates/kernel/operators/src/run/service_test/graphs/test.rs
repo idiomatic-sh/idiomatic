@@ -318,8 +318,8 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     assert!(matches!(
         (&driver_refusal, &edge_refusal),
         (
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. }
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_)
         )
     ));
     assert_ne!(driver_refusal, edge_refusal);

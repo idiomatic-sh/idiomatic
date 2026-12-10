@@ -59,7 +59,7 @@ fn binds_columns_literals_and_patterns() {
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),
-        Some(OperatorFault::InvalidPattern { .. })
+        Some(OperatorFault::InvalidPattern(_))
     ));
 }
 

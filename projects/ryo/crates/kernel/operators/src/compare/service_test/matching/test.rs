@@ -103,7 +103,7 @@ fn matching_examples() {
     }
     let refused = matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
-        Err(OperatorFault::InvalidPattern { .. })
+        Err(OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(FEATURE, "invalid-regex", &true, &refused);
 }

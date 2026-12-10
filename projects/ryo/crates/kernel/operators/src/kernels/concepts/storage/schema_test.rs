@@ -118,10 +118,10 @@ fn domain_cycle_adjacency_service_test_refuses() {
     check(
         ORIGINAL,
         "a_destination_column_the_rows_lack_is_refused",
-        &Err(crate::OperatorFault::NoColumnNamed {
+        &Err(crate::OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: "missing".to_owned().into(),
             shape,
-        }),
+        }))),
         &result,
     );
     assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());

@@ -52,7 +52,7 @@ fn regex_refuses() {
     let service = CompareService::new(Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
-        Err(crate::OperatorFault::InvalidPattern { .. })
+        Err(crate::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs",
@@ -66,7 +66,7 @@ fn regex_refusal() {
     let service = CompareService::new(Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
-        Err(crate::OperatorFault::InvalidPattern { .. })
+        Err(crate::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         "crates/ryo/crates/matching/src/inbound/use_cases/matching/use_case_test.rs",

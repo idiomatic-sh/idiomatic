@@ -264,7 +264,7 @@ fn refuses() {
         right_on: vec!["name".to_owned().into()],
     });
     let missing = |result: Result<Vec<Vec<u64>>, crate::OperatorFault>| match result {
-        Err(crate::OperatorFault::NoColumnNamed { name, .. }) => name.as_ref().to_owned(),
+        Err(crate::OperatorFault::NoColumnNamed(d)) => d.name.as_ref().to_owned(),
         other => panic!("expected missing column, got {other:?}"),
     };
     for (filter, label) in [

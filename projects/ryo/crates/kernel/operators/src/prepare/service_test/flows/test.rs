@@ -211,7 +211,7 @@ fn probes_and_distinct() -> Result<(), OperatorFault> {
     ];
     let missing = result(&source, 2);
     assert!(
-        matches!(missing,Err(OperatorFault::NoColumnNamed{name,..}) if name.as_ref()=="x"),
+        matches!(missing,Err(OperatorFault::NoColumnNamed(d)) if d.name.as_ref()=="x"),
         "the original right side has no capture column"
     );
     let equal = [

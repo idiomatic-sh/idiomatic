@@ -69,9 +69,10 @@ fn absent_column_is_refused() {
         Off,
     )
     .unwrap();
-    let Err(OperatorFault::NoColumnNamed { name, .. }) = test_worker::execute(&mut work) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = test_worker::execute(&mut work) else {
         panic!("missing column must refuse before scanning")
     };
+    let name = detail.name;
     crate::cases::check(
         EQUALITY,
         "a_column_the_rows_lack_is_refused",

@@ -19,10 +19,12 @@ fn plan_error_formats_and_matches_every_variant() {
                 start: ByteOffset::from(0_usize),
                 end: ByteOffset::from(4_usize),
             },
-            fault: OperatorFault::NoColumnNamed {
-                name: ColumnName::from(String::from("missing")),
-                shape: Shape::from(Vec::new()),
-            },
+            fault: OperatorFault::NoColumnNamed(Box::new(
+                ryo_operators::NoColumnNamedFault {
+                    name: ColumnName::from(String::from("missing")),
+                    shape: Shape::from(Vec::new()),
+                },
+            )),
         },
         PlanError::MissingEmit,
         PlanError::UnknownKind(UnknownKind {

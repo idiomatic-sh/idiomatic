@@ -561,7 +561,9 @@ pub(crate) fn cycles(
 pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
     match fault {
         GraphFault::Table(ryo_table::TableError::NoSuchColumn { name, shape }) => {
-            OperatorFault::NoColumnNamed { name, shape }
+            OperatorFault::NoColumnNamed(Box::new(
+                crate::operator_catalog::errors::NoColumnNamedFault { name, shape },
+            ))
         }
         GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
     }

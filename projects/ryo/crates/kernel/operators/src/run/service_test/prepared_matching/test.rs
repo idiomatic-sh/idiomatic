@@ -91,7 +91,7 @@ fn run(
                         .expect("fixture spellings are valid UTF-8")
                 })
                 .collect()),
-            Err(OperatorFault::InvalidPattern { reason, .. }) => Err(reason.as_ref().to_owned()),
+            Err(OperatorFault::InvalidPattern(d)) => Err(d.reason.as_ref().to_owned()),
             Err(fault) => return Err(fault),
         };
         results.push(answer);

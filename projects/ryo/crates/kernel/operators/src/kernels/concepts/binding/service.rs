@@ -40,9 +40,13 @@ crate::operator_catalog::schema::collection!(identity);
 
 /// Retain the original pattern and parser diagnostic on failure.
 pub(crate) fn compile(pattern: &LiteralText) -> Result<regex::bytes::Regex, OperatorFault> {
-    regex::bytes::Regex::new(pattern.as_ref()).map_err(|error| OperatorFault::InvalidPattern {
-        pattern: pattern.clone(),
-        reason: error.to_string().into(),
+    regex::bytes::Regex::new(pattern.as_ref()).map_err(|error| {
+        OperatorFault::InvalidPattern(Box::new(
+            crate::operator_catalog::errors::InvalidPatternFault {
+                pattern: pattern.clone(),
+                reason: error.to_string().into(),
+            },
+        ))
     })
 }
 

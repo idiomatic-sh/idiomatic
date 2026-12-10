@@ -20,7 +20,7 @@ fn text_maker_refused_as_a_test() {
     }
     assert!(matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
-        Err(OperatorFault::InvalidPattern { .. })
+        Err(OperatorFault::InvalidPattern(_))
     ));
     let globs = compare
         .bind_globs(&["a{b,c}*".to_owned().into(), "**/?.txt".to_owned().into()])
@@ -113,7 +113,7 @@ fn domain_patterns_service_test_refuses() {
     let compare = CompareService::new(Off);
     let actual = matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
-        Err(OperatorFault::InvalidPattern { .. })
+        Err(OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         "crates/ryo/crates/operators/src/domain/patterns/service_test.rs",

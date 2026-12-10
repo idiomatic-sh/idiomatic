@@ -102,10 +102,10 @@ fn refuses() {
     check(
         DFS,
         "an_order_column_the_edges_lack_is_refused",
-        &Err(OperatorFault::NoColumnNamed {
+        &Err(OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: "missing".to_owned().into(),
             shape: expected,
-        }),
+        }))),
         &absent,
     );
 }

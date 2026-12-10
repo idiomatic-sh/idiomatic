@@ -390,13 +390,16 @@ where
 {
     let index =
         usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::MissingInput)?;
-    let cursor = columns
+    let Some(cursor) = columns
         .get(usize::from(source))
         .and_then(|table| table.get(index))
-        .ok_or(OperatorFault::MissingInput)?;
-    Ok(cursor.at(*rows
-        .get(usize::from(source))
-        .ok_or(OperatorFault::MissingInput)?))
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(&row) = rows.get(usize::from(source)) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(cursor.at(row))
 }
 
 /// Compare two evaluated cells according to the authored comparator and source kinds.
@@ -706,10 +709,12 @@ fn evaluate_file(
             for argument in arguments {
                 let _value = evaluate_file(argument, file, res)?;
             }
-            return Err(OperatorFault::InvalidPattern {
-                pattern: pattern.clone(),
-                reason: reason.as_ref().clone(),
-            });
+            return Err(OperatorFault::InvalidPattern(Box::new(
+                crate::operator_catalog::errors::InvalidPatternFault {
+                    pattern: pattern.clone(),
+                    reason: reason.as_ref().clone(),
+                },
+            )));
         }
         Scalar::Call(function, arguments) => {
             let mut values = Vec::with_capacity(arguments.len());
@@ -845,10 +850,12 @@ where
             for argument in arguments {
                 let _value = evaluate_row_pure(argument, columns, rows, res)?;
             }
-            return Err(OperatorFault::InvalidPattern {
-                pattern: pattern.clone(),
-                reason: reason.as_ref().clone(),
-            });
+            return Err(OperatorFault::InvalidPattern(Box::new(
+                crate::operator_catalog::errors::InvalidPatternFault {
+                    pattern: pattern.clone(),
+                    reason: reason.as_ref().clone(),
+                },
+            )));
         }
         Scalar::Call(function, arguments) => {
             let mut values = Vec::with_capacity(arguments.len());

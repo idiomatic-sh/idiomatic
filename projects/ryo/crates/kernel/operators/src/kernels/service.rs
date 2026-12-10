@@ -327,10 +327,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 for argument in arguments {
                     let _value = self.evaluate_row(argument, columns, rows, answers, res)?;
                 }
-                return Err(OperatorFault::InvalidPattern {
-                    pattern: pattern.clone(),
-                    reason: reason.as_ref().clone(),
-                });
+                return Err(OperatorFault::InvalidPattern(Box::new(
+                    crate::operator_catalog::errors::InvalidPatternFault {
+                        pattern: pattern.clone(),
+                        reason: reason.as_ref().clone(),
+                    },
+                )));
             }
             Scalar::Call(function, arguments) => {
                 let mut values = Vec::with_capacity(arguments.len());

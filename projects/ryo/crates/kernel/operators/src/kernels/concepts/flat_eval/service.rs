@@ -278,9 +278,10 @@ pub(crate) fn compile_projections<'a, C>(
 /// Read the row number for `src` from `rows`.
 #[inline]
 fn row_at(rows: &[RowNumber], src: SourceOrdinal) -> Result<RowNumber, OperatorFault> {
-    rows.get(usize::from(src))
-        .copied()
-        .ok_or(OperatorFault::MissingInput)
+    let Some(&row) = rows.get(usize::from(src)) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(row)
 }
 
 /// Evaluate all compiled `FlatCheck`s against `rows`, short-circuiting on the first failure.

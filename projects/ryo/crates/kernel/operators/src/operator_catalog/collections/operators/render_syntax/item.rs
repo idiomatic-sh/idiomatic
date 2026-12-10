@@ -77,10 +77,12 @@ pub(crate) fn run(
                 );
             }
             RenderOutcome::Unsupported(reason) => {
-                return Err(OperatorFault::UnsupportedRender {
-                    context: context.clone(),
-                    reason,
-                });
+                return Err(OperatorFault::UnsupportedRender(Box::new(
+                    crate::operator_catalog::errors::UnsupportedRenderFault {
+                        context: context.clone(),
+                        reason,
+                    },
+                )));
             }
         }
         Ok(())

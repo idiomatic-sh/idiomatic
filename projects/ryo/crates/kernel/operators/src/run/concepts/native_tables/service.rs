@@ -38,12 +38,15 @@ fn location(
         }
     }
     let line = starts.partition_point(|start| usize::from(*start) <= offset);
-    let start = starts
-        .get(line.checked_sub(1).ok_or(OperatorFault::InvalidSpan)?)
-        .ok_or(OperatorFault::InvalidSpan)?;
+    let Some(line_idx) = line.checked_sub(1) else {
+        return Err(OperatorFault::InvalidSpan);
+    };
+    let Some(&start) = starts.get(line_idx) else {
+        return Err(OperatorFault::InvalidSpan);
+    };
     Ok(SourcePlace {
         line: line.into(),
-        column: (offset - usize::from(*start)).into(),
+        column: (offset - usize::from(start)).into(),
     })
 }
 
@@ -412,10 +415,15 @@ where
         (TreeForm::Elements | TreeForm::Places, 0) | (TreeForm::Edges, 1) => {
             u64::from(u32::from(at)).into()
         }
-        (TreeForm::Elements, 1) => *inputs
-            .kind_words()
-            .get(usize::from(u16::from(tree.kind_of(at))))
-            .ok_or(OperatorFault::Unbound)?,
+        (TreeForm::Elements, 1) => {
+            let Some(&word) = inputs
+                .kind_words()
+                .get(usize::from(u16::from(tree.kind_of(at))))
+            else {
+                return Err(OperatorFault::Unbound);
+            };
+            word
+        }
         (TreeForm::Elements, 2) => {
             let kind = usize::from(u16::from(tree.kind_of(at)));
             if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries) {
@@ -425,14 +433,14 @@ where
                     }
                     TokenText::AsWritten => {
                         let range = span();
-                        let bytes = <&[u8]>::from(resources.source())
-                            .get(
-                                usize::try_from(u32::from(range.start))
-                                    .map_err(|_overflow| OperatorFault::InvalidSpan)?
-                                    ..usize::try_from(u32::from(range.end))
-                                        .map_err(|_overflow| OperatorFault::InvalidSpan)?,
-                            )
-                            .ok_or(OperatorFault::InvalidSpan)?;
+                        let Some(bytes) = <&[u8]>::from(resources.source()).get(
+                            usize::try_from(u32::from(range.start))
+                                .map_err(|_overflow| OperatorFault::InvalidSpan)?
+                                ..usize::try_from(u32::from(range.end))
+                                    .map_err(|_overflow| OperatorFault::InvalidSpan)?,
+                        ) else {
+                            return Err(OperatorFault::InvalidSpan);
+                        };
                         buffers.as_mut().spelling.0.clear();
                         buffers.as_mut().spelling.0.extend_from_slice(bytes);
                         symbol(resources, buffers.as_ref().spelling.0.as_slice().into())

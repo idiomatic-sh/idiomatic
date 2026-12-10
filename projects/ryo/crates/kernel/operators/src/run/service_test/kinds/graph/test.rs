@@ -157,10 +157,10 @@ fn refuses() {
     check(
         ORIGIN,
         "a_root_row_without_its_root_column_is_refused",
-        &Err(OperatorFault::NoColumnNamed {
+        &Err(OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: name("absent"),
             shape: schema(),
-        }),
+        }))),
         &execute(&missing, &WALKED),
     );
     let text = walk("parent", "parent", "child", "field");

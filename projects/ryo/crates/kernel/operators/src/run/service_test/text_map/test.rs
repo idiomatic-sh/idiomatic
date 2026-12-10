@@ -120,9 +120,7 @@ fn source_refusals() {
     unknown_group.capture_output = named("captured");
     check(
         "a_missing_capture_names_it",
-        &Err(OperatorFault::MissingCapture {
-            capture: "name".to_owned().into(),
-        }),
+        &Err(OperatorFault::MissingCapture(Box::new("name".to_owned().into()))),
         &get(unknown_group, span(6, 7)),
     );
     check(
@@ -387,7 +385,7 @@ fn first_fault() {
         &[("const", span(0, 5))],
     );
     assert!(
-        matches!(rows(&mut valid_source),Err(OperatorFault::InvalidPattern { pattern, reason }) if pattern.as_ref() == "[" && reason.as_ref().contains("unclosed character class"))
+        matches!(rows(&mut valid_source),Err(OperatorFault::InvalidPattern(d)) if d.pattern.as_ref() == "[" && d.reason.as_ref().contains("unclosed character class"))
     );
     let result = rows(&mut w);
     check(

@@ -277,11 +277,11 @@ pub(crate) fn populated(worker: &Work<Off>) -> usize {
 }
 
 pub(crate) fn bad_regex(fault: crate::OperatorFault) -> String {
-    let crate::OperatorFault::InvalidPattern { pattern, reason } = fault else {
+    let crate::OperatorFault::InvalidPattern(detail) = fault else {
         panic!("wrong fault: {fault:?}")
     };
-    assert!(reason.as_ref().contains("unclosed character class"));
-    String::from(pattern)
+    assert!(detail.reason.as_ref().contains("unclosed character class"));
+    String::from(detail.pattern)
 }
 
 /// Independent physical answer for one root with 1,700 branches, each holding two tokens.
