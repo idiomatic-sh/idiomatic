@@ -301,7 +301,8 @@ where
         let before_findings = findings.rules.len();
 
         let demand_start = self.instruments.enter(ScanPoint::ScanDemand.into());
-        let Some(core_ref) = scratch.core_mut() else {
+        let split = scratch.split_mut();
+        let Some(core_ref) = split.core.as_ref() else {
             self.instruments.leave(demand_start, &[]);
             self.instruments.leave(scan_start, &[]);
             return ScanResult {
@@ -309,7 +310,7 @@ where
                 status: Ok(()),
             };
         };
-        let demand = resolve_file_demand(core_ref, file.language, file.rules);
+        let demand = resolve_file_demand(split.common_demands, core_ref, file.language, file.rules);
         self.instruments.leave(demand_start, &[]);
 
         if demand.has_plan == Presence::Absent && file.project == ProjectNotes::Unwanted {
@@ -344,8 +345,8 @@ where
         let mut sink_fn = |event: SinkEvent<'_, '_, Self::Store>| forward_sink(cross_file, event);
         let is_available = matches!(file.read, FileRead::Available { .. });
         let mut pass_scratch = ScanScratch::from_parts(
-            scratch.take_core(),
-            scratch.open_counters(),
+            split.core.take(),
+            split.open_counters,
             Vec::<Option<()>>::new(),
             (),
         );
@@ -353,11 +354,7 @@ where
         let result = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
                 let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-                match scratch
-                    .workers_mut()
-                    .get_mut(lang_idx)
-                    .and_then(Option::as_mut)
-                {
+                match split.workers.get_mut(lang_idx).and_then(Option::as_mut) {
                     Some(worker) => {
                         let wf = WorkerFile {
                             file,
@@ -370,23 +367,20 @@ where
                     }
                     None => self.lend.evaluate_no_lend(
                         &file,
-                        &demand,
+                        demand,
                         &mut pass_scratch,
                         findings,
                         &mut sink_fn,
                     ),
                 }
             }
-            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => self.lend.evaluate_no_lend(
-                &file,
-                &demand,
-                &mut pass_scratch,
-                findings,
-                &mut sink_fn,
-            ),
+            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
+                self.lend
+                    .evaluate_no_lend(&file, demand, &mut pass_scratch, findings, &mut sink_fn)
+            }
         };
 
-        scratch.restore_core(pass_scratch.take_core());
+        *split.core = pass_scratch.take_core();
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.lend.leave_scan_window(scan_start, rules_in, added);
         result

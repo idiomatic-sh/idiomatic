@@ -2,7 +2,9 @@
 
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, Shard};
 use core::fmt;
-use ryo_engine::{BindingPlace, ClosedRule, EnabledRule, RelationOffer, ScanBinding};
+use ryo_engine::{
+    BindingPlace, ClosedRule, EnabledRule, RelationOffer, ScanBinding, SelectionNumber,
+};
 use ryo_language::LanguageBuild;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{ContextObservation, RuleId};
@@ -74,10 +76,12 @@ pub struct SelectedRuleFiles {
     pub files: BTreeSet<FileIndex>,
 }
 
-/// Per-file enabled rules paired with packed worker shards.
+/// Interned per-file enabled-rule selections paired with packed worker shards.
 pub struct RoutedShards {
-    /// Enabled rule bindings for each file ordinal.
-    pub enabled_per_file: Vec<Vec<EnabledRule>>,
+    /// Deduplicated unique enabled-rule lists indexed by [`SelectionNumber`].
+    pub selections: Vec<Vec<EnabledRule>>,
+    /// Interned [`SelectionNumber`] for each file ordinal in canonical path order.
+    pub selection_per_file: Vec<SelectionNumber>,
     /// Deterministic weighted worker shards.
     pub shards: Vec<Shard>,
 }

@@ -89,7 +89,9 @@ pub(crate) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> Wit
         | ScreenDomain::Empty
         | ScreenDomain::Both { .. }
         | ScreenDomain::Either { .. } => WitnessFamily::Logic,
-        ScreenDomain::Kind(_) | ScreenDomain::HasParent => WitnessFamily::Shape,
+        ScreenDomain::Kind(_) | ScreenDomain::Field(_) | ScreenDomain::HasParent => {
+            WitnessFamily::Shape
+        }
         ScreenDomain::Text(_) | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
         ScreenDomain::Parents(_) => WitnessFamily::Parent,
         ScreenDomain::Children(_) => WitnessFamily::Child,
@@ -239,6 +241,7 @@ where
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
             | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }

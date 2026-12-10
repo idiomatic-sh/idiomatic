@@ -15,8 +15,8 @@ where
 {
     /// File request being scanned.
     pub(crate) file: ScanFile<'a, P, O>,
-    /// Pre-resolved file demand computed once by `Scan::scan`.
-    pub(crate) demand: FileDemand,
+    /// Pre-resolved file demand borrowed directly from the worker's interned selection cache.
+    pub(crate) demand: &'a FileDemand,
     /// Active worker scratch.
     pub(crate) scratch: &'a mut ScanScratch<'s, S, L, H>,
     /// Destination outcomes buffer.

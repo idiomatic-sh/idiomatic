@@ -6,7 +6,7 @@ use instrumentation::Off;
 use ryo_engine::{
     BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule, EnabledRules,
     ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, FileTablesRequest,
-    HostTables, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile, Selection,
+    HostTables, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile,
     SelectionNumber, WitnessAvailability,
 };
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -419,7 +419,7 @@ pub(crate) fn mk_scan_file<'a>(
             executable: perm,
         },
         rules: EnabledRules {
-            selection: Selection::Common(SelectionNumber::from(0)),
+            selection: SelectionNumber::from(0),
             rules: enabled,
         },
         naming: LanguageNaming::Detected,

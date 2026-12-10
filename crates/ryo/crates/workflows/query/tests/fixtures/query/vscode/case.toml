@@ -427,7 +427,7 @@ counts = { rows_in = 3, rows_out = 3 }
 [[points]]
 operation = "query.pipeline"
 point = "scheduler.job"
-calls = 3
+calls = 1
 counts = {}
 
 [[points]]
@@ -441,7 +441,7 @@ outcomes = { ran = 1 }
 operation = "query.pipeline"
 point = "scheduler.spread"
 calls = 1
-counts = { jobs_in = 3, workers_out = 1 }
+counts = { jobs_in = 1, workers_out = 1 }
 outcomes = { ran = 1 }
 
 [[points]]
@@ -622,7 +622,7 @@ counts = { rows_in = 3, rows_out = 3 }
 [[points]]
 operation = "query.query"
 point = "scheduler.job"
-calls = 3
+calls = 1
 counts = {}
 
 [[points]]
@@ -636,7 +636,7 @@ outcomes = { ran = 1 }
 operation = "query.query"
 point = "scheduler.spread"
 calls = 1
-counts = { jobs_in = 3, workers_out = 1 }
+counts = { jobs_in = 1, workers_out = 1 }
 outcomes = { ran = 1 }
 
 [[points]]
@@ -858,7 +858,7 @@ outcomes = { resolved = 2 }
 [[points]]
 operation = "query.rows"
 point = "scheduler.job"
-calls = 3
+calls = 1
 counts = {}
 
 [[points]]
@@ -872,7 +872,7 @@ outcomes = { ran = 1 }
 operation = "query.rows"
 point = "scheduler.spread"
 calls = 1
-counts = { jobs_in = 3, workers_out = 1 }
+counts = { jobs_in = 1, workers_out = 1 }
 outcomes = { ran = 1 }
 
 [[points]]

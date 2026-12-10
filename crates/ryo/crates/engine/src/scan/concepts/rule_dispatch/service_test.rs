@@ -17,7 +17,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, JobRules,
-    ProjectNotes, RequestPlace, ScanFile, ScanInputs, Selection, SyntaxGate,
+    ProjectNotes, RequestPlace, ScanFile, ScanInputs, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
@@ -167,7 +167,7 @@ fn make_empty_file<'a>(
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules,
         },
         naming: LanguageNaming::Detected,

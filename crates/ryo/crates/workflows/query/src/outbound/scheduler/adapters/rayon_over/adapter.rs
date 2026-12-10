@@ -256,4 +256,17 @@ where
             .outcome(SchedulerPoint::OnOwner.into(), outcome.into());
         result
     }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        let active = u32::from(self.worker_count())
+            .max(1_u32)
+            .min(u32::from(limit));
+        let share = JobCount::from(active);
+        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+        self.spread(slots, work)
+    }
 }

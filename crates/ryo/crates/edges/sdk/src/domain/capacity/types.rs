@@ -1,7 +1,7 @@
 //! Shared worker-count and scheduler-sharing types for SDK compositions.
 
 use core::num::NonZeroUsize;
-use ryo_query::outbound::scheduler::types::{JobNumber, Spread};
+use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{SchedulerError, SchedulerPort};
 use std::sync::Arc;
 
@@ -44,6 +44,14 @@ impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
     {
         self.0.on_owner(work)
     }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        self.0.spread_workers(limit, work)
+    }
 }
 
 /// Cross-file spread scheduler selecting either the caller's pool or a single-worker runner when
@@ -77,6 +85,17 @@ impl<P: SchedulerPort, S: SchedulerPort> SchedulerPort for ClosedSpreadScheduler
         match self {
             Self::Pooled(pool) => pool.on_owner(work),
             Self::Single(single) => single.on_owner(work),
+        }
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        match self {
+            Self::Pooled(pool) => pool.spread_workers(limit, work),
+            Self::Single(single) => single.spread_workers(limit, work),
         }
     }
 }

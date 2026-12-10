@@ -5,7 +5,7 @@ use super::connections::{DefaultScheduler, SequentialScheduler, host_parallelism
 use super::types::WorkerPool;
 use crate::domain::capacity::types::{SharedScheduler, Workers};
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_query::outbound::scheduler::types::{JobNumber, Spread, WorkersAsked};
+use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread, WorkersAsked};
 use ryo_query::{SchedulerError, SchedulerPort, WorkerCount};
 use std::sync::Arc;
 
@@ -34,6 +34,18 @@ impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
         )
         .on_owner(work)
     }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.clone(),
+            self.kit.clone(),
+        )
+        .spread_workers(limit, work)
+    }
 }
 
 impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
@@ -52,6 +64,15 @@ impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
         F: FnOnce() -> T + Send,
     {
         ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).on_owner(work)
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone())
+            .spread_workers(limit, work)
     }
 }
 
@@ -193,8 +214,13 @@ where
 /// active session kit `K` so instrumentation points are never dropped in `Linter::instrumented`.
 #[derive(Debug)]
 pub(super) enum PoolScheduler<S, K: Instruments> {
-    /// Caller-supplied or already-instrumented scheduler.
-    Direct(SharedScheduler<S>),
+    /// Caller-supplied or already-instrumented scheduler paired with its pool worker count.
+    Direct {
+        /// Shared underlying scheduler.
+        scheduler: SharedScheduler<S>,
+        /// Effective worker concurrency configured on the `WorkerPool`.
+        workers: WorkerCount,
+    },
     /// Owned Rayon pool re-bound to the active session kit `K`.
     Rebound(DefaultScheduler<K>),
 }
@@ -202,7 +228,10 @@ pub(super) enum PoolScheduler<S, K: Instruments> {
 impl<S, K: Instruments> Clone for PoolScheduler<S, K> {
     fn clone(&self) -> Self {
         match self {
-            Self::Direct(direct) => Self::Direct(direct.clone()),
+            Self::Direct { scheduler, workers } => Self::Direct {
+                scheduler: scheduler.clone(),
+                workers: *workers,
+            },
             Self::Rebound(rebound) => Self::Rebound(rebound.clone()),
         }
     }
@@ -215,7 +244,10 @@ impl<S, K: Instruments> PoolScheduler<S, K> {
     pub(super) fn from_owned_pool(pool: WorkerPool<S>, kit: K) -> Self {
         match pool.rebindable_connection {
             Some(connection) => Self::Rebound(DefaultScheduler::with_connection(connection, kit)),
-            None => Self::Direct(SharedScheduler::from_arc(pool.scheduler)),
+            None => Self::Direct {
+                scheduler: SharedScheduler::from_arc(pool.scheduler),
+                workers: pool.workers,
+            },
         }
     }
 
@@ -227,7 +259,10 @@ impl<S, K: Instruments> PoolScheduler<S, K> {
             Some(connection) => {
                 Self::Rebound(DefaultScheduler::with_connection(connection.clone(), kit))
             }
-            None => Self::Direct(SharedScheduler::from_arc(Arc::clone(&pool.scheduler))),
+            None => Self::Direct {
+                scheduler: SharedScheduler::from_arc(Arc::clone(&pool.scheduler)),
+                workers: pool.workers,
+            },
         }
     }
 }
@@ -240,7 +275,7 @@ impl<S: SchedulerPort, K: Instruments> SchedulerPort for PoolScheduler<S, K> {
         F: Fn(JobNumber, J) -> T + Sync,
     {
         match self {
-            Self::Direct(direct) => direct.spread(jobs, work),
+            Self::Direct { scheduler, .. } => scheduler.spread(jobs, work),
             Self::Rebound(rebound) => rebound.spread(jobs, work),
         }
     }
@@ -251,8 +286,24 @@ impl<S: SchedulerPort, K: Instruments> SchedulerPort for PoolScheduler<S, K> {
         F: FnOnce() -> T + Send,
     {
         match self {
-            Self::Direct(direct) => direct.on_owner(work),
+            Self::Direct { scheduler, .. } => scheduler.on_owner(work),
             Self::Rebound(rebound) => rebound.on_owner(work),
+        }
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        match self {
+            Self::Direct { scheduler, workers } => {
+                let active = u32::from(*workers).max(1_u32).min(u32::from(limit));
+                let share = JobCount::from(active);
+                let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+                scheduler.spread(slots, work)
+            }
+            Self::Rebound(rebound) => rebound.spread_workers(limit, work),
         }
     }
 }

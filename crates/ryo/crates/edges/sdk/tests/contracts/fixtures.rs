@@ -822,6 +822,21 @@ impl SchedulerPort for CountingScheduler {
         let _prev = self.owner_calls.fetch_add(1_usize, Ordering::Relaxed);
         Ok(work())
     }
+
+    fn spread_workers<T, F>(
+        &self,
+        limit: ryo_query::JobCount,
+        work: F,
+    ) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, ryo_query::JobCount) -> T + Sync,
+    {
+        let active = u32::from(limit).min(1_u32);
+        let share = ryo_query::JobCount::from(active);
+        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+        self.spread(slots, work)
+    }
 }
 
 /// Local recording [`SessionReportPort`] capturing every [`RoundTally`] delivered per round.

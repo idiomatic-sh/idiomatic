@@ -12,7 +12,7 @@ use crate::screen_fixture::{available_offer, demo_fields, demo_kinds, screen_lan
 use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, Scan as _,
-    ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements, Selection,
+    ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements,
     SelectionNumber, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
@@ -90,7 +90,7 @@ fn measure_scan_file<'a>(
                     executable: ExecutablePermission::NotExecutable,
                 },
                 EnabledRules {
-                    selection: Selection::Common(SelectionNumber::from(0_u32)),
+                    selection: SelectionNumber::from(0_u32),
                     rules: &enabled,
                 },
                 &observe,
@@ -140,7 +140,10 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
         &[rule_func],
         &KIND_NAMES,
     );
-    let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
+    let (reqs, conn) = (
+        ScreenRequirements::for_programs(&programs),
+        demo_connection("alpha"),
+    );
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
@@ -268,7 +271,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
 
     let service = scan_service(Off);
     let programs = build_line_one_programs();
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
@@ -321,7 +324,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
             executable: ExecutablePermission::NotExecutable,
         };
         let rules = EnabledRules {
-            selection: Selection::Common(SelectionNumber::from(0_u32)),
+            selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         };
         let file = make_scan_file(

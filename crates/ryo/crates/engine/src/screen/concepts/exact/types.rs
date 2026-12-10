@@ -48,8 +48,12 @@ pub(crate) struct ExactColumn {
 /// Provenance of a tested input column traced backwards through `ColumnOrigin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ColumnProvenance {
+    /// Unmodified own-tree syntax kind (`TreeForm::Elements`, physical column 1).
+    SyntaxKind,
     /// Unmodified own-tree source text (`TreeForm::Elements`, physical column 2).
     SourceText,
+    /// Unmodified own-tree child field (`TreeForm::Edges`, physical column 3).
+    ChildField,
     /// Unmodified filled catalog relation column.
     FactColumn {
         /// Catalog relation supplying the column.

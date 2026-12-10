@@ -12,15 +12,16 @@ use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ScopeKeySeed, ScopeLanguageSeed,
     ScopeRuleSeed, SeedText,
 };
+use rustc_hash::FxHashMap;
 use ryo_language::{
     GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope,
 };
 use ryo_relations::{HostKind, HostedRelation};
-use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::{
-    modules as query_modules, query_source_id_text, root as query_root, root_id as query_root_id,
-    sources as catalog_sources,
+    identity as catalog_identity, modules as query_modules, query_source_id_text,
+    root as query_root, root_id as query_root_id, sources as catalog_sources,
 };
+use ryo_ryoql::{CatalogIdentity, QueryModuleCatalog};
 use ryo_table::Count;
 
 /// Appends a little-endian 64-bit length prefix to `buf`.
@@ -324,23 +325,61 @@ pub fn digest_project_inputs(inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
     digest_bytes(EncodedSlice(&buf.0))
 }
 
-/// Builds ordered [`ScopeRuleSeed`] values from admitted rule specs.
+/// Builds one [`ScopeRuleSeed`] from `spec` and its precomputed module catalog digest.
+fn build_scope_rule(spec: &AdmittedRuleSpec, module_digest: ContentDigest) -> ScopeRuleSeed {
+    let root_id: &str = query_source_id_text(query_root_id(&spec.query)).into();
+    let root_text: &str = query_root(&spec.query).into();
+    ScopeRuleSeed {
+        id: SeedText::from(spec.id.to_string()),
+        root_id: SeedText::from(root_id),
+        root_text: SeedText::from(root_text),
+        module_digest,
+        params_digest: rule_params_digest(spec),
+    }
+}
+
+/// Builds ordered [`ScopeRuleSeed`] values from admitted rule specs, memoizing module catalog
+/// digests per distinct [`CatalogIdentity`] and delegating cache misses to `digest_of`.
 #[must_use = "store the derived rule seeds in ScopeKeySeed::rules"]
-pub fn build_scope_rules(specs: &[AdmittedRuleSpec]) -> Vec<ScopeRuleSeed> {
+pub fn build_scope_rules_with<F>(specs: &[AdmittedRuleSpec], mut digest_of: F) -> Vec<ScopeRuleSeed>
+where
+    F: FnMut(&QueryModuleCatalog) -> ContentDigest,
+{
+    let mut seen: FxHashMap<CatalogIdentity, ContentDigest> = FxHashMap::default();
     specs
         .iter()
         .map(|spec| {
-            let root_id: &str = query_source_id_text(query_root_id(&spec.query)).into();
-            let root_text: &str = query_root(&spec.query).into();
-            ScopeRuleSeed {
-                id: SeedText::from(spec.id.to_string()),
-                root_id: SeedText::from(root_id),
-                root_text: SeedText::from(root_text),
-                module_digest: catalog_digest(query_modules(&spec.query)),
-                params_digest: rule_params_digest(spec),
-            }
+            let catalog = query_modules(&spec.query);
+            let id = catalog_identity(catalog);
+            let module_digest = *seen.entry(id).or_insert_with(|| digest_of(catalog));
+            build_scope_rule(spec, module_digest)
         })
         .collect()
+}
+
+/// Builds ordered [`ScopeRuleSeed`] values from admitted rule specs, hashing each distinct module
+/// catalog at most once.
+#[must_use = "store the derived rule seeds in ScopeKeySeed::rules"]
+pub fn build_scope_rules(specs: &[AdmittedRuleSpec]) -> Vec<ScopeRuleSeed> {
+    build_scope_rules_with(specs, catalog_digest)
+}
+
+/// Computes a deterministic admission cache key from pre-built rule seeds, host schemas, and
+/// language seeds without re-hashing module catalogs or rule parameters.
+#[must_use = "look up or insert the loaded Programs under the returned DigestKey"]
+pub fn group_admission_key_from_rules(
+    rules: &[ScopeRuleSeed],
+    hosted: &[HostedRelation],
+    languages: &[ScopeLanguageSeed],
+) -> DigestKey {
+    let seed = ScopeKeySeed {
+        languages: languages.to_vec(),
+        hosted: hosted.iter().map(hosted_schema_digest).collect(),
+        rules: rules.to_vec(),
+        project_digest: digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
+        ..ScopeKeySeed::default()
+    };
+    derive_scope_key(&seed)
 }
 
 /// Computes a deterministic admission cache key for one compatible group's rule pack.
@@ -350,12 +389,6 @@ pub fn group_admission_key(
     hosted: &[HostedRelation],
     languages: &[ScopeLanguageSeed],
 ) -> DigestKey {
-    let seed = ScopeKeySeed {
-        languages: languages.to_vec(),
-        hosted: hosted.iter().map(hosted_schema_digest).collect(),
-        rules: build_scope_rules(specs),
-        project_digest: digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
-        ..ScopeKeySeed::default()
-    };
-    derive_scope_key(&seed)
+    let rules = build_scope_rules(specs);
+    group_admission_key_from_rules(&rules, hosted, languages)
 }

@@ -34,7 +34,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ManifestRole, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
-    ScanInputs, ScanLoad, ScanTarget, Selection, SyntaxGate,
+    ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
@@ -441,7 +441,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         Vec::new(),
         Vec::new(),
     );
-    let req = ScreenRequirements::default();
+    let req = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &req,
@@ -502,7 +502,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,
@@ -715,7 +715,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         },
         naming: LanguageNaming::Detected,
@@ -1018,7 +1018,7 @@ fn make_two_load_file<'f>(
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: enabled,
         },
         naming: LanguageNaming::Detected,

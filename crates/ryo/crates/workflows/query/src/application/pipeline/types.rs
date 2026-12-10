@@ -13,7 +13,7 @@ use crate::domain::admit::types::{
     ResolvedSourceLanguage, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::types::{
-    ContentDigest, DigestKey, ExecutableFlagTag, FileModeBits,
+    ContentDigest, DigestKey, ExecutableFlagTag, FileModeBits, ScopeRuleSeed,
 };
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
@@ -29,8 +29,8 @@ use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
 use ryo_engine::{
-    ExecutablePermission as EngineExecutable, Handover, InputReadFailure, ScanCounters,
-    ScreenRequirements,
+    ExecutablePermission as EngineExecutable, Handover, InputReadFailure, OpenCounters,
+    ScanCounters, ScreenRequirements,
 };
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
@@ -40,11 +40,11 @@ use ryo_operators::ParameterName;
 use ryo_plan::{ContextObservation, RuleId};
 use ryo_programs::Programs;
 use ryo_relations::HostedRelation;
-use ryo_ryoql::RyoQlQuery;
+use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
 use ryo_table::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The outbound port named by an I/O failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -173,6 +173,27 @@ pub(crate) struct CachedAdmission {
     pub(crate) key: DigestKey,
     /// Lowered shared programs for this compatible group.
     pub(crate) programs: Programs,
+    /// Shared per-program screen requirements cache retained across calls.
+    pub(crate) requirements: Arc<ScreenRequirements>,
+}
+
+/// Cached pair of loaded [`Programs`] and shared [`ScreenRequirements`] returned by
+/// [`super::service::session_cache_get`].
+#[derive(Debug)]
+pub(crate) struct CachedProgramGroup {
+    /// Lowered shared programs for this compatible group.
+    pub(crate) programs: Programs,
+    /// Shared per-program screen requirements cache.
+    pub(crate) requirements: Arc<ScreenRequirements>,
+}
+
+/// One memoized [`CatalogIdentity`] content digest retained across calls in [`SessionCache`].
+#[derive(Debug)]
+pub(crate) struct CachedCatalogDigest {
+    /// Stable value-based identity of the immutable module catalog.
+    pub(crate) identity: CatalogIdentity,
+    /// Deterministic length-prefixed content digest of `identity`.
+    pub(crate) digest: ContentDigest,
 }
 
 /// Mutable LRU ring state guarded inside [`SessionCache`].
@@ -181,6 +202,9 @@ pub(crate) struct SessionCacheState {
     /// Retained admissions ordered least-recently-used first, bounded by
     /// [`super::constants::SESSION_CACHE`].
     pub(crate) entries: VecDeque<CachedAdmission>,
+    /// Retained module catalog digests ordered least-recently-used first, bounded by
+    /// [`super::constants::SESSION_CACHE`].
+    pub(crate) catalog_digests: VecDeque<CachedCatalogDigest>,
 }
 
 /// Bounded in-session admission cache owned by [`super::service::PipelineService`].
@@ -421,6 +445,8 @@ pub(super) struct AdmittedSlot<G> {
     pub(super) hosted: Vec<HostedRelation>,
     /// Pure rule specs in deterministic `RuleId` order.
     pub(super) specs: Vec<AdmittedRuleSpec>,
+    /// Pre-derived rule seeds shared between scope keying and admission keying.
+    pub(super) rule_seeds: Vec<ScopeRuleSeed>,
     /// Resolved observation bindings per rule.
     pub(super) observations: Vec<Vec<ContextObservation>>,
     /// Compiled request-level include glob filter.
@@ -433,12 +459,12 @@ pub(super) struct AdmittedSlot<G> {
     pub(super) scope_key: KeptKey,
 }
 
-/// Loaded rule group paired with its resident `Programs` and `ScreenRequirements`.
+/// Loaded rule group paired with its resident `Programs` and shared `ScreenRequirements`.
 pub(super) struct LoadedGroupState {
     /// Loaded programs.
     pub(super) programs: Programs,
-    /// Screen requirements passed to `ScanLoad`.
-    pub(super) requirements: ScreenRequirements,
+    /// Shared screen requirements cache passed to `ScanLoad`.
+    pub(super) requirements: Arc<ScreenRequirements>,
 }
 
 /// Completed report plus cache-publication metadata for one executed slot.
@@ -486,6 +512,10 @@ pub(super) struct BatchCounters {
     pub(super) step_runs: Count,
     /// Nodes made.
     pub(super) nodes_made: Count,
+    /// First-time requirement program derivations counted during `ScanWorkers::share`.
+    pub(super) requirement_programs: Count,
+    /// Prepared requirement bindings counted during `ScanWorkers::share`.
+    pub(super) requirement_bindings: Count,
     /// Cache read/publish failure reasons surfaced into `RoundTally::reasons`.
     pub(super) cache_reasons: BTreeMap<SessionFailureReason, Count>,
 }
@@ -517,12 +547,14 @@ pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
     pub(super) handovers: Vec<Handover<S>>,
 }
 
-/// Output of one worker shard: file outcomes, sealed handover, and scan counters.
+/// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
 pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     /// Per-file outcomes collected by this worker.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handover.
     pub(super) handover: Handover<S>,
-    /// Accumulated scan counters for this shard.
+    /// Accumulated scan counters for this worker.
     pub(super) counters: ScanCounters,
+    /// Preparation counters observed once on worker open.
+    pub(super) open_counters: OpenCounters,
 }

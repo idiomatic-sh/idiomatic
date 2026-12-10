@@ -26,7 +26,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
-    ScanInputs, ScanLoad, ScanTarget, Selection, SyntaxGate,
+    ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{
@@ -411,7 +411,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         Vec::new(),
         Vec::new(),
     );
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
@@ -484,7 +484,7 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         },
         naming: LanguageNaming::Detected,

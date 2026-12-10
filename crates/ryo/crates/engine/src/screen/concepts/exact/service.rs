@@ -1,8 +1,10 @@
+// ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::types::{
     ColumnProvenance, ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth,
 };
+use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
@@ -16,7 +18,7 @@ use crate::screen::types::{
     ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{SourceWords, WordForm};
+use ryo_language::{SourceWords, Spelling, WordForm};
 use ryo_operators::{
     BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCatalog, OperatorName,
     PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
@@ -30,8 +32,45 @@ use ryo_table::{CellKind, ColumnNumber, Count, NameText, Shape};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
+/// Physical column index of `kind` in `TreeForm::Elements` (`id, kind, text, file, span`).
+const TREE_KIND_COLUMN: u32 = 1_u32;
+
 /// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_TEXT_COLUMN: u32 = 2_u32;
+
+/// Physical column index of `field` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
+const EDGE_FIELD_COLUMN: u32 = 3_u32;
+
+/// Borrowed immutable inputs for bottom-up rule clause collection.
+#[derive(Clone, Copy)]
+pub(crate) struct ClauseCollectionInput<'a> {
+    /// Prepared rule plan being walked.
+    pub plan: &'a PreparedProgram,
+    /// Dictionary resolving symbol `TextId`s.
+    pub symbols: &'a FrozenDictionary,
+    /// Target relation offers controlling own-tree coverage.
+    pub offers: &'a FxHashMap<Relation, TargetOffer>,
+    /// Language-declared source-word columns.
+    pub source_words: SourceWords,
+}
+
+/// Shape clause prefix family distinguishing grammar kinds from child fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShapePrefix {
+    /// Grammar kind term (`k:<kind>`).
+    Kind,
+    /// Grammar field term (`f:<field>`).
+    Field,
+}
+
+/// Combined unbound shape and word clauses collected bottom-up for one prepared node.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CollectedClauses {
+    /// Kind (`k:<kind>`) and field (`f:<field>`) prerequisite clauses.
+    pub shape: ClauseList,
+    /// Candidate source-word prerequisite clauses prior to identifier filtering.
+    pub words: ClauseList,
+}
 
 /// Whether a step preserves exact row identity for certificate propagation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,11 +214,35 @@ where
                         .map_or(Expansions::Included, |item| item.expands);
                     let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
+                    if own_tree {
+                        match physical_column(columns, column) {
+                            Some(phys) if phys == ColumnNumber::from(TREE_KIND_COLUMN) => {
+                                return ColumnProvenance::SyntaxKind;
+                            }
+                            Some(phys) if phys == ColumnNumber::from(TREE_TEXT_COLUMN) => {
+                                return ColumnProvenance::SourceText;
+                            }
+                            Some(_) | None => {}
+                        }
+                    }
+                    return ColumnProvenance::Other;
+                }
+                Some(BoundSource::Tree {
+                    relation,
+                    form: TreeForm::Edges,
+                    columns,
+                    ..
+                }) => {
+                    let expands = offers
+                        .get(relation)
+                        .map_or(Expansions::Included, |item| item.expands);
+                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                        == TreeCoverage::OwnTree;
                     if own_tree
                         && physical_column(columns, column)
-                            == Some(ColumnNumber::from(TREE_TEXT_COLUMN))
+                            == Some(ColumnNumber::from(EDGE_FIELD_COLUMN))
                     {
-                        return ColumnProvenance::SourceText;
+                        return ColumnProvenance::ChildField;
                     }
                     return ColumnProvenance::Other;
                 }
@@ -208,7 +271,7 @@ where
                 }
                 Some(
                     BoundSource::Tree {
-                        form: TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks,
+                        form: TreeForm::Places | TreeForm::TokenLinks,
                         ..
                     }
                     | BoundSource::Other,
@@ -260,6 +323,31 @@ where
         }
     }
 
+    /// Looks up the language-declared source-word [`Spelling`] for a catalog column, when declared.
+    fn declared_word_spelling(
+        &self,
+        relation: Relation,
+        column: ColumnNumber,
+        source_words: SourceWords,
+    ) -> Option<Spelling> {
+        let SourceWords::Declared { columns, .. } = source_words else {
+            return None;
+        };
+        if columns.is_empty() {
+            return None;
+        }
+        let Ok(col_idx) = usize::try_from(u32::from(column)) else {
+            return None;
+        };
+        let rel_col = *self.catalog.columns(relation).get(col_idx)?;
+        let rel_name = self.catalog.name(relation);
+        let col_name = self.catalog.column_name(rel_col);
+        columns
+            .iter()
+            .find(|decl| decl.relation == rel_name && decl.column == col_name)
+            .map(|decl| decl.spelling)
+    }
+
     /// Derives conservative unbound content clauses for one loaded rule against `target`.
     fn derive_rule_requirements(
         &self,
@@ -275,20 +363,26 @@ where
         let emit = ryo_programs::program_emit(programs, rule);
         let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
         let offers = language_offers(language);
-        let raw_list = self.collect_word_clauses(
-            plan,
+        let collected = self.collect_rule_clauses(
+            ClauseCollectionInput {
+                plan,
+                symbols,
+                offers: &offers,
+                source_words: language.words,
+            },
             root_node,
-            symbols,
-            &offers,
             &mut FxHashMap::default(),
             &mut FxHashSet::default(),
         );
-        if raw_list.items.is_empty() {
+        if collected.shape.items.is_empty() && collected.words.items.is_empty() {
             return RuleRequirements::default();
         }
         let mut kept_words = ClauseList::default();
-        if let SourceWords::Declared { identifier, .. } = language.words {
-            let all_spellings: Vec<ClauseSpelling> = raw_list
+        if !collected.words.items.is_empty()
+            && let SourceWords::Declared { identifier, .. } = language.words
+        {
+            let all_spellings: Vec<ClauseSpelling> = collected
+                .words
                 .items
                 .iter()
                 .flat_map(|clause| clause.0.iter().cloned())
@@ -304,7 +398,7 @@ where
                 .zip(forms)
                 .filter_map(|(word, form)| (form == WordForm::Identifier).then_some(word))
                 .collect();
-            for clause in raw_list.items {
+            for clause in collected.words.items {
                 if clause.0.iter().all(|word| allowed.contains(word)) {
                     kept_words.push_clause(clause);
                 }
@@ -312,12 +406,132 @@ where
         }
         RuleRequirements {
             unsatisfiable: UnsatisfiableFlag::Satisfiable,
-            shape: ClauseList::default(),
+            shape: collected.shape,
             words: kept_words,
         }
     }
 
+    /// Collects shape and word clauses from `node`'s static `StepSummary::tests`.
+    fn append_step_test_clauses(
+        &self,
+        ctx: ClauseCollectionInput<'_>,
+        node: PlanNodeId,
+        tests: &[ryo_operators::StepTest],
+        out: &mut CollectedClauses,
+    ) {
+        for test in tests {
+            if test.function != Function::GlobAny || test.literals.is_empty() {
+                continue;
+            }
+            let provenance =
+                self.trace_column_provenance(ctx.plan, node, test.input, test.column, ctx.offers);
+            match provenance {
+                ColumnProvenance::SyntaxKind => {
+                    if let Some(clause) =
+                        plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Kind)
+                    {
+                        out.shape.include(&ClauseList::singleton(clause));
+                    }
+                }
+                ColumnProvenance::ChildField => {
+                    if let Some(clause) =
+                        plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Field)
+                    {
+                        out.shape.include(&ClauseList::singleton(clause));
+                    }
+                }
+                ColumnProvenance::SourceText => {
+                    if let Some(clause) =
+                        plain_spelled_clause(&test.literals, ctx.symbols, Spelling::Whole)
+                    {
+                        out.words.include(&ClauseList::singleton(clause));
+                    }
+                }
+                ColumnProvenance::FactColumn { relation, column } => {
+                    if let Some(spelling) =
+                        self.declared_word_spelling(relation, column, ctx.source_words)
+                        && let Some(clause) =
+                            plain_spelled_clause(&test.literals, ctx.symbols, spelling)
+                    {
+                        out.words.include(&ClauseList::singleton(clause));
+                    }
+                }
+                ColumnProvenance::Other => {}
+            }
+        }
+    }
+
+    /// Walks a rule's own prepared graph to derive conjunctive/disjunctive shape and word clauses.
+    pub(crate) fn collect_rule_clauses(
+        &self,
+        ctx: ClauseCollectionInput<'_>,
+        node: PlanNodeId,
+        memo: &mut FxHashMap<PlanNodeId, CollectedClauses>,
+        active: &mut FxHashSet<PlanNodeId>,
+    ) -> CollectedClauses {
+        if let Some(cached) = memo.get(&node) {
+            return cached.clone();
+        }
+        if !active.insert(node) {
+            return CollectedClauses::default();
+        }
+        let sources = ryo_operators::prepare::service::sources(ctx.plan, node);
+        let summary = ryo_operators::prepare::service::summary(ctx.plan, node);
+        let mut out = match &summary.gate {
+            Gate::Always => CollectedClauses::default(),
+            Gate::AllOf(required) => {
+                let mut acc = CollectedClauses::default();
+                for &input_num in &required.0 {
+                    if let Some(BoundSource::Node(upstream)) = sources.get(usize::from(input_num)) {
+                        let sub = self.collect_rule_clauses(ctx, *upstream, memo, active);
+                        acc.shape.include(&sub.shape);
+                        acc.words.include(&sub.words);
+                    }
+                }
+                acc
+            }
+            Gate::AnyOf(branches) => {
+                let mut iter = branches.0.iter();
+                let Some(&first_num) = iter.next() else {
+                    let _removed = active.remove(&node);
+                    let _old = memo.insert(node, CollectedClauses::default());
+                    return CollectedClauses::default();
+                };
+                let mut acc = match sources.get(usize::from(first_num)) {
+                    Some(BoundSource::Node(upstream)) => {
+                        self.collect_rule_clauses(ctx, *upstream, memo, active)
+                    }
+                    Some(
+                        BoundSource::Tree { .. } | BoundSource::Catalog { .. } | BoundSource::Other,
+                    )
+                    | None => CollectedClauses::default(),
+                };
+                for &branch_num in iter {
+                    let sub = match sources.get(usize::from(branch_num)) {
+                        Some(BoundSource::Node(upstream)) => {
+                            self.collect_rule_clauses(ctx, *upstream, memo, active)
+                        }
+                        Some(
+                            BoundSource::Tree { .. }
+                            | BoundSource::Catalog { .. }
+                            | BoundSource::Other,
+                        )
+                        | None => CollectedClauses::default(),
+                    };
+                    acc.shape = acc.shape.either(&sub.shape);
+                    acc.words = acc.words.either(&sub.words);
+                }
+                acc
+            }
+        };
+        self.append_step_test_clauses(ctx, node, &summary.tests, &mut out);
+        let _removed = active.remove(&node);
+        let _old = memo.insert(node, out.clone());
+        out
+    }
+
     /// Walks a rule's own prepared graph to derive conjunctive/disjunctive literal word clauses.
+    #[cfg(test)]
     pub(crate) fn collect_word_clauses(
         &self,
         plan: &PreparedProgram,
@@ -327,89 +541,20 @@ where
         memo: &mut FxHashMap<PlanNodeId, ClauseList>,
         active: &mut FxHashSet<PlanNodeId>,
     ) -> ClauseList {
-        if let Some(cached) = memo.get(&node) {
-            return cached.clone();
-        }
-        if !active.insert(node) {
-            return ClauseList::default();
-        }
-        let sources = ryo_operators::prepare::service::sources(plan, node);
-        let summary = ryo_operators::prepare::service::summary(plan, node);
-        let mut out = match &summary.gate {
-            Gate::Always => ClauseList::default(),
-            Gate::AllOf(required) => {
-                let mut acc = ClauseList::default();
-                for &input_num in &required.0 {
-                    if let Some(BoundSource::Node(upstream)) = sources.get(usize::from(input_num)) {
-                        let sub = self
-                            .collect_word_clauses(plan, *upstream, symbols, offers, memo, active);
-                        acc.include(&sub);
-                    }
-                }
-                acc
-            }
-            Gate::AnyOf(branches) => {
-                let mut iter = branches.0.iter();
-                let Some(&first_num) = iter.next() else {
-                    let _removed = active.remove(&node);
-                    let _old = memo.insert(node, ClauseList::default());
-                    return ClauseList::default();
-                };
-                let mut acc = match sources.get(usize::from(first_num)) {
-                    Some(BoundSource::Node(upstream)) => {
-                        self.collect_word_clauses(plan, *upstream, symbols, offers, memo, active)
-                    }
-                    Some(
-                        BoundSource::Tree { .. } | BoundSource::Catalog { .. } | BoundSource::Other,
-                    )
-                    | None => ClauseList::default(),
-                };
-                for &branch_num in iter {
-                    let sub = match sources.get(usize::from(branch_num)) {
-                        Some(BoundSource::Node(upstream)) => self
-                            .collect_word_clauses(plan, *upstream, symbols, offers, memo, active),
-                        Some(
-                            BoundSource::Tree { .. }
-                            | BoundSource::Catalog { .. }
-                            | BoundSource::Other,
-                        )
-                        | None => ClauseList::default(),
-                    };
-                    acc = acc.either(&sub);
-                }
-                acc
-            }
-        };
-        for test in &summary.tests {
-            if test.function != Function::GlobAny
-                || test.literals.is_empty()
-                || self.trace_column_provenance(plan, node, test.input, test.column, offers)
-                    != ColumnProvenance::SourceText
-            {
-                continue;
-            }
-            let mut alts = BTreeSet::new();
-            let mut all_plain = true;
-            for &word_id in &test.literals {
-                let text = symbols.text(word_id);
-                let bytes: &[u8] = text.into();
-                if let Ok(spelling) = core::str::from_utf8(bytes)
-                    && !spelling.is_empty()
-                    && is_wildcard_free(text) == ryo_tree::Presence::Present
-                {
-                    let _inserted = alts.insert(ClauseSpelling(Box::from(spelling)));
-                } else {
-                    all_plain = false;
-                    break;
-                }
-            }
-            if all_plain && !alts.is_empty() {
-                out.include(&ClauseList::singleton(RawClause(Arc::new(alts))));
-            }
-        }
-        let _removed = active.remove(&node);
-        let _old = memo.insert(node, out.clone());
-        out
+        let mut combined_memo = FxHashMap::default();
+        let collected = self.collect_rule_clauses(
+            ClauseCollectionInput {
+                plan,
+                symbols,
+                offers,
+                source_words: SourceWords::Undeclared,
+            },
+            node,
+            &mut combined_memo,
+            active,
+        );
+        let _old = memo.insert(node, collected.words.clone());
+        collected.words
     }
 
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
@@ -541,6 +686,70 @@ where
             columns: cols.into_boxed_slice(),
             derivation,
         })
+    }
+}
+
+/// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
+fn plain_prefixed_clause(
+    literals: &[ryo_symbols::TextId],
+    symbols: &FrozenDictionary,
+    tag: ShapePrefix,
+) -> Option<RawClause> {
+    let prefix = match tag {
+        ShapePrefix::Kind => KIND_PREFIX,
+        ShapePrefix::Field => FIELD_PREFIX,
+    };
+    let mut alts = BTreeSet::new();
+    for &word_id in literals {
+        let text = symbols.text(word_id);
+        let bytes: &[u8] = text.into();
+        let Ok(spelling) = core::str::from_utf8(bytes) else {
+            return None;
+        };
+        if spelling.is_empty() || is_wildcard_free(text) != ryo_tree::Presence::Present {
+            return None;
+        }
+        let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.len()));
+        tagged.push_str(prefix);
+        tagged.push_str(spelling);
+        let _inserted = alts.insert(ClauseSpelling(tagged.into_boxed_str()));
+    }
+    if alts.is_empty() {
+        None
+    } else {
+        Some(RawClause(Arc::new(alts)))
+    }
+}
+
+/// Builds one wildcard-free word clause from `literals` using `spelling`.
+fn plain_spelled_clause(
+    literals: &[ryo_symbols::TextId],
+    symbols: &FrozenDictionary,
+    spelling: Spelling,
+) -> Option<RawClause> {
+    let mut alts = BTreeSet::new();
+    for &word_id in literals {
+        let text = symbols.text(word_id);
+        let bytes: &[u8] = text.into();
+        let Ok(raw) = core::str::from_utf8(bytes) else {
+            return None;
+        };
+        if raw.is_empty() || is_wildcard_free(text) != ryo_tree::Presence::Present {
+            return None;
+        }
+        let word = match spelling {
+            Spelling::Whole => raw,
+            Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
+        };
+        if word.is_empty() {
+            return None;
+        }
+        let _inserted = alts.insert(ClauseSpelling(Box::from(word)));
+    }
+    if alts.is_empty() {
+        None
+    } else {
+        Some(RawClause(Arc::new(alts)))
     }
 }
 

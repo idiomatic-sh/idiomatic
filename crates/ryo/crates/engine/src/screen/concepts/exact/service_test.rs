@@ -320,3 +320,193 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         "B4: filtering Select must NEVER propagate exact certificates"
     );
 }
+
+fn syntax_edge_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: col("parent"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("child"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("ordinal"),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: col("field"),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: col("file"),
+            kind: CellKind::File,
+        },
+    ])
+}
+
+fn glob_single_expr(column: &str, lit: &str) -> PlanExpression {
+    PlanExpression::Call(FunctionCall {
+        function: Function::GlobAny,
+        arguments: vec![
+            PlanExpression::Column(ExpressionColumn {
+                column: col(column),
+                alias: SourceAlias::Unwritten,
+            }),
+            PlanExpression::Literal(PlanConstant::Text(LiteralText::from(lit.to_owned()))),
+        ],
+    })
+}
+
+fn build_clause_extraction_plan() -> (
+    ryo_operators::PreparedProgram,
+    FrozenDictionary,
+    ryo_operators::PlanNodeId,
+    ryo_operators::PlanNodeId,
+) {
+    use ryo_symbols::Intern as _;
+
+    let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
+    let tree_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: &cols,
+    });
+    let edge_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(1_u32),
+        catalog: Relation::SyntaxChild,
+        slot: Count::from(1_usize),
+        form: TreeForm::Edges,
+        columns: &cols,
+    });
+    let sel_kt = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0_usize),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::And(ryo_operators::ExpressionPair {
+                left: Box::new(glob_single_expr("kind", "function_definition")),
+                right: Box::new(glob_single_expr("text", "eval")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let sel_field = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0_usize),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(glob_single_expr("field", "name").into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let (base_tree, base_edge) = (
+        OperatorCall::Base(RelationInput::from(0_u32)),
+        OperatorCall::Base(RelationInput::from(1_u32)),
+    );
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut logical, tree_in, b4_tree_shape());
+    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let (tree_list, edge_list) = ([tree_in], [edge_in]);
+    let n_tree = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &base_tree,
+            inputs: PlanInputList(&tree_list),
+            scope: StepScope::PerFile,
+        },
+    );
+    let n_edge = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &base_edge,
+            inputs: PlanInputList(&edge_list),
+            scope: StepScope::PerFile,
+        },
+    );
+    let (from_tree, from_edge) = ([PlanInput::Node(n_tree)], [PlanInput::Node(n_edge)]);
+    let n_kt = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &sel_kt,
+            inputs: PlanInputList(&from_tree),
+            scope: StepScope::PerFile,
+        },
+    );
+    let n_field = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &sel_field,
+            inputs: PlanInputList(&from_edge),
+            scope: StepScope::PerFile,
+        },
+    );
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
+    let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
+    (
+        plan,
+        ryo_symbols::intern::service::freeze(dict),
+        n_kt,
+        n_field,
+    )
+}
+
+#[test]
+fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
+    use rustc_hash::{FxHashMap, FxHashSet};
+    use ryo_language::SourceWords;
+
+    let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
+    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let offers = FxHashMap::default();
+    let ctx = super::service::ClauseCollectionInput {
+        plan: &plan,
+        symbols: &frozen,
+        offers: &offers,
+        source_words: SourceWords::Undeclared,
+    };
+    let kt_clauses = analyzer.collect_rule_clauses(
+        ctx,
+        n_kt,
+        &mut FxHashMap::default(),
+        &mut FxHashSet::default(),
+    );
+    let kt_shapes: Vec<Vec<String>> = kt_clauses
+        .shape
+        .items
+        .iter()
+        .map(|clause| clause.0.iter().map(|word| word.0.to_string()).collect())
+        .collect();
+    let kt_words: Vec<Vec<String>> = kt_clauses
+        .words
+        .items
+        .iter()
+        .map(|clause| clause.0.iter().map(|word| word.0.to_string()).collect())
+        .collect();
+    assert_eq!(kt_shapes, vec![vec!["k:function_definition".to_owned()]]);
+    assert_eq!(kt_words, vec![vec!["eval".to_owned()]]);
+
+    let field_clauses = analyzer.collect_rule_clauses(
+        ctx,
+        n_field,
+        &mut FxHashMap::default(),
+        &mut FxHashSet::default(),
+    );
+    let f_shapes: Vec<Vec<String>> = field_clauses
+        .shape
+        .items
+        .iter()
+        .map(|clause| clause.0.iter().map(|word| word.0.to_string()).collect())
+        .collect();
+    assert_eq!(f_shapes, vec![vec!["f:name".to_owned()]]);
+}

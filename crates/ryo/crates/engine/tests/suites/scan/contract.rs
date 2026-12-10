@@ -20,7 +20,7 @@ use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, FileRefusal, InputReadFailure, JobRules, ManifestRole, ProjectNotes,
     ProviderFault, RowKeeping, RuleAnswer, RuleCount, Scan as _, ScanInputs, ScanLanguage,
-    ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements, Selection, SelectionNumber, SyntaxGate,
+    ScanLoad, ScanTarget, ScanWorkers, ScreenRequirements, SelectionNumber, SyntaxGate,
     WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
@@ -176,7 +176,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             0_u32,
             b"target_fn helper_fn",
             ExecutablePermission::NotExecutable,
-            Selection::Common(SelectionNumber::from(0_u32)),
+            SelectionNumber::from(0_u32),
             &enabled_alpha,
             ProjectNotes::Unwanted,
         );
@@ -208,7 +208,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             1_u32,
             b"dup_fn",
             ExecutablePermission::NotExecutable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled_dup,
             ProjectNotes::Unwanted,
         );
@@ -256,7 +256,7 @@ fn scan_syntax_gate_partial_read_and_provider_faults() {
             0_u32,
             b"fn_one",
             ExecutablePermission::NotExecutable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &gate_rules,
             ProjectNotes::Unwanted,
         );
@@ -277,7 +277,7 @@ fn scan_syntax_gate_partial_read_and_provider_faults() {
             1_u32,
             b"fn_one",
             ExecutablePermission::NotExecutable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &one_rule,
             ProjectNotes::Unwanted,
         );
@@ -292,7 +292,7 @@ fn scan_syntax_gate_partial_read_and_provider_faults() {
             2_u32,
             b"fn_one",
             ExecutablePermission::NotExecutable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &one_rule,
             ProjectNotes::Unwanted,
         );
@@ -303,7 +303,7 @@ fn scan_syntax_gate_partial_read_and_provider_faults() {
             3_u32,
             b"fn_one",
             ExecutablePermission::NotExecutable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &one_rule,
             ProjectNotes::Unwanted,
         );
@@ -377,7 +377,7 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             0_u32,
             b"fn_a\nfn_b\nfn_c",
             ExecutablePermission::Executable,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled_all,
             ProjectNotes::Wanted {
                 manifest: ManifestRole::Manifest,
@@ -399,7 +399,7 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             1_u32,
             FileLanguage::Unclaimed,
             FileRead::Missing(&missing_err),
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled_all[0..4],
             ProjectNotes::Unwanted,
             Err(&missing_err),
@@ -524,7 +524,7 @@ fn scan_crossing_file<'a>(
                 executable: ExecutablePermission::NotExecutable,
             },
             EnabledRules {
-                selection: Selection::Common(SelectionNumber::from(0_u32)),
+                selection: SelectionNumber::from(0_u32),
                 rules: enabled,
             },
             &observe,
@@ -551,7 +551,8 @@ fn scan_crossings_equal_the_cells_read() {
     let crossings = Crossings::default();
     let service = scan_service_with(Off, Store::new(crossings.clone()));
     let programs = build_crossing_programs();
-    let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
+    let reqs = ScreenRequirements::for_programs(&programs);
+    let conn = demo_connection("alpha");
     let linked = linked_language(
         "alpha",
         &KIND_NAMES,
@@ -709,7 +710,7 @@ fn scan_filesystem_line_on_demand_end_to_end() {
                 bytes: FileBytes::from(&content[..]),
                 executable: perm,
             },
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
             Ok(perm),
@@ -742,7 +743,7 @@ fn scan_filesystem_line_on_demand_end_to_end() {
                 bytes: FileBytes::from(&b""[..]),
                 executable: perm,
             },
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
             Ok(perm),
@@ -818,7 +819,7 @@ fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_
                 bytes: FileBytes::from(b"alpha line\nbeta line\n".as_slice()),
                 executable: perm,
             },
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
             Ok(perm),
@@ -843,7 +844,7 @@ fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_
             1_u32,
             b"fn_alpha",
             perm,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
         );
@@ -900,7 +901,7 @@ fn scan_project_only_rule_never_returns_missing_input() {
                 bytes: FileBytes::from(b"readme\n".as_slice()),
                 executable: perm,
             },
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
             Ok(perm),
@@ -921,7 +922,7 @@ fn scan_project_only_rule_never_returns_missing_input() {
             1_u32,
             b"fn_alpha",
             perm,
-            Selection::Individual,
+            SelectionNumber::from(0_u32),
             &enabled,
             ProjectNotes::Unwanted,
         );

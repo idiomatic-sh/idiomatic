@@ -5,7 +5,7 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes,
-    RequestPlace, ScanFile, Selection,
+    RequestPlace, ScanFile, SelectionNumber,
 };
 use rustc_hash::FxHashMap;
 use ryo_language::{
@@ -47,7 +47,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,

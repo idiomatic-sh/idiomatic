@@ -12,6 +12,7 @@ use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::service::run_checks_pass_unmeasured;
 use super::concepts::evaluate::types::BitWord;
+use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
@@ -26,10 +27,11 @@ use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{Catalog, Description, Relation};
 use ryo_symbols::{Intern, TextCount};
 use ryo_table::{Count, Position};
-use ryo_tree::Presence;
+use ryo_tree::{FieldCode, KindBits, Presence};
 use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher as _;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Collaborator environment injected into [`ScreenService`].
@@ -298,6 +300,8 @@ fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
     match target {
         ScreenTarget::Unclaimed => CompileTarget {
             offers: FxHashMap::default(),
+            kinds: FxHashMap::default(),
+            fields: FxHashMap::default(),
         },
         ScreenTarget::Claimed(lang) => {
             let mut offers = FxHashMap::default();
@@ -315,7 +319,28 @@ fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
                     },
                 );
             }
-            CompileTarget { offers }
+            let mut kinds = FxHashMap::default();
+            for (idx, &name) in lang.kinds.iter().enumerate() {
+                if let Ok(code) = u16::try_from(idx) {
+                    let spelling: &str = name.into();
+                    let _old = kinds.insert(PatternText(Box::from(spelling)), KindBits::from(code));
+                }
+            }
+            let mut fields = FxHashMap::default();
+            for (idx, &name) in lang.fields.iter().enumerate() {
+                if let Ok(code) = u16::try_from(idx) {
+                    let spelling: &str = name.into();
+                    if !spelling.is_empty() {
+                        let _old =
+                            fields.insert(PatternText(Box::from(spelling)), FieldCode::from(code));
+                    }
+                }
+            }
+            CompileTarget {
+                offers,
+                kinds,
+                fields,
+            }
         }
     }
 }
@@ -432,10 +457,20 @@ impl ScreenScratch {
     }
 }
 
+impl ScreenRequirements {
+    /// Creates the per-program requirement cache belonging to one loaded [`Programs`] instance.
+    #[must_use = "Retain ScreenRequirements alongside Programs across calls to share derived clauses."]
+    pub fn for_programs(_programs: &Programs) -> Self {
+        Self {
+            programs: Mutex::new(FxHashMap::default()),
+        }
+    }
+}
+
 impl Screens {
-    /// Constructs the zero-binding result directly so any preparation implementation can return it.
+    /// Constructs the zero-binding result directly when no bindings are admitted.
     #[must_use = "Return Screens::empty() when no bindings are admitted."]
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             program: WitnessProgram::empty(),
             clauses: ClauseTable::default(),

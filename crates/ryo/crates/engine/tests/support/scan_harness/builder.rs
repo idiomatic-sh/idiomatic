@@ -12,7 +12,7 @@ use crate::subject::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, RowKeeping,
     Scan as _, ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanService, ScanTarget,
-    ScanWorkers, ScreenRequirements, Selection, SyntaxGate, WorkerState as _,
+    ScanWorkers, ScreenRequirements, SelectionNumber, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
@@ -52,7 +52,7 @@ impl ScanSession<'_, '_> {
         file_idx: u32,
         bytes: &[u8],
         executable: ExecutablePermission,
-        selection: Selection,
+        selection: SelectionNumber,
         rules: &[EnabledRule],
         notes: ProjectNotes,
     ) -> (ScanResult, FileAnswers<HarnessStore>) {
@@ -80,7 +80,7 @@ impl ScanSession<'_, '_> {
         file_idx: u32,
         language: FileLanguage,
         read: FileRead<'_>,
-        selection: Selection,
+        selection: SelectionNumber,
         rules: &[EnabledRule],
         notes: ProjectNotes,
         executable: Result<ExecutablePermission, &InputReadFailure>,
@@ -129,7 +129,10 @@ where
     F: FnOnce(&mut ScanSession<'_, '_>),
 {
     let service = scan_service(log.clone());
-    let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
+    let (reqs, conn) = (
+        ScreenRequirements::for_programs(spec.programs),
+        demo_connection("alpha"),
+    );
     let linked = linked_language("alpha", &KIND_NAMES, spec.supplied_relations);
     let offers: Vec<_> = spec
         .offered_relations

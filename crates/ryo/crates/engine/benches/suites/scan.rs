@@ -181,7 +181,7 @@ fn with_session<I, Out>(
 where
     I: Instruments,
 {
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(programs);
     let loads = [ScanLoad {
         programs,
         requirements: &reqs,
